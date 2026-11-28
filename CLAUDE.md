@@ -2147,6 +2147,13 @@ verdad. Dos reglas del dueño, del 2026-11-25, al revisar el primero
 2. **Los textos van centrados.** *«Textos centrados. Agrégalo a las reglas de los
    reels»*. Esto incluye el gancho, los pasos (pastilla y frase), los avisos sobre la
    pantalla y el cierre. No hay texto alineado a la izquierda en ninguna parte del video.
+3. **Al terminar cualquier formato para redes, se le entrega el archivo o la URL para
+   abrirlo.** Regla del dueño del 2026-11-28: *«al terminar cada formato para redes
+   sociales solicitado debes darme el archivo o url para abrirlo»*. Vale para un Reel, un
+   carrusel, una imagen o cualquier otra pieza. Decir dónde quedó en el disco no cuenta:
+   el archivo se le manda en el mismo mensaje en que se da por terminado. Si son varios,
+   van juntos en un solo `.zip`, para que no tenga que bajarlos uno por uno. Se pidió el
+   día en que se entregaron 24 videos de la Ayuda en `output/reels/` sin mandarle ninguno.
 
 ## Toda decisión se documenta, y cada tipo tiene su sitio
 
