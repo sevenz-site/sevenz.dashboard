@@ -103,7 +103,15 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           >
           <SidebarProvider>
             <AppSidebar businessName={owner?.business_name || user.email || "Mi negocio"} />
-            <SidebarInset>
+            {/* `min-w-0`: as a flex item beside the sidebar this column defaults to
+                `min-width: auto`, so it grew to the intrinsic width of its widest
+                content (the client table's desktop columns) instead of leaving the
+                table's own `overflow-x-auto` to absorb it. Measured in the web audit
+                of 2026-11-28: Inicio, Clientes, Malas pagas, Pedidos and the client's
+                page ran off the right edge by up to 256px between 768 and 1279px
+                (the sidebar's width); 0px with this class. Phone and 1280+ were
+                never affected. */}
+            <SidebarInset className="min-w-0">
               <AppHeader>
                 {/* Phone: the sidebar trigger on the left, the full wordmark on
                     the right — the business name moved under Cartera's greeting
