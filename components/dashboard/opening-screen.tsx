@@ -13,12 +13,15 @@ import { Loader2 } from "lucide-react";
 //
 // Above everything of the app, the bottom bar and the floating buttons included (z-40), and the
 // Dialogs and Sheets (z-50), so nothing under it can be tapped while it shows.
+//
+// FULLY OPAQUE, owner's decision of 2026-11-29 («sí, hazlo opaco»). It was 95 % on 2026-11-28 and
+// Inicio showed through faintly behind the spinner, which still read as «you are on Inicio».
 export function OpeningScreen({ text }: { text: string }) {
   return (
     <div
       role="status"
       aria-live="polite"
-      className="fixed inset-0 z-[70] flex flex-col items-center justify-center gap-3 bg-background/95"
+      className="fixed inset-0 z-[70] flex flex-col items-center justify-center gap-3 bg-background"
     >
       <Loader2 className="size-8 animate-spin text-muted-foreground" aria-hidden="true" />
       <p className="text-sm text-muted-foreground">{text}</p>
