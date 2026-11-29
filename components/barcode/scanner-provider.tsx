@@ -72,7 +72,8 @@ type Found = Card & { code: string; productId: string };
 type Panel =
   | { kind: "loading"; code: string }
   | { kind: "found"; data: Found }
-  | { kind: "new"; code: string }
+  // `fromCatalog`: scanned on the Catálogo screen (frames 50 to 53, approved 2026-11-29).
+  | { kind: "new"; code: string; fromCatalog: boolean }
   | { kind: "trashed"; code: string; productId: string; name: string; card: Card | null };
 
 // The card from the same function the sale prices with, so the sheet and the cart can
@@ -116,6 +117,11 @@ export function BarcodeScannerProvider({
   const [creating, setCreating] = useState<{ code: string; monedas: PriceCurrency[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const saleHandlers = useRef<SaleHandler[]>([]);
+  // Where the scan happened, read by `lookup` (a stable callback) once the code resolves.
+  const pathRef = useRef(pathname);
+  useEffect(() => {
+    pathRef.current = pathname;
+  }, [pathname]);
   // «ABRIENDO…» WHILE A SCAN'S DESTINATION LOADS (owner's report of 2026-11-28). Set in the same
   // render that closes the panel or the sheet, cleared once the destination route has the
   // screen. See `components/dashboard/opening-screen.tsx` for why a loading.tsx alone did not do.
@@ -145,7 +151,7 @@ export function BarcodeScannerProvider({
         kind: "found",
         data: { code: r.code, productId: r.productId, ...(card ?? { name: r.name, photoPath: null, price: null, bs: null, stock: null }) },
       });
-    } else if (r.status === "not_found") setPanel({ kind: "new", code: r.code });
+    } else if (r.status === "not_found") setPanel({ kind: "new", code: r.code, fromCatalog: pathRef.current === "/productos" });
     else if (r.status === "trashed") {
       const card = await loadCard(r.productId, r.name, true);
       setPanel({ kind: "trashed", code: r.code, productId: r.productId, name: r.name, card });
@@ -221,7 +227,15 @@ export function BarcodeScannerProvider({
       onEdit={(id) => go(`/productos/${id}/editar`)}
       onView={(id) => go(`/productos/${id}`)}
       onScanAgain={() => openCamera()}
-      onCreate={(code) => void startCreating(code)}
+      // FROM THE CATÁLOGO, the full «Crear producto» with the code already in (owner's request of
+      // 2026-11-29: «redirigirá al flujo de crear el producto completo del catálogo solo cuando el
+      // producto haya sido escaneado … desde la pantalla de "Catálogo"», frames 50 to 53). Anywhere
+      // else the quick sheet and «Guardar y vender» stay as they were (frame 8, 2026-11-23).
+      onCreate={(code) =>
+        panel?.kind === "new" && panel.fromCatalog
+          ? go(`/productos/nuevo?codigo=${encodeURIComponent(code)}`)
+          : void startCreating(code)
+      }
       onRestore={(id) => void restoreAndSell(id)}
     />
   ) : null;
@@ -394,7 +408,9 @@ function PanelContent({
       {panel.kind === "new" ? (
         <>
           <p className="text-base">
-            El código {panel.code} no está en tus productos. Créalo y véndelo de una vez.
+            {/* From the Catálogo the flow does not end in a sale, so the sentence says what it does. */}
+            El código {panel.code} no está en tus productos.{" "}
+            {panel.fromCatalog ? "Créalo con todos sus datos." : "Créalo y véndelo de una vez."}
           </p>
           <OptionRow
             icon={busy ? <Loader2 className="size-6 animate-spin" aria-hidden="true" /> : <PackagePlus className="size-6" aria-hidden="true" />}

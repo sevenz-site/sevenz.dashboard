@@ -4,6 +4,7 @@ import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
 import { ProductoFlujo } from "@/components/dashboard/producto-flujo";
 import { cargarDatosDelFlujo } from "@/lib/products/datos-del-flujo";
+import { normalizeBarcode } from "@/lib/barcodes/normalize";
 
 export const metadata = { title: "Crear producto — Sevenz" };
 
@@ -16,7 +17,13 @@ export const metadata = { title: "Crear producto — Sevenz" };
 // SE ENTRA POR DOS PUERTAS y las dos acaban aquí: el botón flotante de la
 // barra y el del estado vacío del catálogo. Lo dicen los conectores del
 // propio frame.
-export default async function NuevoProductoPage() {
+// THE CODE OF A SCAN (frames 50 to 53, 2026-11-29): `?codigo=` comes from the scanner's
+// «Código nuevo» panel on the Catálogo. It goes through the same normaliser as a scan, and
+// the save checks it again (`checkBarcodes`), so a hand-typed URL cannot put anything else in.
+export default async function NuevoProductoPage({ searchParams }: { searchParams: Promise<{ codigo?: string | string[] }> }) {
+  const { codigo } = await searchParams;
+  const escaneado = normalizeBarcode(typeof codigo === "string" ? codigo : null);
+  const initialCodes = escaneado ? [escaneado] : [];
   if (!isSupabaseConfigured()) return <SetupNotice />;
 
   const supabase = await getRequestClient();
@@ -43,6 +50,7 @@ export default async function NuevoProductoPage() {
       supplierSuggestions={datos.supplierSuggestions}
       categorias={datos.categorias}
       lastCostCurrency={datos.lastCostCurrency}
+      initialCodes={initialCodes}
     />
   );
 }

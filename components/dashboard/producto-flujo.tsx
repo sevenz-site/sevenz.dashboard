@@ -138,8 +138,12 @@ export function ProductoFlujo({
   lastCostCurrency,
   ownerId,
   extraPhotos = [],
+  initialCodes = [],
 }: {
   product: ProductRow | null;
+  // A code scanned on the Catálogo that is not in the catalogue yet (frames 50 to 53,
+  // 2026-11-29): «Crear producto» opens with it already in «Código de barras». Creating only.
+  initialCodes?: string[];
   // Photos 2 to 5 of the product being edited (CT-171). Empty when creating.
   extraPhotos?: string[];
   // null para un negocio colombiano: no hay equivalencias que enseñar.
@@ -173,7 +177,7 @@ export function ProductoFlujo({
   // `undefined`, which leaves them untouched. Showing an empty field instead would let a
   // save delete codes the shopkeeper never saw.
   const { enabled: conCodigos } = useBarcodeScanner();
-  const [codigos, setCodigos] = useState<string[]>([]);
+  const [codigos, setCodigos] = useState<string[]>(product == null ? initialCodes : []);
   // CT-184 (frames 35 to 37, approved 2026-11-28): the campaigns on or scheduled, and what the
   // owner chooses for each. Read once on entry; a save sent before it answers goes without
   // choices. EDITING too since 2026-11-29 (frames 38 to 43, owner's request: «al editar un
