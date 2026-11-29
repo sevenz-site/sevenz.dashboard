@@ -37,7 +37,7 @@ if (!URL_.includes("vzqppwrwnmlbrxizskdh")) {
   console.error("Esta suite ataca la base: solo corre contra la rama dev (vzqppwrwnmlbrxizskdh).");
   process.exit(1);
 }
-const BASE = "http://localhost:3000";
+const BASE = process.env.QA_BASE_URL ?? "http://localhost:3000";
 const REF = "vzqppwrwnmlbrxizskdh";
 const svc = createClient(URL_, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
 const login = createClient(URL_, env.NEXT_PUBLIC_SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
@@ -321,6 +321,24 @@ try {
     rec("http · catálogo", "XSS guardado en la bienvenida y la dirección del catálogo",
       /<script>alert\(\d\)|<img src=[xy] onerror/.test(xssCat) ? "VULN" : xssCat.includes("alert(4)") && xssCat.includes("alert(5)") ? "BLOQUEADO" : "SIN PROBAR",
       xssCat.includes("alert(4)") ? "" : "la bienvenida no llegó a la página");
+    // v0.14.0 (migration 225): the catalogue draws, as a button, a link the owner wrote. The
+    // three rows are written straight into B's row, past the action's rule, because the page
+    // is the last line: it re-checks the link before drawing (`CatalogContactButtons`).
+    //   · a link whose label lies («Instagram» to another host) must draw NO button;
+    //   · the database refuses a scheme that is not https (`javascript:`);
+    //   · a link that passes the rule comes out escaped, and if its host is nowhere in the
+    //     page the button was never drawn, which is SIN PROBAR, not a pass.
+    const mentira = await svc.from("owners").update({ catalog_link_kind: "instagram", catalog_link_url: `https://evil.example/"><script>alert(6)</script>` }).eq("id", B.id);
+    const catMentira = await (await fetch(`${BASE}/c/${linkB.token}`)).text();
+    rec("http · catálogo", "un enlace «Instagram» escrito a mano hacia otro sitio no se dibuja",
+      mentira.error ? "SIN PROBAR" : /evil\.example/.test(catMentira) ? "VULN" : "BLOQUEADO", mentira.error?.message ?? "");
+    const esquema = await svc.from("owners").update({ catalog_link_kind: "website", catalog_link_url: "javascript:alert(7)" }).eq("id", B.id);
+    rec("http · catálogo", "la base rechaza un enlace que no es https", esquema.error ? "BLOQUEADO" : "VULN", esquema.error?.code ?? "");
+    const comillas = await svc.from("owners").update({ catalog_link_kind: "website", catalog_link_url: `https://tienda.example/?q="><script>alert(8)</script>` }).eq("id", B.id);
+    const catComillas = await (await fetch(`${BASE}/c/${linkB.token}`)).text();
+    rec("http · catálogo", "un enlace válido con comillas y etiquetas sale escapado",
+      /<script>alert\(8\)/.test(catComillas) ? "VULN" : !comillas.error && catComillas.includes("tienda.example") ? "BLOQUEADO" : "SIN PROBAR",
+      comillas.error?.message ?? (catComillas.includes("tienda.example") ? "" : "el botón no llegó a la página"));
     const h = (await fetch(`${BASE}/login`)).headers;
     const faltan = [["content-security-policy", /frame-ancestors 'none'/], ["x-frame-options", /DENY/i], ["x-content-type-options", /nosniff/], ["referrer-policy", /./]].filter(([k, re]) => !re.test(h.get(k) ?? "")).map(([k]) => k);
     // v0.13.0: the catalogue's link-preview image, a public route (`/c/<token>/vista-previa`).
@@ -330,6 +348,54 @@ try {
       const r = await fetch(`${BASE}/c/${tok}/vista-previa`, { redirect: "manual" });
       const t = r.status === 302 ? "" : await r.text();
       rec("http · catálogo", `imagen de la tarjeta con ${n}`, (r.status === 302 && /\/og\.png$/.test(r.headers.get("location") ?? "")) || (r.status === 404 && !/syntax|42601|PGRST|supabase\.co|at \w/i.test(t)) ? "BLOQUEADO" : "VULN", `${r.status} ${r.headers.get("location") ?? ""}`);
+    }
+    // v0.14.0: the balance link draws the same card, on its own public route
+    // (`/s/<token>/vista-previa`). The same three attacks, and one of its own: the card of a
+    // real client's link is an image or the generic one, never a body with the account in it
+    // (owner's decision of 2026-11-26: the logo goes in, the name and the amount do not).
+    for (const [n, tok] of [["token inventado", "zz-no-existe"], ["inyección SQL en el token", encodeURIComponent("x' or '1'='1")], ["ruta de archivo en el token", encodeURIComponent("../../logos/x")]]) {
+      const r = await fetch(`${BASE}/s/${tok}/vista-previa`, { redirect: "manual" });
+      const t = r.status === 302 ? "" : await r.text();
+      rec("http · enlace", `imagen de la tarjeta del saldo con ${n}`, (r.status === 302 && /\/og\.png$/.test(r.headers.get("location") ?? "")) || (r.status === 404 && !/syntax|42601|PGRST|supabase\.co|at \w/i.test(t)) ? "BLOQUEADO" : "VULN", `${r.status} ${r.headers.get("location") ?? ""}`);
+    }
+    {
+      const r = await fetch(`${BASE}/s/${tokB}/vista-previa`, { redirect: "manual" });
+      const tipo = r.headers.get("content-type") ?? "";
+      const t = r.status === 302 || /^image\//.test(tipo) ? "" : await r.text();
+      rec("http · enlace", "la tarjeta del saldo de B es una imagen o la genérica, sin datos de la cuenta",
+        (r.status === 302 && /\/og\.png$/.test(r.headers.get("location") ?? "")) || (r.status === 200 && /^image\//.test(tipo)) ? "BLOQUEADO" : /Cliente de B|12345678/.test(t) ? "VULN" : "SIN PROBAR",
+        `${r.status} ${tipo || r.headers.get("location") || ""}`);
+    }
+    // Migration 226 (owner's decision of 2026-11-27): DRAWING THE CARD IS NOT OPENING THE
+    // LINK. The card read the logo through `get_shared_balance`, which records a visit, so
+    // every card drawn told the shopkeeper «tu cliente abrió su enlace». Read as owner B,
+    // which is what feeds his notification: the image is fetched, the logo is asked for by
+    // hand, and B's `link_opens` must be exactly as it was. Then the page itself is opened,
+    // to see the same reading move: a check that cannot fail proves nothing.
+    {
+      const visitas = async () => {
+        const { data, error } = await B.db.from("link_opens").select("opened_at, read_at").eq("client_id", cB.id);
+        return error ? `error ${error.code}` : JSON.stringify(data);
+      };
+      const antes = await visitas();
+      await fetch(`${BASE}/s/${tokB}/vista-previa`, { redirect: "manual" });
+      const logo = await anon.rpc("share_link_logo", { p_token: tokB });
+      const despues = await visitas();
+      rec("http · enlace", "dibujar la tarjeta del saldo no cuenta como una visita del cliente",
+        logo.error || antes.startsWith("error") ? "SIN PROBAR" : antes === despues ? "BLOQUEADO" : "VULN",
+        logo.error ? `share_link_logo: ${logo.error.code} ${logo.error.message}` : antes === despues ? "" : `antes ${antes} · después ${despues}`);
+      await fetch(`${BASE}/s/${tokB}`);
+      const trasAbrir = await visitas();
+      rec("http · enlace", "abrir la página del saldo sí cuenta (el control de la fila anterior)",
+        antes.startsWith("error") ? "SIN PROBAR" : trasAbrir !== despues ? "BLOQUEADO" : "SIN PROBAR",
+        trasAbrir !== despues ? "" : "la visita no se registró: la fila anterior no prueba nada");
+      rec("http · enlace", "share_link_logo devuelve una ruta o nada, nunca datos de la cuenta",
+        logo.error ? "SIN PROBAR" : logo.data === null || (typeof logo.data === "string" && !/Cliente de B|12345678/.test(logo.data)) ? "BLOQUEADO" : "VULN",
+        logo.error ? logo.error.code : typeof logo.data);
+      for (const [n, tok] of [["token inventado", "zz-no-existe"], ["inyección SQL en el token", "x' or '1'='1"]]) {
+        const r = await anon.rpc("share_link_logo", { p_token: tok });
+        rec("http · enlace", `share_link_logo con ${n} no devuelve nada`, r.error ? "SIN PROBAR" : r.data === null ? "BLOQUEADO" : "VULN", r.error ? r.error.code : String(r.data));
+      }
     }
     rec("http · cabeceras", "contra clickjacking y sniffing", faltan.length ? "VULN" : "BLOQUEADO", faltan.length ? `faltan ${faltan.join(", ")}` : "");
   }

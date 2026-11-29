@@ -38,7 +38,8 @@ import { CuotasSelect } from "@/components/dashboard/cuotas-select";
 import { PlazoPagoSelect } from "@/components/dashboard/plazo-pago-select";
 import { useGroupedAmount } from "@/hooks/use-grouped-amount";
 import { MetodoDePagoField } from "@/components/dashboard/metodo-de-pago-field";
-import { defaultMethod, type PaymentMethod } from "@/lib/payments/methods";
+import type { PaymentMethod } from "@/lib/payments/methods";
+import { FALTA_METODO, mostrarCampoDeMetodo } from "@/lib/payments/required-method";
 import { formatCalendarDate } from "@/lib/format";
 import { Fecha } from "@/components/fecha";
 import { DEFAULT_PLAZO_PAGO } from "@/lib/types";
@@ -418,8 +419,19 @@ export function PagoCampos({
 
   // NO MONEY TODAY, NO METHOD: a fiado with nothing paid has nothing that arrived.
   const hayCobro = enElLibro > 0;
-  const metodo: PaymentMethod =
-    metodoElegido ?? defaultMethod(moneda, monedaEntrega === "VES" ? "VES" : moneda);
+  // THE FIELD IS SHOWN FROM WHAT WAS TYPED, the method is SENT from what is booked.
+  // Owner's request of 2026-11-26: with «Fiado o crédito» and any amount above zero, the
+  // method field shows, as with «De contado». It used to follow `hayCobro`, so an amount
+  // in bolívares worth less than a cent (Bs. 1 is $0.0011, booked as $0.00) hid it, which
+  // is what he saw. Asked that day what to do with such an amount, he chose to show the
+  // method anyway. What is saved does not change: with $0.00 booked there is no payment
+  // row, so no method is sent, exactly as before (the 100 % fiado path the server has
+  // always accepted).
+  const pideMetodo = entregado > 0;
+  // EMPTY UNTIL CHOSEN (2026-11-26, see `lib/payments/methods.ts`). A draft that already carries
+  // one (the order's payment step reopened) keeps it.
+  const metodo: PaymentMethod | null = metodoElegido;
+  const [faltaMetodo, setFaltaMetodo] = useState(false);
 
   const plazoDias =
     plazo && plazo !== "sin_especificar" && Number.isFinite(Number(plazo))
@@ -713,12 +725,16 @@ export function PagoCampos({
 
       {/* «MÉTODO DE PAGO», under the amount it describes (owner's request of 2026-11-17). Only
           when something is paid today: a fiado with nothing down has no method to ask for. */}
-      {hayCobro ? (
+      {pideMetodo ? (
         <MetodoDePagoField
           id={`pago-metodo-${moneda}`}
           bookCurrency={moneda}
           value={metodo}
-          onValueChange={setMetodoElegido}
+          onValueChange={(m) => {
+            setMetodoElegido(m);
+            setFaltaMetodo(false);
+          }}
+          error={faltaMetodo && !metodo ? FALTA_METODO : null}
         />
       ) : null}
 
@@ -801,7 +817,13 @@ export function PagoCampos({
         type="button"
         className="h-10 w-full"
         disabled={!listo}
-        onClick={() =>
+        onClick={() => {
+          // REQUIRED WHEREVER IT SHOWS (2026-11-26): any amount above zero, also one worth $0.00.
+          if (pideMetodo && !metodo) {
+            setFaltaMetodo(true);
+            mostrarCampoDeMetodo(`pago-metodo-${moneda}`);
+            return;
+          }
           onGuardar({
             // LO QUE ENTRA HOY EN EL LIBRO. Lo que falte hasta el total es
             // la deuda, y la calcula el servidor: aquí no se teclea.
@@ -824,8 +846,8 @@ export function PagoCampos({
             photoPath,
             description: descripcion.trim(),
             paymentMethod: hayCobro ? metodo : null,
-          })
-        }
+          });
+        }}
       >
         {etiquetaBoton ?? "Pagar"}
       </Button>
