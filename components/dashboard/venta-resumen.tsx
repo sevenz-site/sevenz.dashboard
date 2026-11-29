@@ -11,6 +11,7 @@ import { formatBs } from "@/lib/exchange-rate/format";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { formatPriceAmount, priceIn, type BolivarRates } from "@/lib/products/price";
 import type { BloqueDelResumen, CompradorDelResumen } from "@/app/(app)/ventas/actions";
+import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 
 // LO QUE LA VENTA DEJÓ -- frame `1389:8595`.
 //
@@ -272,7 +273,15 @@ function TarjetaDeMoneda({ bloque, rates }: { bloque: BloqueDelResumen; rates: B
               <td className="w-[124px] py-1 pr-2 break-words">{l.name}</td>
               <td className="py-1 text-right tabular-nums">{formatCantidad(l.quantity)}</td>
               <td className="py-1 text-right tabular-nums">
-                {formatPriceAmount(l.total, bloque.currency)}
+                {/* CT-184: the % and the amount before it, struck (frame 22), as the sale froze them. */}
+                <span className="inline-flex flex-wrap items-center justify-end gap-1">
+                  {l.promoPercent ? <PromoChip percent={l.promoPercent} /> : null}
+                  <PromoPrice
+                    before={l.promoPercent && l.listTotal != null ? formatPriceAmount(l.listTotal, bloque.currency) : null}
+                  >
+                    {formatPriceAmount(l.total, bloque.currency)}
+                  </PromoPrice>
+                </span>
               </td>
             </tr>
           ))}
@@ -380,7 +389,11 @@ function textoDelResumen(
     lineas.push("", `Resumen de compra en ${nombre}`);
     for (const l of b.lineas) {
       lineas.push(
-        `· ${l.name} x${formatCantidad(l.quantity)} — ${formatPriceAmount(l.total, b.currency)}`,
+        `· ${l.name} x${formatCantidad(l.quantity)} — ${formatPriceAmount(l.total, b.currency)}` +
+          // CT-184: WhatsApp's `~struck~` and the % (frame 26, approved 2026-11-28).
+          (l.promoPercent && l.listTotal != null
+            ? ` ~${formatPriceAmount(l.listTotal, b.currency)}~ (−${String(l.promoPercent).replace(".", ",")}%)`
+            : ""),
       );
     }
     lineas.push(`Total en ${nombre}: ${formatPriceAmount(b.total, b.currency)}`);

@@ -40,7 +40,10 @@ const env = Object.fromEntries(
 );
 const REF = new URL(env.NEXT_PUBLIC_SUPABASE_URL).hostname.split(".")[0];
 if (REF !== "vzqppwrwnmlbrxizskdh") throw new Error(`Dev only, not ${REF}.`);
-const BASE = "http://localhost:3000";
+// `AYUDA_BASE` points it at another local server (2026-11-28: the promotions captures ran
+// against a dev server on :3001 while :3000 was free for other sessions). Localhost only.
+const BASE = process.env.AYUDA_BASE ?? "http://localhost:3000";
+if (!/^http:\/\/localhost:\d+$/.test(BASE)) throw new Error(`AYUDA_BASE must be http://localhost:<port>, not ${BASE}`);
 
 // `email` defaults to the demo owner; the C1 walk signs in as another dev account by magic
 // link, never with a password (op `login-as`).

@@ -36,6 +36,9 @@ import {
   type PriceCurrency,
 } from "@/lib/products/price";
 import type { DatosRapidos } from "@/components/dashboard/quick-product-sheet";
+import { PromoChip, PromoPrice } from "@/components/public/promo-price";
+import { ownerPercent, priceToday, type OwnerPromotion } from "@/lib/promotions/owner";
+import { reaches } from "@/lib/promotions/channels";
 
 const QuickProductSheet = dynamic(
   () => import("@/components/dashboard/quick-product-sheet").then((m) => m.QuickProductSheet),
@@ -89,7 +92,12 @@ export function PasoProducto({
   monedaFija,
   pantalla = "sale_products",
   onProductoEditado,
+  promocion = null,
 }: {
+  // CT-184: the active promotion. Its chip and struck price show on the cards and in the
+  // product sheet, through the sale's channels or, from an order (`monedaFija`), the
+  // catalogue's -- the same ones `registrarVenta` charges through.
+  promocion?: OwnerPromotion | null;
   catalogo: ProductosParaVenta | null;
   onCatalogo: (c: ProductosParaVenta) => void;
   lineas: LineaVenta[];
@@ -329,6 +337,7 @@ export function PasoProducto({
             monedasDelLibro={monedasOfrecidas}
             monedaFija={monedaFija}
             onAbrir={setDetalle}
+            promocion={promocion}
           />
         ))}
       </ul>
@@ -373,6 +382,11 @@ export function PasoProducto({
           // stays, saying why there is nothing to choose.
           rotuloDeMonedaFija={monedaFija ? "Moneda del pedido" : undefined}
           monedaExtra={monedaFija}
+          promoPercent={
+            promocion && reaches(promocion.channels, monedaFija ? "catalog" : "sale")
+              ? { retail: ownerPercent(promocion, detalle.id, "retail"), wholesale: ownerPercent(promocion, detalle.id, "wholesale") }
+              : undefined
+          }
           onEditar={onProductoEditado && !abriendoEdicion ? () => editarDesdeElDetalle(detalle.id) : undefined}
           onAgregar={({ quantity, currency }) => {
             onAgregar({
@@ -548,7 +562,9 @@ function TarjetaDeProducto({
   monedasDelLibro,
   monedaFija,
   onAbrir,
+  promocion = null,
 }: {
+  promocion?: OwnerPromotion | null;
   producto: ProductoParaVenta;
   rates: BolivarRates | null;
   monedasDelLibro: PriceCurrency[];
@@ -579,7 +595,14 @@ function TarjetaDeProducto({
       ? monedaFija
       : null
     : (monedas[0] ?? null);
-  const precio = moneda ? precioEnMoneda(bloque, moneda, rates) : null;
+  const lista = moneda ? precioEnMoneda(bloque, moneda, rates) : null;
+  // CT-184: the price with the promotion, through the sale's channels (or the catalogue's, from
+  // an order), and its chip on the photo like the customer's catalogue.
+  const conPromo =
+    lista != null && moneda
+      ? priceToday(promocion, monedaFija ? "catalog" : "sale", producto.id, escalon ?? "retail", lista, moneda)
+      : null;
+  const precio = conPromo?.unitPrice ?? lista;
   const foto = producto.photoPath || null;
   const sinPrecio = precio == null || moneda == null;
 
@@ -614,6 +637,7 @@ function TarjetaDeProducto({
               <ImageOff className="size-6 text-muted-foreground" aria-hidden="true" />
             </span>
           )}
+          {conPromo?.percent ? <PromoChip percent={conPromo.percent} className="absolute top-2 left-2" /> : null}
         </span>
 
         {/* DOS LÍNEAS COMO MUCHO. El frame enseña «Nombre del producto»
@@ -649,7 +673,9 @@ function TarjetaDeProducto({
             una decisión que no pidió. */}
         <span className="flex items-center gap-1 pr-10 text-sm font-semibold text-muted-foreground">
           {moneda ? <CurrencyFlagIcon currency={moneda} className="size-4" /> : null}
-          {precio != null && moneda ? formatPriceAmount(precio, moneda) : "Sin precio"}
+          <PromoPrice before={conPromo?.listPrice != null && moneda ? formatPriceAmount(conPromo.listPrice, moneda) : null}>
+            {precio != null && moneda ? formatPriceAmount(precio, moneda) : "Sin precio"}
+          </PromoPrice>
         </span>
 
         <span

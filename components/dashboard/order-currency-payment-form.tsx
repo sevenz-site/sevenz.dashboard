@@ -27,7 +27,8 @@ import {
   type PagoDeMoneda,
 } from "@/lib/orders/borrador-de-registro";
 import { registrarTodoElPedido } from "@/lib/orders/registrar-todo";
-import { totalDelBloque, type LineaSelladaDelBloque } from "@/lib/orders/bloques-de-moneda";
+import { totalesDelBloque, type LineaSelladaDelBloque } from "@/lib/orders/bloques-de-moneda";
+import { useOrderPromo } from "@/components/dashboard/order-promo-context";
 import { useZonaDelNegocio } from "@/components/fecha";
 import {
   formatPriceAmount,
@@ -155,7 +156,12 @@ export function OrderCurrencyPaymentForm({
   // included: this number is the CEILING of what may be charged, so a ceiling
   // below the card's figure would stop the shopkeeper charging the sale the
   // card above is showing.
-  const total = totalDelBloque(lineas, moneda, borradorDeLineas);
+  // CT-184 (migration 232): de contado and a fiado, which differ when the order's promotion
+  // holds for one payment kind only. `PagoCampos` decides the chip against the first and
+  // computes a fiado's debt on the second -- the rule `registrarVenta` charges by.
+  const promoDelPedido = useOrderPromo();
+  const totales = totalesDelBloque(lineas, moneda, borradorDeLineas, promoDelPedido);
+  const total = totales.cash;
   const router = useRouter();
 
   // THE DRAFT IS READ THROUGH `useSyncExternalStore`, the house pattern of
@@ -225,7 +231,7 @@ export function OrderCurrencyPaymentForm({
     //    momento, no con el del render.
     const marcadaAhora =
       fichas.find((f) => f.id === borrador.cliente?.fichaId)?.marcada === true;
-    if (marcadaAhora && quedaFiado(lineasDelPedido, borrador)) {
+    if (marcadaAhora && quedaFiado(lineasDelPedido, borrador, promoDelPedido)) {
       setAvisando(true);
       return;
     }
@@ -355,6 +361,8 @@ export function OrderCurrencyPaymentForm({
           moneda={moneda}
           ownerId={ownerId}
           total={total}
+          totalAFiado={totales.credit}
+          avisoPromo={totales.aviso}
           rates={rates}
           prevista={prevista}
           inicial={inicial}
@@ -377,6 +385,11 @@ export function OrderCurrencyPaymentForm({
             cerrando
               ? "Registrando…"
               : `Pagar ${formatPriceAmount(total, moneda)}`
+          }
+          // CT-184: a fiado that loses the discount shows its own total in the button and in a
+          // «Total a fiar» card (frame 29), not the de-contado one of the card above.
+          etiquetaBotonAFiado={
+            cerrando ? "Registrando…" : `Pagar ${formatPriceAmount(totales.credit, moneda)}`
           }
         />
       ) : null}

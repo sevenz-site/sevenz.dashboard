@@ -173,6 +173,7 @@ export default async function PagoDeBloquePage({
           cantidadPedida: l.cantidadPedida,
           monedaSellada: l.monedaSellada,
           promo: l.promo,
+          nombre: l.nombre,
         }))}
         moneda={bloque.moneda}
         rates={rates}
@@ -190,6 +191,7 @@ export default async function PagoDeBloquePage({
           cantidadPedida: l.cantidadPedida,
           monedaSellada: l.monedaSellada,
           promo: l.promo,
+          nombre: l.nombre,
         }))}
         rates={rates}
         prevista={prevista}
@@ -207,6 +209,7 @@ export default async function PagoDeBloquePage({
           .filter((i) => i.product_id != null)
           .map((i) => ({
             id: i.id,
+            productId: i.product_id,
             cantidad: Number(i.quantity),
             precioUnitario: Number(i.unit_price),
             promo: i.promo_percent != null,

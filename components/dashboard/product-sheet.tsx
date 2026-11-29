@@ -44,7 +44,10 @@ export function ProductSheet({
   onAgregar,
   umbralDeStock,
   onEditar,
+  promoPercent,
 }: {
+  /** CT-184: see `ProductDetail.promoPercent`. The owner's sale and an order's «Agregar». */
+  promoPercent?: { retail: number | null; wholesale: number | null };
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** `owners.low_stock_threshold`, traído desde el servidor: esta hoja es cliente y no puede leerlo. */
@@ -153,6 +156,7 @@ export function ProductSheet({
             monedasPermitidas={monedasPermitidas}
             rotuloDeMonedaFija={rotuloDeMonedaFija}
             monedaExtra={monedaExtra}
+            promoPercent={promoPercent}
             alAgregar={({ quantity, currency }) => {
               onAgregar({ quantity, currency });
               onOpenChange(false);

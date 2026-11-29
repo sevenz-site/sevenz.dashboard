@@ -68,6 +68,10 @@ export type SaleLineRow = {
   // What those units were worth. The next return is worked out from it.
   devueltoValor?: number;
   stockCounted?: boolean;
+  // CT-184 (migration 231): the unit price before the promotion and its %, frozen with the
+  // sale. Absent or null on a line without one, and on every sale before 231.
+  listPrice?: number | null;
+  promoPercent?: number | null;
 };
 
 // WHICH LINES OF A SALE BELONG TO ONE BOOK. A sale can be paid in two currencies: the

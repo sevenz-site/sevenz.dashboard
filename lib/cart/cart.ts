@@ -234,10 +234,17 @@ export function resumenPorMoneda(
   rates: BolivarRates | null,
 ): {
   currency: PriceCurrency;
-  items: { name: string; quantity: number; unitPrice: number; total: number }[];
+  // CT-184: `listTotal` and `percent` when the line carries the promotion, so the confirmation,
+  // its image and its shared text show the struck price and the % (CLAUDE.md, «Todo descuento
+  // se ve», 2026-11-28).
+  items: { name: string; quantity: number; unitPrice: number; total: number; listTotal?: number; percent?: number }[];
   total: number;
+  listTotal: number;
 }[] {
-  const porMoneda = new Map<PriceCurrency, { name: string; quantity: number; unitPrice: number; total: number }[]>();
+  const porMoneda = new Map<
+    PriceCurrency,
+    { name: string; quantity: number; unitPrice: number; total: number; listTotal?: number; percent?: number }[]
+  >();
 
   for (const l of lineas) {
     const p = productos.get(l.productId);
@@ -250,6 +257,9 @@ export function resumenPorMoneda(
       quantity: l.quantity,
       unitPrice: precio.amount,
       total: precio.amount * l.quantity,
+      ...(precio.percent && precio.listAmount != null
+        ? { listTotal: precio.listAmount * l.quantity, percent: precio.percent }
+        : {}),
     });
     porMoneda.set(precio.currency, lista);
   }
@@ -258,6 +268,7 @@ export function resumenPorMoneda(
     currency,
     items,
     total: items.reduce((n, i) => n + i.total, 0),
+    listTotal: items.reduce((n, i) => n + (i.listTotal ?? i.total), 0),
   }));
 }
 

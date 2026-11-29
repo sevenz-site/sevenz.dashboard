@@ -28,7 +28,21 @@ export type SharedPromotion = {
   percents: Record<string, number>;
   // product id -> % for the wholesale tier (migration 230: a group may carry its own).
   wholesale_percents?: Record<string, number>;
+  // Migration 232: which payment kinds keep the discount when the owner registers the order.
+  // Absent before 232 runs: both. (Without the catalogue channel the function returns null.)
+  catalog_cash?: boolean;
+  catalog_credit?: boolean;
 };
+
+// «Solo pagando de contado» / «Solo comprando a fiado» under the banner, or null when the
+// discount holds either way (frame 30, approved 2026-11-28; the fiado wording is ours,
+// confirmed by the owner on 2026-11-28 («Sí, las 4»)).
+export function catalogModeNote(promo: SharedPromotion): string | null {
+  const cash = promo.catalog_cash !== false;
+  const credit = promo.catalog_credit !== false;
+  if (cash === credit) return null;
+  return cash ? "Solo pagando de contado" : "Solo comprando a fiado";
+}
 
 function round(amount: number, currency: PromoCurrency): number {
   const f = currency === "VES" ? 10_000 : 100;

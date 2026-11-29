@@ -75,6 +75,9 @@ export type PromotionInput = {
   endsOn: string;
   extendedUntil: string | null;
   groups: PromotionGroupInput[];
+  // Where it applies (migration 232): the same shape as `PromotionChannels` in
+  // lib/promotions/channels.ts, written out because this file takes no imports.
+  channels: { catalogCash: boolean; catalogCredit: boolean; saleCash: boolean; saleCredit: boolean };
 };
 
 export type PromotionCheck = { ok: true } | { ok: false; field: string; error: string };
@@ -98,6 +101,11 @@ export function checkPromotion(p: PromotionInput): PromotionCheck {
     if (p.extendedUntil <= p.endsOn) {
       return { ok: false, field: "extended", error: "La fecha extendida tiene que ser después del cierre." };
     }
+  }
+  // Frame 3's own words under the block: «Marca al menos uno».
+  const c = p.channels;
+  if (!c || !(c.catalogCash || c.catalogCredit || c.saleCash || c.saleCredit)) {
+    return { ok: false, field: "channels", error: "Marca al menos uno: dónde aplica el descuento." };
   }
   if (p.groups.length === 0) {
     return { ok: false, field: "groups", error: "Agrega al menos un porcentaje." };

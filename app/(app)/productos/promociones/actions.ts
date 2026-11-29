@@ -42,6 +42,7 @@ const DB_ERRORS: Record<string, string> = {
   exclusion_sin_todos: "Solo se excluyen productos de «Todos los productos».",
   promocion_ajena: "Esa promoción ya no existe.",
   sin_grupos: "Agrega al menos un porcentaje.",
+  sin_canales: "Marca al menos uno: dónde aplica el descuento.",
 };
 
 export async function savePromotion(raw: PromotionInput): Promise<SavePromotionResult> {
@@ -60,6 +61,12 @@ export async function savePromotion(raw: PromotionInput): Promise<SavePromotionR
       allProducts: Boolean(g.allProducts),
       productIds: [...new Set(g.productIds ?? [])],
     })),
+    channels: {
+      catalogCash: raw.channels?.catalogCash === true,
+      catalogCredit: raw.channels?.catalogCredit === true,
+      saleCash: raw.channels?.saleCash === true,
+      saleCredit: raw.channels?.saleCredit === true,
+    },
   };
   const check = checkPromotion(input);
   if (!check.ok) return { ok: false, error: check.error, field: check.field };
@@ -143,6 +150,13 @@ export async function savePromotion(raw: PromotionInput): Promise<SavePromotionR
       include: g.allProducts ? [] : g.productIds,
       exclude: g.allProducts ? g.productIds : [],
     })),
+    // Migration 232: where the discount applies.
+    p_channels: {
+      catalog_cash: input.channels.catalogCash,
+      catalog_credit: input.channels.catalogCredit,
+      sale_cash: input.channels.saleCash,
+      sale_credit: input.channels.saleCredit,
+    },
   });
   if (error) {
     const known = Object.keys(DB_ERRORS).find((k) => error.message.includes(k));

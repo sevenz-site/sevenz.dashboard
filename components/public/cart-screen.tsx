@@ -1095,7 +1095,15 @@ function Enviado({
                       {formatCantidad(i.quantity)}
                     </td>
                     <td className="py-0.5 text-right tabular-nums">
-                      {formatPriceAmount(i.total, bloque.currency)}
+                      {/* CT-184: the % and the amount before it, struck (frame 25). */}
+                      <span className="inline-flex flex-wrap items-center justify-end gap-1">
+                        {i.percent ? <PromoChip percent={i.percent} /> : null}
+                        <PromoPrice
+                          before={i.percent && i.listTotal != null ? formatPriceAmount(i.listTotal, bloque.currency) : null}
+                        >
+                          {formatPriceAmount(i.total, bloque.currency)}
+                        </PromoPrice>
+                      </span>
                     </td>
                   </tr>
                 ))}

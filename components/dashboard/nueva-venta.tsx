@@ -123,6 +123,9 @@ import type { LedgerDisplay } from "@/lib/exchange-rate/movement-display";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { NOMBRE, PagoCampos, type Registro } from "@/components/dashboard/pago-campos";
+import { PromoChip, PromoPrice } from "@/components/public/promo-price";
+import { priceToday, type OwnerPromotion } from "@/lib/promotions/owner";
+import { creditLeavesNothing, modeOf, onlyMode, onlyModeNote, type PaymentMode } from "@/lib/promotions/channels";
 import { foldForSearch } from "@/lib/search/fold";
 
 // EL ASISTENTE DE UNA VENTA — sitemap `1269:6051`, encargo del dueño del
@@ -189,9 +192,13 @@ export function NuevaVenta({
   rateContext,
   umbralDeStock,
   productoInicial = null,
+  promocion = null,
 }: {
   // Where this sale started, resolved by the page. Only for the funnels.
   entryPoint: EntryPoint;
+  // CT-184 (migrations 231 and 232): the active promotion, read by the page. It only SHOWS the
+  // discount; `registrarVenta` decides it again when saving, with the same functions.
+  promocion?: OwnerPromotion | null;
   // La lista del buscador del paso 3, sin el mostrador: se elige con su propio
   // botón y no buscándolo por nombre.
   clientes: Cliente[];
@@ -362,10 +369,12 @@ export function NuevaVenta({
       sinProducto
         ? montosTecleados.flatMap((m) => {
             const amount = montoValido(m.text);
-            return amount == null ? [] : [{ currency: m.currency, amount }];
+            return amount == null
+              ? []
+              : [{ currency: m.currency, amount, amountCredit: amount, listTotal: amount, aviso: null }];
           })
-        : totalesPorMoneda(lineas, catalogo?.rates ?? delEscaner?.rates ?? null),
-    [sinProducto, montosTecleados, lineas, catalogo, delEscaner],
+        : totalesPorMoneda(lineas, catalogo?.rates ?? delEscaner?.rates ?? null, promocion),
+    [sinProducto, montosTecleados, lineas, catalogo, delEscaner, promocion],
   );
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -417,11 +426,30 @@ export function NuevaVenta({
     const r = registros[t.currency] ?? null;
     const cobrado = r?.amount ?? 0;
     const disponible = delElegido?.saldoAFavor?.[t.currency] ?? 0;
-    const saldoUsado = conSaldo[t.currency]
-      ? Math.round(Math.min(disponible, Math.max(0, t.amount - cobrado)) * 100) / 100
-      : 0;
+    const saldoPara = (monto: number) =>
+      conSaldo[t.currency] ? Math.round(Math.min(disponible, Math.max(0, monto - cobrado)) * 100) / 100 : 0;
+    // ── DE CONTADO O A FIADO DECIDE EL TOTAL (migration 232) ──────────
+    //
+    // A promotion may hold only de contado or only a fiado, so a currency has two totals:
+    // `amount` (de contado) and `amountCredit` (a fiado). Which one counts is `modeOf`, the
+    // same rule `registrarVenta` applies: today's money -- what was paid plus the saldo a
+    // favor -- covers the de-contado total, or it does not. Without a registered payment the
+    // card shows the de-contado total, the one the pay sheet opens with.
+    const saldoContado = saldoPara(t.amount);
+    const modo: PaymentMode = modeOf(cobrado + saldoContado, t.amount);
+    const usaFiado = r != null && modo === "credit";
+    const amount = usaFiado ? t.amountCredit : t.amount;
+    const saldoUsado = usaFiado ? saldoPara(t.amountCredit) : saldoContado;
     return {
       ...t,
+      amount,
+      amountCash: t.amount,
+      modo,
+      // What the pay sheet works against, the saldo already taken off each.
+      aPagarContado: Math.round((t.amount - saldoContado) * 100) / 100,
+      aPagarFiado: Math.round((t.amountCredit - saldoPara(t.amountCredit)) * 100) / 100,
+      // A discount only a fiado, with nothing left owed: `registrarVenta` refuses it.
+      conflicto: r != null && creditLeavesNothing(cobrado + saldoUsado, { cash: t.amount, credit: t.amountCredit }),
       registro: r,
       cobrado,
       saldoDisponible: disponible,
@@ -429,7 +457,7 @@ export function NuevaVenta({
       // LO QUE QUEDA DEBIENDO, calculado. Sin registro es la venta entera: una
       // moneda que el tendero no toca queda fiada completa, que es lo que el
       // paso 3 dice con «Finalizar».
-      debe: Math.round((t.amount - cobrado - saldoUsado) * 100) / 100,
+      debe: Math.round((amount - cobrado - saldoUsado) * 100) / 100,
     };
   });
 
@@ -796,6 +824,7 @@ export function NuevaVenta({
           ownerId={ownerId}
           umbralDeStock={umbralDeStock}
           onProductoEditado={(productId) => void reprecioDeLineas(productId)}
+          promocion={promocion}
         />
       ) : null}
 
@@ -831,6 +860,7 @@ export function NuevaVenta({
           rates={catalogo?.rates ?? delEscaner?.rates ?? null}
           monedasDelLibro={catalogo?.monedasDelLibro ?? delEscaner?.monedasDelLibro ?? []}
           onCambiar={setLineas}
+          promocion={promocion}
           onSeguirComprando={() => setPaso(1)}
           onIrAPago={() => {
             track("Sale Cart Confirmed", {
@@ -1018,7 +1048,9 @@ function PasoCarrito({
   onCambiar,
   onSeguirComprando,
   onIrAPago,
+  promocion = null,
 }: {
+  promocion?: OwnerPromotion | null;
   lineas: LineaVenta[];
   // CT-182: the product a scan just added a unit to; its line is lit for a moment.
   resaltado?: string | null;
@@ -1135,6 +1167,7 @@ function PasoCarrito({
           linea={l}
           resaltada={resaltado === l.productId}
           rates={rates}
+          promocion={promocion}
           monedasDelLibro={monedasDelLibro}
           onCantidad={(q) => onCambiar(lineas.map((x, j) => (j === i ? { ...x, quantity: q } : x)))}
           onMoneda={(c) => onCambiar(lineas.map((x, j) => (j === i ? { ...x, currency: c } : x)))}
@@ -1196,6 +1229,20 @@ function PasoCarrito({
         />
       ) : null}
 
+      {/* WHERE THE DISCOUNT HOLDS (frame 21b, owner's answer of 2026-11-28): a promotion
+          limited to one payment kind says so under the lines -- «El 30% de descuento aplica
+          solo para pago de contado». The cart shows the discounted price either way. */}
+      {(() => {
+        const modo = promocion ? onlyMode(promocion.channels, "sale") : null;
+        const pcts = lineas.flatMap((l) => {
+          const p = precioDeLinea(l, rates, promocion);
+          return p?.percent ? [p.percent] : [];
+        });
+        return modo && pcts.length > 0 ? (
+          <p className="text-[13px] leading-[19px] text-muted-foreground">{onlyModeNote(modo, pcts)}</p>
+        ) : null;
+      })()}
+
       {/* EL TOTAL NO SALE EN EL FRAME, y no se añade: cada línea ya enseña su
           subtotal con su bandera, y la pantalla de pago abre con una tarjeta
           por moneda y su total. Ponerlo aquí además sería la misma cifra dicha
@@ -1220,7 +1267,9 @@ function TarjetaDeLinea({
   onMoneda,
   onQuitar,
   onEditar,
+  promocion = null,
 }: {
+  promocion?: OwnerPromotion | null;
   linea: LineaVenta;
   resaltada?: boolean;
   rates: BolivarRates | null;
@@ -1267,7 +1316,9 @@ function TarjetaDeLinea({
     setUltimaCantidad(linea.quantity);
     setTextoCantidad(formatCantidad(linea.quantity));
   }
-  const unitario = precioEnMoneda(bloque, linea.currency, rates);
+  // CT-184: the line's price with the promotion, the same as `registrarVenta` charges.
+  const conPromo = precioDeLinea(linea, rates, promocion);
+  const unitario = conPromo?.unitPrice ?? null;
 
   // LAS MONEDAS CON SU SUBTOTAL, que es lo que la hoja enseña. Cada cifra sale
   // de `precioEnMoneda` para SU moneda y no de convertir la primera, y eso es
@@ -1275,7 +1326,7 @@ function TarjetaDeLinea({
   // por el tendero tiene que enseñar 9 €, no los 9,20 que daría la tasa.
   const opciones = monedasDelBloque(bloque, rates)
     .filter((c) => monedasDelLibro.includes(c))
-    .map((c) => ({ currency: c, precio: precioEnMoneda(bloque, c, rates) }))
+    .map((c) => ({ currency: c, precio: precioDeLinea({ ...linea, currency: c }, rates, promocion)?.unitPrice ?? null }))
     .filter((o): o is { currency: PriceCurrency; precio: number } => o.precio != null)
     .map((o) => ({
       currency: o.currency,
@@ -1382,10 +1433,19 @@ function TarjetaDeLinea({
 
       <div className="flex items-center justify-between gap-2 p-2">
         <span className="text-sm">Subtotal</span>
-        <span className="flex min-w-0 items-center gap-1">
-          <span className="truncate text-sm tabular-nums">
-            {unitario != null ? formatPriceAmount(unitario * linea.quantity, linea.currency) : "—"}
-          </span>
+        <span className="flex min-w-0 flex-wrap items-center gap-1">
+          {/* THE DISCOUNT IS SEEN (CLAUDE.md, «Todo descuento se ve»): its chip, the subtotal
+              and the subtotal before it, struck. */}
+          {conPromo?.percent ? <PromoChip percent={conPromo.percent} /> : null}
+          <PromoPrice
+            before={
+              conPromo?.listPrice != null ? formatPriceAmount(conPromo.listPrice * linea.quantity, linea.currency) : null
+            }
+          >
+            <span className="truncate text-sm tabular-nums">
+              {unitario != null ? formatPriceAmount(unitario * linea.quantity, linea.currency) : "—"}
+            </span>
+          </PromoPrice>
           <CurrencyFlagIcon currency={linea.currency} className="size-4 shrink-0" />
         </span>
         {/* «CAMBIAR» ABRE LA HOJA CON LAS EQUIVALENCIAS, que es lo que el dueño
@@ -1481,6 +1541,13 @@ function PasoPago({
   cuentas: {
     currency: PriceCurrency;
     amount: number;
+    amountCash: number;
+    amountCredit: number;
+    listTotal: number;
+    aviso: { pcts: number[]; nombres: string[] } | null;
+    aPagarContado: number;
+    aPagarFiado: number;
+    conflicto: boolean;
     registro: Registro | null;
     cobrado: number;
     debe: number;
@@ -1504,7 +1571,8 @@ function PasoPago({
   // puede hacer avanzar esta pantalla. Antes había dos —la que dibujaba el
   // aviso al pulsar y la que dejaba guardar— y dos condiciones para la misma
   // pregunta es como acaban diciendo cosas distintas.
-  const todoRegistrado = sinRegistrar.length === 0;
+  // A discount only a fiado with nothing left owed cannot be saved (see `conflicto`).
+  const todoRegistrado = sinRegistrar.length === 0 && !cuentas.some((c) => c.conflicto);
 
   // EL TOTAL EN BOLÍVARES es la primera tarjeta del frame, y SOLO existe
   // teniendo tasa — o sea, en un negocio venezolano.
@@ -1574,9 +1642,13 @@ function PasoPago({
                 <span className="text-sm">Total en {NOMBRE[c.currency] ?? c.currency}</span>
                 <span className="flex items-center gap-1">
                   <CurrencyFlagIcon currency={c.currency} className="size-4 shrink-0" />
-                  <span className="text-base font-semibold tabular-nums">
-                    {formatPriceAmount(c.amount, c.currency)}
-                  </span>
+                  <PromoPrice
+                    before={c.listTotal > c.amount + 0.005 ? formatPriceAmount(c.listTotal, c.currency) : null}
+                  >
+                    <span className="text-base font-semibold tabular-nums">
+                      {formatPriceAmount(c.amount, c.currency)}
+                    </span>
+                  </PromoPrice>
                 </span>
                 {bs != null ? (
                   <span className="pl-5 text-xs tabular-nums text-muted-foreground">
@@ -1698,6 +1770,13 @@ function PasoPago({
                   </div>
                 );
               })()
+            ) : null}
+
+            {c.conflicto ? (
+              <p className="border-t py-2 text-xs text-destructive">
+                Ese descuento es solo para ventas a fiado: tiene que quedar algo por pagar. Si paga todo hoy, cobra el precio de
+                contado ({formatPriceAmount(c.amountCash, c.currency)}).
+              </p>
             ) : null}
 
             {/* ── LO QUE QUEDA DEBIENDO ──────────────────────────────── */}
@@ -1825,18 +1904,17 @@ function PasoPago({
           moneda={cobrando}
           ownerId={ownerId}
           // WHAT IS LEFT TO PAY, not the whole sale: the saldo already covered
-          // its part.
-          total={(() => {
-            const c = cuentas.find((x) => x.currency === cobrando);
-            return c ? Math.round((c.amount - c.saldoUsado) * 100) / 100 : 0;
-          })()}
+          // its part. De contado, and -- when a promotion makes them differ -- a fiado.
+          total={cuentas.find((x) => x.currency === cobrando)?.aPagarContado ?? 0}
+          totalAFiado={cuentas.find((x) => x.currency === cobrando)?.aPagarFiado}
+          avisoPromo={cuentas.find((x) => x.currency === cobrando)?.aviso ?? null}
           rates={rates}
           prevista={prevista}
           pideDescripcion={pideDescripcion}
           inicial={registros[cobrando] ?? null}
           onGuardar={(r) => {
             const aPagar = cuentas.find((x) => x.currency === cobrando);
-            const falta = aPagar ? aPagar.amount - aPagar.saldoUsado : 0;
+            const falta = aPagar ? aPagar.aPagarContado : 0;
             onPagoDecidido(cobrando, r.amount <= 0 ? "none" : r.amount >= falta - 0.005 ? "full" : "partial");
             setRegistros((xs) => ({ ...xs, [cobrando]: r }));
             setCobrando(null);
@@ -2379,20 +2457,62 @@ function agregar(lineas: LineaVenta[], nueva: LineaVenta): LineaVenta[] {
 // tasa, y el resultado sería un número que el tendero no puede cobrar: el
 // cliente paga en cada moneda lo suyo. Es la misma forma que tiene la
 // pantalla de Pago del sitemap.
+//
+// CT-184 (migration 232): each currency carries its total de contado (`amount`) and a fiado
+// (`amountCredit`) -- they differ when the promotion holds for one payment kind only --, the
+// total before any discount (`listTotal`, struck on the card) and what the pay sheet needs
+// to say why the total changes (`aviso`).
 function totalesPorMoneda(
   lineas: LineaVenta[],
   rates: BolivarRates | null,
-): { currency: PriceCurrency; amount: number }[] {
-  const porMoneda = new Map<PriceCurrency, number>();
+  promocion: OwnerPromotion | null,
+): {
+  currency: PriceCurrency;
+  amount: number;
+  amountCredit: number;
+  listTotal: number;
+  aviso: { pcts: number[]; nombres: string[] } | null;
+}[] {
+  const porMoneda = new Map<
+    PriceCurrency,
+    { cash: number; credit: number; list: number; pcts: number[]; nombres: string[] }
+  >();
   for (const l of lineas) {
-    const escalon = escalonParaCantidad(l.producto, l.quantity);
-    const bloque = escalon === "wholesale" ? l.producto.wholesale : l.producto.retail;
-    const unitario = precioEnMoneda(bloque, l.currency, rates);
-    if (unitario == null) continue;
-    porMoneda.set(l.currency, (porMoneda.get(l.currency) ?? 0) + unitario * l.quantity);
+    const p = precioDeLinea(l, rates, promocion);
+    if (!p) continue;
+    const acc = porMoneda.get(l.currency) ?? { cash: 0, credit: 0, list: 0, pcts: [], nombres: [] };
+    const lista = p.listPrice ?? p.unitPrice;
+    acc.cash += l.quantity * (p.cash ? p.unitPrice : lista);
+    acc.credit += l.quantity * (p.credit ? p.unitPrice : lista);
+    acc.list += l.quantity * lista;
+    if (p.percent && (!p.cash || !p.credit)) {
+      acc.pcts.push(p.percent);
+      acc.nombres.push(l.name);
+    }
+    porMoneda.set(l.currency, acc);
   }
-  return [...porMoneda.entries()].map(([currency, amount]) => ({
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  return [...porMoneda.entries()].map(([currency, a]) => ({
     currency,
-    amount: Math.round(amount * 100) / 100,
+    amount: r2(a.cash),
+    amountCredit: r2(a.credit),
+    listTotal: r2(a.list),
+    aviso: a.nombres.length > 0 ? { pcts: a.pcts, nombres: a.nombres } : null,
   }));
+}
+
+// A CART LINE'S PRICE TODAY, with the promotion through the SALE channels: the tier by the
+// quantity, the price in the line's currency, and the discount when the product is in the
+// active promotion. The same functions `registrarVenta` uses. Null without a price.
+function precioDeLinea(
+  l: LineaVenta,
+  rates: BolivarRates | null,
+  promocion: OwnerPromotion | null,
+): ReturnType<typeof priceToday> | null {
+  const escalon = escalonParaCantidad(l.producto, l.quantity);
+  const bloque = escalon === "wholesale" ? l.producto.wholesale : l.producto.retail;
+  const lista = precioEnMoneda(bloque, l.currency, rates);
+  if (lista == null) return null;
+  // Below the minimum there is no tier; the price shown is the retail block's, as before.
+  return priceToday(promocion, "sale", l.productId, escalon ?? "retail", lista, l.currency);
 }

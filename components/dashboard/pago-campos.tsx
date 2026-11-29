@@ -51,6 +51,7 @@ import {
   type PriceCurrency,
 } from "@/lib/products/price";
 import { MovementDescriptionField } from "@/components/dashboard/movement-description-field";
+import { onlyModeNote } from "@/lib/promotions/channels";
 
 // CAPITALISED, UNLIKE `currencyName()` in `lib/products/price.ts`, which
 // returns a lowercase word for use inside a sentence. Here it is a label on
@@ -189,7 +190,22 @@ export function PagoCampos({
   prevista,
   inicial,
   onGuardar,
+  totalAFiado,
+  avisoPromo = null,
+  etiquetaBotonAFiado,
 }: {
+  // The button's label when the payment makes it a fiado whose total differs (frame 29).
+  etiquetaBotonAFiado?: string;
+  // ── WHEN A PROMOTION HOLDS ONLY DE CONTADO OR ONLY A FIADO (CT-184, migration 232) ──
+  //
+  // `total` is then the de-contado total and this one the a-fiado total; absent, they are the
+  // same. The chip is still decided against `total` («paga todo o no paga todo»), and the
+  // debt and the instalments of a fiado are computed on this one. The rule is
+  // `lib/promotions/channels.ts`, the one `registrarVenta` applies.
+  totalAFiado?: number;
+  // The products whose discount depends on how it is paid, and their %, for the warning of
+  // frames 28 and 29 («A fiado, Aceite vegetal 1 L va a su precio de siempre…»).
+  avisoPromo?: { pcts: number[]; nombres: string[] } | null;
   moneda: PriceCurrency;
   // Para el subidor de la foto, que escribe en el bucket de este negocio.
   ownerId: string;
@@ -385,6 +401,13 @@ export function PagoCampos({
   // 5,84— porque ya no hay dos cifras que puedan sumarse de más.
   const esContado = Math.abs(enElLibro - total) <= 0.005;
   const deMas = enElLibro - total > 0.005;
+  // WHAT THIS CURRENCY ADDS UP TO with the payment as it stands: de contado, `total`; a fiado,
+  // the a-fiado total when a promotion makes them differ.
+  const aFiado = totalAFiado ?? total;
+  const totalVigente = esContado ? total : aFiado;
+  const difiere = Math.abs(aFiado - total) > 0.005;
+  // A discount only a fiado, paid whole today: `registrarVenta` refuses it, so the button too.
+  const fiadoSinDeuda = !esContado && difiere && aFiado < total && enElLibro >= aFiado - 0.005;
 
   // ── CERO ENTREGADO ES UNA VENTA VÁLIDA: ES UN FIADO ENTERO ──────────
   //
@@ -415,7 +438,7 @@ export function PagoCampos({
   // `>= 0` Y NO SOLO `!deMas`: `parseAmount` devuelve el número tal cual, así
   // que un «-5» escrito a mano pasaría como un pago negativo. Esa puerta se
   // queda cerrada.
-  const listo = enElLibro >= 0 && !deMas;
+  const listo = enElLibro >= 0 && !deMas && !fiadoSinDeuda;
 
   // NO MONEY TODAY, NO METHOD: a fiado with nothing paid has nothing that arrived.
   const hayCobro = enElLibro > 0;
@@ -438,7 +461,7 @@ export function PagoCampos({
       ? Number(plazo)
       : null;
   // LO QUE QUEDARÁ DEBIENDO, que es sobre lo que se reparten las cuotas.
-  const debe = Math.round((total - enElLibro) * 100) / 100;
+  const debe = Math.round((totalVigente - enElLibro) * 100) / 100;
   const calendario = esContado
     ? []
     : calendarioDeCuotas(debe, plazoDias, Number(cuotas) || 1);
@@ -457,8 +480,42 @@ export function PagoCampos({
     if (esContado) setMonto("");
   }
 
+  // THE WARNING OF FRAMES 28 AND 29 (approved 2026-11-28): the total changed because the
+  // discount does not hold for this way of paying, and it names what lost it.
+  const nombres = avisoPromo?.nombres ?? [];
+  const lista = nombres.length > 1 ? `${nombres.slice(0, -1).join(", ")} y ${nombres.at(-1)}` : (nombres[0] ?? "");
+  const va = nombres.length > 1 ? "van" : "va";
+  const avisoDeModo =
+    avisoPromo && difiere && nombres.length > 0
+      ? !esContado && aFiado > total
+        ? {
+            titulo: onlyModeNote("cash", avisoPromo.pcts).replace(/\.$/, ""),
+            texto: `A fiado, ${lista} ${va} a su precio de siempre: el total pasa de ${formatPriceAmount(total, moneda)} a ${formatPriceAmount(aFiado, moneda)}.`,
+          }
+        : esContado && total > aFiado
+          ? {
+              titulo: onlyModeNote("credit", avisoPromo.pcts).replace(/\.$/, ""),
+              texto: `De contado, ${lista} ${va} a su precio de siempre: el total es ${formatPriceAmount(total, moneda)}.`,
+            }
+          : null
+      : null;
+
   return (
     <div className="flex flex-col gap-5">
+      {avisoDeModo ? (
+        <div role="status" className="flex flex-col gap-1.5 rounded-[10px] border border-amber-200 bg-amber-50 p-3.5 text-amber-900">
+          <p className="text-sm leading-5 font-semibold">{avisoDeModo.titulo}</p>
+          <p className="text-[13px] leading-[19px]">{avisoDeModo.texto}</p>
+        </div>
+      ) : null}
+      {/* «TOTAL A FIAR» (frame 29): where the total card is off -- the order's pay step, whose
+          card above shows the de-contado total --, a fiado whose total changed says its own. */}
+      {!mostrarTotal && difiere && !esContado ? (
+        <div className="flex items-center justify-between gap-2 rounded-[10px] border px-4 py-3">
+          <span className="text-sm text-muted-foreground">Total a fiar</span>
+          <span className="text-base font-semibold tabular-nums">{formatPriceAmount(aFiado, moneda)}</span>
+        </div>
+      ) : null}
       {/* LA TARJETA DEL TOTAL, la misma que la del paso 3. Sirve de
           recordatorio: la hoja tapa la pantalla entera en un teléfono. Ver
           `mostrarTotal`: el paso 2/2 del pedido la apaga porque su frame ya
@@ -469,12 +526,12 @@ export function PagoCampos({
           <span className="flex items-center gap-1">
             <CurrencyFlagIcon currency={moneda} className="size-4" />
             <span className="text-base font-semibold tabular-nums">
-              {formatPriceAmount(total, moneda)}
+              {formatPriceAmount(totalVigente, moneda)}
             </span>
           </span>
           {tasa ? (
             <span className="pl-5 text-xs text-muted-foreground tabular-nums">
-              {conHoy(formatPriceAmount(total * tasa, "VES"))}
+              {conHoy(formatPriceAmount(totalVigente * tasa, "VES"))}
             </span>
           ) : null}
         </div>
@@ -720,6 +777,12 @@ export function PagoCampos({
               No puedes cobrar más de {formatPriceAmount(total, moneda)}.
             </p>
           ) : null}
+          {fiadoSinDeuda ? (
+            <p className="text-xs text-destructive">
+              Ese descuento es solo para ventas a fiado: tiene que quedar algo por pagar. Si paga todo hoy, son{" "}
+              {formatPriceAmount(total, moneda)} de contado.
+            </p>
+          ) : null}
         </div>
       </div>
 
@@ -849,7 +912,7 @@ export function PagoCampos({
           });
         }}
       >
-        {etiquetaBoton ?? "Pagar"}
+        {(!esContado && difiere && etiquetaBotonAFiado) || etiquetaBoton || "Pagar"}
       </Button>
       </Pie>
     </div>

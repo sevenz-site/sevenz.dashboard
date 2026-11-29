@@ -1,6 +1,6 @@
 import Image from "next/image";
 import { getPublicLogoUrl } from "@/lib/supabase/storage";
-import { customerEndDay, maxPercent, type SharedPromotion } from "@/lib/promotions/pricing";
+import { catalogModeNote, customerEndDay, maxPercent, type SharedPromotion } from "@/lib/promotions/pricing";
 import { dayLabel } from "@/lib/promotions/rules";
 
 // THE PROMOTION'S BANNER ABOVE THE PRODUCTS (CT-184, frames 10, 11 and 16 of `2300:21627`):
@@ -12,6 +12,8 @@ import { dayLabel } from "@/lib/promotions/rules";
 // it belongs to the product list, not to the shop's identity.
 export function PromotionBanner({ promo }: { promo: SharedPromotion }) {
   const pct = maxPercent(promo);
+  // Migration 232: a promotion that only holds for one payment kind says so (frame 30).
+  const mode = catalogModeNote(promo);
   return (
     <section aria-label={`Promoción ${promo.name}`} className="flex flex-col gap-2.5">
       {promo.banner_path ? (
@@ -30,8 +32,9 @@ export function PromotionBanner({ promo }: { promo: SharedPromotion }) {
             ¡Extendida hasta el {dayLabel(promo.last_day)}!
           </span>
         ) : (
-          <span className="text-[13px] leading-[18px] text-muted-foreground">Termina el {dayLabel(customerEndDay(promo))}</span>
+          <span className="text-[13px] leading-[18px] text-muted-foreground">Termina el {dayLabel(customerEndDay(promo))}{mode ? ` · ${mode}` : ""}</span>
         )}
+        {promo.extended && mode ? <span className="text-[13px] leading-[18px] text-muted-foreground">{mode}</span> : null}
       </div>
     </section>
   );

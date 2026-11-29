@@ -9,6 +9,9 @@ import { useBorrador } from "@/components/dashboard/order-registration-summary";
 import { lineasAgregadasEn } from "@/lib/orders/borrador-de-registro";
 import { formatBs } from "@/lib/exchange-rate/format";
 import { formatCantidad } from "@/lib/products/cantidad";
+import { useOrderPromo } from "@/components/dashboard/order-promo-context";
+import { partesDeLaLinea, totalesDeLasPartes } from "@/lib/orders/promo-del-pedido";
+import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 import {
   tieneAlgoQueCobrar,
   type BloqueDeMoneda,
@@ -82,9 +85,38 @@ export function OrderCurrencyBlockCard({
   // ORDERED LINES ARE LEFT AS THEY WERE: this card has never applied «Editar»,
   // and changing that is not part of the 2026-11-19 request.
   const agregadas = lineasAgregadasEn(borrador, bloque.moneda);
+  // CT-184: what the promotions did. An ordered line shows the % and list price the order
+  // sealed; an added one is priced today, with today's promotion (`partesDeLaLinea`). Both
+  // de contado, like the rest of the flow until the payment says otherwise.
+  const promo = useOrderPromo();
+  const sellada = (id: string) => promo?.selladas[id] ?? null;
+  const deAgregada = (a: (typeof agregadas)[number]) =>
+    totalesDeLasPartes(
+      partesDeLaLinea({
+        lineaId: a.id,
+        productId: a.productId,
+        cantidad: a.quantity,
+        cantidadPedida: null,
+        moneda: bloque.moneda,
+        monedaSellada: null,
+        precioSellado: null,
+        precioDeHoy: a.unitPrice ?? 0,
+        tier: a.tier,
+        promo,
+      }),
+    );
+  const pctDeAgregada = (a: (typeof agregadas)[number]) =>
+    a.productId && promo?.hoy ? (promo.hoy[a.tier ?? "retail"][a.productId] ?? null) : null;
   const total =
+    Math.round((bloque.total + agregadas.reduce((s, a) => s + deAgregada(a).cash, 0)) * 100) / 100;
+  const sinDescuento =
     Math.round(
-      (bloque.total + agregadas.reduce((s, a) => s + a.quantity * (a.unitPrice ?? 0), 0)) * 100,
+      (bloque.lineas.reduce(
+        (s, l) => s + (l.productId ? (sellada(l.id)?.listPrice ?? l.precioUnitario) * l.cantidad : 0),
+        0,
+      ) +
+        agregadas.reduce((s, a) => s + deAgregada(a).list, 0)) *
+        100,
     ) / 100;
 
   // `?.amount ?? null`: `priceIn` devuelve null cuando no hay tasa para esa
@@ -133,7 +165,14 @@ export function OrderCurrencyBlockCard({
                 // for something that cannot be sold would be a promise.
                 <span className="text-muted-foreground">—</span>
               ) : (
-                formatPriceAmount(l.precioUnitario * l.cantidad, bloque.moneda)
+                <span className="inline-flex flex-wrap items-center justify-end gap-1">
+                  {sellada(l.id) ? <PromoChip percent={sellada(l.id)!.percent} /> : null}
+                  <PromoPrice
+                    before={sellada(l.id) ? formatPriceAmount(sellada(l.id)!.listPrice * l.cantidad, bloque.moneda) : null}
+                  >
+                    {formatPriceAmount(l.precioUnitario * l.cantidad, bloque.moneda)}
+                  </PromoPrice>
+                </span>
               )}
             </span>
           </div>
@@ -149,8 +188,13 @@ export function OrderCurrencyBlockCard({
             <span className="flex-1 text-right tabular-nums">
               {formatCantidad(a.quantity)}
             </span>
-            <span className="flex-1 text-right tabular-nums">
-              {formatPriceAmount(a.quantity * (a.unitPrice ?? 0), bloque.moneda)}
+            <span className="inline-flex flex-1 flex-wrap items-center justify-end gap-1 tabular-nums">
+              {pctDeAgregada(a) && deAgregada(a).list > deAgregada(a).cash ? <PromoChip percent={pctDeAgregada(a)!} /> : null}
+              <PromoPrice
+                before={deAgregada(a).list > deAgregada(a).cash + 0.005 ? formatPriceAmount(deAgregada(a).list, bloque.moneda) : null}
+              >
+                {formatPriceAmount(deAgregada(a).cash, bloque.moneda)}
+              </PromoPrice>
             </span>
           </div>
         ))}
@@ -159,9 +203,11 @@ export function OrderCurrencyBlockCard({
       <div className="flex items-start justify-between gap-1 border-t pt-2">
         <span className="text-base font-semibold">Total</span>
         <div className="flex flex-col items-end gap-1">
-          <span className="text-base font-semibold tabular-nums">
-            {formatPriceAmount(total, bloque.moneda)}
-          </span>
+          <PromoPrice before={sinDescuento > total + 0.005 ? formatPriceAmount(sinDescuento, bloque.moneda) : null}>
+            <span className="text-base font-semibold tabular-nums">
+              {formatPriceAmount(total, bloque.moneda)}
+            </span>
+          </PromoPrice>
           {enBs != null ? (
             <span className="text-xs text-muted-foreground tabular-nums">
               {formatBs(enBs)}

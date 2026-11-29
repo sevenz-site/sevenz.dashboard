@@ -111,6 +111,7 @@ export function aplicarEdicionDeLinea({
         quantity,
         currency,
         ...(unitPrice != null ? { unitPrice } : {}),
+        ...(escalon ? { tier: escalon } : {}),
       },
       [...vivas],
     );
@@ -120,7 +121,7 @@ export function aplicarEdicionDeLinea({
   fijarLineaEditada(
     pedidoId,
     lineaId,
-    { quantity, currency, ...(unitPrice != null ? { unitPrice } : {}) },
+    { quantity, currency, ...(unitPrice != null ? { unitPrice } : {}), ...(escalon ? { tier: escalon } : {}) },
     [...vivas],
   );
 }
@@ -211,7 +212,14 @@ export function agregarAlBloque({
   fijarLineaAgregada(
     pedidoId,
     idDeLineaAgregada(),
-    { productId, nombre, quantity, currency: moneda, ...(unitPrice != null ? { unitPrice } : {}) },
+    {
+      productId,
+      nombre,
+      quantity,
+      currency: moneda,
+      ...(unitPrice != null ? { unitPrice } : {}),
+      ...(escalon ? { tier: escalon } : {}),
+    },
     [...vivas],
   );
 }

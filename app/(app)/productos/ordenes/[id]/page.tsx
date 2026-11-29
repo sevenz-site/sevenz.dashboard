@@ -497,6 +497,8 @@ export default async function OrdenPage({
                     moneda={item.currency as PriceCurrency}
                     escalon={item.tier as PriceTier}
                     fotoPath={producto?.photo_path ?? null}
+                    precioDeLista={item.list_price == null ? null : Number(item.list_price)}
+                    porcentaje={item.promo_percent == null ? null : Number(item.promo_percent)}
                   />
                 </OrderProductSheet>
               );

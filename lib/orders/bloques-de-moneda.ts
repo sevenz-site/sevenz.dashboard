@@ -6,6 +6,13 @@ import {
   type LineaEditada,
 } from "@/lib/orders/borrador-de-registro";
 import type { PriceCurrency } from "@/lib/products/price";
+import {
+  avisoDeLasPartes,
+  partesDeLaLinea,
+  totalesDeLasPartes,
+  type ParteDeLinea,
+  type PromoDelPedido,
+} from "@/lib/orders/promo-del-pedido";
 
 // THE ORDER, GROUPED THE WAY IT IS NOW REGISTERED: BY CURRENCY.
 //
@@ -131,6 +138,8 @@ export type LineaSelladaDelBloque = {
   cantidadPedida?: number;
   monedaSellada?: string;
   promo?: boolean;
+  // For the pay step's warning, which names the products whose discount depends on the payment.
+  nombre?: string;
 };
 
 // WHAT ONE ORDER LINE COSTS ON THE REGISTRATION SCREENS, unrounded.
@@ -169,26 +178,66 @@ export function totalDelBloque(
   lineas: readonly LineaSelladaDelBloque[],
   moneda: string,
   borrador: BorradorDeRegistro | null,
+  promo: PromoDelPedido | null = null,
 ): number {
-  let suma = 0;
+  return totalesDelBloque(lineas, moneda, borrador, promo).cash;
+}
+
+// ── THE SAME BLOCK, WITH ITS PROMOTIONS (CT-184, migration 232) ──────
+//
+// Every line split into its priced parts by `partesDeLaLinea` -- the rules `registrarVenta`
+// charges by -- and added up three ways: de contado (`cash`, what the screens show until the
+// payment says otherwise), a fiado (`credit`; it differs when a promotion holds for one
+// payment kind only) and before any discount (`list`, struck on the total card).
+//
+// WITHOUT `promo` (outside the registrar layout, or the promotion unreadable) it is the old
+// sum: sealed prices, edited and added lines at their `unitPrice`.
+export function totalesDelBloque(
+  lineas: readonly LineaSelladaDelBloque[],
+  moneda: string,
+  borrador: BorradorDeRegistro | null,
+  promo: PromoDelPedido | null = null,
+): { cash: number; credit: number; list: number; aviso: { pcts: number[]; nombres: string[] } | null } {
+  const porLinea: { nombre: string; partes: ParteDeLinea[] }[] = [];
   for (const l of lineas) {
     if (l.productId == null) continue;
     const edicion = edicionDeLinea(borrador, l.id);
     if (edicion && String(edicion.currency) !== String(moneda)) continue;
-    // A line moved to another currency was skipped just above, so the split below only ever
-    // sees a line priced in its sealed currency.
-    suma += importeDeLaLinea({
-      cantidad: edicion?.quantity ?? l.cantidad,
-      cantidadPedida: l.cantidadPedida,
-      precioSellado: l.precioUnitario,
-      precioEditado: edicion?.unitPrice,
-      promo: l.promo,
+    porLinea.push({
+      nombre: l.nombre ?? "",
+      partes: partesDeLaLinea({
+        lineaId: l.id,
+        productId: l.productId,
+        cantidad: edicion?.quantity ?? l.cantidad,
+        cantidadPedida: l.cantidadPedida ?? l.cantidad,
+        moneda,
+        monedaSellada: l.monedaSellada ?? moneda,
+        precioSellado: l.precioUnitario,
+        precioDeHoy: edicion?.unitPrice,
+        tier: edicion?.tier,
+        promo,
+      }),
     });
   }
   for (const a of lineasAgregadasEn(borrador, moneda)) {
-    suma += a.quantity * (a.unitPrice ?? 0);
+    porLinea.push({
+      nombre: a.nombre,
+      partes: partesDeLaLinea({
+        lineaId: a.id,
+        productId: a.productId,
+        cantidad: a.quantity,
+        cantidadPedida: null,
+        moneda,
+        monedaSellada: null,
+        precioSellado: null,
+        precioDeHoy: a.unitPrice ?? 0,
+        tier: a.tier,
+        promo,
+      }),
+    });
   }
-  return Math.round(suma * 100) / 100;
+  const t = totalesDeLasPartes(porLinea.flatMap((x) => x.partes));
+  return { ...t, aviso: avisoDeLasPartes(porLinea) };
 }
 
 // A BLOCK WITH NOTHING LEFT TO SELL. Every one of its products has gone from

@@ -70,7 +70,8 @@ type SharedMovement = {
   // movimiento, solo las de SU moneda. Opcional porque durante un despliegue
   // el código y la base no coinciden; ausente cae en `[]` y la tabla no se
   // dibuja, que es exactamente como estaba antes.
-  productos?: { name: string; quantity: number; unit_price: number; devuelto?: number }[] | null;
+  // `list_price` and `promo_percent` since migration 232 (absent before it).
+  productos?: { name: string; quantity: number; unit_price: number; devuelto?: number; list_price?: number | null; promo_percent?: number | null }[] | null;
 };
 
 // LA TARJETA DE UN FIADO, tal y como la entrega la migración `128`: todo lo
@@ -493,6 +494,8 @@ export default async function DetalleDelClientePage({
           name: l.name,
           quantity: Number(l.quantity),
           unitPrice: Number(l.unit_price),
+          listPrice: l.list_price == null ? null : Number(l.list_price),
+          promoPercent: l.promo_percent == null ? null : Number(l.promo_percent),
           devuelto: Number(l.devuelto ?? 0),
         }))}
         pagadoConSaldo={m.paid_with_credit === true}

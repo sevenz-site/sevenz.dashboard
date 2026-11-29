@@ -1,5 +1,7 @@
 "use client";
 
+import { useOrderPromo } from "@/components/dashboard/order-promo-context";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -219,7 +221,8 @@ export function OrderClientStep({
   // pendientes esta pantalla no escribe nada --solo guarda el cliente-- así
   // que el aviso sale donde de verdad se decide.
   const fichaMarcada = ficha != null && !cuentaSeparada && ficha.is_flagged;
-  const debeAvisar = fichaMarcada && quedaFiado(lineas, borradorActual);
+  const promoDelPedido = useOrderPromo();
+  const debeAvisar = fichaMarcada && quedaFiado(lineas, borradorActual, promoDelPedido);
   const [avisando, setAvisando] = useState(false);
   // ── SIN `!`, PORQUE HAY UN TERCER ESTADO DESDE HOY ──────────────────
   //

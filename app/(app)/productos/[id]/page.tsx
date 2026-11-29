@@ -9,6 +9,7 @@ import { cargarProductoParaEditar } from "@/lib/products/datos-del-flujo";
 import { getOwnerRateContext } from "@/lib/exchange-rate/owner-rate";
 import { getBolivarRates } from "@/lib/products/catalog";
 import type { BolivarRates } from "@/lib/products/price";
+import { loadOwnerPromotion, ownerPercent } from "@/lib/promotions/owner";
 
 export const metadata = { title: "Producto — Sevenz" };
 
@@ -69,6 +70,8 @@ export default async function ProductoPage({ params }: { params: Promise<{ id: s
   const rates: BolivarRates | null = rateContext
     ? await getBolivarRates(rateContext.effectiveRate)
     : null;
+  // CT-184: the active promotion, if this product is in it. Fails soft.
+  const promo = await loadOwnerPromotion(supabase);
 
   return (
     <ProductDetail
@@ -83,6 +86,11 @@ export default async function ProductoPage({ params }: { params: Promise<{ id: s
         ownerPreviewPriceInput(cargado.product, cargado.overrides, cargado.initialCurrencies, rates),
       )}
       catalogToken={catalogLink?.token ?? null}
+      promocion={
+        promo
+          ? { name: promo.name, retail: ownerPercent(promo, id, "retail"), wholesale: ownerPercent(promo, id, "wholesale") }
+          : null
+      }
       lowStockThreshold={Number(
         owner?.low_stock_threshold ?? DEFAULT_LOW_STOCK_THRESHOLD,
       )}

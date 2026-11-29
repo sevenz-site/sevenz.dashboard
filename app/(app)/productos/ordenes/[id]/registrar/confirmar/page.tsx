@@ -159,6 +159,7 @@ export default async function ConfirmarBloquePage({
           cantidadPedida: l.cantidadPedida,
           monedaSellada: l.monedaSellada,
           promo: l.promo,
+          nombre: l.nombre,
         }))}
         moneda={bloque.moneda}
         rates={rates}
@@ -262,7 +263,8 @@ export default async function ConfirmarBloquePage({
                 moneda={bloque.moneda}
                 rates={rates}
                 hayProducto={producto != null}
-                promo={linea.promo}
+                productId={linea.productId}
+                monedaSellada={linea.monedaSellada}
               />
             }
           >

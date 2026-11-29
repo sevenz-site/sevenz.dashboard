@@ -15,6 +15,8 @@ import { EmptyState } from "@/components/dashboard/empty-state";
 import { ListPagination, PAGE_SIZE } from "@/components/dashboard/list-pagination";
 import { marcarPantallaVacia } from "@/components/dashboard/pantalla-vacia";
 import { ProductShareButton } from "@/components/dashboard/product-share-button";
+import { PromoChip, PromoPrice } from "@/components/public/promo-price";
+import { applyPromotion } from "@/lib/promotions/pricing";
 import {
   isPublished,
   listPrice,
@@ -57,7 +59,11 @@ import {
 // dos diálogos que esta lista montaba. Con el alta y la edición en sus
 // propias rutas, cada una pide lo suyo al servidor y esta tabla vuelve a ser
 // lo que su nombre dice: la rejilla.
-export function CatalogTable({ loadFailed, sharePriceLines, catalogToken }: {
+export function CatalogTable({ loadFailed, sharePriceLines, catalogToken, promoPercents = {} }: {
+  // CT-184 (frame 31, approved 2026-11-28): each product's % in the active promotion, by tier.
+  // The owner sees the chip and the struck price on his own cards whatever channels the
+  // promotion has -- even without the catalogue's, when his customers see nothing.
+  promoPercents?: Record<string, { retail: number | null; wholesale: number | null }>;
   // La consulta del catalogo fallo. NO es lo mismo que no tener productos, y
   // esa diferencia tiene su propia pantalla — ver la pagina.
   loadFailed: boolean;
@@ -223,6 +229,7 @@ export function CatalogTable({ loadFailed, sharePriceLines, catalogToken }: {
                 key={p.id}
                 product={p}
                 sharePriceLine={sharePriceLines[p.id] ?? null}
+                promoPercent={promoPercents[p.id] ?? null}
                 catalogToken={catalogToken}
                 // ── A LA FICHA, NO AL EDITOR, DESDE EL 2026-10-26 ──────
                 // La tarjeta abría `/productos/<id>/editar` directamente, y la
@@ -251,7 +258,9 @@ function ProductCard({
   sharePriceLine,
   catalogToken,
   onEdit,
+  promoPercent = null,
 }: {
+  promoPercent?: { retail: number | null; wholesale: number | null } | null;
   product: ProductRow;
   // Los dos solo existen para el botón «Compartir», que arma el mensaje y la
   // URL del catálogo público. Ver `ProductShareButton`.
@@ -313,6 +322,8 @@ function ProductCard({
   });
 
   const price = listPrice(product);
+  const pct = promoPercent?.[price.tier] ?? null;
+  const conPromo = pct ? applyPromotion(price.amount, pct, product.base_currency) : null;
 
   return (
     <li className="relative flex flex-col overflow-hidden rounded-xl border bg-background">
@@ -365,13 +376,18 @@ function ProductCard({
               <span className="text-[11px]">Sin foto</span>
             </div>
           )}
+          {/* Top left: «Compartir» holds the top right corner. */}
+          {pct ? <PromoChip percent={pct} className="absolute top-2 left-2" /> : null}
         </div>
 
         <div className="flex flex-col gap-0.5 p-3">
           <span className="line-clamp-2 text-sm font-medium">{product.name}</span>
-          <span className="text-sm tabular-nums">
-            {formatPriceAmount(price.amount, product.base_currency)}
-          </span>
+          <PromoPrice
+            before={conPromo != null ? formatPriceAmount(price.amount, product.base_currency) : null}
+            className="text-sm tabular-nums"
+          >
+            {formatPriceAmount(conPromo ?? price.amount, product.base_currency)}
+          </PromoPrice>
           {/* DICE SIEMPRE DE QUE PRECIO SE TRATA, y desde el 2026-10-10 hace
               mas falta: la tarjeta ensena el MAS BAJO de los dos, asi que en
               un producto con los dos precios lo normal es que sea el de mayor.

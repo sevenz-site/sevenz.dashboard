@@ -8,7 +8,7 @@ import {
   suscribirseAlBorrador,
   type BorradorDeRegistro,
 } from "@/lib/orders/borrador-de-registro";
-import { importeDeLaLinea } from "@/lib/orders/bloques-de-moneda";
+import { partesDeLaLinea, totalesDeLasPartes, type PromoDelPedido } from "@/lib/orders/promo-del-pedido";
 import {
   currencyName,
   formatPriceAmount,
@@ -38,6 +38,8 @@ import {
 // whole ledger.
 export type LineaDelPedido = {
   id: string;
+  // CT-184: for today's promotion on a quantity priced today. Optional: older callers.
+  productId?: string | null;
   cantidad: number;
   precioUnitario: number;
   moneda: PriceCurrency;
@@ -80,6 +82,9 @@ export function useBorrador(pedidoId: string): BorradorDeRegistro | null {
 export function resumirPorMoneda(
   lineas: LineaDelPedido[],
   borrador: BorradorDeRegistro | null,
+  // CT-184: the order's promotions (`useOrderPromo`), so this total is the de-contado figure
+  // the screens show. Without it, sealed prices and the draft's `unitPrice`, as before.
+  promo: PromoDelPedido | null = null,
 ): Map<PriceCurrency, { total: number; abonado: number }> {
   const porMoneda = new Map<
     PriceCurrency,
@@ -107,18 +112,23 @@ export function resumirPorMoneda(
     // flujo: una línea que subió al mínimo de mayoreo cuesta menos por
     // unidad, y esta tarjeta dice en qué va a quedar la deuda del cliente.
     // CT-184: a promotion line keeps the sealed price for what was ordered (owner's decision
-    // of 2026-11-27); the extra units go at the edited price. `importeDeLaLinea` is the one
-    // rule; a line moved to another currency has no sealed price there, so no split.
-    const total =
-      Math.round(
-        importeDeLaLinea({
-          cantidad,
-          cantidadPedida: linea.cantidad,
-          precioSellado: linea.precioUnitario,
-          precioEditado: edicion?.unitPrice,
-          promo: linea.promo && moneda === linea.moneda,
-        }) * 100,
-      ) / 100;
+    // of 2026-11-27) and the rest is priced today, with today's promotion (2026-11-28); a line
+    // moved to another currency has no sealed price there. `partesDeLaLinea` is the one rule,
+    // shared with every other figure of the flow.
+    const total = totalesDeLasPartes(
+      partesDeLaLinea({
+        lineaId: linea.id,
+        productId: linea.productId ?? null,
+        cantidad,
+        cantidadPedida: linea.cantidad,
+        moneda,
+        monedaSellada: linea.moneda,
+        precioSellado: linea.precioUnitario,
+        precioDeHoy: edicion?.unitPrice,
+        tier: edicion?.tier,
+        promo,
+      }),
+    ).cash;
 
     const acc = porMoneda.get(moneda) ?? { total: 0, abonado: 0 };
     acc.total = Math.round((acc.total + total) * 100) / 100;
@@ -131,7 +141,20 @@ export function resumirPorMoneda(
   for (const a of Object.values(borrador.agregadas ?? {})) {
     const moneda = a.currency as PriceCurrency;
     if (!borrador.monedas[moneda]) continue;
-    const total = Math.round(a.quantity * (a.unitPrice ?? 0) * 100) / 100;
+    const total = totalesDeLasPartes(
+      partesDeLaLinea({
+        lineaId: "agregada",
+        productId: a.productId,
+        cantidad: a.quantity,
+        cantidadPedida: null,
+        moneda,
+        monedaSellada: null,
+        precioSellado: null,
+        precioDeHoy: a.unitPrice ?? 0,
+        tier: a.tier,
+        promo,
+      }),
+    ).cash;
     const acc = porMoneda.get(moneda) ?? { total: 0, abonado: 0 };
     acc.total = Math.round((acc.total + total) * 100) / 100;
     porMoneda.set(moneda, acc);
@@ -167,8 +190,11 @@ export function resumirPorMoneda(
 export function quedaFiado(
   lineas: LineaDelPedido[],
   borrador: BorradorDeRegistro | null,
+  promo: PromoDelPedido | null = null,
 ): boolean {
-  for (const [, { total, abonado }] of resumirPorMoneda(lineas, borrador)) {
+  // De contado when the payment covers the de-contado total; anything less is a fiado
+  // (lib/promotions/channels.ts), so comparing against that total is the whole question.
+  for (const [, { total, abonado }] of resumirPorMoneda(lineas, borrador, promo)) {
     if (Math.round((total - abonado) * 100) / 100 > 0) return true;
   }
   return false;

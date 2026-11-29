@@ -12,12 +12,19 @@
 //   6. THE WHOLESALE PRICE (migration 230, owner's decision of 2026-11-28): it is discounted
 //      too, with the group's own wholesale % when it has one and the retail % otherwise; an
 //      order that reaches the wholesale minimum stores the discounted wholesale price.
+//   8. WHERE IT APPLIES (migration 232, owner's decisions of 2026-11-28): the channel rules on
+//      the pure functions -- de contado when today's money covers the de-contado total, a
+//      fiado otherwise; «2 rebajados y 1 normal» only once the promotion is over --, and in
+//      dev: without the catalogue channel the customer sees nothing and an order is sealed at
+//      list price; with only «de contado» the customer is told so.
 //
 // Writes only in dev, on the QA owner, and removes what it created.
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync } from "node:fs";
 import { applyPromotion } from "../lib/promotions/pricing.ts";
 import { checkPromotion, crosses, groupLine, lastDay, promotionStatus } from "../lib/promotions/rules.ts";
+import { ALL_CHANNELS, channelsLine, creditLeavesNothing, modeOf, onlyModeNote, totalsByMode } from "../lib/promotions/channels.ts";
+import { partesDeLaLinea, totalesDeLasPartes } from "../lib/orders/promo-del-pedido.ts";
 
 const env = Object.fromEntries(
   readFileSync(".env.local", "utf8")
@@ -59,7 +66,7 @@ try {
   check("1a. $3,80 al 40% = $2,28 y €7,50 al 20% = €6,00 (los frames)", applyPromotion(3.8, 40, "USD") === 2.28 && applyPromotion(7.5, 20, "EUR") === 6);
   check("1b. bolívares con 4 decimales: Bs. 1.234,5678 al 15% = 1.049,3826", applyPromotion(1234.5678, 15, "VES") === 1049.3826, String(applyPromotion(1234.5678, 15, "VES")));
   check("1c. sin % el precio no cambia", applyPromotion(3.8, null, "USD") === 3.8);
-  const base = { name: "X", bannerPath: null, startsOn: "2026-12-01", endsOn: "2026-12-03", extendedUntil: null, groups: [{ percent: 20, wholesalePercent: null, allProducts: true, productIds: [] }] };
+  const base = { name: "X", bannerPath: null, startsOn: "2026-12-01", endsOn: "2026-12-03", extendedUntil: null, groups: [{ percent: 20, wholesalePercent: null, allProducts: true, productIds: [] }], channels: ALL_CHANNELS };
   check("1d. una promoción bien formada pasa", checkPromotion(base).ok);
   check("1e. cierre antes del inicio, % de 95 y dos «Todos» se rechazan",
     !checkPromotion({ ...base, endsOn: "2026-11-30" }).ok &&
@@ -83,6 +90,37 @@ try {
     crosses({ startsOn: "2026-12-01", last: "2026-12-03" }, { startsOn: "2026-12-03", last: "2026-12-09" }) &&
       !crosses({ startsOn: "2026-12-01", last: lastDay({ endsOn: "2026-12-03", extendedUntil: null, endedOn: "2026-12-02" }) }, { startsOn: "2026-12-02", last: "2026-12-09" }));
 
+  // ── 8 (pure). Where it applies ────────────────────────────────────────
+  const soloContado = { catalogCash: true, catalogCredit: false, saleCash: true, saleCredit: false };
+  check("8a. sin ningún canal marcado se rechaza; con uno pasa",
+    !checkPromotion({ ...base, channels: { catalogCash: false, catalogCredit: false, saleCash: false, saleCredit: false } }).ok &&
+      checkPromotion({ ...base, channels: { catalogCash: false, catalogCredit: false, saleCash: false, saleCredit: true } }).ok);
+  check("8b. «Dónde aplica» dice lo del frame 8",
+    channelsLine(soloContado) === "Pedidos del catálogo registrados de contado y ventas de contado" &&
+      channelsLine(ALL_CHANNELS) === "Pedidos del catálogo, ventas de contado y ventas a fiado",
+    channelsLine(soloContado));
+  check("8c. la nota del carrito (frame 21b)", onlyModeNote("cash", [30]) === "El 30% de descuento aplica solo para pago de contado.");
+  // The frames' case: 2 × $3,80 at 30% = $5,32 de contado, $7,60 a fiado.
+  const t = totalsByMode([{ quantity: 2, unitPrice: 2.66, listPrice: 3.8, cash: true, credit: false }]);
+  check("8d. solo de contado: $5,32 de contado y $7,60 a fiado (frames 21b y 28)", t.cash === 5.32 && t.credit === 7.6, JSON.stringify(t));
+  check("8e. paga $5,32 → de contado; paga $3 → fiado (abono parcial = fiado)", modeOf(5.32, t.cash) === "cash" && modeOf(3, t.cash) === "credit");
+  const soloFiado = totalsByMode([{ quantity: 2, unitPrice: 2.66, listPrice: 3.8, cash: false, credit: true }]);
+  check("8f. solo a fiado: pagar hoy todo lo rebajado se rechaza; dejar algo, no",
+    creditLeavesNothing(5.32, soloFiado) && !creditLeavesNothing(3, soloFiado) && !creditLeavesNothing(7.6, soloFiado));
+  // «2 rebajados y 1 normal» (2026-11-27) holds once the promotion is over; with it on, the
+  // added unit carries it too (2026-11-28).
+  const sellada = { listPrice: 3.8, percent: 30 };
+  const promoActiva = { hoy: { id: "p", name: "P", retail: { prod: 30 }, wholesale: {}, channels: ALL_CHANNELS }, canales: ALL_CHANNELS, selladas: { l1: sellada } };
+  const promoTerminada = { hoy: null, canales: ALL_CHANNELS, selladas: { l1: sellada } };
+  const linea = (promo) =>
+    totalesDeLasPartes(partesDeLaLinea({ lineaId: "l1", productId: "prod", cantidad: 3, cantidadPedida: 2, moneda: "USD", monedaSellada: "USD", precioSellado: 2.66, precioDeHoy: 3.8, tier: "retail", promo }));
+  check("8g. 3 aceites (pidió 2) con la promoción activa: los 3 rebajados = $7,98", linea(promoActiva).cash === 7.98, JSON.stringify(linea(promoActiva)));
+  check("8h. con la promoción terminada: 2 rebajados y 1 normal = $9,12", linea(promoTerminada).cash === 9.12, JSON.stringify(linea(promoTerminada)));
+  const agregado = totalesDeLasPartes(partesDeLaLinea({ lineaId: "agregada:x", productId: "prod", cantidad: 1, cantidadPedida: null, moneda: "USD", monedaSellada: null, precioSellado: null, precioDeHoy: 3.8, tier: "retail", promo: promoActiva }));
+  check("8i. un producto agregado al registrar lleva la promoción activa", agregado.cash === 2.66 && agregado.list === 3.8, JSON.stringify(agregado));
+  const deContado = totalesDeLasPartes(partesDeLaLinea({ lineaId: "l1", productId: "prod", cantidad: 2, cantidadPedida: 2, moneda: "USD", monedaSellada: "USD", precioSellado: 2.66, precioDeHoy: undefined, tier: "retail", promo: { ...promoTerminada, canales: soloContado } }));
+  check("8j. un pedido de una promoción solo de contado: $5,32 de contado, $7,60 a fiado (frame 29)", deContado.cash === 5.32 && deContado.credit === 7.6, JSON.stringify(deContado));
+
   // ── 2-5. Against dev ──────────────────────────────────────────────────
   if (!env.QA_OWNER_EMAIL) throw new Error("falta QA_OWNER_EMAIL en .env.local");
   const { data: dueno } = await admin.from("owners").select("id, country").eq("email", env.QA_OWNER_EMAIL).single();
@@ -90,6 +128,8 @@ try {
   check("2a. la 228 está en el registro de migraciones de dev", (ledger ?? []).length === 1);
   const { data: ledger230 } = await admin.from("schema_migrations").select("key").eq("key", "230_promotion_wholesale_percent");
   check("2a2. la 230 está en el registro de migraciones de dev", (ledger230 ?? []).length === 1);
+  const { data: ledger232 } = await admin.from("schema_migrations").select("key").in("key", ["231_sale_line_promotion", "232_promotion_channels"]);
+  check("2a3. la 231 y la 232 están en el registro de migraciones de dev", (ledger232 ?? []).length === 2);
   const { data: previas } = await admin.from("promotions").select("id").eq("owner_id", dueno.id);
   if ((previas ?? []).length) throw new Error("el dueño de QA ya tiene promociones: bórralas antes de correr la suite");
   const { data: enlace } = await admin.from("catalog_share_links").select("token").eq("owner_id", dueno.id).single();
@@ -129,6 +169,7 @@ try {
   const { data: pid, error: e2 } = await yo.rpc("save_promotion", {
     p_id: null, p_name: "ZZ QA Black Friday", p_banner_path: null, p_starts_on: hoy, p_ends_on: hoy,
     p_extended_until: null, p_includes_wholesale: true, p_code: null, p_code_percent: null, p_code_max_uses: null, p_groups: grupos,
+    p_channels: { catalog_cash: true, catalog_credit: true, sale_cash: true, sale_credit: true },
   });
   if (pid) creadas.push(pid);
   check("2b. el dueño guarda una promoción de dos grupos con su sesión", !e2 && Boolean(pid), e2?.message);
@@ -139,6 +180,7 @@ try {
     p_id: null, p_name: "ZZ QA cruzada", p_banner_path: null, p_starts_on: hoy, p_ends_on: hoy,
     p_extended_until: null, p_includes_wholesale: true, p_code: null, p_code_percent: null, p_code_max_uses: null,
     p_groups: [{ percent: 10, all_products: true, include: [], exclude: [] }],
+    p_channels: { catalog_cash: true, catalog_credit: true, sale_cash: true, sale_credit: true },
   });
   if (pid2) creadas.push(pid2);
   check("3a. una segunda promoción el mismo día se rechaza", Boolean(e3) && /promocion_cruzada/.test(e3.message), e3?.message ?? "SE GUARDÓ");
@@ -150,6 +192,7 @@ try {
       p_id: pid, p_name: "ZZ QA Black Friday", p_banner_path: null, p_starts_on: hoy, p_ends_on: hoy,
       p_extended_until: null, p_includes_wholesale: true, p_code: null, p_code_percent: null, p_code_max_uses: null,
       p_groups: [{ percent: 40, all_products: false, include: [ajeno.id], exclude: [] }],
+      p_channels: { catalog_cash: true, catalog_credit: true, sale_cash: true, sale_credit: true },
     });
     check("3b. un producto de otro negocio en un grupo se rechaza", Boolean(e3b) && /producto_ajeno/.test(e3b.message), e3b?.message ?? "SE GUARDÓ");
     // Put the good groups back (3b's call rolled back, but be explicit).
@@ -189,6 +232,34 @@ try {
   check("6a. W al mayor se guarda con su 30%, no con el 40% del detal",
     L(W.id)?.tier === "wholesale" && Number(L(W.id)?.unit_price) === esperadoW && Number(L(W.id)?.promo_percent) === 30 && Number(L(W.id)?.list_price) === Number(W.price_wholesale),
     `${L(W.id)?.tier} ${L(W.id)?.unit_price} vs ${esperadoW}`);
+
+  // ── 8 (dev). Where it applies ──────────────────────────────────────────
+  const { data: comoDuenoLee } = await yo.rpc("owner_promotion_percents");
+  check("8k. el dueño lee su promoción con sus cuatro canales", comoDuenoLee?.channels?.sale_credit === true && comoDuenoLee?.retail?.[A.id] === 40, JSON.stringify(comoDuenoLee?.channels));
+  const canales = (cc, cf, sc, sf) => ({ catalog_cash: cc, catalog_credit: cf, sale_cash: sc, sale_credit: sf });
+  const guardar = (ch) =>
+    yo.rpc("save_promotion", {
+      p_id: pid, p_name: "ZZ QA Black Friday", p_banner_path: null, p_starts_on: hoy, p_ends_on: hoy,
+      p_extended_until: null, p_includes_wholesale: true, p_code: null, p_code_percent: null, p_code_max_uses: null, p_groups: grupos, p_channels: ch,
+    });
+  const { error: e8a } = await guardar(canales(false, false, false, false));
+  check("8l. la base rechaza una promoción sin canales", Boolean(e8a) && /sin_canales/.test(e8a.message), e8a?.message ?? "SE GUARDÓ");
+  const { error: e8b } = await guardar(canales(false, false, true, true));
+  const { data: sinCatalogo } = await anon().rpc("get_shared_promotion", { p_token: enlace.token });
+  check("8m. sin el canal del catálogo, el cliente no ve nada", !e8b && sinCatalogo == null, e8b?.message ?? JSON.stringify(sinCatalogo));
+  const { data: r8, error: e8c } = await anon().rpc("create_catalog_order", {
+    p_token: enlace.token, p_customer_name: "ZZ QA Promo", p_customer_document: "12345678", p_customer_document_type: null,
+    p_customer_whatsapp: "+584145550199", p_wants_notices: false, p_consent_text: null, p_customer_address: null,
+    p_items: [{ product_id: A.id, quantity: 1, currency: A.base_currency_retail, comment: null }],
+  });
+  if (r8?.order_id) pedidos.push(r8.order_id);
+  const { data: l8 } = await admin.from("catalog_order_items").select("unit_price, promo_percent").eq("order_id", r8?.order_id);
+  check("8n. y su pedido se sella a precio de lista", !e8c && Number(l8?.[0]?.unit_price) === Number(A.price_retail) && l8?.[0]?.promo_percent == null, JSON.stringify(l8));
+  const { error: e8d } = await guardar(canales(true, false, true, false));
+  const { data: soloDeContado } = await anon().rpc("get_shared_promotion", { p_token: enlace.token });
+  check("8o. solo de contado: el cliente la ve y sabe que es de contado (frame 30)",
+    !e8d && soloDeContado?.catalog_cash === true && soloDeContado?.catalog_credit === false && soloDeContado?.percents?.[A.id] === 40,
+    e8d?.message ?? JSON.stringify({ cash: soloDeContado?.catalog_cash, credit: soloDeContado?.catalog_credit }));
 
   // «Terminar ahora»: the catalogue goes back to list prices at once.
   const { error: e6 } = await yo.from("promotions").update({ ended_at: new Date().toISOString() }).eq("id", pid).eq("owner_id", dueno.id);

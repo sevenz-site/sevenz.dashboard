@@ -114,6 +114,8 @@ export default async function VentaDeContadoDelClientePage({
     name: l.name,
     quantity: Number(l.quantity),
     unitPrice: Number(l.unit_price),
+    listPrice: l.list_price == null ? null : Number(l.list_price),
+    promoPercent: l.promo_percent == null ? null : Number(l.promo_percent),
     devuelto: Number(l.devuelto ?? 0),
   }));
 

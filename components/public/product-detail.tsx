@@ -206,10 +206,11 @@ export function ProductDetail({
   // null en un negocio colombiano: no hay equivalencias que enseñar.
   rates: BolivarRates | null;
   stock: number | null;
-  // CT-184: the promotion's % per tier, ONLY from the customer's product page. The owner's
-  // sale and the order editor never pass it: the promotion discounts catalogue orders only
-  // (owner's decision of 2026-11-27). The stored price is decided by
-  // `create_catalog_order_core`; this only shows the same figure.
+  // CT-184: the promotion's % per tier. From the customer's product page (stored by
+  // `create_catalog_order_core`), and since 2026-11-28 from the owner's sale and an order's
+  // «Agregar al pedido» too (stored by `registrarVenta`), which displaced «solo catálogo» of
+  // 2026-11-27. The order line editor does not pass it: its line keeps the sealed price. This
+  // only shows the figure; the server decides it.
   promoPercent?: { retail: number | null; wholesale: number | null };
 }) {
   const { agregar, lineas: lineasDelCarrito } = useCarrito(token);

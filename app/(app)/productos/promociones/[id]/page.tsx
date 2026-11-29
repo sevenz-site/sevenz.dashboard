@@ -11,6 +11,7 @@ import { PromotionStatusChip } from "@/components/dashboard/promotion-status-chi
 import { EndPromotionButton } from "@/components/dashboard/end-promotion-button";
 import { coveredIds, dayLabel, groupLine } from "@/lib/promotions/rules";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
+import { channelsLine } from "@/lib/promotions/channels";
 
 // A PROMOTION'S DETAIL (CT-184, frame 9 of `2300:21627`): its state, dates, %, code and how
 // many catalogue orders it has had; «Editar», «Cambiar la fecha extendida» (the same wizard)
@@ -39,6 +40,8 @@ export default async function PromocionPage({ params }: { params: Promise<{ id: 
     // Frame 9 as approved on 2026-11-28: one line per group with both prices' %, and the
     // products it covers today (the «Precio al mayor» row is gone, migration 230).
     ["Descuentos", p.groups.map((g, i) => groupLine(g, coveredIds(p.groups, i, productIds).length)).join("\n")],
+    // Migration 232, frame 9 re-approved on 2026-11-28.
+    ["Dónde aplica", channelsLine(p.channels)],
     ["Pedidos con esta promoción", String(p.orders)],
   ];
 

@@ -24,6 +24,7 @@ import {
 import type { OrderProductRow } from "@/lib/orders/catalog-orders";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { DescriptionText } from "@/components/description-text";
+import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 
 // WHAT THEY ASKED FOR, IN DETAIL — frame 1371:7229, the owner's request of
 // 2026-10-17. A line of an order opens and shows the product.
@@ -294,12 +295,16 @@ export const OrderProductRowButton = forwardRef<
     moneda: PriceCurrency;
     escalon: PriceTier;
     fotoPath: string | null;
+    // CT-184: what the promotion did to this line, as the order sealed it (frame 18).
+    precioDeLista?: number | null;
+    porcentaje?: number | null;
   }
 >(function OrderProductRowButton(
-  { nombre, cantidad, precioUnitario, moneda, escalon, fotoPath, ...props },
+  { nombre, cantidad, precioUnitario, moneda, escalon, fotoPath, precioDeLista = null, porcentaje = null, ...props },
   ref,
 ) {
   const total = Math.round(cantidad * precioUnitario * 100) / 100;
+  const conDescuento = porcentaje != null && precioDeLista != null;
 
   return (
     <button
@@ -324,16 +329,30 @@ export const OrderProductRowButton = forwardRef<
         )}
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="truncate text-base font-semibold">{nombre}</span>
-          <span className="truncate text-xs text-muted-foreground">
-            {cantidad} × {formatPriceAmount(precioUnitario, moneda)} ·{" "}
-            {escalon === "wholesale" ? "al mayor" : "al detal"}
+          <span className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+            {/* THE DISCOUNT IS SEEN (CLAUDE.md, «Todo descuento se ve», 2026-11-28). */}
+            {conDescuento ? <PromoChip percent={porcentaje} /> : null}
+            <PromoPrice before={conDescuento ? formatPriceAmount(precioDeLista, moneda) : null}>
+              <span>
+                {cantidad} × {formatPriceAmount(precioUnitario, moneda)}
+              </span>
+            </PromoPrice>
+            <span>· {escalon === "wholesale" ? "al mayor" : "al detal"}</span>
           </span>
         </span>
       </span>
       <span className="flex shrink-0 items-center gap-2">
-        <span className="flex items-center gap-1 text-sm tabular-nums">
-          <CurrencyFlagIcon currency={moneda} />
-          {formatPriceAmount(total, moneda)}
+        <span className="flex flex-col items-end">
+          <span className="flex items-center gap-1 text-sm tabular-nums">
+            <CurrencyFlagIcon currency={moneda} />
+            {formatPriceAmount(total, moneda)}
+          </span>
+          {conDescuento ? (
+            <s className="text-xs text-muted-foreground tabular-nums">
+              <span className="sr-only">Antes </span>
+              {formatPriceAmount(Math.round(cantidad * precioDeLista * 100) / 100, moneda)}
+            </s>
+          ) : null}
         </span>
         <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
       </span>

@@ -50,7 +50,7 @@ import { formatPriceAmount, priceIn, type BolivarRates, type PriceCurrency } fro
 
 export type BloqueDeResumen = {
   currency: PriceCurrency;
-  lineas: { name: string; quantity: number; total: number }[];
+  lineas: { name: string; quantity: number; total: number; listTotal?: number | null; promoPercent?: number | null }[];
   total: number;
   cobrado: number;
   debe: number;
@@ -808,6 +808,29 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelResumen):
         ctx.fillText(formatCantidad(l.quantity), xCant, by);
         ctx.fillText(formatPriceAmount(l.total, b.currency), xDer, by);
         ctx.textAlign = "left";
+      }
+      // CT-184: A DISCOUNTED LINE SAYS SO UNDER ITS AMOUNT, as the sale froze it -- the % and
+      // the amount before it, struck (frame 26, CLAUDE.md «Todo descuento se ve»). A canvas has
+      // no `text-decoration`: the strike is a line across the measured text.
+      if (l.promoPercent && l.listTotal != null) {
+        by += 15 * ESCALA;
+        if (ctx) {
+          ctx.font = fuente(11);
+          ctx.fillStyle = TENUE;
+          ctx.textAlign = "right";
+          const antes = formatPriceAmount(l.listTotal, b.currency);
+          ctx.fillText(antes, xDer, by);
+          const ancho = ctx.measureText(antes).width;
+          ctx.strokeStyle = TENUE;
+          ctx.lineWidth = 1 * ESCALA;
+          ctx.beginPath();
+          ctx.moveTo(xDer - ancho, by - 4 * ESCALA);
+          ctx.lineTo(xDer, by - 4 * ESCALA);
+          ctx.stroke();
+          ctx.fillStyle = TINTA;
+          ctx.fillText(`−${String(l.promoPercent).replace(".", ",")}%`, xDer - ancho - 6 * ESCALA, by);
+          ctx.textAlign = "left";
+        }
       }
       by += 18 * ESCALA;
     }

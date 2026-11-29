@@ -1786,9 +1786,16 @@ descuentos»*.
 
 **La regla**: cuando lo que el cliente pidió con un descuento llega a la venta, cada producto
 conserva el descuento que tenía, y lo que no lo tenía va a su precio. Lo que el tendero
-**agrega** al registrar (un producto nuevo o unidades de más) no tenía descuento, así que va
-a su precio de hoy. Nunca se reparte un descuento sobre lo que no lo llevaba, ni se le quita
-a lo que sí.
+**agrega** al registrar (un producto nuevo o unidades de más) va a su precio de hoy. Nunca se
+reparte un descuento sobre lo que no lo llevaba, ni se le quita a lo que sí.
+
+**«Su precio de hoy» lleva la promoción si sigue activa y el producto pertenece a ella.** Lo
+dejó claro el dueño el 2026-11-28, al preguntarle si el arroz que se sube de 2 a 3 al registrar
+un pedido va rebajado con la promoción todavía activa: *«¿Según las reglas de descuentos y como
+se aplican a los productos que ya te he dicho qué debería suceder?»*. El descuento es del
+producto, no del pedido: la venta directa ya cobra la promoción a todo producto que pertenezca
+a una, así que lo agregado también. Con la promoción terminada, «hoy» ya no lleva rebaja, y
+queda «2 rebajados y 1 normal».
 
 **Ya funciona así en las promociones** (`CT-184`), y son los dos precedentes:
 
@@ -1808,6 +1815,34 @@ registrar, se aplica esta regla; si no alcanza, se le pregunta al dueño.
 saldo cuadra y el cliente paga una cifra creíble. Solo que no es la que se le prometió, o el
 tendero regala lo que no quería regalar, y eso solo se ve comparando el pedido con la venta
 línea por línea.
+
+### Todo descuento se ve: el precio de siempre tachado y el porcentaje
+
+**Regla del dueño, 2026-11-28**, al registrar un pedido con promoción y no ver nada que
+dijera que llevaba descuento: *«todo descuento debe verse tachado en todas las interfaces
+incluyendo el porcentaje de descuento»*.
+
+**La regla**: donde un producto sale con descuento, sale con **las tres cosas**: el precio
+rebajado, el de siempre tachado y el chip del porcentaje («−30%»). En **todas** las
+interfaces, de las dos caras: el catálogo, el carrito, el pedido, su registro, la venta
+directa, la venta registrada, la ficha de la transacción, el enlace de saldo del cliente, el
+comprobante que se comparte y el texto que se manda por WhatsApp desde el teléfono del
+dueño. Un precio rebajado sin el tachado y sin el porcentaje no cuenta como hecho.
+
+- **El dibujo es uno**: `PromoChip` y `PromoPrice` (`components/public/promo-price.tsx`). Una
+  pantalla nueva los importa; no copia sus clases (la regla «Un valor visual que sale en más
+  de una pantalla NACE en un componente»).
+- **La cifra de antes se guarda, no se recalcula.** Una venta o un pedido viejo enseña el
+  precio de lista y el % que tenía ese día (regla «UNA CIFRA DEL PASADO NO SE CALCULA CON
+  DATOS DE HOY»), nunca el de la ficha de hoy.
+- **Lo que no entra**: los mensajes con plantilla de WhatsApp (los que manda Sevenz), si para
+  decirlo hiciera falta una plantilla nueva. Decisión del dueño ese día: *«Si para whatsApp se
+  necesita nueva plantilla entonces no lo incluyas en los mensajes de whatsapp»*.
+
+**Por qué merece regla propia.** Un descuento que no se ve es un descuento que nadie sabe
+que recibió: el cliente no sabe que pagó menos y el tendero no ve, al registrar, por qué la
+cifra no es la de la ficha. Y se pierde pantalla a pantalla, porque cada una dibuja el precio
+a su manera.
 
 ## UNA CIFRA DEL PASADO NO SE CALCULA CON DATOS DE HOY
 

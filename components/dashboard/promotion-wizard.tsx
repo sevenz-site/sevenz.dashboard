@@ -21,13 +21,16 @@ import { formatPriceAmount } from "@/lib/products/price";
 import { applyPromotion } from "@/lib/promotions/pricing";
 import { checkPromotion, countOf, dayLabel, groupLine, type PromotionInput } from "@/lib/promotions/rules";
 import type { PromoProduct, PromotionRow } from "@/lib/promotions/load";
+import { ALL_CHANNELS, channelsLine, type PromotionChannels } from "@/lib/promotions/channels";
 import { savePromotion } from "@/app/(app)/productos/promociones/actions";
 
 // «CREAR PROMOCIÓN» IN FOUR STEPS (CT-184), frames 3 to 8, 3b and 17 of section
 // `2300:21627`, approved by the owner on 2026-11-27. Read with the frames' own copy.
 //
-//   1/3 Datos: name, banner (optional), start and close (the business's days), and the
-//       optional extension («Extender la promoción»).
+//   1/3 Datos: name, banner (optional), start and close (the business's days), the optional
+//       extension («Extender la promoción») and, since 2026-11-28, «¿Dónde aplica el
+//       descuento?» (migration 232, frames 3 and 3b re-approved that day): catalogue orders
+//       registered de contado and/or a fiado, direct sales de contado, direct sales a fiado.
 //   2/3 Descuentos: one % per group of products; a product is in one group only. Adjusted by
 //       the owner on 2026-11-28 (frames 4 and 17 re-approved that day):
 //       - the % discounts the retail AND the wholesale price; the checkbox «Aplicar descuento
@@ -97,6 +100,9 @@ export function PromotionWizard({ ownerId, today, initial, products, categories 
   const [endsOn, setEndsOn] = useState(initial?.endsOn ?? today);
   const [extend, setExtend] = useState(Boolean(initial?.extendedUntil));
   const [extendedUntil, setExtendedUntil] = useState(initial?.extendedUntil ?? "");
+  // Everywhere by default: what every promotion did before the owner could choose.
+  const [channels, setChannels] = useState<PromotionChannels>(initial?.channels ?? ALL_CHANNELS);
+  const catalogOn = channels.catalogCash || channels.catalogCredit;
   // 2/4
   const [groups, setGroups] = useState<GroupState[]>(
     initial?.groups.length
@@ -134,10 +140,12 @@ export function PromotionWizard({ ownerId, today, initial, products, categories 
     endsOn,
     extendedUntil: extend ? extendedUntil || "" : null,
     groups: groups.map((g) => ({ percent: num(g.percent), wholesalePercent: wholesaleOf(g), allProducts: g.allProducts, productIds: g.productIds })),
+    channels,
   };
 
-  // Which products each group really covers: a chosen group its list; «all» every published
-  // product not chosen in another group, minus its exclusions.
+  // Which products each group really covers: a chosen group its list; «all» every product
+  // (published or not, owner's decision of 2026-11-28) not chosen in another group, minus its
+  // exclusions.
   const chosenElsewhere = (key: string) =>
     new Set(groups.filter((g) => g.key !== key && !g.allProducts).flatMap((g) => g.productIds));
   const covered = (g: GroupState) =>
@@ -204,7 +212,7 @@ export function PromotionWizard({ ownerId, today, initial, products, categories 
     return parts.join("; ") + (more > 0 ? ` y ${more} más` : "");
   };
 
-  const stepOf: Record<string, number> = { name: 1, dates: 1, extended: 1, banner: 1, groups: 2 };
+  const stepOf: Record<string, number> = { name: 1, dates: 1, extended: 1, banner: 1, channels: 1, groups: 2 };
   function validate(upTo: number): boolean {
     const c = checkPromotion(input);
     if (!c.ok && (stepOf[c.field] ?? STEPS) <= upTo) {
@@ -345,6 +353,40 @@ export function PromotionWizard({ ownerId, today, initial, products, categories 
               ) : null}
               {errorFor(["extended"])}
             </div>
+
+            {/* «¿DÓNDE APLICA EL DESCUENTO?» (frames 3 and 3b, approved 2026-11-28). The catalogue
+                box is the sum of its two: ticking it turns both on, and its two options only show
+                while it is on -- unticking both leaves the catalogue out, which is what the
+                customer then sees (nothing, owner's answer of that day). */}
+            <div role="group" aria-labelledby="promo-channels" className="flex flex-col gap-2.5 rounded-[10px] border p-3.5">
+              <p id="promo-channels" className="text-sm leading-5 font-medium">¿Dónde aplica el descuento?</p>
+              <label className="flex items-center gap-2 text-sm leading-5">
+                <Checkbox checked={catalogOn} onCheckedChange={(v) => setChannels((c) => ({ ...c, catalogCash: v === true, catalogCredit: v === true }))} />
+                Pedidos del catálogo
+              </label>
+              {catalogOn ? (
+                <>
+                  <label className="flex items-center gap-2 pl-[26px] text-sm leading-5">
+                    <Checkbox checked={channels.catalogCash} onCheckedChange={(v) => setChannels((c) => ({ ...c, catalogCash: v === true }))} />
+                    Si se registran de contado
+                  </label>
+                  <label className="flex items-center gap-2 pl-[26px] text-sm leading-5">
+                    <Checkbox checked={channels.catalogCredit} onCheckedChange={(v) => setChannels((c) => ({ ...c, catalogCredit: v === true }))} />
+                    Si se registran a fiado
+                  </label>
+                </>
+              ) : null}
+              <label className="flex items-center gap-2 text-sm leading-5">
+                <Checkbox checked={channels.saleCash} onCheckedChange={(v) => setChannels((c) => ({ ...c, saleCash: v === true }))} />
+                Ventas de contado
+              </label>
+              <label className="flex items-center gap-2 text-sm leading-5">
+                <Checkbox checked={channels.saleCredit} onCheckedChange={(v) => setChannels((c) => ({ ...c, saleCredit: v === true }))} />
+                Ventas a fiado
+              </label>
+              {errorFor(["channels"])}
+              <p className="text-xs leading-[17px] text-muted-foreground">Marca al menos uno. Un fiado con abono parcial cuenta como fiado.</p>
+            </div>
           </>
         ) : null}
 
@@ -450,6 +492,7 @@ export function PromotionWizard({ ownerId, today, initial, products, categories 
                 ["Nombre", name.trim()],
                 ["Fechas", `${dayLabel(startsOn)} – ${dayLabel(endsOn, true)}.${extend && extendedUntil ? ` Se extiende hasta el ${dayLabel(extendedUntil)}.` : ""}`],
                 ["Descuentos", groups.map((g) => groupLine({ percent: num(g.percent), wholesalePercent: wholesaleOf(g), allProducts: g.allProducts, productIds: g.productIds }, covered(g).length)).join("\n")],
+                ["Dónde aplica", channelsLine(channels)],
               ].map(([k, v]) => (
                 <div key={k} className="flex flex-col gap-0.5">
                   <dt className="text-xs leading-[17px] text-muted-foreground">{k}</dt>
@@ -558,6 +601,9 @@ export function PromotionWizard({ ownerId, today, initial, products, categories 
                           </span>
                           <span className="flex min-w-0 flex-col">
                             <span className="truncate text-sm font-medium">{p.name}</span>
+                            {/* Unpublished products are listed too (2026-11-28): only the owner's
+                                own sale can carry their discount; the customer never sees them. */}
+                            {!p.published ? <span className="text-xs text-muted-foreground">No publicado</span> : null}
                             <span className="text-xs text-muted-foreground tabular-nums">{sub}</span>
                           </span>
                         </label>
