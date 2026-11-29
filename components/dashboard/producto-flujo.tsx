@@ -53,6 +53,7 @@ import {
   type ProductInput,
 } from "@/app/(app)/productos/actions";
 import { BarcodeField } from "@/components/barcode/barcode-field";
+import { BolivarHint } from "@/components/dashboard/bolivar-hint";
 import { useBarcodeScanner } from "@/components/barcode/scanner-provider";
 import type { ProductRow } from "@/lib/products/catalog";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
@@ -949,6 +950,14 @@ export function ProductoFlujo({
                   disabled={saving}
                 />
               </div>
+
+              {/* WHAT THE COST IS WORTH IN BOLIVARS TODAY (owner's request of 2026-11-28, «agrégalo
+                  también en el catálogo y debajo del costo»), the same line the prices below and
+                  the sale's quick sheet carry. «Otro» has no rate, so it draws nothing there and
+                  the note under it stays alone. */}
+              {costCurrency !== "OTHER" ? (
+                <BolivarHint amount={costNumber} currency={costCurrency} rates={rates} />
+              ) : null}
 
               {costoFaltante ? (
                 <p className="text-xs leading-relaxed text-destructive">

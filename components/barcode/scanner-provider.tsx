@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { ArrowUpRight, Eye, Loader2, PackagePlus, Pencil, RotateCcw, ScanBarcode, X } from "lucide-react";
 import { toast } from "sonner";
@@ -11,6 +11,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { CameraOverlay } from "@/components/barcode/camera-overlay";
 import { useGunGuard } from "@/components/barcode/use-gun-guard";
 import { QuickProductSheet } from "@/components/dashboard/quick-product-sheet";
+import { OpeningScreen } from "@/components/dashboard/opening-screen";
 import { productoPorCodigo, restoreProduct, type CodeLookup } from "@/app/(app)/productos/actions";
 import { monedasDelNegocio, productoParaVentaPorId } from "@/app/(app)/ventas/actions";
 import { gunOpensSheetsOn } from "@/lib/barcodes/routes";
@@ -115,6 +116,20 @@ export function BarcodeScannerProvider({
   const [creating, setCreating] = useState<{ code: string; monedas: PriceCurrency[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const saleHandlers = useRef<SaleHandler[]>([]);
+  // «ABRIENDO…» WHILE A SCAN'S DESTINATION LOADS (owner's report of 2026-11-28). Set in the same
+  // render that closes the panel or the sheet, cleared once the destination route has the
+  // screen. See `components/dashboard/opening-screen.tsx` for why a loading.tsx alone did not do.
+  const [abriendo, setAbriendo] = useState<{ texto: string; destino: string } | null>(null);
+  useEffect(() => {
+    if (!abriendo) return;
+    if (pathname === abriendo.destino || pathname.startsWith(`${abriendo.destino}/`)) {
+      setAbriendo(null);
+      return;
+    }
+    // A navigation that never lands (no connection) must not leave the app locked behind it.
+    const t = window.setTimeout(() => setAbriendo(null), 30_000);
+    return () => window.clearTimeout(t);
+  }, [abriendo, pathname]);
 
   const lookup = useCallback(async (code: string, source: "camera" | "gun") => {
     setPanel({ kind: "loading", code });
@@ -163,10 +178,16 @@ export function BarcodeScannerProvider({
 
   const go = (href: string) => {
     setPanel(null);
+    setAbriendo({
+      texto: href.startsWith("/ventas") ? "Abriendo la venta…" : "Abriendo el producto…",
+      destino: href.split("?")[0],
+    });
     router.push(href);
   };
 
   async function startCreating(code: string) {
+    // The sale this sheet ends in, fetched ahead while the shopkeeper types.
+    router.prefetch("/ventas/nueva");
     setBusy(true);
     const monedas = await monedasDelNegocio().catch(() => [] as PriceCurrency[]);
     setBusy(false);
@@ -250,11 +271,14 @@ export function BarcodeScannerProvider({
           textoBoton="Guardar y vender"
           onCreado={(productId, cantidad) => {
             setCreating(null);
-            // `creado=1`: its cart line gets «Editar», like one created inside the sale.
-            router.push(`/ventas/nueva?producto=${productId}&cantidad=${cantidad}&creado=1`);
+            // `creado=1`: its cart line gets «Editar», like one created inside the sale. Through
+            // `go`, so «Abriendo la venta…» covers the screen in the same render the sheet closes.
+            go(`/ventas/nueva?producto=${productId}&cantidad=${cantidad}&creado=1`);
           }}
         />
       ) : null}
+
+      {abriendo ? <OpeningScreen text={abriendo.texto} /> : null}
     </Ctx.Provider>
   );
 }

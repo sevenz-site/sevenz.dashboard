@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, type ReactNode } from "react";
+import { useEffect, useState, useTransition, type ReactNode } from "react";
 import { ChevronDown, Minus, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,6 +26,8 @@ import {
 } from "@/app/(app)/productos/actions";
 import { contextoParaMonto } from "@/app/(app)/ventas/actions";
 import { DuplicateProductNameDialog } from "@/components/dashboard/duplicate-product-name-dialog";
+import { BolivarHint } from "@/components/dashboard/bolivar-hint";
+import type { BolivarRates } from "@/lib/products/price";
 import {
   currencyName,
   formatPriceAmount,
@@ -169,6 +171,23 @@ export function QuickProductSheet({
   const { ref: refCosto, onChange: alTeclearCosto } = useGroupedAmount(costo, setCosto);
   const [error, setError] = useState<string | null>(null);
   const [guardando, startTransition] = useTransition();
+  // TODAY'S RATES, for the «Bs. … hoy» line under the cost and the price (owner's request of
+  // 2026-11-28). Asked for when the sheet opens, not awaited: on slow data the line appears a
+  // moment later, and the sheet never waits for it. A failed read leaves `null`, which hides
+  // the line; it never blocks the save, which asks for its own rates as before.
+  const [ratesHoy, setRatesHoy] = useState<BolivarRates | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    let vivo = true;
+    contextoParaMonto()
+      .then((c) => {
+        if (vivo) setRatesHoy(c?.rates ?? null);
+      })
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
+  }, [open]);
 
   // `parseTypedAmount` y no `parseAmount` desde el 2026-10-24, que es cuando
   // este campo pasó a agrupar los miles: en un campo agrupado la convención
@@ -432,7 +451,11 @@ export function QuickProductSheet({
                 </span>
               )}
             </div>
-            {bloqueo.costo ? <EnElCatalogo>Su costo está en otra moneda. Para cambiarlo,</EnElCatalogo> : null}
+            {bloqueo.costo ? (
+              <EnElCatalogo>Su costo está en otra moneda. Para cambiarlo,</EnElCatalogo>
+            ) : (
+              <BolivarHint amount={costoNumero} currency={costoMoneda} rates={ratesHoy} />
+            )}
           </div>
 
           <div className="flex flex-col gap-1">
@@ -479,9 +502,14 @@ export function QuickProductSheet({
             </div>
             {bloqueo.precio ? (
               <EnElCatalogo>Este producto solo se vende al mayor. Para cambiar su precio,</EnElCatalogo>
-            ) : bloqueo.moneda ? (
-              <EnElCatalogo>Tiene precios en varias monedas. Para cambiarlas,</EnElCatalogo>
-            ) : null}
+            ) : (
+              <>
+                <BolivarHint amount={unitario > 0 ? unitario : null} currency={moneda} rates={ratesHoy} />
+                {bloqueo.moneda ? (
+                  <EnElCatalogo>Tiene precios en varias monedas. Para cambiarlas,</EnElCatalogo>
+                ) : null}
+              </>
+            )}
           </div>
 
           {sinCantidad ? null : (
