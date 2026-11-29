@@ -101,7 +101,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             ownerId={user.id}
             lowStockThreshold={barcodes.lowStockThreshold}
           >
-          <SidebarProvider>
+          {/* THE SIDEBAR OPENS AS IT WAS LEFT (web proposal of 2026-11-29, frame 7). The provider
+              has always written `sidebar_state`; nothing read it back, so a folded sidebar came
+              back open on every page load. Absent cookie, open, as before. */}
+          <SidebarProvider defaultOpen={(await cookies()).get("sidebar_state")?.value !== "false"}>
             <AppSidebar businessName={owner?.business_name || user.email || "Mi negocio"} />
             {/* `min-w-0`: as a flex item beside the sidebar this column defaults to
                 `min-width: auto`, so it grew to the intrinsic width of its widest

@@ -4,13 +4,12 @@ import { track } from "@/lib/mixpanel";
 import { useListScreen, useSearchEvent } from "@/lib/analytics/use-search-event";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Broom, ChevronDown } from "lucide-react";
+import { Broom, ChevronDown, Info } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { useIsMobile } from "@/hooks/use-mobile";
 import { combinedBalanceUsd } from "@/lib/exchange-rate/convert";
 import type { OwnerRateContext } from "@/lib/exchange-rate/owner-rate";
 import {
@@ -296,15 +295,19 @@ function LegendChips() {
 
 // The phone's standalone "Qué significa cada estado" panel. Separate from
 // ClientFilters because on a phone it belongs *below* the list, not with the
-// filters — ClientTable renders it after the cards. Renders nothing above sm,
-// where the legend lives inside the filter row instead.
+// filters — ClientTable renders it after the cards.
+//
+// FROM `md` UP THE LEGEND IS `LegendButton`, in the filter row (owner's choice of 2026-11-29,
+// option A, frame `2363:27361`). Until that day this comment said the legend «lives inside the
+// filter row» above sm; that row lost it when the old filters were removed on 2026-09-20, and
+// desktop had no legend at all for two months. Hidden with CSS now, not with `useIsMobile`
+// (DESIGN-SYSTEM: layout is decided by media queries), so the switch is exactly at `md`, the
+// width where `LegendButton` appears.
 export function ClientStatusLegend({ className }: { className?: string }) {
-  const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);
-  if (!isMobile) return null;
 
   return (
-    <Collapsible open={open} onOpenChange={setOpen} className={className}>
+    <Collapsible open={open} onOpenChange={setOpen} className={`md:hidden ${className ?? ""}`}>
       <CollapsibleTrigger className="group flex w-full items-center justify-between rounded-lg border bg-muted/30 px-3 py-2 text-sm font-medium">
         Qué significa cada estado
         <ChevronDown className="size-4 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
@@ -411,6 +414,50 @@ export function FilterChipButton({
       {label}
       <ChevronDown className={tone === "dark" ? "size-4" : "size-4 opacity-60"} />
     </Button>
+  );
+}
+
+// «¿QUÉ SIGNIFICA CADA ESTADO?» ON A COMPUTER: a button at the end of the filter row that opens
+// the list, one state per row with its chip (owner's choice of 2026-11-29, option A of the web
+// proposal, frame `2363:27361`). The texts are `LegendChips`', from lib/types.ts: one source for
+// the phone's collapsible and this list, so they cannot say different things.
+function LegendButton({ tone }: { tone: "light" | "dark" }) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className={
+            tone === "dark"
+              ? "hidden h-[38px] shrink-0 rounded-[10px] border border-white bg-transparent px-4 text-sm font-medium text-white hover:bg-white/10 hover:text-white md:inline-flex"
+              : "hidden shrink-0 md:inline-flex"
+          }
+        >
+          <Info className="size-4" aria-hidden="true" />
+          ¿Qué significa cada estado?
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-[26rem] max-w-[calc(100vw-2rem)]">
+        <p className="mb-3 text-sm font-semibold">Qué significa cada estado</p>
+        <ul className="flex flex-col gap-2.5">
+          {STATUS_OPTIONS.filter((opt) => opt.value !== "todos").map((opt) => {
+            const status = opt.value as ClientStatus;
+            return (
+              <li key={status} className="flex items-center gap-3">
+                <span className="w-32 shrink-0">
+                  <Badge variant="outline" className={CLIENT_STATUS_BADGE_CLASS[status]}>
+                    {CLIENT_STATUS_LABEL[status]}
+                  </Badge>
+                </span>
+                <span className="text-[13px] text-muted-foreground">{CLIENT_STATUS_DESCRIPTION[status]}</span>
+              </li>
+            );
+          })}
+        </ul>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -531,6 +578,8 @@ export function ClientFilterChips({
           Limpiar
         </Button>
       ) : null}
+
+      <LegendButton tone={tone} />
     </div>
   );
 }

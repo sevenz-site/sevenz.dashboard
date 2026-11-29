@@ -154,11 +154,14 @@ export function ShareActions({
           is 3,47:1 and its label is 17px, so the light theme failed the 4,5:1
           floor the moment the button moved up here. `--brand-whatsapp` is
           6,87:1 and the same value in both themes — see `globals.css`. */}
+      {/* HUGS ITS CONTENT FROM `md` UP, centred (owner's adjustment of 2026-11-29 to the web
+          frames: «"Compartir saldo vía WhatsApp" debe ser hug con el contenido»). Full width only
+          on the phone. `w-fit` with `mx-auto` centres it in a block or a flex column alike. */}
       <button
         type="button"
         disabled={pending}
         onClick={handleRemind}
-        className="flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-brand-secondary px-4 text-[17px] text-brand-whatsapp outline-none transition-colors hover:bg-white/10 focus-visible:border-white focus-visible:ring-3 focus-visible:ring-white/40 disabled:pointer-events-none disabled:opacity-50"
+        className="flex h-10 w-full md:mx-auto md:w-fit items-center justify-center gap-2 rounded-lg border border-brand-secondary px-4 text-[17px] text-brand-whatsapp outline-none transition-colors hover:bg-white/10 focus-visible:border-white focus-visible:ring-3 focus-visible:ring-white/40 disabled:pointer-events-none disabled:opacity-50"
       >
         Compartir saldo vía WhatsApp
         {pending ? (

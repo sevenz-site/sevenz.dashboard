@@ -149,7 +149,10 @@ export default async function ConfirmarFiadoPage({
   const plazo = formatPlazoDias(mov.plazo_dias as number | null);
 
   return (
-    <div className="flex flex-1 flex-col gap-4">
+    <div className="flex flex-1 flex-col gap-4 md:mx-auto md:w-full md:max-w-[560px]">
+      {/* CENTRED 560 PX COLUMN ON THE WEB (owner's approval of 2026-11-29, web proposal frames 9
+          and 10): the width of «Crear producto», so the owner's step screens share one column, and
+          the bottom buttons, which fill their column, stay 560 wide. Nothing changes on a phone. */}
       <ScreenBackRow
         href={`/abonos/nuevo?cliente=${cliente.id}`}
         label="Elegir otro fiado"
