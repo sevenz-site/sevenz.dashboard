@@ -13,6 +13,7 @@ import type { LineaVenta } from "@/components/dashboard/paso-producto";
 import { lineaParaProducto } from "@/lib/barcodes/sale-line";
 import { track } from "@/lib/mixpanel";
 import type { PriceCurrency } from "@/lib/products/price";
+import { useRouter } from "next/navigation";
 
 const QuickProductSheet = dynamic(
   () => import("@/components/dashboard/quick-product-sheet").then((m) => m.QuickProductSheet),
@@ -55,6 +56,7 @@ export function SaleScanner({
   onLinea: (linea: LineaVenta) => void;
   onIrAlCarrito: () => void;
 }) {
+  const router = useRouter();
   const { enabled, registerSaleHandler } = useBarcodeScanner();
   const [camera, setCamera] = useState(false);
   const [status, setStatus] = useState<CameraStatus>("starting");
@@ -236,6 +238,9 @@ export function SaleScanner({
           textoBoton="Guardar y agregar"
           onCreado={async (productId, cantidad, datos) => {
             known.current.set(creando, productId);
+            // CT-184: a product created during a campaign may have just joined it (or left it), and the
+            // page read the promotion when it opened. Refreshing re-reads it without losing the cart.
+            router.refresh();
             setCreando(null);
             const linea = lineaParaProducto(await productoParaVentaPorId(productId), productId, cantidad, datos);
             if (!linea) {

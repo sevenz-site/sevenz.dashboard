@@ -21,6 +21,7 @@ import {
   createProduct,
   editarProductoDesdeVenta,
   productNameTaken,
+  promocionesParaProductoNuevo,
   updateProduct,
   type BloqueosDeEdicion,
 } from "@/app/(app)/productos/actions";
@@ -37,6 +38,9 @@ import {
 } from "@/lib/products/price";
 import { useGroupedAmount } from "@/hooks/use-grouped-amount";
 import { BarcodeField } from "@/components/barcode/barcode-field";
+import { PromoNewProductField } from "@/components/dashboard/promo-new-product-field";
+import { defaultChoices, groupOf, type NewProductPromo, type NewProductPromoChoice } from "@/lib/promotions/new-product";
+import { applyPromotion } from "@/lib/promotions/pricing";
 
 // REGISTRAR UN PRODUCTO SIN SALIR DE LA VENTA — frame `1389:9169`, 2026-10-18.
 //
@@ -176,6 +180,26 @@ export function QuickProductSheet({
   // moment later, and the sheet never waits for it. A failed read leaves `null`, which hides
   // the line; it never blocks the save, which asks for its own rates as before.
   const [ratesHoy, setRatesHoy] = useState<BolivarRates | null>(null);
+  // CT-184 (frames 32 to 34b, approved 2026-11-28): the campaigns on or scheduled, and what the
+  // owner chooses for each. Only when CREATING: an existing product is managed from the
+  // promotion. Asked for when the sheet opens, like the rates; until it answers the block is
+  // not drawn, and a save sent before it goes without choices (the database's default).
+  const [promos, setPromos] = useState<NewProductPromo[]>([]);
+  const [promoChoices, setPromoChoices] = useState<NewProductPromoChoice[]>([]);
+  useEffect(() => {
+    if (!open || editando) return;
+    let vivo = true;
+    promocionesParaProductoNuevo()
+      .then((p) => {
+        if (!vivo) return;
+        setPromos(p);
+        setPromoChoices(defaultChoices(p));
+      })
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
+  }, [open, editando]);
   useEffect(() => {
     if (!open) return;
     let vivo = true;
@@ -203,7 +227,13 @@ export function QuickProductSheet({
   // La coma como separador decimal, igual que en la ficha pública: un tendero
   // venezolano escribe «2,5» antes que «2.5».
   const unidades = Number(cantidad.replace(",", ".")) || 0;
-  const total = Math.round(unitario * unidades * 100) / 100;
+  // CT-184: the button's total carries the campaign the product joins, when it is on now and
+  // reaches the owner's sale -- the price the cart will then charge.
+  const pctHoy = promos.reduce<number | null>((acc, p) => {
+    const g = !p.startsOn && p.saleApplies ? groupOf(p, promoChoices.find((c) => c.promotionId === p.id)) : null;
+    return acc ?? (g ? g.percent : null);
+  }, null);
+  const total = Math.round(applyPromotion(unitario, pctHoy, moneda) * unidades * 100) / 100;
   // `unidades > 0` ENTRA EN EL GUARDIA desde que el campo se puede escribir.
   // Antes el estado era un número que nunca bajaba de 1, así que no hacía
   // falta; ahora el tendero puede dejarlo vacío o en 0 mientras teclea, y sin
@@ -342,6 +372,7 @@ export function QuickProductSheet({
           photoPath,
           description: descripcion.trim() || null,
           barcodes: codigos === undefined ? undefined : listaDeCodigos,
+          promociones: editando ? undefined : promoChoices,
         };
         // THE SAME FIELDS EITHER WAY. The product was created from this sheet with no cost,
         // stock or wholesale price, so writing them back as null changes nothing the owner
@@ -511,6 +542,17 @@ export function QuickProductSheet({
               </>
             )}
           </div>
+
+          {/* CT-184: the campaign block, under the price (frames 32 to 34b). */}
+          {!editando ? (
+            <PromoNewProductField
+              promos={promos}
+              choices={promoChoices}
+              onChange={setPromoChoices}
+              withWholesale={false}
+              disabled={guardando}
+            />
+          ) : null}
 
           {sinCantidad ? null : (
           <div className="flex flex-col gap-1">

@@ -23,6 +23,8 @@ import type { CostCurrency, PriceCurrency, PriceTier } from "@/lib/products/pric
 import { foldForSearch } from "@/lib/search/fold";
 import { normalizeBarcodeList } from "@/lib/barcodes/normalize";
 import { storageFileExists } from "@/lib/storage-file-exists";
+import { businessToday, lastDay } from "@/lib/promotions/rules";
+import type { NewProductPromo, NewProductPromoChoice } from "@/lib/promotions/new-product";
 import {
   errorDeNombreDeCategoria,
   limpiarNombreDeCategoria,
@@ -216,6 +218,9 @@ export type ProductInput = {
   // form that never shows the field (the switch is off, or an older screen) can never
   // wipe a product's codes by saving. An empty list removes them all.
   barcodes?: string[];
+  // CT-184: what the owner chose for each campaign that is on or scheduled (frames 32 to 37).
+  // Absent: the database decides as before (a «Todos los productos» group takes the product).
+  promociones?: NewProductPromoChoice[];
 };
 
 type Checked = {
@@ -814,6 +819,19 @@ export async function createProduct(input: ProductInput): Promise<ProductResult>
     return rechazar("db_error", "No pudimos guardar el producto. Intenta de nuevo.");
   }
 
+  // ── THE CAMPAIGNS, WITH THE PRODUCT OR NOT AT ALL (CT-184, 2026-11-28) ──
+  //
+  // Applied before anything else hangs off the product, so that on a failure the product row
+  // can be deleted whole and the owner reads «No pudimos guardar el producto». The worst case
+  // this prevents: the product saved and its choice lost, so it is sold with a discount the
+  // owner unticked -- or without the one he ticked -- and nothing says so.
+  const promoFallo = await aplicarPromociones(supabase, user.id, data.id, input.promociones);
+  if (promoFallo) {
+    console.error("[createProduct] promociones:", promoFallo);
+    await supabase.from("products").delete().eq("id", data.id).eq("owner_id", user.id);
+    return rechazar("db_error", "No pudimos guardar el producto. Intenta de nuevo.");
+  }
+
   // Both run whatever the other says: a failed price write must not leave the codes unsaved.
   const avisoSatelites = await writeSatellites(supabase, data.id, checked, input, extras);
   const avisoCodigos = await writeBarcodes(supabase, user.id, data.id, codigos.codes);
@@ -846,6 +864,100 @@ export async function createProduct(input: ProductInput): Promise<ProductResult>
     user.email,
   );
   return { error: aviso, id: data.id };
+}
+
+// ── THE CAMPAIGNS A NEW PRODUCT CAN JOIN OR LEAVE (CT-184, frames 32 to 37) ──
+//
+// Every promotion of the owner that is on (active or extended) or scheduled, with its «Todos
+// los productos» group and its chosen groups. Read by the quick sheet and «Crear producto» when
+// they open. Owner-checked explicitly (CLAUDE.md). Empty on any error: the forms then show no
+// checkbox and the product behaves as it always did.
+export async function promocionesParaProductoNuevo(): Promise<NewProductPromo[]> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return [];
+  try {
+    const [{ data: owner }, { data: promos, error }] = await Promise.all([
+      supabase.from("owners").select("country").eq("id", user.id).single(),
+      supabase
+        .from("promotions")
+        .select("*, promotion_groups(id, percent, wholesale_percent, all_products, position, promotion_group_items(kind, products(name)))")
+        .eq("owner_id", user.id),
+    ]);
+    if (error) throw new Error(error.message);
+    const country = (owner?.country as string | null) ?? null;
+    const today = businessToday(country);
+    type G = { id: string; percent: number; wholesale_percent: number | null; all_products: boolean; position: number; promotion_group_items: { kind: string; products: { name: string } | null }[] };
+    return (promos ?? [])
+      .filter((p) => {
+        const endedOn = p.ended_at ? businessToday(country, new Date(p.ended_at as string)) : null;
+        const last = lastDay({ endsOn: p.ends_on as string, extendedUntil: (p.extended_until as string | null) ?? null, endedOn });
+        return last >= today && last >= (p.starts_on as string);
+      })
+      .sort((a, b) => String(a.starts_on).localeCompare(String(b.starts_on)))
+      .map((p) => {
+        const groups = ((p.promotion_groups ?? []) as G[]).sort((a, b) => a.position - b.position);
+        const toGroup = (g: G) => {
+          const included = g.promotion_group_items.filter((i) => i.kind === "include");
+          return {
+            groupId: g.id,
+            percent: Number(g.percent),
+            wholesalePercent: g.wholesale_percent == null ? null : Number(g.wholesale_percent),
+            names: included.map((i) => i.products?.name ?? "").filter(Boolean).slice(0, 2),
+            count: included.length,
+          };
+        };
+        const all = groups.find((g) => g.all_products);
+        return {
+          id: p.id as string,
+          name: p.name as string,
+          startsOn: (p.starts_on as string) > today ? (p.starts_on as string) : null,
+          all: all ? toGroup(all) : null,
+          chosen: groups.filter((g) => !g.all_products).map(toGroup),
+          saleApplies: "channel_sale_cash" in p ? p.channel_sale_cash !== false || p.channel_sale_credit !== false : true,
+        };
+      });
+  } catch (e) {
+    console.error("[promocionesParaProductoNuevo]", e instanceof Error ? e.message : e);
+    return [];
+  }
+}
+
+// What `createProduct` writes for the owner's choices. Each campaign and group is checked
+// against the owner and against each other, never trusted from the browser: an unticked
+// «Todos» adds an exclusion to THAT promotion's «all» group; a ticked chosen group adds an
+// inclusion to a group of THAT promotion. Returns the error text, or null.
+async function aplicarPromociones(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  ownerId: string,
+  productId: string,
+  choices: NewProductPromoChoice[] | undefined,
+): Promise<string | null> {
+  const list = (choices ?? []).filter((c) => c && typeof c.promotionId === "string");
+  if (list.length === 0) return null;
+  const { data: groups, error } = await supabase
+    .from("promotion_groups")
+    .select("id, promotion_id, all_products")
+    .eq("owner_id", ownerId)
+    .in("promotion_id", list.map((c) => c.promotionId));
+  if (error) return error.message;
+  const rows: { owner_id: string; promotion_id: string; group_id: string; product_id: string; kind: "include" | "exclude" }[] = [];
+  for (const c of list) {
+    const ofPromo = (groups ?? []).filter((g) => g.promotion_id === c.promotionId);
+    const all = ofPromo.find((g) => g.all_products);
+    if (all && c.apply === false) {
+      rows.push({ owner_id: ownerId, promotion_id: c.promotionId, group_id: all.id, product_id: productId, kind: "exclude" });
+    } else if (!all && c.apply === true) {
+      const g = ofPromo.find((x) => x.id === c.groupId && !x.all_products) ?? (ofPromo.length === 1 ? ofPromo[0] : undefined);
+      if (!g) return `grupo ajeno o ambiguo en ${c.promotionId}`;
+      rows.push({ owner_id: ownerId, promotion_id: c.promotionId, group_id: g.id, product_id: productId, kind: "include" });
+    }
+  }
+  if (rows.length === 0) return null;
+  const { error: insError } = await supabase.from("promotion_group_items").insert(rows);
+  return insError ? insError.message : null;
 }
 
 // HOW MANY PHOTOS THE PRODUCT ENDED UP WITH, read back after saving: the cover plus the rows

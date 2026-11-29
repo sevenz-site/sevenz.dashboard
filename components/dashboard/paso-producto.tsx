@@ -39,6 +39,7 @@ import type { DatosRapidos } from "@/components/dashboard/quick-product-sheet";
 import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 import { ownerPercent, priceToday, type OwnerPromotion } from "@/lib/promotions/owner";
 import { reaches } from "@/lib/promotions/channels";
+import { useRouter } from "next/navigation";
 
 const QuickProductSheet = dynamic(
   () => import("@/components/dashboard/quick-product-sheet").then((m) => m.QuickProductSheet),
@@ -124,6 +125,7 @@ export function PasoProducto({
    */
   onProductoEditado?: (productId: string) => void;
 }) {
+  const router = useRouter();
   const [query, setQuery] = useState("");
   // WHICH CURRENCIES A CARD AND THE PRODUCT SHEET MAY OFFER. The ledger's, or the
   // order block's alone; a product with no price in it shows «Sin precio» and
@@ -446,6 +448,9 @@ export function PasoProducto({
           monedas={catalogo?.monedasDelLibro ?? []}
           onCreado={async (productId, cantidad, datos) => {
             setCreando(false);
+            // CT-184: a product created during a campaign may have just joined it (or left it), and the
+            // page read the promotion when it opened. Refreshing re-reads it without losing the cart.
+            router.refresh();
             // The grid is refreshed so the new product shows up where it sorts.
             setRecarga((n) => n + 1);
             // SE PIDE EL PRODUCTO RECIÉN CREADO ANTES DE METERLO AL CARRITO, y

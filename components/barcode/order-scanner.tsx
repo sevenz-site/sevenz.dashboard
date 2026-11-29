@@ -13,6 +13,7 @@ import { agregarAlBloque, type LineaDelPedidoParaEditar } from "@/lib/orders/edi
 import { escalonParaCantidad, precioEnMoneda } from "@/lib/products/public-pricing";
 import { track } from "@/lib/mixpanel";
 import { currencyName, type PriceCurrency } from "@/lib/products/price";
+import { useRouter } from "next/navigation";
 
 const QuickProductSheet = dynamic(
   () => import("@/components/dashboard/quick-product-sheet").then((m) => m.QuickProductSheet),
@@ -46,6 +47,7 @@ export function OrderScanner({
   lineasDelBloque: { id: string; productId: string | null; cantidadPedida: number }[];
   lineasDelPedido: LineaDelPedidoParaEditar[];
 }) {
+  const router = useRouter();
   const { enabled, registerSaleHandler } = useBarcodeScanner();
   const [camera, setCamera] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
@@ -150,6 +152,9 @@ export function OrderScanner({
           textoBoton="Guardar y agregar"
           onCreado={async (productId, cantidad) => {
             setCreando(null);
+            // CT-184: a product created during a campaign may have just joined it (or left it), and the
+            // page read the promotion when it opened. Refreshing re-reads it without losing the cart.
+            router.refresh();
             const error = await agregar(productId, cantidad).catch(() => "No pudimos agregarlo al pedido.");
             if (error) toast.error(`Guardamos el producto, pero no lo agregamos: ${error}`);
           }}
