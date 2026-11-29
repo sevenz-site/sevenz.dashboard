@@ -429,6 +429,7 @@ function LegendButton({ tone }: { tone: "light" | "dark" }) {
           type="button"
           variant="outline"
           size="sm"
+          aria-label="¿Qué significa cada estado?"
           className={
             tone === "dark"
               ? "hidden h-[38px] shrink-0 rounded-[10px] border border-white bg-transparent px-4 text-sm font-medium text-white hover:bg-white/10 hover:text-white md:inline-flex"
@@ -436,7 +437,12 @@ function LegendButton({ tone }: { tone: "light" | "dark" }) {
           }
         >
           <Info className="size-4" aria-hidden="true" />
-          ¿Qué significa cada estado?
+          {/* «Estados» BELOW 1024 PX (owner's decision of 2026-11-29: «acórtalo a "Estados" en ese
+              ancho»). At 768 with the sidebar open the row has 480 px, and the full label sat cut
+              off at its end, reachable only by scrolling the row sideways. The accessible name
+              stays the full question at every width. */}
+          <span className="lg:hidden">Estados</span>
+          <span className="hidden lg:inline">¿Qué significa cada estado?</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-[26rem] max-w-[calc(100vw-2rem)]">
