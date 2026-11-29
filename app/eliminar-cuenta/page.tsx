@@ -10,8 +10,8 @@ import { WebDeletionFlow } from "./flow";
 // Frames «Eliminar · 6-8» drew the form on sevenz.site and promised «un enlace». The owner
 // changed it on 2026-11-28 to a code («un código sin enlace»), which needs a server between
 // the two steps, so the form lives here, on the app's host, and sevenz.site is a static
-// page that links to it. The frames are to be redrawn to match (pending: the Figma bridge
-// was down that day).
+// page that links to it. The frames were redrawn to match and approved by the owner on
+// 2026-11-29 (section «Propuesta · Play Store, fase 1», node 2223-23082).
 
 export const metadata: Metadata = {
   title: "Sevenz — Eliminar tu cuenta",
