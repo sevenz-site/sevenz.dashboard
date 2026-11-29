@@ -160,7 +160,8 @@ export function CuentasTabla({
         id: "vence",
         // Se ordena por los días que quedan, no por el texto. Ordenar
         // "venció hace 3 días" alfabéticamente no significa nada.
-        accessorFn: (c) => c.dias_restantes ?? 9999,
+        // A deleted account has nothing left to expire: it sorts with the «—» rows.
+        accessorFn: (c) => (eliminaciones[c.owner_id] === "eliminada" ? 9999 : c.dias_restantes ?? 9999),
         header: ({ column }) => (
           <Button
             type="button"
@@ -174,6 +175,11 @@ export function CuentasTabla({
           </Button>
         ),
         cell: ({ row }) => {
+          // PL-48 step 1.3, fixed on 2026-11-29 with the owner's go-ahead: a deleted account
+          // kept showing its demo countdown («91 d.»), as if it could still expire.
+          if (eliminaciones[row.original.owner_id] === "eliminada") {
+            return <span className="text-xs text-muted-foreground">—</span>;
+          }
           const d = row.original.dias_restantes;
           if (row.original.estado === "demo" && d !== null) {
             // Rojo desde los 15 días, no solo al vencer. A petición, y tiene
@@ -203,14 +209,19 @@ export function CuentasTabla({
       {
         id: "acciones",
         header: "",
-        cell: ({ row }) => (
-          // stopPropagation: sin esto, pulsar "Dar demo" abriría ADEMÁS la
-          // ficha, y el diálogo se montaría sobre una página que ya se está
-          // yendo. Mismo patrón y mismo motivo que en papelera-table.
-          <div className="flex items-center justify-end gap-2" onClick={(e) => e.stopPropagation()}>
-            <CuentaAcciones cuenta={row.original} />
-          </div>
-        ),
+        cell: ({ row }) =>
+          // PL-48 step 1.3, fixed on 2026-11-29 with the owner's go-ahead: «Registrar pago»,
+          // «Dar demo», «Cambiar plan» and «Marcar como prueba» stayed on a deleted account, a
+          // business that no longer exists. Its row still opens its record (the arrow), which
+          // the owner keeps for the history (decision of 2026-11-28).
+          eliminaciones[row.original.owner_id] === "eliminada" ? null : (
+            // stopPropagation: sin esto, pulsar "Dar demo" abriría ADEMÁS la
+            // ficha, y el diálogo se montaría sobre una página que ya se está
+            // yendo. Mismo patrón y mismo motivo que en papelera-table.
+            <div className="flex items-center justify-end gap-2" onClick={(e) => e.stopPropagation()}>
+              <CuentaAcciones cuenta={row.original} />
+            </div>
+          ),
       },
       {
         id: "abrir",

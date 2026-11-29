@@ -21,5 +21,11 @@ export async function accionBorrarCuenta(_prev: BorrarState, formData: FormData)
   revalidatePath("/admin/cuentas");
   if (!r.ok) return { error: r.error, ok: false, resumen: null };
   const filas = Object.values(r.deleted).reduce((a, b) => a + b, 0);
-  return { error: null, ok: true, resumen: `Cuenta eliminada: ${filas} registros y ${r.files} archivos borrados.` };
+  return { error: null, ok: true, resumen: `Cuenta eliminada: ${count(filas, "registro", "registros")} y ${count(r.files, "archivo", "archivos")} borrados.` };
+}
+
+// Singular and plural, written out. Until 2026-11-29 the summary said «1 registros» for an
+// account that had only its own row, found while capturing the release document.
+function count(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
 }
