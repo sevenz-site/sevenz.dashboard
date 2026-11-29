@@ -33,6 +33,8 @@ import { ClientStatusLegend, useClientFilters } from "@/components/dashboard/cli
 import { ClientSearchInline } from "@/components/dashboard/client-search-sheet";
 import { useSharedClientFilters } from "@/components/dashboard/client-filter-context";
 import { ExchangeRateBalanceDisplay } from "@/components/exchange-rate-balance-display";
+import { useHiddenBalances } from "@/hooks/use-hidden-balances";
+import { conHoy } from "@/lib/exchange-rate/format";
 import { useTour } from "@/components/dashboard/tour-context";
 import { cn } from "@/lib/utils";
 import { track } from "@/lib/mixpanel";
@@ -123,6 +125,24 @@ export function ClientTable({
   const safePage = Math.min(page, pageCount);
   const pagedRows = sortedRows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
+  // INICIO'S EYE HIDES THE CLIENTS' AMOUNTS TOO (owner's request of 2026-11-29, before the
+  // v0.15.0 launch: «los botones del inicio de ocultar saldos de por cobrar y ventas deben
+  // ocultar también los saldos de la tabla y cards de clientes debajo en el home»). The same
+  // switch as the two cards above (`useHiddenBalances`, remembered between visits), so covering
+  // the total and leaving each client's debt in plain sight under it cannot happen. Only on
+  // Inicio (`source === "cartera"`), as asked: Clientes and Malas pagas keep their amounts.
+  // What stays: the status chips, the flags, «Puntaje» and «Último abono», none of them an amount.
+  const [montosOcultos] = useHiddenBalances();
+  const ocultarMontos = montosOcultos && source === "cartera";
+  // A hidden amount at the table's size, with its «hoy» line masked the same way
+  // (`HideableBalance`, «•••••• hoy»), so the row keeps its height.
+  const montoOculto = (conLineaHoy: boolean) => (
+    <div className="flex flex-col gap-0.5">
+      <p className="text-lg font-semibold tabular-nums">••••••</p>
+      {conLineaHoy ? <p className="text-xs text-muted-foreground tabular-nums">{conHoy("••••••")}</p> : null}
+    </div>
+  );
+
   // «Ver más», «Compartir saldo» and «Recordar por WhatsApp»: one copy for the table's last
   // column and the 768–1023 px cards, so the two widths offer the same three things.
   const acciones = (row: (typeof sortedRows)[number]) => (
@@ -209,6 +229,7 @@ export function ClientTable({
                       balanceUsd={row.balance_usd}
                       balanceEur={row.balance_eur}
                       ledger={ledger}
+                      ocultarMonto={ocultarMontos}
                     />
                     </div>
                   </button>
@@ -250,6 +271,7 @@ export function ClientTable({
                           balanceUsd={row.balance_usd}
                           balanceEur={row.balance_eur}
                           ledger={ledger}
+                          ocultarMonto={ocultarMontos}
                         />
                       </button>
                       <div className="shrink-0 pr-2">{acciones(row)}</div>
@@ -369,25 +391,31 @@ export function ClientTable({
                         {rateContext ? (
                           <>
                             <TableCell className="tabular-nums">
-                              <ExchangeRateBalanceDisplay
-                                balance={row.balance_usd}
-                                currency="USD"
-                                ledger={ledger}
-                                size="sm"
-                              />
+                              {ocultarMontos ? montoOculto(true) : (
+                                <ExchangeRateBalanceDisplay
+                                  balance={row.balance_usd}
+                                  currency="USD"
+                                  ledger={ledger}
+                                  size="sm"
+                                />
+                              )}
                             </TableCell>
                             <TableCell className="tabular-nums">
-                              <ExchangeRateBalanceDisplay
-                                balance={row.balance_eur}
-                                currency="EUR"
-                                ledger={ledger}
-                                size="sm"
-                              />
+                              {ocultarMontos ? montoOculto(true) : (
+                                <ExchangeRateBalanceDisplay
+                                  balance={row.balance_eur}
+                                  currency="EUR"
+                                  ledger={ledger}
+                                  size="sm"
+                                />
+                              )}
                             </TableCell>
                           </>
                         ) : (
                           <TableCell className="tabular-nums">
-                            <ExchangeRateBalanceDisplay balance={row.balance} currency={null} ledger={null} size="sm" />
+                            {ocultarMontos ? montoOculto(false) : (
+                              <ExchangeRateBalanceDisplay balance={row.balance} currency={null} ledger={null} size="sm" />
+                            )}
                           </TableCell>
                         )}
                         <TableCell>
