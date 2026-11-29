@@ -577,6 +577,8 @@ export function NuevaVenta({
           photoPath: c.registro?.photoPath ?? null,
           description: c.registro?.description ?? "",
           paymentMethod: c.registro?.paymentMethod ?? null,
+          // The prevista box applies to what is paid now as well as to the fiado left over.
+          usarPrevista: c.registro?.usarPrevista === true,
         })),
       saldoAFavor: cuentas
         .filter((c) => c.saldoUsado > 0)
@@ -1567,7 +1569,7 @@ function PasoPago({
   onContinuar: () => void;
   guardar: () => void;
   rates: BolivarRates | null;
-  prevista: { fecha: string } | null;
+  prevista: { fecha: string; usd: number; eur: number } | null;
   ownerId: string;
 }) {
   const [cobrando, setCobrando] = useState<PriceCurrency | null>(null);

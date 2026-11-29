@@ -97,9 +97,10 @@ export type ProductosParaVenta = {
   // `entry_currency` desde la migración `022`. El USDT no porque vuelve con
   // el paso 11 (`CT-79`).
   monedasDelLibro: PriceCurrency[];
-  // La fecha de la tasa prevista, si la hay. Solo para la casilla de la hoja
-  // de cobro: la cifra nunca viaja desde el navegador.
-  prevista: { fecha: string } | null;
+  // La tasa prevista, si la hay, for the payment sheet's checkbox. Its figures travel TO the
+  // browser so the sheet can show the equivalence it will produce; they never travel back: the
+  // server looks the prevista up again when it saves (see `registrarVenta`).
+  prevista: { fecha: string; usd: number; eur: number } | null;
   // How many products match the search and category, across every page. Set by the
   // paged search; absent on the one-product reads.
   total?: number;
@@ -163,7 +164,13 @@ type ContextoDeVenta =
       // eso necesita su FECHA, que es lo que el tendero lee. La cifra no viaja
       // al servidor: allí se vuelve a buscar, porque un número que llega del
       // navegador podría sellar cualquier cosa en el respaldo de un fiado.
-      prevista: { fecha: string } | null;
+      //
+      // ITS FIGURES DO GO TO THE BROWSER since 2026-11-29, one way only. With just the date, the
+      // sheet converted the bolívares with today's rate while the box said «prevista», so the
+      // box changed nothing the shopkeeper could see (owner's report of that day, with a
+      // screenshot). The screen needs the number to show the right equivalence; the server
+      // still ignores any number from the browser and re-reads its own.
+      prevista: { fecha: string; usd: number; eur: number } | null;
     }
   | { ok: false; error: string };
 
@@ -192,7 +199,9 @@ async function contextoDeVenta(
     ok: true,
     rates,
     monedasDelLibro: ["USD", "EUR"],
-    prevista: resultado.context.prevista ? { fecha: resultado.context.prevista.fecha } : null,
+    prevista: resultado.context.prevista
+      ? { fecha: resultado.context.prevista.fecha, usd: resultado.context.prevista.usd, eur: resultado.context.prevista.eur }
+      : null,
   };
 }
 
@@ -973,6 +982,12 @@ export type PagoDeVentaEntrada = {
   // still on the code from before it sends none, and the payment is stored without one, which
   // the Reportes chart counts as «Sin registrar». A value outside the book's list is refused.
   paymentMethod?: PaymentMethod | null;
+  // «Aplicar tasa BCV prevista» for THIS payment (owner's report of 2026-11-29). A flag, not a
+  // figure, exactly like `CreditoDeVentaEntrada.usarPrevista`: the rate is sealed from the
+  // server's own prevista, through `resolveMovementRateSnapshot`, the abono's door. Until that
+  // day the flag reached only the fiado left over, so a sale paid in bolívares with the box
+  // ticked sealed (and showed) today's rate.
+  usarPrevista?: boolean;
 };
 
 // EL PLAZO DEL RESTO QUE QUEDA FIADO, por moneda. Va por moneda porque una
@@ -1542,7 +1557,16 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       if (!pago.entryAmount || !Number.isFinite(pago.entryAmount) || pago.entryAmount <= 0) {
         return rechazar("invalid_amount", "Revisa el monto en bolívares.");
       }
-      const tasa = pago.currency === "USD" ? rates.usd : rates.eur;
+      let tasa = pago.currency === "USD" ? rates.usd : rates.eur;
+      // THE PREVISTA, WHEN THE BOX WAS TICKED: the same resolver the abono and the fiado use, so
+      // the three agree on what «prevista» means and on when it stops applying (once its date is
+      // today in Caracas it is simply today's rate, and the flag is ignored without noise).
+      if (pago.usarPrevista === true) {
+        const sello = await resolveMovementRateSnapshot(supabase, user.id, libroDeMoneda(pago.currency), true);
+        if (sello.ok && sello.snapshot.rateModeUsed === "BCV_PREVISTA" && sello.snapshot.exchangeRateUsed) {
+          tasa = sello.snapshot.exchangeRateUsed;
+        }
+      }
       if (!tasa || tasa <= 0) {
         return rechazar("rate_missing", "Ahora mismo no tenemos la tasa del BCV para convertir los bolívares.");
       }

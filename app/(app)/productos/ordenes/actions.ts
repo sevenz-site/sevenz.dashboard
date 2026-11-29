@@ -312,6 +312,8 @@ async function registrarElPedido(
             photoPath: entrada.pago.photoPath,
             description: entrada.pago.description || null,
             paymentMethod: entrada.pago.paymentMethod ?? null,
+            // The box on 3/4 Pago applies to the payment too, not only to the fiado left over.
+            usarPrevista: entrada.pago.usarPrevista === true,
           },
         ]
       : [];

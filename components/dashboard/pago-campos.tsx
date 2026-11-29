@@ -212,7 +212,7 @@ export function PagoCampos({
   // Lo que suma la venta en esta moneda, para la tarjeta de arriba.
   total: number;
   rates: BolivarRates | null;
-  prevista: { fecha: string } | null;
+  prevista: { fecha: string; usd: number; eur: number } | null;
   inicial: Registro | null;
   onGuardar: (r: Registro) => void;
   // THE TOTAL CARD AT THE TOP. The sheet needs it: it covers the whole phone,
@@ -252,6 +252,12 @@ export function PagoCampos({
   etiquetaBoton?: string;
 }) {
   const tasa = rates ? (moneda === "EUR" ? rates.eur : rates.usd) : null;
+  // THE PREVISTA'S RATE FOR THIS BOOK. Until 2026-11-29 the sheet only had the prevista's date:
+  // the box was drawn and sent, but every bolívar was converted with `tasa`, today's, so ticking
+  // it changed nothing on screen and the payment was sealed at today's rate (owner's report that
+  // day, with a screenshot of €2,80 staying €2,80). `tasa` stays today's for the «hoy» figures;
+  // what is CHARGED goes through `tasaDeCobro`, below.
+  const tasaPrevista = prevista ? (moneda === "EUR" ? prevista.eur : prevista.usd) : null;
 
   // ── EN QUÉ MONEDA LE ENTREGAN ───────────────────────────────────────
   //
@@ -300,7 +306,9 @@ export function PagoCampos({
 
   const enEntrega = (enElLibro: number) =>
     formatAmountForInput(
-      entregaInicial === "VES" && tasa ? enElLibro * tasa : enElLibro,
+      entregaInicial === "VES" && tasa
+        ? enElLibro * (inicial?.usarPrevista && tasaPrevista ? tasaPrevista : tasa)
+        : enElLibro,
       COMO_SE_ESCRIBE,
     );
 
@@ -335,6 +343,10 @@ export function PagoCampos({
   const [usarPrevista, setUsarPrevista] = useState(
     inicial?.usarPrevista ?? false,
   );
+  // THE RATE THE BOLÍVARES ARE CONVERTED WITH: the prevista when the box is ticked, today's
+  // otherwise. One name for every conversion of what is charged (the equivalence and the
+  // currency switch), so they cannot disagree with each other or with what the server seals.
+  const tasaDeCobro = usarPrevista && tasaPrevista ? tasaPrevista : tasa;
   const [photoPath, setPhotoPath] = useState<string | null>(
     inicial?.photoPath ?? null,
   );
@@ -376,7 +388,7 @@ export function PagoCampos({
   // queda a un céntimo de lo que falta, se usa lo que falta. Un céntimo de
   // holgura sobre una conversión no inventa dinero; un fiado fantasma sí
   // ensucia el saldo de alguien para siempre.
-  const convertido = entregaEnOtraMoneda && tasa ? entregado / tasa : entregado;
+  const convertido = entregaEnOtraMoneda && tasaDeCobro ? entregado / tasaDeCobro : entregado;
 
   // EL CÉNTIMO QUE CONVIERTE UNA VENTA PAGADA EN UN FIADO. 5.756,66 Bs a
   // 985,73 dan 5,8399… que redondea bien, pero con otras cifras la división
@@ -707,11 +719,12 @@ export function PagoCampos({
                           // abrir y se ensuciaría al tocar el desplegable
                           // — que es peor que verse mal desde el principio.
                           const actual = parseAmount(monto) ?? 0;
+                          const t = tasaDeCobro ?? tasa;
                           setMonto(
                             formatAmountForInput(
                               siguiente === "VES"
-                                ? actual * tasa
-                                : actual / tasa,
+                                ? actual * t
+                                : actual / t,
                               COMO_SE_ESCRIBE,
                             ),
                           );
@@ -748,7 +761,27 @@ export function PagoCampos({
             <label className="flex cursor-pointer items-center gap-2 text-xs">
               <Checkbox
                 checked={usarPrevista}
-                onCheckedChange={(v) => setUsarPrevista(v === true)}
+                onCheckedChange={(v) => {
+                  const marcada = v === true;
+                  // THE FULL TOTAL FOLLOWS THE RATE; A FIGURE THE SHOPKEEPER CHOSE DOES NOT. The
+                  // sheet opens with the whole total already in bolívares, at today's rate. Left
+                  // alone, ticking the box would turn that cash sale into a fiado of a few cents
+                  // (the same bolívares buy less at the prevista), which nobody asked for. So when
+                  // the field still holds the whole total at the rate in use, it is re-expressed
+                  // at the new one and the sale stays de contado. Any other figure was decided by
+                  // the shopkeeper and is kept as typed: only its equivalence changes («SIEMPRE
+                  // MANDA EL MONTO QUE TECLEÓ EL TENDERO»).
+                  const antes = usarPrevista && tasaPrevista ? tasaPrevista : tasa;
+                  const despues = marcada && tasaPrevista ? tasaPrevista : tasa;
+                  const actual = parseAmount(monto);
+                  // `total`, the figure the field opens with, and not `totalVigente`, which
+                  // already depends on the chip this very amount decides.
+                  if (antes && despues && actual != null && total > 0
+                    && Math.abs(actual - total * antes) < 0.005) {
+                    setMonto(formatAmountForInput(total * despues, COMO_SE_ESCRIBE));
+                  }
+                  setUsarPrevista(marcada);
+                }}
               />
               Aplicar tasa BCV prevista para el {formatCalendarDate(prevista.fecha)}
             </label>
@@ -905,7 +938,10 @@ export function PagoCampos({
             // volver a elegirlos si el tendero baja el monto y lo sube.
             plazo,
             cuotas,
-            usarPrevista,
+            // ONLY WHILE THE BOX IS ON SCREEN. Ticked and then the currency switched back to the
+            // book's, the box disappears but the state stays true; sent anyway, it would seal the
+            // fiado left over at the prevista with nothing on screen saying so.
+            usarPrevista: usarPrevista && prevista != null && entregaEnOtraMoneda,
             photoPath,
             description: descripcion.trim(),
             paymentMethod: hayCobro ? metodo : null,

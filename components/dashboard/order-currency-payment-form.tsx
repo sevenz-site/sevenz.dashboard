@@ -106,7 +106,7 @@ export function OrderCurrencyPaymentForm({
   // cuenta que `OrderTotalCard`, y por eso las dos leen lo mismo.
   lineas: LineaSelladaDelBloque[];
   rates: BolivarRates | null;
-  prevista: { fecha: string } | null;
+  prevista: { fecha: string; usd: number; eur: number } | null;
   // La pantalla del cliente, con su ficha emparejada si la había.
   hrefCliente: string;
   hrefPedido: string;
