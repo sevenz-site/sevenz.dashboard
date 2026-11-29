@@ -198,16 +198,22 @@ export async function pendingOrdersMoney(
 // there is no EUR→USD rate anywhere in this product, only BCV to bolívares,
 // so adding two currencies into a single figure would be inventing one. A
 // shopkeeper reading "total: 45" would have no way to know what 45 means.
+// `listAmount` (CT-184): the same total at the prices before the promotion, from each line's
+// sealed `list_price` (migration 228). Equal to `amount` when no line carried one; the order
+// detail strikes it through when it is higher (CLAUDE.md, «Todo descuento se ve»).
 export function totalsByCurrency(
-  items: Pick<CatalogOrderItemRow, "quantity" | "unit_price" | "currency">[],
-): { currency: string; amount: number }[] {
-  const byCurrency = new Map<string, number>();
+  items: (Pick<CatalogOrderItemRow, "quantity" | "unit_price" | "currency"> & { list_price?: number | null })[],
+): { currency: string; amount: number; listAmount: number }[] {
+  const byCurrency = new Map<string, { amount: number; listAmount: number }>();
   for (const item of items) {
-    const line = Number(item.quantity) * Number(item.unit_price);
-    byCurrency.set(item.currency, (byCurrency.get(item.currency) ?? 0) + line);
+    const q = Number(item.quantity);
+    const acc = byCurrency.get(item.currency) ?? { amount: 0, listAmount: 0 };
+    acc.amount += q * Number(item.unit_price);
+    acc.listAmount += q * Number(item.list_price ?? item.unit_price);
+    byCurrency.set(item.currency, acc);
   }
   return [...byCurrency.entries()]
-    .map(([currency, amount]) => ({ currency, amount }))
+    .map(([currency, t]) => ({ currency, amount: t.amount, listAmount: t.listAmount }))
     .sort((a, b) => a.currency.localeCompare(b.currency));
 }
 
