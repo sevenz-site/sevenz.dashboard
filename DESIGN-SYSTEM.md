@@ -569,6 +569,10 @@ web follows them; one that does not is the drift these were written to stop.
   item's name as a `tooltip` and its own fold button in its header; it reopens as it was left
   (`sidebar_state`). Its `TooltipProvider` lives in `app-sidebar.tsx`: `Tooltip` throws without
   one, and the first build without it took every screen down in dev.
+- **One fold button, the sidebar's.** The app bar (Reportes, Subir libreta, Mi negocio,
+  Notificaciones) had its own and the owner removed it on 2026-11-29 after seeing both 50 px
+  apart (*«sí, quítalo»*). Do not add another on a screen: the sidebar's is on all of them, and
+  Ctrl+B works everywhere.
 
 ## The document field takes digits and nothing else
 

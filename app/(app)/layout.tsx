@@ -4,8 +4,7 @@ import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
 import Image from "next/image";
 import { AppSidebar } from "@/components/app-sidebar";
-import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
-import { Separator } from "@/components/ui/separator";
+import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { TourProvider } from "@/components/dashboard/tour-provider";
 import { NotificationsButton } from "@/components/dashboard/notifications-button";
 import { SidebarMenuTrigger } from "@/components/dashboard/sidebar-menu-trigger";
@@ -119,13 +118,15 @@ export default async function AppLayout({ children }: { children: React.ReactNod
                 {/* Phone: the sidebar trigger on the left, the full wordmark on
                     the right — the business name moved under Cartera's greeting
                     and the bottom bar no longer carries "Menú", so this trigger
-                    is the only way into the sidebar there. Desktop keeps its own
-                    trigger on the left beside the business name. Swapped with
-                    CSS rather than a JS check so neither version flashes on
-                    load. */}
+                    is the only way into the sidebar there. Swapped with CSS
+                    rather than a JS check so neither version flashes on load.
+
+                    NO FOLD BUTTON HERE ON A COMPUTER since 2026-11-29 (owner's
+                    decision: «sí, quítalo», after seeing both side by side).
+                    The sidebar carries its own in its header, on every screen,
+                    so this one sat 50 px from it doing the same thing. Folding
+                    is still there, in the sidebar and with Ctrl+B. */}
                 <SidebarMenuTrigger className="-ml-1 md:hidden" />
-                <SidebarTrigger className="-ml-1 hidden md:flex" />
-                <Separator orientation="vertical" className="mr-2 hidden h-4 md:block" />
                 <span className="hidden text-sm font-medium text-muted-foreground md:inline">
                   {owner?.business_name || "Mi negocio"}
                 </span>
