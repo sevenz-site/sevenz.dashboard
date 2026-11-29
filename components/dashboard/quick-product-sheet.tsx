@@ -39,7 +39,7 @@ import {
 import { useGroupedAmount } from "@/hooks/use-grouped-amount";
 import { BarcodeField } from "@/components/barcode/barcode-field";
 import { PromoNewProductField } from "@/components/dashboard/promo-new-product-field";
-import { defaultChoices, groupOf, type NewProductPromo, type NewProductPromoChoice } from "@/lib/promotions/new-product";
+import { changedChoices, groupOf, initialChoices, type NewProductPromo, type NewProductPromoChoice } from "@/lib/promotions/new-product";
 import { applyPromotion } from "@/lib/promotions/pricing";
 
 // REGISTRAR UN PRODUCTO SIN SALIR DE LA VENTA — frame `1389:9169`, 2026-10-18.
@@ -181,25 +181,29 @@ export function QuickProductSheet({
   // the line; it never blocks the save, which asks for its own rates as before.
   const [ratesHoy, setRatesHoy] = useState<BolivarRates | null>(null);
   // CT-184 (frames 32 to 34b, approved 2026-11-28): the campaigns on or scheduled, and what the
-  // owner chooses for each. Only when CREATING: an existing product is managed from the
-  // promotion. Asked for when the sheet opens, like the rates; until it answers the block is
-  // not drawn, and a save sent before it goes without choices (the database's default).
+  // owner chooses for each. Asked for when the sheet opens, like the rates; until it answers the
+  // block is not drawn, and a save sent before it goes without choices (the database's default).
+  // EDITING too since 2026-11-29 (frame 42, «También la hoja»): the box starts from what the
+  // product is in each campaign today, and only a changed box is sent.
   const [promos, setPromos] = useState<NewProductPromo[]>([]);
   const [promoChoices, setPromoChoices] = useState<NewProductPromoChoice[]>([]);
   useEffect(() => {
-    if (!open || editando) return;
+    if (!open) return;
     let vivo = true;
-    promocionesParaProductoNuevo()
+    promocionesParaProductoNuevo(editando?.productId)
       .then((p) => {
         if (!vivo) return;
         setPromos(p);
-        setPromoChoices(defaultChoices(p));
+        setPromoChoices(initialChoices(p));
       })
       .catch(() => {});
     return () => {
       vivo = false;
     };
-  }, [open, editando]);
+    // Keyed on the id, not on `editando`: the parents build that object inline, so it is new on
+    // every render, and depending on it cancelled each answer before it landed (found in the
+    // browser on 2026-11-29: the sheet opened with no checkbox and the total without discount).
+  }, [open, editando?.productId]);
   useEffect(() => {
     if (!open) return;
     let vivo = true;
@@ -294,6 +298,7 @@ export function QuickProductSheet({
             descripcion: descripcion.trim() || null,
             costo: costoNumero != null ? costo : null,
             costoMoneda,
+            promociones: changedChoices(promos, promoChoices),
           });
         } catch (e) {
           console.error("[QuickProductSheet] save catalogue product:", e);
@@ -372,7 +377,7 @@ export function QuickProductSheet({
           photoPath,
           description: descripcion.trim() || null,
           barcodes: codigos === undefined ? undefined : listaDeCodigos,
-          promociones: editando ? undefined : promoChoices,
+          promociones: editando ? changedChoices(promos, promoChoices) : promoChoices,
         };
         // THE SAME FIELDS EITHER WAY. The product was created from this sheet with no cost,
         // stock or wholesale price, so writing them back as null changes nothing the owner
@@ -543,8 +548,8 @@ export function QuickProductSheet({
             )}
           </div>
 
-          {/* CT-184: the campaign block, under the price (frames 32 to 34b). */}
-          {!editando ? (
+          {/* CT-184: the campaign block, under the price (frames 32 to 34b; editing, 42). */}
+          {promos.length > 0 ? (
             <PromoNewProductField
               promos={promos}
               choices={promoChoices}

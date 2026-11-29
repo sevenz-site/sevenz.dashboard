@@ -1061,6 +1061,7 @@ function PasoCarrito({
   onSeguirComprando: () => void;
   onIrAPago: () => void;
 }) {
+  const router = useRouter();
   // THE LINE WHOSE PRODUCT IS BEING EDITED, by index. Every line has «Editar» since
   // 2026-11-26 (owner's request); until then only the lines created in this sale had it.
   const [editando, setEditando] = useState<number | null>(null);
@@ -1124,6 +1125,10 @@ function PasoCarrito({
           } satisfies LineaVenta;
         });
         onCambiar(rehechas.reduce<LineaVenta[]>((xs, l) => agregar(xs, l), []));
+        // CT-184 (frame 42): the edit may have put the product in a campaign or taken it out,
+        // and the page read the promotion when it opened. Refreshing re-reads it, keeping the
+        // cart, so the line charges with or without the discount as the owner just chose.
+        router.refresh();
         return;
       } catch (e) {
         console.error("[PasoCarrito] edited product:", e);

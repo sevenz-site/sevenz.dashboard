@@ -433,6 +433,9 @@ export function PasoProducto({
           sinCantidad
           onEditado={(productId) => {
             setEditandoDetalle(null);
+            // CT-184 (frame 42): the edit may have moved the product in or out of a campaign;
+            // the page's promotion is read again, as after creating one.
+            router.refresh();
             // The grid is asked again, so the card shows the new name and price.
             setRecarga((n) => n + 1);
             onProductoEditado(productId);

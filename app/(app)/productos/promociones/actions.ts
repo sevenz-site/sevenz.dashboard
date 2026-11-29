@@ -172,12 +172,12 @@ export async function savePromotion(raw: PromotionInput): Promise<SavePromotionR
   }
 
   // "layout": the list AND every page under it (detail, edit). The bare path refreshed only
-  // the list, and the detail kept saying «Activa» after «Terminar ahora» (QA of 2026-11-28).
+  // the list, and the detail kept saying «Activa» after «Terminar ahora», now «Finalizar promoción» (QA of 2026-11-28).
   revalidatePath("/productos/promociones", "layout");
   return { ok: true, id: id as string };
 }
 
-// «Terminar ahora» (frame 9): the promotion stops at this moment. Orders already received
+// «Finalizar promoción», formerly «Terminar ahora» (frame 9): the promotion stops at this moment. Orders already received
 // keep their prices; new ones are at list price.
 export async function endPromotion(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const supabase = await createClient();
@@ -195,7 +195,7 @@ export async function endPromotion(id: string): Promise<{ ok: true } | { ok: fal
   if (error) return { ok: false, error: mensajeDeError("terminar la promoción", error, "promociones") };
   if (!data || data.length === 0) return { ok: false, error: "Esa promoción ya había terminado." };
   // "layout": the list AND every page under it (detail, edit). The bare path refreshed only
-  // the list, and the detail kept saying «Activa» after «Terminar ahora» (QA of 2026-11-28).
+  // the list, and the detail kept saying «Activa» after «Terminar ahora», now «Finalizar promoción» (QA of 2026-11-28).
   revalidatePath("/productos/promociones", "layout");
   return { ok: true };
 }

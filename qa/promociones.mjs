@@ -25,6 +25,7 @@ import { applyPromotion } from "../lib/promotions/pricing.ts";
 import { checkPromotion, crosses, groupLine, lastDay, promotionStatus } from "../lib/promotions/rules.ts";
 import { ALL_CHANNELS, channelsLine, creditLeavesNothing, modeOf, onlyModeNote, totalsByMode } from "../lib/promotions/channels.ts";
 import { partesDeLaLinea, totalesDeLasPartes } from "../lib/orders/promo-del-pedido.ts";
+import { changedChoices, defaultChoices, groupOptions, groupRadioLabel, initialChoices, promoCheckboxHelp, promoCheckboxLabel, verifyLine } from "../lib/promotions/new-product.ts";
 
 const env = Object.fromEntries(
   readFileSync(".env.local", "utf8")
@@ -68,6 +69,33 @@ try {
   check("1c. sin % el precio no cambia", applyPromotion(3.8, null, "USD") === 3.8);
   const base = { name: "X", bannerPath: null, startsOn: "2026-12-01", endsOn: "2026-12-03", extendedUntil: null, groups: [{ percent: 20, wholesalePercent: null, allProducts: true, productIds: [] }], channels: ALL_CHANNELS };
   check("1d. una promoción bien formada pasa", checkPromotion(base).ok);
+
+  // ── 9. Editing a product during a campaign (frames 38 to 43, 2026-11-29) ──
+  const g20 = { groupId: "gAll", percent: 30, wholesalePercent: 25, names: [], count: 10 };
+  const gSolo = { groupId: "gSolo", percent: 20, wholesalePercent: null, names: ["Café"], count: 1 };
+  const gOtro = { groupId: "gOtro", percent: 15, wholesalePercent: null, names: ["A", "B"], count: 2 };
+  const conTodos = (cur) => ({ id: "p1", name: "Black Friday", startsOn: null, all: g20, chosen: [], saleApplies: true, current: cur });
+  const excluido = conTodos({ apply: false, groupId: "gAll", own: null, soleIn: null });
+  const [cEx] = initialChoices([excluido]);
+  check("9a. editando, un excluido de «Todos» abre DESMARCADO (no con el valor de crear)", cEx.apply === false);
+  check("9b. sin tocar la casilla no se manda nada", changedChoices([excluido], [cEx]).length === 0);
+  check("9c. marcarla manda solo esa campaña", JSON.stringify(changedChoices([excluido], [{ ...cEx, apply: true }])) === JSON.stringify([{ promotionId: "p1", apply: true, groupId: "gAll" }]));
+  check("9d. textos del frame 39 y 38", promoCheckboxHelp(excluido, cEx) === "Está fuera de la promoción. Márcala para que entre." && promoCheckboxHelp(excluido, { ...cEx, apply: true }) === "Desmárcala si este producto no entra en la promoción.");
+  const unico = { id: "p2", name: "Navidad", startsOn: null, all: null, chosen: [gSolo, gOtro], saleApplies: true, current: { apply: true, groupId: "gSolo", own: gSolo, soleIn: "gSolo" } };
+  const [cU] = initialChoices([unico]);
+  check("9e. frame 40b: al sacar el único producto de su grupo, lo avisa", promoCheckboxHelp(unico, { ...cU, apply: false }).startsWith("Es el único producto del grupo del 20%."));
+  check("9f. y también al moverlo a otro grupo", promoCheckboxHelp(unico, { ...cU, groupId: "gOtro" }).startsWith("Es el único producto del grupo del 20%.") && changedChoices([unico], [{ ...cU, groupId: "gOtro" }]).length === 1);
+  const enGrupo = { ...conTodos({ apply: true, groupId: "gSolo", own: gSolo, soleIn: null }), chosen: [gSolo] };
+  check("9g. con «Todos» y grupos, la casilla es genérica y el grupo de hoy viene elegido (frame 46)", promoCheckboxLabel(enGrupo, false) === "Aplicar descuento de la campaña Black Friday" && initialChoices([enGrupo])[0].groupId === "gSolo" && verifyLine(enGrupo, initialChoices([enGrupo])[0], false) === "20% de Black Friday");
+  const mixta = { id: "p3", name: "Black Friday", startsOn: null, all: { ...g20, wholesalePercent: null }, chosen: [gOtro], saleApplies: true };
+  const [cM] = defaultChoices([mixta]);
+  check("9i. al crear, «Todos» es una opción más y viene elegida (frame 44)", groupOptions(mixta).length === 2 && cM.apply && cM.groupId === "gAll" && groupRadioLabel(mixta.all, false, true) === "30% · Todos los productos");
+  check("9j. elegir el grupo del 15% lo lleva ahí (frame 45)", verifyLine(mixta, { ...cM, groupId: "gOtro" }, false) === "15% de Black Friday");
+  const enTodos = { ...mixta, current: { apply: true, groupId: "gAll", own: null, soleIn: null } };
+  check("9k. editando, pasar de «Todos» a un grupo cuenta como cambio", changedChoices([enTodos], [{ promotionId: "p3", apply: true, groupId: "gOtro" }]).length === 1);
+  const unicoMixta = { ...mixta, chosen: [gSolo], current: { apply: true, groupId: "gSolo", own: gSolo, soleIn: "gSolo" } };
+  check("9l. mover el único producto de su grupo a «Todos» lo avisa (frame 47)", promoCheckboxHelp(unicoMixta, { promotionId: "p3", apply: true, groupId: "gAll" }).startsWith("Es el único producto del grupo del 20%."));
+  check("9h. frame 41: desmarcada, Verifica dice «No entra en …»", verifyLine(excluido, cEx, true) === "No entra en Black Friday");
   check("1e. cierre antes del inicio, % de 95 y dos «Todos» se rechazan",
     !checkPromotion({ ...base, endsOn: "2026-11-30" }).ok &&
       !checkPromotion({ ...base, groups: [{ percent: 95, allProducts: true, productIds: [] }] }).ok &&
@@ -86,7 +114,7 @@ try {
       promotionStatus({ startsOn: "2026-12-01", endsOn: "2026-12-03", extendedUntil: "2026-12-05", endedOn: null }, "2026-12-02") === "active" &&
       promotionStatus({ startsOn: "2026-12-01", endsOn: "2026-12-03", extendedUntil: "2026-12-05", endedOn: null }, "2026-12-04") === "extended" &&
       promotionStatus({ startsOn: "2026-12-01", endsOn: "2026-12-03", extendedUntil: "2026-12-05", endedOn: "2026-12-02" }, "2026-12-02") === "ended");
-  check("1h. se cruzan si se tocan un día; no si «Terminar ahora» la cortó antes",
+  check("1h. se cruzan si se tocan un día; no si «Finalizar promoción» la cortó antes",
     crosses({ startsOn: "2026-12-01", last: "2026-12-03" }, { startsOn: "2026-12-03", last: "2026-12-09" }) &&
       !crosses({ startsOn: "2026-12-01", last: lastDay({ endsOn: "2026-12-03", extendedUntil: null, endedOn: "2026-12-02" }) }, { startsOn: "2026-12-02", last: "2026-12-09" }));
 
@@ -261,10 +289,10 @@ try {
     !e8d && soloDeContado?.catalog_cash === true && soloDeContado?.catalog_credit === false && soloDeContado?.percents?.[A.id] === 40,
     e8d?.message ?? JSON.stringify({ cash: soloDeContado?.catalog_cash, credit: soloDeContado?.catalog_credit }));
 
-  // «Terminar ahora»: the catalogue goes back to list prices at once.
+  // «Finalizar promoción»: the catalogue goes back to list prices at once.
   const { error: e6 } = await yo.from("promotions").update({ ended_at: new Date().toISOString() }).eq("id", pid).eq("owner_id", dueno.id);
   const { data: tras } = await anon().rpc("get_shared_promotion", { p_token: enlace.token });
-  check("7a. «Terminar ahora» la quita del catálogo en el acto", !e6 && tras == null, e6?.message ?? JSON.stringify(tras));
+  check("7a. «Finalizar promoción» la quita del catálogo en el acto", !e6 && tras == null, e6?.message ?? JSON.stringify(tras));
 } catch (error) {
   check("la suite terminó", false, error instanceof Error ? error.message : String(error));
 } finally {

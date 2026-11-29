@@ -149,7 +149,7 @@ export const STATUS_LABEL: Record<PromotionStatus, string> = {
 };
 
 // The same rule as `promotion_last_day` in SQL: the extension if any, cut short by
-// «Terminar ahora» (the day it was ended no longer counts).
+// «Finalizar promoción» (the day it was ended no longer counts).
 export function lastDay(p: { endsOn: string; extendedUntil: string | null; endedOn: string | null }): string {
   const planned = p.extendedUntil ?? p.endsOn;
   if (!p.endedOn) return planned;

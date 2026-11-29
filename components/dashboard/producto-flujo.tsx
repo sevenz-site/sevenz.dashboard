@@ -55,7 +55,7 @@ import {
 } from "@/app/(app)/productos/actions";
 import { BarcodeField } from "@/components/barcode/barcode-field";
 import { PromoNewProductField } from "@/components/dashboard/promo-new-product-field";
-import { defaultChoices, verifyLine, type NewProductPromo, type NewProductPromoChoice } from "@/lib/promotions/new-product";
+import { changedChoices, initialChoices, verifyLine, type NewProductPromo, type NewProductPromoChoice } from "@/lib/promotions/new-product";
 import { BolivarHint } from "@/components/dashboard/bolivar-hint";
 import { useBarcodeScanner } from "@/components/barcode/scanner-provider";
 import type { ProductRow } from "@/lib/products/catalog";
@@ -175,18 +175,20 @@ export function ProductoFlujo({
   const { enabled: conCodigos } = useBarcodeScanner();
   const [codigos, setCodigos] = useState<string[]>([]);
   // CT-184 (frames 35 to 37, approved 2026-11-28): the campaigns on or scheduled, and what the
-  // owner chooses for each. Only when CREATING; an existing product is managed from the
-  // promotion. Read once on entry; a save sent before it answers goes without choices.
+  // owner chooses for each. Read once on entry; a save sent before it answers goes without
+  // choices. EDITING too since 2026-11-29 (frames 38 to 43, owner's request: «al editar un
+  // producto en el paso "2/4 Precio" debería poder ver las promociones activas con el checkbox»),
+  // starting from what the product is in each campaign today -- this displaces the earlier
+  // «an existing product is managed from the promotion», which was our call, not his.
   const [promos, setPromos] = useState<NewProductPromo[]>([]);
   const [promoChoices, setPromoChoices] = useState<NewProductPromoChoice[]>([]);
   useEffect(() => {
-    if (product != null) return;
     let vivo = true;
-    promocionesParaProductoNuevo()
+    promocionesParaProductoNuevo(product?.id)
       .then((p) => {
         if (!vivo) return;
         setPromos(p);
-        setPromoChoices(defaultChoices(p));
+        setPromoChoices(initialChoices(p));
       })
       .catch(() => {});
     return () => {
@@ -691,7 +693,9 @@ export function ProductoFlujo({
     extraPhotoPaths: photos.slice(1),
     description: description || null,
     barcodes: conCodigos && codigosListos ? codigos : undefined,
-    promociones: product == null ? promoChoices : undefined,
+    // Editing sends only the campaigns whose box changed (`changedChoices`), so an untouched
+    // campaign is never rewritten by a product save.
+    promociones: product == null ? promoChoices : changedChoices(promos, promoChoices),
   };
 
   // A REPEATED NAME IS WARNED ABOUT, NEVER REFUSED (owner's request of 2026-11-15): on
@@ -1086,8 +1090,8 @@ export function ProductoFlujo({
                 />
               }
             />
-          {/* CT-184: the campaign block, under the prices (frames 35 and 37). */}
-          {!editing ? (
+          {/* CT-184: the campaign block, under the prices (frames 35 and 37; editing, 38 to 40b and 43). */}
+          {promos.length > 0 ? (
             <PromoNewProductField
               promos={promos}
               choices={promoChoices}
@@ -1188,7 +1192,7 @@ export function ProductoFlujo({
           margenWholesale={ventaWholesale ? marginOf(priceWholesale, "wholesale") : null}
           minQty={minQty}
           rates={rates}
-          promoLines={editing || promos.length === 0 ? null : promos.map((p) => verifyLine(p, promoChoices.find((c) => c.promotionId === p.id), ventaWholesale))}
+          promoLines={promos.length === 0 ? null : promos.map((p) => verifyLine(p, promoChoices.find((c) => c.promotionId === p.id), ventaWholesale))}
         />
       ) : null}
 

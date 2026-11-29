@@ -368,11 +368,13 @@ export function PromotionWizard({ ownerId, today, initial, products, categories 
                 <>
                   <label className="flex items-center gap-2 pl-[26px] text-sm leading-5">
                     <Checkbox checked={channels.catalogCash} onCheckedChange={(v) => setChannels((c) => ({ ...c, catalogCash: v === true }))} />
-                    Si se registran de contado
+                    {/* Labels renamed by the owner on 2026-11-29: «Registro de contado» and
+                        «Registro fiado o crédito» (were «Si se registran de contado / a fiado»). */}
+                    Registro de contado
                   </label>
                   <label className="flex items-center gap-2 pl-[26px] text-sm leading-5">
                     <Checkbox checked={channels.catalogCredit} onCheckedChange={(v) => setChannels((c) => ({ ...c, catalogCredit: v === true }))} />
-                    Si se registran a fiado
+                    Registro fiado o crédito
                   </label>
                 </>
               ) : null}

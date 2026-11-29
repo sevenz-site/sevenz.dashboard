@@ -2,6 +2,7 @@
 
 import { Checkbox } from "@/components/ui/checkbox";
 import {
+  groupOptions,
   groupRadioLabel,
   promoCheckboxHelp,
   promoCheckboxLabel,
@@ -15,7 +16,9 @@ import {
 // in two screens is born in a component). The labels and defaults live in
 // lib/promotions/new-product.ts; the server applies the choice in `createProduct`.
 //
-// Draws nothing without a campaign on or scheduled.
+// Draws nothing without a campaign on or scheduled. Also used when EDITING a product (frames
+// 38 to 43, approved 2026-11-29): then each campaign carries `current` and the help line
+// follows the box (`promoCheckboxHelp`).
 export function PromoNewProductField({
   promos,
   choices,
@@ -39,7 +42,9 @@ export function PromoNewProductField({
     <div className="flex flex-col gap-3 rounded-[10px] border p-3.5">
       {promos.map((p) => {
         const c = choices.find((x) => x.promotionId === p.id);
-        const several = !p.all && p.chosen.length > 1;
+        // Frames 34b and 44 to 49: more than one group (counting «Todos») asks which one.
+        const options = groupOptions(p);
+        const several = options.length > 1;
         return (
           <div key={p.id} className="flex flex-col gap-2.5">
             <label className="flex items-start gap-2 text-sm leading-5">
@@ -51,14 +56,14 @@ export function PromoNewProductField({
               />
               <span className="flex flex-col gap-0.5">
                 {promoCheckboxLabel(p, withWholesale)}
-                <span className="text-xs leading-[17px] text-muted-foreground">{promoCheckboxHelp(p)}</span>
+                <span className="text-xs leading-[17px] text-muted-foreground">{promoCheckboxHelp(p, c)}</span>
               </span>
             </label>
             {/* Frame 34b: with several chosen groups, ticking asks which one -- a product is in one
                 group only. Our proposal, approved with the frames. */}
             {several && c?.apply ? (
               <div role="radiogroup" aria-label={`Porcentaje en ${p.name}`} className="flex flex-col gap-2.5 pl-[26px]">
-                {p.chosen.map((g) => (
+                {options.map((g) => (
                   <label key={g.groupId} className="flex items-start gap-2 text-sm leading-5">
                     <input
                       type="radio"
@@ -68,7 +73,7 @@ export function PromoNewProductField({
                       disabled={disabled}
                       onChange={() => set(p.id, { groupId: g.groupId })}
                     />
-                    {groupRadioLabel(g, withWholesale)}
+                    {groupRadioLabel(g, withWholesale, g === p.all)}
                   </label>
                 ))}
               </div>

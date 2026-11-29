@@ -220,6 +220,8 @@ export type ProductInput = {
   barcodes?: string[];
   // CT-184: what the owner chose for each campaign that is on or scheduled (frames 32 to 37).
   // Absent: the database decides as before (a «Todos los productos» group takes the product).
+  // Editing (frames 38 to 43), only the campaigns whose checkbox changed; absent or empty
+  // leaves every campaign as it is.
   promociones?: NewProductPromoChoice[];
 };
 
@@ -872,7 +874,11 @@ export async function createProduct(input: ProductInput): Promise<ProductResult>
 // los productos» group and its chosen groups. Read by the quick sheet and «Crear producto» when
 // they open. Owner-checked explicitly (CLAUDE.md). Empty on any error: the forms then show no
 // checkbox and the product behaves as it always did.
-export async function promocionesParaProductoNuevo(): Promise<NewProductPromo[]> {
+//
+// With `productId` (editing, frames 38 to 43, approved 2026-11-29) each campaign also says what
+// that product is in it today (`current`). The id only selects among the owner's own rows read
+// below; nothing is written here.
+export async function promocionesParaProductoNuevo(productId?: string): Promise<NewProductPromo[]> {
   const supabase = await createClient();
   const {
     data: { user },
@@ -883,13 +889,13 @@ export async function promocionesParaProductoNuevo(): Promise<NewProductPromo[]>
       supabase.from("owners").select("country").eq("id", user.id).single(),
       supabase
         .from("promotions")
-        .select("*, promotion_groups(id, percent, wholesale_percent, all_products, position, promotion_group_items(kind, products(name)))")
+        .select("*, promotion_groups(id, percent, wholesale_percent, all_products, position, promotion_group_items(kind, product_id, products(name)))")
         .eq("owner_id", user.id),
     ]);
     if (error) throw new Error(error.message);
     const country = (owner?.country as string | null) ?? null;
     const today = businessToday(country);
-    type G = { id: string; percent: number; wholesale_percent: number | null; all_products: boolean; position: number; promotion_group_items: { kind: string; products: { name: string } | null }[] };
+    type G = { id: string; percent: number; wholesale_percent: number | null; all_products: boolean; position: number; promotion_group_items: { kind: string; product_id: string; products: { name: string } | null }[] };
     return (promos ?? [])
       .filter((p) => {
         const endedOn = p.ended_at ? businessToday(country, new Date(p.ended_at as string)) : null;
@@ -910,13 +916,27 @@ export async function promocionesParaProductoNuevo(): Promise<NewProductPromo[]>
           };
         };
         const all = groups.find((g) => g.all_products);
+        const chosen = groups.filter((g) => !g.all_products);
+        // What the product is in this campaign today: a chosen group that includes it wins
+        // over «Todos» (`promotion_percent`, migration 228); otherwise «Todos» unless excluded.
+        const ownRow = productId ? chosen.find((g) => g.promotion_group_items.some((i) => i.kind === "include" && i.product_id === productId)) : undefined;
+        const excluded = productId && all ? all.promotion_group_items.some((i) => i.kind === "exclude" && i.product_id === productId) : false;
+        const current = productId
+          ? {
+              apply: ownRow != null || (all != null && !excluded),
+              groupId: ownRow?.id ?? all?.id ?? chosen[0]?.id ?? null,
+              own: ownRow ? toGroup(ownRow) : null,
+              soleIn: ownRow && ownRow.promotion_group_items.filter((i) => i.kind === "include").length === 1 ? ownRow.id : null,
+            }
+          : undefined;
         return {
           id: p.id as string,
           name: p.name as string,
           startsOn: (p.starts_on as string) > today ? (p.starts_on as string) : null,
           all: all ? toGroup(all) : null,
-          chosen: groups.filter((g) => !g.all_products).map(toGroup),
+          chosen: chosen.map(toGroup),
           saleApplies: "channel_sale_cash" in p ? p.channel_sale_cash !== false || p.channel_sale_credit !== false : true,
+          ...(current ? { current } : {}),
         };
       });
   } catch (e) {
@@ -947,8 +967,13 @@ async function aplicarPromociones(
   for (const c of list) {
     const ofPromo = (groups ?? []).filter((g) => g.promotion_id === c.promotionId);
     const all = ofPromo.find((g) => g.all_products);
+    // Frames 44 and 45 (2026-11-29): a campaign with «Todos» AND chosen groups lets the owner
+    // pick a chosen group instead; «Todos» needs no row, a chosen group an inclusion.
+    const picked = all && c.apply === true ? ofPromo.find((g) => g.id === c.groupId && !g.all_products) : undefined;
     if (all && c.apply === false) {
       rows.push({ owner_id: ownerId, promotion_id: c.promotionId, group_id: all.id, product_id: productId, kind: "exclude" });
+    } else if (picked) {
+      rows.push({ owner_id: ownerId, promotion_id: c.promotionId, group_id: picked.id, product_id: productId, kind: "include" });
     } else if (!all && c.apply === true) {
       const g = ofPromo.find((x) => x.id === c.groupId && !x.all_products) ?? (ofPromo.length === 1 ? ofPromo[0] : undefined);
       if (!g) return `grupo ajeno o ambiguo en ${c.promotionId}`;
@@ -958,6 +983,70 @@ async function aplicarPromociones(
   if (rows.length === 0) return null;
   const { error: insError } = await supabase.from("promotion_group_items").insert(rows);
   return insError ? insError.message : null;
+}
+
+// WHAT `updateProduct` WRITES when the owner changed a campaign's checkbox while EDITING a
+// product (frames 38 to 43, approved 2026-11-29). Only changed campaigns arrive
+// (`changedChoices`). Each one is re-read here, owner-checked, and turned into the product's
+// rows of THAT promotion:
+//   · unticked: out of its chosen group, and excluded from «Todos» when there is one -- out of
+//     the campaign. Leaving a chosen group empty is allowed (owner's choice, «Dejar el grupo
+//     vacío»); the promotion wizard then asks for products or removal on its next save.
+//   · ticked on «Todos»: back from the exclusions, out of any chosen group.
+//   · ticked on a chosen group (with or without «Todos», frames 44 to 49): into that group, out
+//     of any other; chosen groups only and a single one, into it.
+// Returns the error text, or null. The product itself is already saved by then.
+async function cambiarPromocionesDelProducto(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  ownerId: string,
+  productId: string,
+  choices: NewProductPromoChoice[] | undefined,
+): Promise<string | null> {
+  const list = (choices ?? []).filter((c) => c && typeof c.promotionId === "string");
+  if (list.length === 0) return null;
+  const { data: groups, error } = await supabase
+    .from("promotion_groups")
+    .select("id, promotion_id, all_products")
+    .eq("owner_id", ownerId)
+    .in("promotion_id", list.map((c) => c.promotionId));
+  if (error) return error.message;
+  for (const c of list) {
+    const ofPromo = (groups ?? []).filter((g) => g.promotion_id === c.promotionId);
+    if (ofPromo.length === 0) return `promoción ajena o sin grupos: ${c.promotionId}`;
+    const all = ofPromo.find((g) => g.all_products);
+    const chosen = ofPromo.filter((g) => !g.all_products);
+    // With «Todos», a picked chosen group is honoured (frames 46 to 49); anything else is «Todos».
+    const target = c.apply
+      ? (chosen.find((g) => g.id === c.groupId) ?? (!all && chosen.length === 1 ? chosen[0] : undefined))
+      : undefined;
+    if (c.apply && !all && !target) return `grupo ajeno o ambiguo en ${c.promotionId}`;
+    // A group that no longer exists (the promotion was edited meanwhile) is refused, not read as
+    // «Todos»: that would give the product a % the owner did not pick.
+    if (c.apply && all && c.groupId && c.groupId !== all.id && !target) return `grupo que ya no existe en ${c.promotionId}`;
+
+    // Start from nothing of this product in this promotion, then write the one row it needs.
+    const { error: eDel } = await supabase
+      .from("promotion_group_items")
+      .delete()
+      .eq("owner_id", ownerId)
+      .eq("promotion_id", c.promotionId)
+      .eq("product_id", productId);
+    if (eDel) return eDel.message;
+    const row = !c.apply
+      ? all
+        ? { group_id: all.id, kind: "exclude" as const }
+        : null
+      : target
+        ? { group_id: target.id, kind: "include" as const }
+        : null;
+    if (row) {
+      const { error: eIns } = await supabase
+        .from("promotion_group_items")
+        .insert({ owner_id: ownerId, promotion_id: c.promotionId, product_id: productId, ...row });
+      if (eIns) return eIns.message;
+    }
+  }
+  return null;
 }
 
 // HOW MANY PHOTOS THE PRODUCT ENDED UP WITH, read back after saving: the cover plus the rows
@@ -1054,7 +1143,14 @@ export async function updateProduct(
   // Both run whatever the other says: a failed price write must not leave the codes unsaved.
   const avisoSatelites = await writeSatellites(supabase, productId, checked, input, extras);
   const avisoCodigos = await writeBarcodes(supabase, user.id, productId, codigos.codes);
-  const aviso = avisoSatelites ?? avisoCodigos;
+  // THE CAMPAIGNS, when the owner changed a checkbox (CT-184, frames 38 to 43). Unlike
+  // creating, the product cannot be undone here, so a failure is said instead: the worst case
+  // is a product sold with a discount the owner just unticked, and the sentence is what keeps
+  // that from going unnoticed.
+  const promoFallo = await cambiarPromocionesDelProducto(supabase, user.id, productId, input.promociones);
+  if (promoFallo) console.error("[updateProduct] promociones:", promoFallo);
+  const avisoPromo = promoFallo ? "Guardamos el producto, pero no pudimos cambiar su promoción. Vuelve a guardar." : null;
+  const aviso = avisoSatelites ?? avisoCodigos ?? avisoPromo;
   revalidatePath("/productos");
   const photoCount = await savedPhotoCount(supabase, productId, fila.photo_path);
 
@@ -1147,6 +1243,9 @@ export type CambiosRapidos = {
   descripcion: string | null;
   costo: string | null;
   costoMoneda: PriceCurrency;
+  // The campaigns whose checkbox the owner changed in the sheet (frame 42, approved
+  // 2026-11-29). Only the changed ones; `updateProduct` re-checks each against the owner.
+  promociones?: NewProductPromoChoice[];
 };
 
 function bloqueosDe(
@@ -1281,6 +1380,7 @@ export async function editarProductoDesdeVenta(productId: string, cambios: Cambi
     description: cambios.descripcion,
     categoryId: undefined,
     barcodes: undefined,
+    promociones: cambios.promociones,
   };
   return updateProduct(productId, input);
 }

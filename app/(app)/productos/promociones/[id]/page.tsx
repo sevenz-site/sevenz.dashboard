@@ -14,8 +14,12 @@ import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { channelsLine } from "@/lib/promotions/channels";
 
 // A PROMOTION'S DETAIL (CT-184, frame 9 of `2300:21627`): its state, dates, %, code and how
-// many catalogue orders it has had; «Editar», «Cambiar la fecha extendida» (the same wizard)
-// and «Terminar ahora». An ended one is read-only.
+// many catalogue orders it has had; «Editar» and «Finalizar promoción». An ended one is
+// read-only.
+//
+// ONLY TWO BUTTONS, owner's request of 2026-11-29: «Solo botones "Editar" y "Finalizar
+// promoción" actualmente "Terminar ahora"». «Cambiar la fecha extendida» went away: it opened
+// the same wizard as «Editar», so the extended date is still changed there and nothing is lost.
 export default async function PromocionPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const user = await getCurrentUser();
@@ -30,7 +34,7 @@ export default async function PromocionPage({ params }: { params: Promise<{ id: 
     p.status === "scheduled"
       ? `Empieza el ${dayLabel(p.startsOn)}`
       : p.status === "ended"
-        ? // Ended with «Terminar ahora»: the day the owner ended it, not `lastDay` (that day
+        ? // Ended with «Finalizar promoción»: the day the owner ended it, not `lastDay` (that day
           // minus one, the last FULL day). Showing `lastDay` said «Terminó el 27 nov» for a
           // promotion started and ended on the 28th -- browser QA of 2026-11-28.
           `Terminó el ${dayLabel(p.endedOn && p.endedOn <= (p.extendedUntil ?? p.endsOn) ? p.endedOn : p.lastDay)}`
@@ -78,9 +82,6 @@ export default async function PromocionPage({ params }: { params: Promise<{ id: 
           <div className="flex flex-col gap-2 md:flex-row">
             <Button asChild className="h-10 w-full md:w-[160px]">
               <Link href={`/productos/promociones/${p.id}/editar`}>Editar</Link>
-            </Button>
-            <Button asChild variant="outline" className="h-10 w-full md:w-auto">
-              <Link href={`/productos/promociones/${p.id}/editar`}>Cambiar la fecha extendida</Link>
             </Button>
             <EndPromotionButton id={p.id} name={p.name} />
           </div>

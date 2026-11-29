@@ -16,8 +16,10 @@ import {
 } from "@/components/ui/alert-dialog";
 import { endPromotion } from "@/app/(app)/productos/promociones/actions";
 
-// «Terminar ahora» (CT-184, frame 9), behind a confirmation: it cannot be undone, and the
+// «Finalizar promoción» (CT-184, frame 9), behind a confirmation: it cannot be undone, and the
 // customer's catalogue goes back to list prices at once. Orders already received keep theirs.
+// It was «Terminar ahora» until the owner renamed it on 2026-11-29 («Finalizar promoción»); the
+// dialog follows the same verb so the button and its confirmation say the same thing.
 export function EndPromotionButton({ id, name }: { id: string; name: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -25,12 +27,12 @@ export function EndPromotionButton({ id, name }: { id: string; name: string }) {
   return (
     <>
       <Button type="button" variant="outline" className="h-10 w-full text-destructive md:w-auto" onClick={() => setOpen(true)}>
-        Terminar ahora
+        Finalizar promoción
       </Button>
       <AlertDialog open={open} onOpenChange={setOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>¿Terminar «{name}» ahora?</AlertDialogTitle>
+            <AlertDialogTitle>¿Finalizar «{name}» ahora?</AlertDialogTitle>
             <AlertDialogDescription>
               Tu catálogo vuelve a sus precios de siempre desde este momento. Los pedidos que ya recibiste guardan su precio. No se puede deshacer.
             </AlertDialogDescription>
@@ -48,12 +50,12 @@ export function EndPromotionButton({ id, name }: { id: string; name: string }) {
                     return;
                   }
                   setOpen(false);
-                  toast.success("Promoción terminada.");
+                  toast.success("Promoción finalizada.");
                   router.refresh();
                 });
               }}
             >
-              {pending ? "Terminando…" : "Terminar ahora"}
+              {pending ? "Finalizando…" : "Finalizar promoción"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
