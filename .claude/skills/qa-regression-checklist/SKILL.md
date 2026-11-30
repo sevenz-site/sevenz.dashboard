@@ -41,6 +41,14 @@ el de lo que viene después (el lanzamiento, los arreglos, el trabajo siguiente)
 - Se pide en **la sesión que corrió el checklist**. El modelo es de cada sesión: cambiarlo
   en otra no cambia el de esta.
 
+**Con un asistente que no es Claude, el checklist corre con el modelo más capaz de ese
+proveedor.** Decisión del dueño del 2026-11-30 (*«El más capaz»*), el mismo día que decidió que
+nada depende de Claude. Fable 5.2 y Opus 5.5 solo existen en Claude, así que con otro proveedor
+la regla de arriba no se puede cumplir tal cual. El orden es el mismo: se le pide al dueño que
+ponga ese modelo, se para hasta que confirme, se para si cambia a mitad, y **el informe nombra
+el modelo y el proveedor** con que corrió cada fila. La vuelta a Opus 5.5 del final es de Claude
+y no aplica.
+
 This is a manual checklist, not an automated test suite — this codebase
 has no automated tests. Walk through each item below, actually verifying
 it (read the code, check the diff since the last production release, ask
