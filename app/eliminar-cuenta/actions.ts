@@ -3,7 +3,7 @@
 import { createServiceClient } from "@/lib/supabase/service";
 import { recordDeletionRequest } from "@/lib/account-deletion";
 import { clearDeletionTicket, decoyTicket, readDeletionTicket, setDeletionTicket } from "@/lib/account-deletion-web";
-import { sendCode, verifyCode } from "@/lib/security/second-factor";
+import { securityFacts, sendCode, verifyCode } from "@/lib/security/second-factor";
 import { maskEmail, normalizeCode } from "@/lib/security/code-text";
 
 // «ELIMINAR TU CUENTA» WITHOUT THE APP (PL-48 step 1.3). Google requires a web page to ask for
@@ -38,13 +38,20 @@ function normalizeEmail(raw: string): string | null {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254 ? email : null;
 }
 
+// THROUGH `second_factor_gate` (migration 193), NEVER `from("owners")`. Production revokes
+// SELECT on the customer tables from service_role, so a direct read works in dev and is
+// refused there; and refused here it looked exactly like «no account»: the page promised a
+// code that never came, for every email. Found by `qa:service-role` in the v0.15.0 checklist,
+// before it reached production. The gate is the same function sign-in uses to find an owner
+// by email with no session; without a device hash it only reads.
 async function ownerByEmail(email: string): Promise<{ id: string; email: string } | null> {
-  const { data, error } = await createServiceClient().from("owners").select("id, email").eq("email", email).maybeSingle();
+  const { data, error } = await createServiceClient().rpc("second_factor_gate", { p_email: email, p_device_hash: null });
   if (error) {
-    console.error("[eliminar cuenta web] owners:", error.message);
+    console.error("[eliminar cuenta web] second_factor_gate:", error.message);
     return null;
   }
-  return data?.id && data.email ? { id: data.id, email: data.email } : null;
+  const r = data as { found?: boolean; owner_id?: string; email?: string } | null;
+  return r?.found && r.owner_id && r.email ? { id: r.owner_id, email: r.email } : null;
 }
 
 export async function requestWebDeletionCode(_prev: WebDeletionState, formData: FormData): Promise<WebDeletionState> {
@@ -79,11 +86,12 @@ export async function confirmWebDeletion(_prev: WebDeletionState, formData: Form
   if (!code) return { step: "code", error: "Escribe los 6 dígitos del código.", masked: t.masked, date: null };
   if (!t.ownerId) return { step: "code", error: GENERIC_CODE_ERROR, masked: t.masked, date: null };
 
-  const { data: owner } = await createServiceClient().from("owners").select("email").eq("id", t.ownerId).maybeSingle();
-  const result = await verifyCode({ ownerId: t.ownerId, email: owner?.email ?? null, purpose: "delete_account", code, ticket: t.ticket });
+  // `owner_security_facts` (migration 193) for the same reason as `ownerByEmail` above.
+  const email = (await securityFacts(t.ownerId))?.email || null;
+  const result = await verifyCode({ ownerId: t.ownerId, email, purpose: "delete_account", code, ticket: t.ticket });
   if (!result.ok) return { step: "code", error: GENERIC_CODE_ERROR, masked: t.masked, date: null };
 
-  const recorded = await recordDeletionRequest({ ownerId: t.ownerId, email: owner?.email ?? null, source: "web" });
+  const recorded = await recordDeletionRequest({ ownerId: t.ownerId, email, source: "web" });
   if (!recorded.ok) return { step: "code", error: "No pudimos registrar tu pedido. Inténtalo de nuevo.", masked: t.masked, date: null };
   await clearDeletionTicket();
   return { step: "done", error: null, masked: t.masked, date: recorded.date };

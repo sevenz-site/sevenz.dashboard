@@ -3,7 +3,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { trackServer } from "@/lib/mixpanel-server";
 import { sendEmail } from "@/lib/email/resend";
 import { formatDateLong, zonaDelNegocio } from "@/lib/format";
-import { logSecurityAudit } from "@/lib/security/second-factor";
+import { logSecurityAudit, securityFacts } from "@/lib/security/second-factor";
 import { maskEmail } from "@/lib/security/code-text";
 
 // DELETING AN ACCOUNT, ON REQUEST (PL-48, step 1.3; migration 227). The owner asks from Mi
@@ -69,8 +69,11 @@ export async function recordDeletionRequest(opciones: {
     return { ok: false };
   }
 
-  const { data: owner } = await service.from("owners").select("country").eq("id", opciones.ownerId).maybeSingle();
-  const date = formatDateLong(r.scheduled_for, zonaDelNegocio(owner?.country));
+  // The country through `owner_security_facts` (migration 193), not `from("owners")`:
+  // production refuses service_role a direct read of that table, and the date would then be
+  // written in the default zone for every business (found by `qa:service-role`, v0.15.0).
+  const country = (await securityFacts(opciones.ownerId))?.ownerCountry ?? null;
+  const date = formatDateLong(r.scheduled_for, zonaDelNegocio(country));
 
   if (!r.already) {
     await logSecurityAudit(opciones.ownerId, "account_deletion_requested", "owner", { scheduled_for: r.scheduled_for, source: opciones.source });
