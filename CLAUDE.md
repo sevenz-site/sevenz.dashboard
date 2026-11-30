@@ -2357,6 +2357,37 @@ hábito: si una migración sale y la tabla de fases del plan sigue diciendo
 Los cinco nombres están en el `.gitignore` de este repo, así que si alguno se
 recrea aquí por costumbre, git lo ignora y no se puede subir por accidente.
 
+### Los commits de `docs` se suben al momento, sin preguntar
+
+**Regla del dueño, 2026-11-30.** Ese día pidió *«haz push de docs»* cuatro veces en
+la misma sesión, siempre justo después de un commit, y a la cuarta: *«Sí, escríbelo
+como regla»*.
+
+**La regla**: todo commit en `../docs` se sube a `main` en la misma tarea, sin
+preguntar, y el informe dice el commit con el que quedó. Un commit de `docs` sin
+subir no está terminado.
+
+1. **Solo lo propio.** Se commitea con los archivos nombrados (`git commit -- <archivos>`),
+   porque otra sesión puede tener cambios sin commitear en la misma carpeta y un
+   `git add` suelto se los llevaría.
+2. **Antes de subir, `git fetch`.** Si el remoto tiene commits que el local no tiene,
+   se integran con `git pull --rebase`. Si eso no sale limpio (conflicto, o cambios de
+   otra sesión en el camino), **se para ahí** y se le dice al dueño: no se resuelve a
+   ojo ni se fuerza.
+3. **Después, se comprueba** que local y remoto coinciden (`git rev-list --left-right
+   --count HEAD...@{u}` da `0 0`).
+
+**Por qué es seguro, y el límite que no se cruza.** `docs` es privado y no despliega
+nada: subirlo no publica ni lanza nada. **La regla vale solo para `../docs`.** En
+`dashboard` y en `Web/` un push a `main` despliega, así que siguen mandando «Dev-only by
+default» y «"Merge it" is not permission to skip the checklist»: allí no se sube nada a
+`main` sin que el dueño lo pida en ese encargo.
+
+**Por qué merece regla propia.** Un commit que se queda en el disco no existe para las
+otras sesiones ni para el otro clon: un plan o una ficha que el dueño ya decidió sigue
+diciendo lo de antes en el remoto, y la próxima sesión planifica sobre eso. Y el dueño
+tenía que acordarse de pedirlo cada vez.
+
 ### El porqué de todo esto
 
 Hasta el 2026-09-18 la lista vivía solo en conversaciones. Se escribió al
