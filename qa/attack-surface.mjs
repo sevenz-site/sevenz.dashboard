@@ -215,6 +215,10 @@ export const MANIFEST = {
     product_hides: { via: "owner" },
     // 184: one per product; the composite key keeps a product off another owner's
     product_categories: { via: "owner" },
+    // Migration 228 (CT-184). All three carry `owner_id`; anon has nothing on them.
+    promotions: { via: "owner" },
+    promotion_groups: { via: "owner" },
+    promotion_group_items: { via: "owner" },
     // 219 (CT-182): a product's barcodes; the owner reads and writes his own, and the policy
     // also checks that the product is his
     product_barcodes: { via: "owner" },
@@ -434,6 +438,18 @@ export const MANIFEST = {
     get_shared_balance: "public",
     // public catalogue, by token
     get_shared_catalog: "public",
+    // 228-232 (CT-184): the promotion a catalogue shows, by the catalogue's token. Returns the
+    // banner, the dates and the percent per product of THAT business, and nothing when the
+    // catalogue channels are off.
+    get_shared_promotion: "public",
+    // 231/232: the caller's own percents for the direct sale. No argument: it reads auth.uid().
+    owner_promotion_percents: "owner",
+    // 228/230: helpers called only from inside the functions above and create_catalog_order_core.
+    // Revoked from public, anon and authenticated, with no grant.
+    business_today: "service",
+    promotion_last_day: "service",
+    active_promotion: "service",
+    promotion_percent: "service",
     // the client's link, by token
     get_shared_days_since_payment: "public",
     // the client's link, by token
@@ -551,6 +567,10 @@ export const MANIFEST = {
     "app/(app)/productos/actions.ts#updateProduct": "atacada",
     "app/(app)/productos/actions.ts#productoParaEdicionRapida": "atacada",
     "app/(app)/productos/actions.ts#editarProductoDesdeVenta": "atacada",
+    // CT-184 (v0.15.0): the campaigns, and the checkbox of a product inside them.
+    "app/(app)/productos/actions.ts#promocionesParaProductoNuevo": "atacada",
+    "app/(app)/productos/promociones/actions.ts#savePromotion": "atacada",
+    "app/(app)/productos/promociones/actions.ts#endPromotion": "atacada",
     "app/(app)/productos/ordenes/actions.ts#descartarPedido": "atacada",
     "app/(app)/productos/ordenes/actions.ts#quitarLineaDelPedido": "atacada",
     "app/(app)/productos/ordenes/actions.ts#quitarMonedaDelPedido": "atacada",

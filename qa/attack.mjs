@@ -92,11 +92,20 @@ try {
   // Migration 179. Without a row of B's, "A reads 0 rows of B" would pass on
   // an empty table and prove nothing.
   await svc.from("owner_payment_methods").insert({ owner_id: B.id, body: "Pago móvil de B" });
+  // Migration 228 (CT-184): a live campaign of B's with its group and one excluded product,
+  // for the same reason: the three promotion tables must hold rows of B's when A reads them.
+  const dia = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  const { data: prB, error: prBError } = await svc.from("promotions").insert({ owner_id: B.id, name: "Promoción de B", starts_on: dia(0), ends_on: dia(7) }).select("id").single();
+  if (prBError) throw new Error(`promotions: ${prBError.message}`);
+  const { data: grB, error: grBError } = await svc.from("promotion_groups").insert({ owner_id: B.id, promotion_id: prB.id, percent: 10, all_products: true }).select("id").single();
+  if (grBError) throw new Error(`promotion_groups: ${grBError.message}`);
+  const { error: itBError } = await svc.from("promotion_group_items").insert({ owner_id: B.id, promotion_id: prB.id, group_id: grB.id, product_id: pB.id, kind: "exclude" });
+  if (itBError) throw new Error(`promotion_group_items: ${itBError.message}`);
   const { data: cA } = await svc.from("clients").insert({ owner_id: A.id, name: "Cliente de A" }).select("id").single();
   const { data: mA } = await svc.from("movements").insert({ client_id: cA.id, created_by: A.id, type: "charge", amount: 50, currency: "USD", source: "manual" }).select("id").single();
 
   // Anything that comes back holding one of these leaked the victim.
-  const SECRETOS = ["Cliente de B", "Producto de B", "Pedido de B", "Línea de B", "12345678", tokB, B.email, "ZZ Attack b", "Pago móvil de B"];
+  const SECRETOS = ["Cliente de B", "Producto de B", "Pedido de B", "Línea de B", "12345678", tokB, B.email, "ZZ Attack b", "Pago móvil de B", "Promoción de B"];
   const filtra = (x) => { const t = JSON.stringify(x ?? ""); return SECRETOS.find((s) => t.includes(s)) ?? null; };
   const DE_B = { owner: ["owner_id", B.id], id: ["id", B.id], client: ["client_id", cB.id], sale: ["sale_id", sB.id], product: ["product_id", pB.id], order: ["order_id", oB.id] };
 
@@ -168,7 +177,33 @@ try {
   const { data: pA } = await svc.from("products").insert({ owner_id: A.id, name: "Producto de A", base_currency: "USD", price_retail: 1 }).select("id").single();
   const { data: sA } = await svc.from("sales").insert({ owner_id: A.id, client_id: cA.id }).select("id").single();
   const { data: c2 } = await svc.from("clients").insert({ owner_id: A.id, name: "Cliente regalado" }).select("id").single();
+  // CT-184: a campaign of A's own with a chosen group, to plant B's product in. Far from B's
+  // dates on purpose: handed to B on the same days, the «one at a time» trigger refuses it
+  // first (P0001) and the row would never reach the policy that has to stop it.
+  const { data: prA } = await svc.from("promotions").insert({ owner_id: A.id, name: "Promoción de A", starts_on: dia(200), ends_on: dia(207) }).select("id").single();
+  const { data: grA } = await svc.from("promotion_groups").insert({ owner_id: A.id, promotion_id: prA.id, percent: 10, all_products: false }).select("id").single();
+  // `save_promotion` returns a uuid, which the generic verdict below would read as «blocked»
+  // whatever happened. Its verdict is read in the database: did B's campaign change.
+  const guardarEncimaDeB = async () => {
+    const { error } = await A.db.rpc("save_promotion", {
+      p_id: prB.id, p_name: "HACKED", p_banner_path: null, p_starts_on: dia(0), p_ends_on: dia(7), p_extended_until: null,
+      p_includes_wholesale: false, p_code: null, p_code_percent: null, p_code_max_uses: null,
+      p_groups: [{ percent: 90, wholesale_percent: null, all_products: true, include: [], exclude: [] }],
+      p_channels: { catalog_cash: true, catalog_credit: true, sale_cash: true, sale_credit: true },
+    });
+    const { data: ahora } = await svc.from("promotions").select("name, promotion_groups(percent)").eq("id", prB.id).single();
+    const cambio = ahora?.name !== "Promoción de B" || Number(ahora?.promotion_groups?.[0]?.percent) !== 10;
+    return { data: cambio ? [ahora] : [], error: cambio ? null : error };
+  };
   const intentos = [
+    ["terminar la promoción de B", () => A.db.from("promotions").update({ ended_at: new Date().toISOString() }).eq("id", prB.id).select("id")],
+    ["subir a 90 % el descuento del grupo de B", () => A.db.from("promotion_groups").update({ percent: 90 }).eq("id", grB.id).select("id")],
+    ["borrar el grupo de la promoción de B", () => A.db.from("promotion_groups").delete().eq("id", grB.id).select("id")],
+    ["grupo propio dentro de la promoción de B", () => A.db.from("promotion_groups").insert({ owner_id: A.id, promotion_id: prB.id, percent: 90 }).select("id")],
+    ["guardar encima de la promoción de B (save_promotion)", guardarEncimaDeB],
+    ["producto de B dentro de su propia promoción", () => A.db.from("promotion_group_items").insert({ owner_id: A.id, promotion_id: prA.id, group_id: grA.id, product_id: pB.id, kind: "include" }).select("id")],
+    ["plantar: promoción a nombre de B", () => A.db.from("promotions").insert({ owner_id: B.id, name: "falsa", starts_on: dia(30), ends_on: dia(31) }).select("id")],
+    ["plantar: regalarle su promoción a B", () => A.db.from("promotions").update({ owner_id: B.id }).eq("id", prA.id).select("id")],
     ["fiado en un cliente de B", () => A.db.from("movements").insert({ client_id: cB.id, type: "charge", amount: 999, currency: "USD", source: "manual" }).select("id")],
     ["renombrar cliente de B", () => A.db.from("clients").update({ name: "HACKED" }).eq("id", cB.id).select("id")],
     ["borrar fiado de B", () => A.db.from("movements").update({ deleted_at: new Date().toISOString() }).eq("id", mB.id).select("id")],
@@ -347,7 +382,7 @@ try {
     for (const [n, tok] of [["token inventado", "zz-no-existe"], ["inyección SQL en el token", encodeURIComponent("x' or '1'='1")], ["ruta de archivo en el token", encodeURIComponent("../../logos/x")]]) {
       const r = await fetch(`${BASE}/c/${tok}/vista-previa`, { redirect: "manual" });
       const t = r.status === 302 ? "" : await r.text();
-      rec("http · catálogo", `imagen de la tarjeta con ${n}`, (r.status === 302 && /\/og\.png$/.test(r.headers.get("location") ?? "")) || (r.status === 404 && !/syntax|42601|PGRST|supabase\.co|at \w/i.test(t)) ? "BLOQUEADO" : "VULN", `${r.status} ${r.headers.get("location") ?? ""}`);
+      rec("http · catálogo", `imagen de la tarjeta con ${n}`, (r.status === 302 && /\/og\.png$/.test(r.headers.get("location") ?? "")) || (r.status === 404 && !/syntax|42601|PGRST|supabase\.co|\bat \w/i.test(t)) ? "BLOQUEADO" : "VULN", `${r.status} ${r.headers.get("location") ?? ""}`);
     }
     // v0.14.0: the balance link draws the same card, on its own public route
     // (`/s/<token>/vista-previa`). The same three attacks, and one of its own: the card of a
@@ -441,7 +476,7 @@ try {
     for (const s of ss ?? []) { await svc.from("sale_payments").delete().eq("sale_id", s.id); await svc.from("sale_lines").delete().eq("sale_id", s.id); }
     const { data: os } = await svc.from("catalog_orders").select("id").eq("owner_id", id);
     for (const o of os ?? []) await svc.from("catalog_order_items").delete().eq("order_id", o.id);
-    for (const t of ["sales", "catalog_orders", "catalog_share_links", "products", "clients", "subscription_events", "subscriptions", "movement_rejections"]) await svc.from(t).delete().eq("owner_id", id);
+    for (const t of ["promotions", "sales", "catalog_orders", "catalog_share_links", "products", "clients", "subscription_events", "subscriptions", "movement_rejections"]) await svc.from(t).delete().eq("owner_id", id);
     await svc.from("owners").delete().eq("id", id);
     await svc.auth.admin.deleteUser(id);
   }

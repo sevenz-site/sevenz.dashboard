@@ -137,6 +137,10 @@ try {
   // como `Resumen de compra en <!-- -->Dólares`. Buscar la frase entera daba
   // -1 con la pantalla perfectamente pintada: un fallo de la prueba que se lee
   // igual que un fallo del producto, y que costó una vuelta el 2026-10-18.
+  // A sale that is not shown: a real 404, or the streamed not-found (200 + noindex), and in
+  // both cases none of the summary.
+  const NOINDEX = /name="robots" content="noindex"/;
+  const noEncontrada = (r) => (r.status === 404 || NOINDEX.test(r.html)) && !r.html.includes("Resumen de compra en");
   async function pedirResumen(saleId) {
     const r = await fetch(`${BASE}/ventas/${saleId}`, {
       headers: { cookie },
@@ -426,11 +430,20 @@ try {
       .select("id")
       .single();
     ventas.push(ventaAjena.id);
+    // A line with a name to look for: without it «none of its content came back» would be
+    // read against a sale that had nothing to show.
+    await admin.from("sale_lines").insert({ sale_id: ventaAjena.id, name: `${MARCA} linea ajena`, quantity: 1, unit_price: 7, currency: "USD" });
+    // JUDGED BY WHAT THE PAGE SHOWS, NOT BY ITS STATUS. Since v0.15.0 /ventas has a
+    // loading.tsx (the skeleton behind «Abriendo la venta…»), so Next sends 200 with the
+    // skeleton before the page decides, and `notFound()` can no longer change the status:
+    // it marks the page `noindex` and draws the not-found screen. /clients/[id] and
+    // /productos/[id] have answered that way since they got their own loading.tsx. Measured
+    // in the v0.15.0 checklist: 200, noindex, and nothing of the sale.
     const r7 = await pedirResumen(ventaAjena.id);
     check(
-      "7. la venta de OTRO negocio devuelve 404, no su contenido",
-      r7.status === 404 && !r7.html.includes("Resumen de compra en"),
-      `HTTP ${r7.status}`,
+      "7. la venta de OTRO negocio no se muestra: sin su contenido y marcada como no encontrada",
+      noEncontrada(r7) && !r7.html.includes(`${MARCA} linea ajena`),
+      `HTTP ${r7.status} · noindex ${NOINDEX.test(r7.html)}`,
     );
   } else {
     check("7. la venta de OTRO negocio devuelve 404", false, "no hay un segundo negocio en dev");
@@ -438,7 +451,11 @@ try {
 
   // ── 8. UN ID INVENTADO TAMPOCO ──────────────────────────────────────
   const r8 = await pedirResumen("00000000-0000-4000-8000-000000000000");
-  check("8. un id que no existe devuelve 404", r8.status === 404, `HTTP ${r8.status}`);
+  check("8. un id que no existe no muestra ninguna venta", noEncontrada(r8), `HTTP ${r8.status} · noindex ${NOINDEX.test(r8.html)}`);
+  // THE CONTROL, without which the two rows above would pass on a page that never draws a
+  // sale: the owner's own sale, same request, has the summary and is not marked not-found.
+  const r8c = await pedirResumen(ventas[0]);
+  check("8b. control: la venta propia sí se muestra y no va marcada como no encontrada", r8c.html.includes("Resumen de compra en") && !NOINDEX.test(r8c.html), `HTTP ${r8c.status}`);
 } catch (e) {
   check("la suite llegó al final", false, e instanceof Error ? e.message : String(e));
 } finally {

@@ -1,9 +1,16 @@
 import { Skeleton } from "@/components/ui/skeleton";
 import { CardSkeleton, ScreenLoading } from "@/components/dashboard/screen-loading";
 
-// Skeleton only, from this page's own layout. NO FIGMA FRAME YET: it needs one (and its
-// Drive document) before it goes to production. Why loading.tsx exists at all, and what
-// it must not add (no app header), is in components/dashboard/screen-loading.tsx.
+// Skeleton only, from this page's own layout. Its frames are 4 (375) and 8 (1280) of the
+// v0.15.0 section in Figma (node 2349-21042), and it is in the release's Drive document
+// «Escaneo-abriendo-la-venta-final». Why loading.tsx exists at all, and what it must not
+// add (no app header), is in components/dashboard/screen-loading.tsx.
+//
+// WHAT IT COSTS, measured in the v0.15.0 checklist: with a loading.tsx Next answers 200 and
+// streams the skeleton before the page decides, so `notFound()` in /ventas/[saleId] can no
+// longer send a 404. An unknown or foreign sale answers 200, marked `noindex`, with the
+// not-found screen and nothing of the sale: the same as /clients/[id] and /productos/[id].
+// `qa:venta-resumen` rows 7 and 8 judge by that, not by the status.
 //
 // WHY THIS ONE (owner's report of 2026-11-28): after «Guardar y vender» on a product created
 // from a scan, the sheet closed and Inicio stayed on screen for seconds while /ventas/nueva
