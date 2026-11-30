@@ -2581,6 +2581,10 @@ que parezca un secreto. Lo que no vigila nadie, y hay que mirarlo: un servicio, 
 skill nuevos, y si el arranque sigue funcionando. Por eso el zip se prueba en una carpeta vacía
 antes de subirlo.
 
+**Los zips anteriores se guardan en Drive, no van a la papelera** (decisión del dueño el
+2026-11-30, *«Guárdalo»*): cada uno es la foto de una versión, como un PDF de liberación, así
+que la regla de documentos vivos de abajo no les aplica.
+
 **Por qué merece regla propia.** El primer paquete se armó a mano el 2026-11-06 con la
 `v0.4.0`. El 2026-11-30, diez liberaciones después, el dueño no lo encontraba, y el que había
 mandaba a correr el checklist con Fable 5.1, no sabía de las ramas `release/` ni de
