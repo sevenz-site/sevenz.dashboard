@@ -2407,7 +2407,9 @@ no despliega nada y por tanto sí puede ser privado. Ver `PL-3` en
   merging it into `main`, or before making any change to the production
   Supabase project: run the `qa-regression-checklist` skill first, always with
   the Fable 5.2 model (owner's decision of 2026-11-14, «Cambiar a Fable 5.2»; it was
-  Fable 5.1 from 2026-11-04 until then). **Before the first check,
+  Fable 5.1 from 2026-11-04 until then). **With an assistant that is not Claude, it runs
+  with that provider's most capable model** (owner's decision of 2026-11-30, «El más capaz»),
+  under the same stop, and the report names model and provider. **Before the first check,
   ask the owner to switch the session to Fable 5.2 and stop there until he
   confirms it is done** — even if the session already looks like Fable 5.2, since
   the model can change mid-session unasked (it did on 2026-11-05, mid-checklist).

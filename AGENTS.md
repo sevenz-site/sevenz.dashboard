@@ -28,6 +28,8 @@ una carpeta hermana. Cómo montarlo todo desde cero: `../docs/arranque/LEEME-PRI
 
 **Lo que solo existe en Claude**, dicho para que no se suponga: las reglas que nombran un modelo
 (Fable 5.2 para el `qa-regression-checklist`, Opus 5.5 para lo demás), los nombres de
-herramientas `mcp__…` y las tareas programadas de la app de Claude. Con otro proveedor, antes de
-correr el checklist se le pregunta al dueño qué modelo usar. Las herramientas `mcp__…` son
+herramientas `mcp__…` y las tareas programadas de la app de Claude. Con otro proveedor, el
+checklist corre con **el modelo más capaz de ese proveedor** (decisión del dueño del 2026-11-30,
+*«El más capaz»*), con la misma parada para confirmarlo; el detalle está al principio de la
+skill. Las herramientas `mcp__…` son
 servidores MCP (Figma, Drive) que otros clientes también conectan.
