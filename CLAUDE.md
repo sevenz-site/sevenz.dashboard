@@ -2324,6 +2324,7 @@ Sevenz/
 | `PAPELERA-PLAN.md` | `../docs/PAPELERA-PLAN.md` |
 | `SUBIR-LIBRETA-PLAN.md` | `../docs/SUBIR-LIBRETA-PLAN.md` |
 | `QA-PASO-8-PLAN.md` | `../docs/QA-PASO-8-PLAN.md` |
+| **`arranque/`** — montar el proyecto desde cero | `../docs/arranque/LEEME-PRIMERO.md` |
 
 **Hay que abrirlos a propósito.** Ya no están en el working directory, así que no
 aparecen solos: leer `../docs/PENDIENTES.md` es el primer paso de cualquier
@@ -2556,6 +2557,36 @@ funcionalidad. El formato está escrito en el propio archivo.
 despliegue de git con la última entrada. Sin esa comparación, un arreglo urgente sin
 anotar deja el archivo diciendo que algo no cambió cuando sí cambió, y eso se lee como
 verdad.
+
+## Cada liberación pone al día el paquete de arranque
+
+**Regla del dueño, 2026-11-30**: *«cada release nuevo a producción debe actualizar la
+documentación del setup»*.
+
+**Qué es**: el instructivo para que alguien nuevo monte Sevenz desde cero en su ordenador
+(qué instalar, qué accesos pedir, qué variables poner, cómo arrancar y comprobar) y el zip de
+Drive que lo acompaña con el código, `docs`, la memoria y las skills. **La fuente vive en
+`../docs/arranque/`**; el zip se arma desde ahí con `armar-paquete.mjs` y nunca se edita a mano.
+
+**La regla**: toda liberación a producción, arreglos urgentes incluidos, termina con el paquete
+al día, siguiendo `../docs/arranque/ACTUALIZAR-EN-CADA-LIBERACION.md`. Aunque la liberación no
+cambie nada de la instalación, cambia la versión: la guía la nombra, el zip se vuelve a armar y
+se sube. Es la sección 4j del `qa-regression-checklist`, y una liberación sin ella no ha
+terminado, igual que sin su entrada en `LIBERACIONES.md`.
+
+**Lo que el guion vigila solo, para que no dependa de acordarse**: se niega a armar el zip si
+la guía no nombra la versión que está en producción, si el código de producción lee una variable
+que `VARIABLES-DE-ENTORNO.md` no menciona, si `docs` tiene commits sin subir o si encuentra algo
+que parezca un secreto. Lo que no vigila nadie, y hay que mirarlo: un servicio, un dominio o una
+skill nuevos, y si el arranque sigue funcionando. Por eso el zip se prueba en una carpeta vacía
+antes de subirlo.
+
+**Por qué merece regla propia.** El primer paquete se armó a mano el 2026-11-06 con la
+`v0.4.0`. El 2026-11-30, diez liberaciones después, el dueño no lo encontraba, y el que había
+mandaba a correr el checklist con Fable 5.1, no sabía de las ramas `release/` ni de
+`cliente.sevenz.site`, y le faltaban cinco variables que la app ya leía. Un instructivo de
+instalación no falla al quedarse viejo: falla el día que alguien nuevo lo sigue al pie de la
+letra, y entonces nadie que sepa la diferencia está mirando.
 
 ## Un documento vivo que se sube de nuevo a Drive deja su versión anterior en la papelera
 
