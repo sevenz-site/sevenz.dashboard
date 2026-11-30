@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { storageFileExists } from "@/lib/storage-file-exists";
 import { mensajeDeError } from "@/lib/errores-legibles";
+import { readAllByIds } from "@/lib/supabase/read-all";
 import {
   businessToday,
   checkPromotion,
@@ -74,13 +75,18 @@ export async function savePromotion(raw: PromotionInput): Promise<SavePromotionR
   // Every product id, the owner's own.
   const ids = [...new Set(input.groups.flatMap((g) => g.productIds))];
   if (ids.length > 0) {
-    const { data: own, error } = await supabase
-      .from("products")
-      .select("id")
-      .eq("owner_id", user.id)
-      .in("id", ids);
-    if (error) return { ok: false, error: mensajeDeError("guardar la promoción", error, "promociones") };
-    if ((own ?? []).length !== ids.length) {
+    // In batches and to the last row (lib/supabase/read-all.ts): a single `.in()` with hundreds
+    // of ids is a URL the gateway can refuse, and past 1,000 rows the answer comes back cut,
+    // which read here as «one of the products is not yours» on a campaign that was fine.
+    let own: { id: string }[];
+    try {
+      own = await readAllByIds<{ id: string }>(ids, (batch, from, to) =>
+        supabase.from("products").select("id", { count: "exact" }).eq("owner_id", user.id).in("id", batch).order("id").range(from, to),
+      );
+    } catch (e) {
+      return { ok: false, error: mensajeDeError("guardar la promoción", e, "promociones") };
+    }
+    if (own.length !== ids.length) {
       return { ok: false, error: DB_ERRORS.producto_ajeno, field: "groups" };
     }
   }

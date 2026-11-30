@@ -3,6 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { businessToday, lastDay, promotionStatus, type PromotionStatus } from "@/lib/promotions/rules";
 import type { PriceCurrency } from "@/lib/products/price";
 import { ALL_CHANNELS, type PromotionChannels } from "@/lib/promotions/channels";
+import { readAllPages } from "@/lib/supabase/read-all";
 
 // THE OWNER'S PROMOTIONS, READ WITH HIS SESSION (CT-184, migration 228). RLS decides the rows;
 // every query also says `.eq("owner_id", ownerId)` -- the explicit check CLAUDE.md asks for.
@@ -123,18 +124,28 @@ export async function loadPromoProducts(
   supabase: SupabaseClient,
   ownerId: string,
 ): Promise<{ products: PromoProduct[]; categories: { id: string; name: string }[] }> {
-  const [{ data: products, error }, { data: categories }] = await Promise.all([
-    supabase
-      .from("products")
-      .select("id, name, photo_path, category_id, published_retail, published_wholesale, price_retail, price_wholesale, base_currency_retail, base_currency_wholesale, cost, cost_currency")
-      .eq("owner_id", ownerId)
-      .is("trashed_at", null)
-      .order("name"),
+  // EVERY product, not the first thousand: the Data API cuts at 1,000 rows without a word
+  // (lib/supabase/read-all.ts), and a product past the cut could not be chosen or excluded.
+  // Found by `qa:lecturas-sin-tope` in the v0.15.0 checklist. `id` breaks ties between two
+  // products with the same name, so paging neither repeats nor skips one.
+  const [products, { data: categories }] = await Promise.all([
+    readAllPages<Record<string, unknown>>((from, to) =>
+      supabase
+        .from("products")
+        .select("id, name, photo_path, category_id, published_retail, published_wholesale, price_retail, price_wholesale, base_currency_retail, base_currency_wholesale, cost, cost_currency", { count: "exact" })
+        .eq("owner_id", ownerId)
+        .is("trashed_at", null)
+        .order("name")
+        .order("id")
+        .range(from, to),
+    ).catch((e: unknown) => {
+      console.error("[promociones] products:", e instanceof Error ? e.message : e);
+      return [] as Record<string, unknown>[];
+    }),
     supabase.from("product_categories").select("id, name").eq("owner_id", ownerId).order("name"),
   ]);
-  if (error) console.error("[promociones] products:", error.message);
   return {
-    products: (products ?? []).map((p) => {
+    products: products.map((p) => {
       const retail = p.price_retail != null;
       const wholesale = p.price_wholesale != null;
       return {
