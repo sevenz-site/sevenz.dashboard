@@ -68,7 +68,15 @@ export function mensajeDeLaOrden(
 
     const unidad = formatPriceAmount(precio.amount, precio.currency);
     const total = formatPriceAmount(precio.amount * l.quantity, precio.currency);
-    partes.push(`• ${formatCantidad(l.quantity)} x ${p.name} — ${unidad} c/u = ${total}`);
+    // CT-184: A DISCOUNTED LINE SAYS SO, in WhatsApp's own markup: `~text~` is struck through
+    // (frame 26, approved 2026-11-28). This text is sent from the customer's or the owner's own
+    // phone, so no Meta template is involved (owner's limit of that day: «Si para whatsApp se
+    // necesita nueva plantilla entonces no lo incluyas»).
+    const descuento =
+      precio.percent && precio.listAmount != null
+        ? ` ~${formatPriceAmount(precio.listAmount * l.quantity, precio.currency)}~ (−${String(precio.percent).replace(".", ",")}%)`
+        : "";
+    partes.push(`• ${formatCantidad(l.quantity)} x ${p.name} — ${unidad} c/u = ${total}${descuento}`);
     if (l.comment) partes.push(`   (${l.comment})`);
   }
 

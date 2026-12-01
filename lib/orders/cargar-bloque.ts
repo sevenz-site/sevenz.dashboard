@@ -47,7 +47,7 @@ export type BloqueCargado = {
   bloques: BloqueDeMoneda[];
   bloque: BloqueDeMoneda;
   rates: BolivarRates | null;
-  prevista: { fecha: string } | null;
+  prevista: { fecha: string; usd: number; eur: number } | null;
   ownerId: string;
   productosPorId: Awaited<ReturnType<typeof readOrderProducts>>;
   // LAS MONEDAS QUITADAS, por su nombre y con cuántas líneas. Las devuelve

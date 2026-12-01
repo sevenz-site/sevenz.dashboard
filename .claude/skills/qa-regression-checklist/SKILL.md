@@ -41,6 +41,14 @@ el de lo que viene después (el lanzamiento, los arreglos, el trabajo siguiente)
 - Se pide en **la sesión que corrió el checklist**. El modelo es de cada sesión: cambiarlo
   en otra no cambia el de esta.
 
+**Con un asistente que no es Claude, el checklist corre con el modelo más capaz de ese
+proveedor.** Decisión del dueño del 2026-11-30 (*«El más capaz»*), el mismo día que decidió que
+nada depende de Claude. Fable 5.2 y Opus 5.5 solo existen en Claude, así que con otro proveedor
+la regla de arriba no se puede cumplir tal cual. El orden es el mismo: se le pide al dueño que
+ponga ese modelo, se para hasta que confirme, se para si cambia a mitad, y **el informe nombra
+el modelo y el proveedor** con que corrió cada fila. La vuelta a Opus 5.5 del final es de Claude
+y no aplica.
+
 This is a manual checklist, not an automated test suite — this codebase
 has no automated tests. Walk through each item below, actually verifying
 it (read the code, check the diff since the last production release, ask
@@ -1161,6 +1169,41 @@ se sube a su carpeta de Drive. Sin eso el lanzamiento no ha terminado.
 En el informe va una fila por evento creado, cambiado o perdido. Si no hubo ninguno, una
 fila que lo diga: «sin eventos que crear ni actualizar», con la razón.
 
+## 4j. El paquete de arranque — PARADA DURA después de lanzar
+
+**Regla del dueño, 2026-11-30**: *«cada release nuevo a producción debe actualizar la
+documentación del setup»*. La regla está en `CLAUDE.md`, «Cada liberación pone al día el
+paquete de arranque», y el procedimiento en
+`../docs/arranque/ACTUALIZAR-EN-CADA-LIBERACION.md`.
+
+**Por qué existe.** El instructivo para montar Sevenz en un ordenador nuevo se armó a mano
+el 2026-11-06, describía la `v0.4.0` y nadie lo volvió a tocar. Tres semanas y diez
+liberaciones después, el dueño no lo encontraba, y el que había mandaba a correr el
+checklist con un modelo que ya no era el acordado y no conocía cinco variables que la app ya leía.
+
+**Antes de lanzar**, sobre el diff de este lanzamiento:
+
+```sh
+git diff origin/main origin/release/vX.Y.Z --stat -- package.json .env.local.example vercel.json .claude .github next.config.ts proxy.ts
+```
+
+Y, para las variables, la misma búsqueda que hace el guion:
+
+```sh
+git grep -h -o -E "process\.env\.[A-Z0-9_]+" origin/release/vX.Y.Z -- app lib components proxy.ts next.config.ts | sort -u
+```
+
+Cada variable de esa lista que no esté en `../docs/arranque/VARIABLES-DE-ENTORNO.md`, cada
+servicio, dominio o cron nuevo, y cada skill que entre o salga, va en la fila del informe.
+Así, después, el paquete es mecánico.
+
+**Después de lanzar**, y sin esto el lanzamiento no ha terminado: los pasos 2 a 7 de
+`ACTUALIZAR-EN-CADA-LIBERACION.md`. La línea «Al día con la `vX.Y.Z`» de la guía, el zip
+armado con `armar-paquete.mjs` y probado en una carpeta vacía, subido a Drive, y su enlace en
+la entrada de `LIBERACIONES.md`. **El guion se niega** si la guía no nombra la versión de
+producción, si el código lee una variable sin documentar o si encuentra un secreto: es la
+parada, no un aviso.
+
 ## 5. Security checklist
 
 From the full security audit done 2026-08-28. Two cadences: **re-check
@@ -1613,6 +1656,11 @@ table" rule) — one row per section above, not prose alone:
 
 | Section | Skill/tool used | Result |
 |---------|-----------------|--------|
+
+**The 4j row is never skipped either**: it lists what this release changes for someone
+installing Sevenz from zero (variables, services, domains, crons, skills, Node, commands), or
+says «nada que cambiar, solo la versión». After the launch, the same row reports the package
+built, tested in an empty folder, uploaded to Drive, with its link.
 
 **The 4i row is never skipped either**: it names each event created, changed or lost
 in this release, or says there were none and why.

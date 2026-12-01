@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -14,16 +14,18 @@ import {
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
+  SidebarTrigger,
+  useSidebarToggleLabel,
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar";
 import { LogoutDialog } from "@/components/dashboard/logout-dialog";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { useImportJobs } from "@/components/import/import-context";
 import { useTour } from "@/components/dashboard/tour-context";
 import { useUnsavedChangesGuard } from "@/components/unsaved-changes-context";
 import { InstallAppDialog } from "@/components/install-app";
-import { suscribirseANada } from "@/lib/install-prompt";
-import { installSource } from "@/lib/install-source";
+import { useInPlayStoreApp } from "@/hooks/use-in-play-store-app";
 import { UnreadReportDot } from "@/components/dashboard/unread-report-context";
 
 const NAV_ITEMS = [
@@ -71,34 +73,41 @@ export function AppSidebar({ businessName }: { businessName: string }) {
   const router = useRouter();
   const tour = useTour();
   const [instalar, setInstalar] = useState(false);
-  // Read once, like esIphone in install-app.tsx: where the tab was opened from does not
-  // change mid-session. The server snapshot is false, so the entry renders as it always
-  // has and only the Play Store app drops it after hydration.
-  const inPlayStoreApp = useSyncExternalStore(
-    suscribirseANada,
-    () => installSource() === "play",
-    () => false,
-  );
+  // `false` on the server: the entry renders as it always has and only the Play Store app
+  // drops it after hydration. The reason for each side is in hooks/use-in-play-store-app.ts.
+  const inPlayStoreApp = useInPlayStoreApp(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const { setOpenMobile } = useSidebar();
   const { isProcessing, jobs } = useImportJobs();
   const { guard } = useUnsavedChangesGuard();
+  const toggleLabel = useSidebarToggleLabel();
   const pendingCount = jobs.filter((j) => j.status === "queued" || j.status === "processing").length;
 
   return (
-    <Sidebar>
-      <SidebarHeader className="flex-row items-center gap-2 px-3 py-3">
+    // FOLDED, IT STAYS AS A STRIP OF ICONS (owner's approval of 2026-11-29, web proposal frames 7
+    // and 8, `2363:28356` and `2363:28529`). It used to fold away entirely (`offcanvas`), and
+    // inside a client's page, whose header has no menu button, nothing brought it back but
+    // Ctrl+B. Now the strip keeps every destination one click away, each with its name on
+    // hover (`tooltip`), and the sidebar carries its own fold button in its header, so it can
+    // be folded and unfolded from any screen. The phone is untouched: below `md` it is a sheet.
+    // `TooltipProvider` HERE because the names on hover are the only tooltips of the app shell,
+    // and `Tooltip` throws without a provider: the first build of this, without it, took every
+    // screen down with «Tooltip must be used within TooltipProvider» (2026-11-29, in dev).
+    <TooltipProvider delayDuration={0}>
+    <Sidebar collapsible="icon">
+      <SidebarHeader className="flex-row items-center gap-2 px-3 py-3 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:px-2">
         <Image
           src="/fav-icon-primary.svg"
           alt=""
           width={36}
           height={36}
-          className="size-9 shrink-0 rounded-md"
+          className="size-9 shrink-0 rounded-md group-data-[collapsible=icon]:size-8"
         />
-        <div className="flex min-w-0 flex-col">
+        <div className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
           <span className="text-lg font-semibold tracking-tight">Sevenz</span>
           <span className="truncate text-xs text-muted-foreground">{businessName}</span>
         </div>
+        <SidebarTrigger className="hidden shrink-0 text-muted-foreground md:flex" title={`${toggleLabel} · Ctrl+B`} />
       </SidebarHeader>
       <SidebarContent>
         <SidebarGroup>
@@ -106,7 +115,7 @@ export function AppSidebar({ businessName }: { businessName: string }) {
             <SidebarMenu>
               {NAV_ITEMS.map((item) => (
                 <SidebarMenuItem key={item.href} className={item.gapBefore ? "mt-5" : undefined}>
-                  <SidebarMenuButton asChild isActive={pathname.startsWith(item.href)}>
+                  <SidebarMenuButton asChild isActive={pathname.startsWith(item.href)} tooltip={item.label}>
                     <Link
                       href={item.href}
                       data-tour={item.dataTour}
@@ -152,7 +161,7 @@ export function AppSidebar({ businessName }: { businessName: string }) {
       <SidebarFooter>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton onClick={tour.restart}>
+            <SidebarMenuButton onClick={tour.restart} tooltip="Ayuda">
               <CircleHelp />
               <span>Ayuda</span>
             </SidebarMenuButton>
@@ -167,7 +176,7 @@ export function AppSidebar({ businessName }: { businessName: string }) {
               installed from the browser it stays, as decided above. */}
           {inPlayStoreApp ? null : (
             <SidebarMenuItem>
-              <SidebarMenuButton onClick={() => setInstalar(true)}>
+              <SidebarMenuButton onClick={() => setInstalar(true)} tooltip="Instalar app">
                 <Smartphone />
                 <span>Instalar app</span>
               </SidebarMenuButton>
@@ -177,7 +186,7 @@ export function AppSidebar({ businessName }: { businessName: string }) {
             {/* The unsaved-changes guard runs first, then the dialog asks
                 where to sign out. Inside the phone's Sheet the dialog opens
                 on top of it, like «Instalar app». */}
-            <SidebarMenuButton onClick={() => guard(() => setLogoutOpen(true))}>
+            <SidebarMenuButton onClick={() => guard(() => setLogoutOpen(true))} tooltip="Cerrar sesión">
               <LogOut />
               <span>Cerrar sesión</span>
             </SidebarMenuButton>
@@ -187,5 +196,6 @@ export function AppSidebar({ businessName }: { businessName: string }) {
       <InstallAppDialog open={instalar} onOpenChange={setInstalar} entryPoint="sidebar" />
       <LogoutDialog open={logoutOpen} onOpenChange={setLogoutOpen} />
     </Sidebar>
+    </TooltipProvider>
   );
 }

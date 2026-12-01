@@ -1777,6 +1777,73 @@ ninguna máquina.
 mira nadie. Una calificación baja afecta al número entero, así que el que bloquea por
 fastidio no se pierde a sí mismo: daña el canal de los que sí lo aprecian.
 
+## UN DESCUENTO VA CON SU PRODUCTO: LO QUE NO LO TENÍA VA A SU PRECIO
+
+**Regla del dueño, 2026-11-28**, al decidir cómo queda una promoción cuando un pedido se
+registra como venta: *«Si un producto tiene descuento se registra con descuento, sino tiene
+descuento se registra al precio que tiene. Es una nueva regla importante a agregar para
+descuentos»*.
+
+**La regla**: cuando lo que el cliente pidió con un descuento llega a la venta, cada producto
+conserva el descuento que tenía, y lo que no lo tenía va a su precio. Lo que el tendero
+**agrega** al registrar (un producto nuevo o unidades de más) va a su precio de hoy. Nunca se
+reparte un descuento sobre lo que no lo llevaba, ni se le quita a lo que sí.
+
+**«Su precio de hoy» lleva la promoción si sigue activa y el producto pertenece a ella.** Lo
+dejó claro el dueño el 2026-11-28, al preguntarle si el arroz que se sube de 2 a 3 al registrar
+un pedido va rebajado con la promoción todavía activa: *«¿Según las reglas de descuentos y como
+se aplican a los productos que ya te he dicho qué debería suceder?»*. El descuento es del
+producto, no del pedido: la venta directa ya cobra la promoción a todo producto que pertenezca
+a una, así que lo agregado también. Con la promoción terminada, «hoy» ya no lleva rebaja, y
+queda «2 rebajados y 1 normal».
+
+**Ya funciona así en las promociones** (`CT-184`), y son los dos precedentes:
+
+- Un pedido que se registra cuando la promoción ya terminó guarda los precios del pedido
+  (*«Los del pedido»*, 2026-11-27).
+- Si el tendero sube de 2 a 3 un producto rebajado, son **2 rebajados y 1 normal**
+  (decisión del 2026-11-27): las 2 que pidió el cliente con descuento lo llevan, la de más
+  va a su precio. La regla vive en `importeDeLaLinea` (`lib/orders/bloques-de-moneda.ts`) y en
+  `registrarVenta`, y la pantalla y la venta la aplican con la misma función.
+
+**Vale para todo descuento que venga después**, empezando por el código de descuento, que
+salió de este lanzamiento y se retoma más adelante (sus decisiones están en
+`lib/promotions/rules.ts`). Antes de decidir cómo un descuento nuevo trata lo agregado al
+registrar, se aplica esta regla; si no alcanza, se le pregunta al dueño.
+
+**Por qué merece regla propia.** Un descuento mal repartido no da error: la venta suma, el
+saldo cuadra y el cliente paga una cifra creíble. Solo que no es la que se le prometió, o el
+tendero regala lo que no quería regalar, y eso solo se ve comparando el pedido con la venta
+línea por línea.
+
+### Todo descuento se ve: el precio de siempre tachado y el porcentaje
+
+**Regla del dueño, 2026-11-28**, al registrar un pedido con promoción y no ver nada que
+dijera que llevaba descuento: *«todo descuento debe verse tachado en todas las interfaces
+incluyendo el porcentaje de descuento»*.
+
+**La regla**: donde un producto sale con descuento, sale con **las tres cosas**: el precio
+rebajado, el de siempre tachado y el chip del porcentaje («−30%»). En **todas** las
+interfaces, de las dos caras: el catálogo, el carrito, el pedido, su registro, la venta
+directa, la venta registrada, la ficha de la transacción, el enlace de saldo del cliente, el
+comprobante que se comparte y el texto que se manda por WhatsApp desde el teléfono del
+dueño. Un precio rebajado sin el tachado y sin el porcentaje no cuenta como hecho.
+
+- **El dibujo es uno**: `PromoChip` y `PromoPrice` (`components/public/promo-price.tsx`). Una
+  pantalla nueva los importa; no copia sus clases (la regla «Un valor visual que sale en más
+  de una pantalla NACE en un componente»).
+- **La cifra de antes se guarda, no se recalcula.** Una venta o un pedido viejo enseña el
+  precio de lista y el % que tenía ese día (regla «UNA CIFRA DEL PASADO NO SE CALCULA CON
+  DATOS DE HOY»), nunca el de la ficha de hoy.
+- **Lo que no entra**: los mensajes con plantilla de WhatsApp (los que manda Sevenz), si para
+  decirlo hiciera falta una plantilla nueva. Decisión del dueño ese día: *«Si para whatsApp se
+  necesita nueva plantilla entonces no lo incluyas en los mensajes de whatsapp»*.
+
+**Por qué merece regla propia.** Un descuento que no se ve es un descuento que nadie sabe
+que recibió: el cliente no sabe que pagó menos y el tendero no ve, al registrar, por qué la
+cifra no es la de la ficha. Y se pierde pantalla a pantalla, porque cada una dibuja el precio
+a su manera.
+
 ## UNA CIFRA DEL PASADO NO SE CALCULA CON DATOS DE HOY
 
 **Pedido por el dueño el 2026-11-06**, después de ver el caso del costo: *«guardemos el
@@ -2115,6 +2182,13 @@ verdad. Dos reglas del dueño, del 2026-11-25, al revisar el primero
 2. **Los textos van centrados.** *«Textos centrados. Agrégalo a las reglas de los
    reels»*. Esto incluye el gancho, los pasos (pastilla y frase), los avisos sobre la
    pantalla y el cierre. No hay texto alineado a la izquierda en ninguna parte del video.
+3. **Al terminar cualquier formato para redes, se le entrega el archivo o la URL para
+   abrirlo.** Regla del dueño del 2026-11-28: *«al terminar cada formato para redes
+   sociales solicitado debes darme el archivo o url para abrirlo»*. Vale para un Reel, un
+   carrusel, una imagen o cualquier otra pieza. Decir dónde quedó en el disco no cuenta:
+   el archivo se le manda en el mismo mensaje en que se da por terminado. Si son varios,
+   van juntos en un solo `.zip`, para que no tenga que bajarlos uno por uno. Se pidió el
+   día en que se entregaron 24 videos de la Ayuda en `output/reels/` sin mandarle ninguno.
 
 ## Toda decisión se documenta, y cada tipo tiene su sitio
 
@@ -2250,6 +2324,7 @@ Sevenz/
 | `PAPELERA-PLAN.md` | `../docs/PAPELERA-PLAN.md` |
 | `SUBIR-LIBRETA-PLAN.md` | `../docs/SUBIR-LIBRETA-PLAN.md` |
 | `QA-PASO-8-PLAN.md` | `../docs/QA-PASO-8-PLAN.md` |
+| **`arranque/`** — montar el proyecto desde cero | `../docs/arranque/LEEME-PRIMERO.md` |
 
 **Hay que abrirlos a propósito.** Ya no están en el working directory, así que no
 aparecen solos: leer `../docs/PENDIENTES.md` es el primer paso de cualquier
@@ -2283,6 +2358,37 @@ hábito: si una migración sale y la tabla de fases del plan sigue diciendo
 Los cinco nombres están en el `.gitignore` de este repo, así que si alguno se
 recrea aquí por costumbre, git lo ignora y no se puede subir por accidente.
 
+### Los commits de `docs` se suben al momento, sin preguntar
+
+**Regla del dueño, 2026-11-30.** Ese día pidió *«haz push de docs»* cuatro veces en
+la misma sesión, siempre justo después de un commit, y a la cuarta: *«Sí, escríbelo
+como regla»*.
+
+**La regla**: todo commit en `../docs` se sube a `main` en la misma tarea, sin
+preguntar, y el informe dice el commit con el que quedó. Un commit de `docs` sin
+subir no está terminado.
+
+1. **Solo lo propio.** Se commitea con los archivos nombrados (`git commit -- <archivos>`),
+   porque otra sesión puede tener cambios sin commitear en la misma carpeta y un
+   `git add` suelto se los llevaría.
+2. **Antes de subir, `git fetch`.** Si el remoto tiene commits que el local no tiene,
+   se integran con `git pull --rebase`. Si eso no sale limpio (conflicto, o cambios de
+   otra sesión en el camino), **se para ahí** y se le dice al dueño: no se resuelve a
+   ojo ni se fuerza.
+3. **Después, se comprueba** que local y remoto coinciden (`git rev-list --left-right
+   --count HEAD...@{u}` da `0 0`).
+
+**Por qué es seguro, y el límite que no se cruza.** `docs` es privado y no despliega
+nada: subirlo no publica ni lanza nada. **La regla vale solo para `../docs`.** En
+`dashboard` y en `Web/` un push a `main` despliega, así que siguen mandando «Dev-only by
+default» y «"Merge it" is not permission to skip the checklist»: allí no se sube nada a
+`main` sin que el dueño lo pida en ese encargo.
+
+**Por qué merece regla propia.** Un commit que se queda en el disco no existe para las
+otras sesiones ni para el otro clon: un plan o una ficha que el dueño ya decidió sigue
+diciendo lo de antes en el remoto, y la próxima sesión planifica sobre eso. Y el dueño
+tenía que acordarse de pedirlo cada vez.
+
 ### El porqué de todo esto
 
 Hasta el 2026-09-18 la lista vivía solo en conversaciones. Se escribió al
@@ -2301,7 +2407,9 @@ no despliega nada y por tanto sí puede ser privado. Ver `PL-3` en
   merging it into `main`, or before making any change to the production
   Supabase project: run the `qa-regression-checklist` skill first, always with
   the Fable 5.2 model (owner's decision of 2026-11-14, «Cambiar a Fable 5.2»; it was
-  Fable 5.1 from 2026-11-04 until then). **Before the first check,
+  Fable 5.1 from 2026-11-04 until then). **With an assistant that is not Claude, it runs
+  with that provider's most capable model** (owner's decision of 2026-11-30, «El más capaz»),
+  under the same stop, and the report names model and provider. **Before the first check,
   ask the owner to switch the session to Fable 5.2 and stop there until he
   confirms it is done** — even if the session already looks like Fable 5.2, since
   the model can change mid-session unasked (it did on 2026-11-05, mid-checklist).
@@ -2482,6 +2590,40 @@ funcionalidad. El formato está escrito en el propio archivo.
 despliegue de git con la última entrada. Sin esa comparación, un arreglo urgente sin
 anotar deja el archivo diciendo que algo no cambió cuando sí cambió, y eso se lee como
 verdad.
+
+## Cada liberación pone al día el paquete de arranque
+
+**Regla del dueño, 2026-11-30**: *«cada release nuevo a producción debe actualizar la
+documentación del setup»*.
+
+**Qué es**: el instructivo para que alguien nuevo monte Sevenz desde cero en su ordenador
+(qué instalar, qué accesos pedir, qué variables poner, cómo arrancar y comprobar) y el zip de
+Drive que lo acompaña con el código, `docs`, la memoria y las skills. **La fuente vive en
+`../docs/arranque/`**; el zip se arma desde ahí con `armar-paquete.mjs` y nunca se edita a mano.
+
+**La regla**: toda liberación a producción, arreglos urgentes incluidos, termina con el paquete
+al día, siguiendo `../docs/arranque/ACTUALIZAR-EN-CADA-LIBERACION.md`. Aunque la liberación no
+cambie nada de la instalación, cambia la versión: la guía la nombra, el zip se vuelve a armar y
+se sube. Es la sección 4j del `qa-regression-checklist`, y una liberación sin ella no ha
+terminado, igual que sin su entrada en `LIBERACIONES.md`.
+
+**Lo que el guion vigila solo, para que no dependa de acordarse**: se niega a armar el zip si
+la guía no nombra la versión que está en producción, si el código de producción lee una variable
+que `VARIABLES-DE-ENTORNO.md` no menciona, si `docs` tiene commits sin subir o si encuentra algo
+que parezca un secreto. Lo que no vigila nadie, y hay que mirarlo: un servicio, un dominio o una
+skill nuevos, y si el arranque sigue funcionando. Por eso el zip se prueba en una carpeta vacía
+antes de subirlo.
+
+**Los zips anteriores se guardan en Drive, no van a la papelera** (decisión del dueño el
+2026-11-30, *«Guárdalo»*): cada uno es la foto de una versión, como un PDF de liberación, así
+que la regla de documentos vivos de abajo no les aplica.
+
+**Por qué merece regla propia.** El primer paquete se armó a mano el 2026-11-06 con la
+`v0.4.0`. El 2026-11-30, diez liberaciones después, el dueño no lo encontraba, y el que había
+mandaba a correr el checklist con Fable 5.1, no sabía de las ramas `release/` ni de
+`cliente.sevenz.site`, y le faltaban cinco variables que la app ya leía. Un instructivo de
+instalación no falla al quedarse viejo: falla el día que alguien nuevo lo sigue al pie de la
+letra, y entonces nadie que sepa la diferencia está mirando.
 
 ## Un documento vivo que se sube de nuevo a Drive deja su versión anterior en la papelera
 

@@ -30,6 +30,8 @@ import { PRODUCT_PHOTO_BOX } from "@/components/product-photo";
 import { photosInOrder } from "@/lib/products/photos";
 import { trashProduct } from "@/app/(app)/productos/actions";
 import type { ProductRow } from "@/lib/products/catalog";
+import { PromoChip, PromoPrice } from "@/components/public/promo-price";
+import { applyPromotion } from "@/lib/promotions/pricing";
 // `formatPriceAmount` Y NO UN FORMATEADOR PROPIO: es la misma regla que la
 // cabecera de `product-detail-rows.tsx` deja escrita. Dos fichas del mismo
 // producto con dos redondeos distintos no se leen como un descuido de
@@ -83,7 +85,10 @@ export function ProductDetail({
   extraPhotos = [],
   overrides = { retail: {}, wholesale: {} },
   currencies,
+  promocion = null,
 }: {
+  // CT-184: the active promotion's name and this product's % per tier, when it is in it.
+  promocion?: { name: string; retail: number | null; wholesale: number | null } | null;
   product: ProductRow;
   // The prices the owner typed in each currency, per tier: they win over the conversion
   // (owner's rule of 2026-11-15). See `BloqueDePrecios`.
@@ -237,6 +242,34 @@ export function ProductDetail({
           <div className="flex flex-col gap-0.5">
             <span className="text-xs text-muted-foreground">Descripción del producto</span>
             <DescriptionText text={product.description} />
+          </div>
+        ) : null}
+
+        {/* CT-184: THE PROMOTION THIS PRODUCT IS IN, with each tier's price discounted and the
+            base one struck (CLAUDE.md, «Todo descuento se ve», 2026-11-28). Above the price
+            blocks, which stay the product's own configuration: margins are its list prices'.
+            Not in any frame: proposed by us and confirmed by the owner on 2026-11-28 («Sí, las 4»). */}
+        {promocion && (promocion.retail || promocion.wholesale) ? (
+          <div className="flex flex-col gap-1.5 rounded-[10px] border p-3">
+            <span className="text-xs text-muted-foreground">En la promoción «{promocion.name}»</span>
+            {(
+              [
+                ["al detal", baseDetal, promocion.retail],
+                ["al mayor", baseMayor, promocion.wholesale],
+              ] as const
+            ).map(([rotulo, base, pct]) =>
+              base && pct ? (
+                <span key={rotulo} className="flex flex-wrap items-center gap-1.5 text-sm">
+                  <PromoChip percent={pct} />
+                  <PromoPrice before={formatPriceAmount(base.amount, base.currency)}>
+                    <span className="font-medium tabular-nums">
+                      {formatPriceAmount(applyPromotion(base.amount, pct, base.currency), base.currency)}
+                    </span>
+                  </PromoPrice>
+                  <span className="text-xs text-muted-foreground">{rotulo}</span>
+                </span>
+              ) : null,
+            )}
           </div>
         ) : null}
 

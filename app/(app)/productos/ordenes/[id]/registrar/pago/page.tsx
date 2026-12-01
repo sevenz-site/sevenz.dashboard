@@ -149,7 +149,10 @@ export default async function PagoDeBloquePage({
   const hrefCliente = `/productos/ordenes/${pedido.id}/registrar/cliente?moneda=${bloque.moneda}${ficha ? `&ficha=${ficha}` : ""}`;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4 md:mx-auto md:w-full md:max-w-[560px]">
+      {/* CENTRED 560 PX COLUMN ON THE WEB (owner's approval of 2026-11-29, web proposal frames 9
+          and 10): the width of «Crear producto», so the owner's step screens share one column, and
+          the bottom buttons, which fill their column, stay 560 wide. Nothing changes on a phone. */}
       {/* ATRÁS AL PASO 2/4 y no al pedido: es de donde viene el tendero, y
           volver un paso es lo que promete un contador «2/4 · 3/4». */}
       <ScreenBackRow
@@ -170,6 +173,10 @@ export default async function PagoDeBloquePage({
           productId: l.productId,
           cantidad: l.cantidadPedida,
           precioUnitario: l.precioUnitario,
+          cantidadPedida: l.cantidadPedida,
+          monedaSellada: l.monedaSellada,
+          promo: l.promo,
+          nombre: l.nombre,
         }))}
         moneda={bloque.moneda}
         rates={rates}
@@ -184,6 +191,10 @@ export default async function PagoDeBloquePage({
           productId: l.productId,
           cantidad: l.cantidadPedida,
           precioUnitario: l.precioUnitario,
+          cantidadPedida: l.cantidadPedida,
+          monedaSellada: l.monedaSellada,
+          promo: l.promo,
+          nombre: l.nombre,
         }))}
         rates={rates}
         prevista={prevista}
@@ -201,8 +212,10 @@ export default async function PagoDeBloquePage({
           .filter((i) => i.product_id != null)
           .map((i) => ({
             id: i.id,
+            productId: i.product_id,
             cantidad: Number(i.quantity),
             precioUnitario: Number(i.unit_price),
+            promo: i.promo_percent != null,
             moneda: i.currency as PriceCurrency,
           }))}
         // TODAS las emparejadas, no la primera: con varias, cuál se usa lo

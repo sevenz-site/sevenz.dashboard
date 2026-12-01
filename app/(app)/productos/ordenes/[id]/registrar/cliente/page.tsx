@@ -178,8 +178,10 @@ export default async function ClienteDelPedidoPage({
         .filter((i) => i.product_id != null)
         .map((i) => ({
           id: i.id,
+          productId: i.product_id,
           cantidad: Number(i.quantity),
           precioUnitario: Number(i.unit_price),
+            promo: i.promo_percent != null,
           moneda: i.currency as PriceCurrency,
         }))}
     />

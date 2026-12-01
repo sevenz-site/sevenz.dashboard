@@ -49,10 +49,14 @@ import {
   createProduct,
   codigosDelProducto,
   productNameTaken,
+  promocionesParaProductoNuevo,
   updateProduct,
   type ProductInput,
 } from "@/app/(app)/productos/actions";
 import { BarcodeField } from "@/components/barcode/barcode-field";
+import { PromoNewProductField } from "@/components/dashboard/promo-new-product-field";
+import { changedChoices, initialChoices, verifyLine, type NewProductPromo, type NewProductPromoChoice } from "@/lib/promotions/new-product";
+import { BolivarHint } from "@/components/dashboard/bolivar-hint";
 import { useBarcodeScanner } from "@/components/barcode/scanner-provider";
 import type { ProductRow } from "@/lib/products/catalog";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
@@ -134,8 +138,12 @@ export function ProductoFlujo({
   lastCostCurrency,
   ownerId,
   extraPhotos = [],
+  initialCodes = [],
 }: {
   product: ProductRow | null;
+  // A code scanned on the Catálogo that is not in the catalogue yet (frames 50 to 53,
+  // 2026-11-29): «Crear producto» opens with it already in «Código de barras». Creating only.
+  initialCodes?: string[];
   // Photos 2 to 5 of the product being edited (CT-171). Empty when creating.
   extraPhotos?: string[];
   // null para un negocio colombiano: no hay equivalencias que enseñar.
@@ -169,7 +177,28 @@ export function ProductoFlujo({
   // `undefined`, which leaves them untouched. Showing an empty field instead would let a
   // save delete codes the shopkeeper never saw.
   const { enabled: conCodigos } = useBarcodeScanner();
-  const [codigos, setCodigos] = useState<string[]>([]);
+  const [codigos, setCodigos] = useState<string[]>(product == null ? initialCodes : []);
+  // CT-184 (frames 35 to 37, approved 2026-11-28): the campaigns on or scheduled, and what the
+  // owner chooses for each. Read once on entry; a save sent before it answers goes without
+  // choices. EDITING too since 2026-11-29 (frames 38 to 43, owner's request: «al editar un
+  // producto en el paso "2/4 Precio" debería poder ver las promociones activas con el checkbox»),
+  // starting from what the product is in each campaign today -- this displaces the earlier
+  // «an existing product is managed from the promotion», which was our call, not his.
+  const [promos, setPromos] = useState<NewProductPromo[]>([]);
+  const [promoChoices, setPromoChoices] = useState<NewProductPromoChoice[]>([]);
+  useEffect(() => {
+    let vivo = true;
+    promocionesParaProductoNuevo(product?.id)
+      .then((p) => {
+        if (!vivo) return;
+        setPromos(p);
+        setPromoChoices(initialChoices(p));
+      })
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
+  }, [product]);
   const [codigosListos, setCodigosListos] = useState(product == null);
   useEffect(() => {
     if (!conCodigos || product == null) return;
@@ -668,6 +697,9 @@ export function ProductoFlujo({
     extraPhotoPaths: photos.slice(1),
     description: description || null,
     barcodes: conCodigos && codigosListos ? codigos : undefined,
+    // Editing sends only the campaigns whose box changed (`changedChoices`), so an untouched
+    // campaign is never rewritten by a product save.
+    promociones: product == null ? promoChoices : changedChoices(promos, promoChoices),
   };
 
   // A REPEATED NAME IS WARNED ABOUT, NEVER REFUSED (owner's request of 2026-11-15): on
@@ -734,7 +766,10 @@ export function ProductoFlujo({
   // costó medir. Lo que cambió es el envoltorio: el estado, las validaciones,
   // el vínculo entre monedas, la foto y el borrado son los mismos.
   return (
-    <div className="flex flex-1 flex-col gap-4">
+    // CENTERED ON THE WEB, a 560 px column (owner's adjustment of frame 37 on 2026-11-28: «ajusté
+    // el layout para que quede todo alineado al centro»). All four steps, creating and editing,
+    // so the flow does not jump from one width to another between steps.
+    <div className="flex flex-1 flex-col gap-4 md:mx-auto md:w-full md:max-w-[560px]">
       {/* ── LA CABECERA DEL FLUJO ──────────────────────────────────────
           Misma forma que el asistente de venta (`nueva-venta.tsx`): rótulo,
           «N/4» con el nombre del paso, y una barra que se llena. No se copia
@@ -950,6 +985,14 @@ export function ProductoFlujo({
                 />
               </div>
 
+              {/* WHAT THE COST IS WORTH IN BOLIVARS TODAY (owner's request of 2026-11-28, «agrégalo
+                  también en el catálogo y debajo del costo»), the same line the prices below and
+                  the sale's quick sheet carry. «Otro» has no rate, so it draws nothing there and
+                  the note under it stays alone. */}
+              {costCurrency !== "OTHER" ? (
+                <BolivarHint amount={costNumber} currency={costCurrency} rates={rates} />
+              ) : null}
+
               {costoFaltante ? (
                 <p className="text-xs leading-relaxed text-destructive">
                   Primero pon el costo: sin él no podemos calcular el precio desde el margen.
@@ -1051,6 +1094,16 @@ export function ProductoFlujo({
                 />
               }
             />
+          {/* CT-184: the campaign block, under the prices (frames 35 and 37; editing, 38 to 40b and 43). */}
+          {promos.length > 0 ? (
+            <PromoNewProductField
+              promos={promos}
+              choices={promoChoices}
+              onChange={setPromoChoices}
+              withWholesale={ventaWholesale}
+              disabled={saving}
+            />
+          ) : null}
         </div>
       ) : null}
 
@@ -1143,6 +1196,7 @@ export function ProductoFlujo({
           margenWholesale={ventaWholesale ? marginOf(priceWholesale, "wholesale") : null}
           minQty={minQty}
           rates={rates}
+          promoLines={promos.length === 0 ? null : promos.map((p) => verifyLine(p, promoChoices.find((c) => c.promotionId === p.id), ventaWholesale))}
         />
       ) : null}
 
@@ -2236,6 +2290,7 @@ function Verifica({
   margenWholesale,
   minQty,
   rates,
+  promoLines = null,
 }: {
   nombre: string;
   stock: string;
@@ -2257,6 +2312,9 @@ function Verifica({
   margenWholesale: number | null;
   minQty: string;
   rates: BolivarRates | null;
+  // CT-184 (frame 36): one line per campaign, «30% al detal y 25% al mayor de Black Friday» or
+  // «No entra en Black Friday». Null: no row.
+  promoLines?: string[] | null;
 }) {
   const publicando = pubRetail || pubWholesale;
 
@@ -2383,6 +2441,15 @@ function Verifica({
           rates={rates}
           minimo={minQty.trim() || undefined}
         />
+      ) : null}
+      {promoLines && promoLines.length > 0 ? (
+        <FilaAncha nombre="Promoción">
+          <div className="flex min-w-0 flex-1 flex-col">
+            {promoLines.map((l) => (
+              <p key={l} className="break-words">{l}</p>
+            ))}
+          </div>
+        </FilaAncha>
       ) : null}
     </div>
   );

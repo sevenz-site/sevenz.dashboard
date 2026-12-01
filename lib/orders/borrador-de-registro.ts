@@ -148,6 +148,9 @@ export type LineaEditada = {
   // tasa con la que calcularlo: entonces se dibuja el precio sellado, que es
   // la pantalla de ayer.
   unitPrice?: number;
+  // CT-184: the price tier of `unitPrice`, so the screens can apply today's promotion to it
+  // (each tier has its own %, migration 230). Display only, like `unitPrice`.
+  tier?: "retail" | "wholesale";
 };
 
 // WHO THE SALE GOES TO, decided on the last step before the summary.
@@ -198,6 +201,8 @@ export type LineaAgregada = {
   quantity: number;
   currency: string;
   unitPrice?: number;
+  // CT-184: see `LineaEditada.tier`.
+  tier?: "retail" | "wholesale";
 };
 
 const PREFIJO_AGREGADA = "agregada:";
@@ -525,6 +530,7 @@ export function edicionDeLinea(
       quantity: a.quantity,
       currency: a.currency,
       ...(a.unitPrice != null ? { unitPrice: a.unitPrice } : {}),
+      ...(a.tier ? { tier: a.tier } : {}),
     };
   }
   return borrador.editadas?.[lineaId];

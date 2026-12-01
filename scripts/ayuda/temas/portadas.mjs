@@ -88,3 +88,19 @@ if (want("instalar-la-app-en-tu-telefono")) {
   await go("/dashboard", 5000);
   await snap("instalar-la-app-en-tu-telefono");
 }
+// v0.15.0. Read only: step 2/3 of the wizard with a percent typed, never saved.
+if (want("hacer-una-promocion")) {
+  await go("/productos/promociones/nueva", 6000);
+  for (let i = 0; i < 60 && !(await js("Boolean(document.querySelector(\"input[placeholder='Ej. Black Friday']\"))")); i++) await sleep(500);
+  await sleep(2500);
+  await type("js:document.querySelector(\"input[placeholder='Ej. Black Friday']\")", "Semana del ahorro");
+  await click("Siguiente", { wait: 1500 });
+  await type("js:document.querySelector(\"input[aria-label='Porcentaje de descuento']\")", "10");
+  await snap("hacer-una-promocion");
+}
+// v0.15.0. Read only: the card in Mi negocio, on the demo business. Nothing is pressed.
+if (want("eliminar-tu-cuenta")) {
+  await go("/profile", 5000);
+  await top("[...document.querySelectorAll('h2,h3,p')].find(e=>e.textContent.trim()==='Verificación en dos pasos')", 110);
+  await snap("eliminar-tu-cuenta");
+}

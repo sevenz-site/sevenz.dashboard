@@ -50,7 +50,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 // distinguen dos opciones de la misma pregunta; aquí las tres filas son tres
 // destinos distintos y pintar dos de rojo y verde sugeriría que son dos caras
 // de la misma cosa y «Nuevo cliente» otra categoría.
-type Opcion = {
+export type Opcion = {
   href: string;
   opcion: "new_client" | "sale_or_fiado" | "payment";
   etiqueta: string;
@@ -67,7 +67,7 @@ type Opcion = {
   marcador: boolean;
 };
 
-const OPCIONES: Opcion[] = [
+export const OPCIONES: Opcion[] = [
   // LA PANTALLA DE ALTA, frame `1389:8313`. Crea un cliente y NADA MÁS —sin
   // monto, sin plazo, sin cuotas— y termina ofreciendo seguir con una venta.
   //
@@ -98,6 +98,18 @@ const OPCIONES: Opcion[] = [
   { href: "/dashboard?nuevo=abono", etiqueta: "Abono", Icono: IconoDeAbono, marcador: true, opcion: "payment" as const },
 ];
 
+// WHAT CHOOSING AN OPTION DOES, for the phone's sheet and the desktop menu alike: the event and
+// the navigation. One copy, so the two doors cannot drift (`replace` for the `?nuevo=` marker,
+// `push` for a real route; see `marcador` above).
+export function useRegisterChoice(surface: "fab" | "desktop_button" | "report") {
+  const router = useRouter();
+  return ({ href, marcador, opcion }: Opcion) => {
+    track("Register Option Selected", { option: opcion, surface });
+    if (marcador) router.replace(href);
+    else router.push(href);
+  };
+}
+
 export function RegisterSheet({
   open,
   onOpenChange,
@@ -113,8 +125,8 @@ export function RegisterSheet({
   // reproducir todo eso dos veces.
   onOpenChange: (open: boolean) => void;
 }) {
-  const router = useRouter();
   const pathname = usePathname();
+  const elegir = useRegisterChoice(surface);
 
   // THE FIRST STEP OF EVERY REGISTRATION FUNNEL. Owner's request of 2026-11-04:
   // *«Botón "Registrar" y sus flujos»*. What it decides: from which screens people
@@ -135,7 +147,7 @@ export function RegisterSheet({
         </SheetHeader>
 
         <div className="flex flex-col gap-2 px-4 pb-6 pt-2">
-          {OPCIONES.map(({ href, etiqueta, Icono, marcador, opcion }) => (
+          {OPCIONES.map((o) => { const { href, etiqueta, Icono } = o; return (
             <button
               key={href}
               type="button"
@@ -145,17 +157,15 @@ export function RegisterSheet({
               // a esta misma página con otro marcador— se quedaría abierta
               // ENCIMA del diálogo que acaba de abrir.
               onClick={() => {
-                track("Register Option Selected", { option: opcion, surface });
                 onOpenChange(false);
-                if (marcador) router.replace(href);
-                else router.push(href);
+                elegir(o);
               }}
               className="flex h-14 w-full items-center gap-2 rounded-lg border border-border bg-background p-2.5 text-left outline-none transition-colors active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Icono className="size-6 shrink-0" aria-hidden="true" />
               <span className="text-base font-semibold">{etiqueta}</span>
             </button>
-          ))}
+          ); })}
         </div>
       </SheetContent>
     </Sheet>

@@ -3,7 +3,10 @@
 import { useBorrador } from "@/components/dashboard/order-registration-summary";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { formatBsHoy } from "@/lib/exchange-rate/format";
-import { edicionDeLinea } from "@/lib/orders/borrador-de-registro";
+import { edicionDeLinea, esLineaAgregada } from "@/lib/orders/borrador-de-registro";
+import { partesDeLaLinea, totalesDeLasPartes } from "@/lib/orders/promo-del-pedido";
+import { useOrderPromo } from "@/components/dashboard/order-promo-context";
+import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 import { formatCantidad } from "@/lib/products/cantidad";
 import {
   formatPriceAmount,
@@ -75,7 +78,13 @@ export function ImporteDeLinea({
   moneda,
   rates,
   hayProducto,
+  productId = null,
+  monedaSellada,
 }: {
+  // CT-184: what `partesDeLaLinea` needs to price it with its promotions. `monedaSellada`
+  // defaults to the block's currency (the line was ordered in it).
+  productId?: string | null;
+  monedaSellada?: string;
   pedidoId: string;
   lineaId: string;
   cantidadPedida: number;
@@ -84,6 +93,7 @@ export function ImporteDeLinea({
   rates: BolivarRates | null;
   hayProducto: boolean;
 }) {
+  const promoDelPedido = useOrderPromo();
   const borrador = useBorrador(pedidoId);
   const edicion = edicionDeLinea(borrador, lineaId);
   const cantidad = edicion?.quantity ?? cantidadPedida;
@@ -100,8 +110,25 @@ export function ImporteDeLinea({
   // 2026-10-26: cambiar la cantidad recalcula el escalón, así que una línea
   // que sube al mínimo de mayoreo cuesta el precio al mayor. El porqué entero
   // --y la decisión que desplaza-- está en `LineaEditada.unitPrice`.
-  const precio = edicion?.unitPrice ?? precioUnitario;
-  const porPagar = Math.round(precio * cantidad * 100) / 100;
+  // CT-184: priced in parts like the block total above it (`totalesDelBloque`), so the line,
+  // its chip and the total agree: what was ordered at the sealed price -- discounted, if the
+  // order carried the promotion -- and anything priced today with today's promotion. The
+  // figure is de contado; the pay step says when a fiado changes it.
+  const agregada = esLineaAgregada(lineaId);
+  const partes = partesDeLaLinea({
+    lineaId,
+    productId,
+    cantidad,
+    cantidadPedida: agregada ? null : cantidadPedida,
+    moneda,
+    monedaSellada: agregada ? null : (monedaSellada ?? moneda),
+    precioSellado: agregada ? null : precioUnitario,
+    precioDeHoy: agregada ? (edicion?.unitPrice ?? precioUnitario) : edicion?.unitPrice,
+    tier: edicion?.tier,
+    promo: promoDelPedido,
+  });
+  const { cash: porPagar, list: sinDescuento } = totalesDeLasPartes(partes);
+  const pct = partes.find((p) => p.percent && p.cash)?.percent ?? null;
   const enBs =
     rates != null && !movidaA
       ? (priceIn("VES", { amount: porPagar, currency: moneda }, rates)?.amount ?? null)
@@ -127,10 +154,16 @@ export function ImporteDeLinea({
 
               `items-center` Y NO `baseline`: una bandera no tiene línea base
               y con la otra se monta sobre el número. */}
-          <span className="flex items-center justify-end gap-1">
-            <span className="font-semibold tabular-nums">
-              {hayProducto ? formatPriceAmount(porPagar, moneda) : "—"}
-            </span>
+          <span className="flex flex-wrap items-center justify-end gap-1">
+            {/* THE DISCOUNT IS SEEN (CLAUDE.md, «Todo descuento se ve», 2026-11-28). */}
+            {hayProducto && pct ? <PromoChip percent={pct} /> : null}
+            <PromoPrice
+              before={hayProducto && sinDescuento > porPagar + 0.005 ? formatPriceAmount(sinDescuento, moneda) : null}
+            >
+              <span className="font-semibold tabular-nums">
+                {hayProducto ? formatPriceAmount(porPagar, moneda) : "—"}
+              </span>
+            </PromoPrice>
             {hayProducto ? (
               <CurrencyFlagIcon currency={moneda} className="size-4 shrink-0" />
             ) : null}

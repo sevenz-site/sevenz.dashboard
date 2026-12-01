@@ -26,6 +26,7 @@ import {
 import { ownerPreviewPriceInput, previewPriceLine } from "@/lib/products/preview-price";
 import type { BolivarRates, PriceCurrency } from "@/lib/products/price";
 import { readAllByIds, readAllPages } from "@/lib/supabase/read-all";
+import { loadOwnerPromotion, ownerPercent } from "@/lib/promotions/owner";
 
 // EL CATÁLOGO. Primera pantalla de la etapa 1 de inventario.
 //
@@ -202,6 +203,12 @@ export default async function ProductosPage() {
     ]),
   );
 
+  // CT-184 (frame 31): the chip and the struck price on the owner's own cards. Fails soft.
+  const promocion = await loadOwnerPromotion(supabase);
+  const promoPercents = Object.fromEntries(
+    rows.map((p) => [p.id, { retail: ownerPercent(promocion, p.id, "retail"), wholesale: ownerPercent(promocion, p.id, "wholesale") }]),
+  );
+
   const publishedCount = {
     retail: rows.filter((p) => p.published_retail).length,
     wholesale: rows.filter((p) => p.published_wholesale).length,
@@ -259,6 +266,7 @@ export default async function ProductosPage() {
         <CatalogTable
                 loadFailed={productsError != null}
                 sharePriceLines={sharePriceLines}
+                promoPercents={promoPercents}
                 catalogToken={catalogLink?.token ?? null}
               />
       </CatalogFilterProvider>

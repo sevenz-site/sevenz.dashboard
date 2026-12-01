@@ -1,10 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { RegisterSheet } from "@/components/dashboard/register-sheet";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { OPCIONES, useRegisterChoice } from "@/components/dashboard/register-sheet";
 import { useTour } from "@/components/dashboard/tour-context";
+import { track } from "@/lib/mixpanel";
 
 // EL BOTÓN «REGISTRAR» DE ESCRITORIO, que abre la hoja de las tres cosas que
 // el tendero puede anotar — frame `1389:11227`, 2026-10-18.
@@ -56,25 +64,47 @@ import { useTour } from "@/components/dashboard/tour-context";
 // EL MARCADOR VA SOLO AQUÍ. El tour busca su blanco con `querySelector`, que
 // devuelve el primero que coincide en el DOM: dos elementos con el mismo
 // marcador significan que puede iluminar el que no está en pantalla.
+// A MENU HANGING FROM THE BUTTON, NOT A SHEET ACROSS THE SCREEN (owner's choice of 2026-11-29,
+// option A of the web proposal, frame `2363:26642`). This button only exists from `md` up
+// (whoever mounts it wraps it in `hidden md:block`), and there the bottom sheet was 1280 px wide
+// with three rows in it. The phone keeps the sheet, opened by the floating button.
+//
+// Same three options, same icons, no colour, same order: they come from `OPCIONES` in
+// register-sheet.tsx, so the menu cannot drift from the sheet. Same events too
+// («Register Menu Opened», «Register Option Selected», surface `desktop_button`), so the funnels
+// read the same before and after.
 export function RegisterButton() {
   const tour = useTour();
+  const pathname = usePathname();
   const [abierta, setAbierta] = useState(false);
+  const elegir = useRegisterChoice("desktop_button");
+
+  useEffect(() => {
+    if (abierta) track("Register Menu Opened", { surface: "desktop_button", screen: pathname });
+  }, [abierta, pathname]);
 
   return (
-    <>
-      <Button
-        size="sm"
-        className="w-full sm:w-auto"
-        data-tour="new-client-button"
-        onClick={() => {
-          if (tour.step === 1) tour.advance();
-          setAbierta(true);
-        }}
-      >
-        <Plus className="size-4" aria-hidden="true" />
-        Registrar
-      </Button>
-      <RegisterSheet open={abierta} onOpenChange={setAbierta} surface="desktop_button" />
-    </>
+    <DropdownMenu
+      open={abierta}
+      onOpenChange={(o) => {
+        if (o && tour.step === 1) tour.advance();
+        setAbierta(o);
+      }}
+    >
+      <DropdownMenuTrigger asChild>
+        <Button size="sm" className="w-full sm:w-auto" data-tour="new-client-button">
+          <Plus className="size-4" aria-hidden="true" />
+          Registrar
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" sideOffset={6} className="w-60 p-1.5">
+        {OPCIONES.map((o) => (
+          <DropdownMenuItem key={o.href} onSelect={() => elegir(o)} className="h-11 gap-2.5 px-3 text-[15px] font-semibold">
+            <o.Icono className="size-5 shrink-0" aria-hidden="true" />
+            {o.etiqueta}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

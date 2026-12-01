@@ -64,13 +64,17 @@ export type CatalogOrderItemRow = {
   currency: string;
   tier: "retail" | "wholesale";
   comment: string | null;
+  // CT-184 (migration 228): the % the promotion took off, when one applied.
+  promo_percent?: number | null;
+  // ... and the unit price before it (228), for the struck price of the order's screens.
+  list_price?: number | null;
 };
 
 export const ORDER_COLUMNS =
   "id, owner_id, catalog_link_id, customer_name, customer_document, customer_document_type, customer_whatsapp, customer_whatsapp_raw, wants_whatsapp_notices, status, seen_at, created_at, customer_address, sale_id, registered_at";
 
 export const ORDER_ITEM_COLUMNS =
-  "id, order_id, product_id, product_name, quantity, unit_price, currency, tier, comment";
+  "id, order_id, product_id, product_name, quantity, unit_price, currency, tier, comment, promo_percent, list_price";
 
 // UN PEDIDO ESTÁ PENDIENTE MIENTRAS NO ESTÉ REGISTRADO.
 //
@@ -194,16 +198,22 @@ export async function pendingOrdersMoney(
 // there is no EUR→USD rate anywhere in this product, only BCV to bolívares,
 // so adding two currencies into a single figure would be inventing one. A
 // shopkeeper reading "total: 45" would have no way to know what 45 means.
+// `listAmount` (CT-184): the same total at the prices before the promotion, from each line's
+// sealed `list_price` (migration 228). Equal to `amount` when no line carried one; the order
+// detail strikes it through when it is higher (CLAUDE.md, «Todo descuento se ve»).
 export function totalsByCurrency(
-  items: Pick<CatalogOrderItemRow, "quantity" | "unit_price" | "currency">[],
-): { currency: string; amount: number }[] {
-  const byCurrency = new Map<string, number>();
+  items: (Pick<CatalogOrderItemRow, "quantity" | "unit_price" | "currency"> & { list_price?: number | null })[],
+): { currency: string; amount: number; listAmount: number }[] {
+  const byCurrency = new Map<string, { amount: number; listAmount: number }>();
   for (const item of items) {
-    const line = Number(item.quantity) * Number(item.unit_price);
-    byCurrency.set(item.currency, (byCurrency.get(item.currency) ?? 0) + line);
+    const q = Number(item.quantity);
+    const acc = byCurrency.get(item.currency) ?? { amount: 0, listAmount: 0 };
+    acc.amount += q * Number(item.unit_price);
+    acc.listAmount += q * Number(item.list_price ?? item.unit_price);
+    byCurrency.set(item.currency, acc);
   }
   return [...byCurrency.entries()]
-    .map(([currency, amount]) => ({ currency, amount }))
+    .map(([currency, t]) => ({ currency, amount: t.amount, listAmount: t.listAmount }))
     .sort((a, b) => a.currency.localeCompare(b.currency));
 }
 

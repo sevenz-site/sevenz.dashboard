@@ -542,6 +542,38 @@ está en `CLAUDE.md`, «Una cifra del pasado no se calcula con datos de hoy».
 - On a client's screen below `sm`, the app header is replaced by a contextual
   bar. Ayuda and Notificaciones are then only reachable from Cartera.
 
+### On the web (from `md`): the rules of 2026-11-29
+
+Approved by the owner with the web proposal (Figma section `2363:26070`). A new screen on the
+web follows them; one that does not is the drift these were written to stop.
+
+- **Action buttons go on the RIGHT and hug their content** («Registrar», «Agregar abono»,
+  «Venta o fiado»…), and a button that is full width on the phone («Compartir saldo vía
+  WhatsApp») hugs its content from `md` (`w-full md:mx-auto md:w-fit`). Owner's adjustment:
+  *«"Compartir saldo vía WhatsApp" debe ser hug con el contenido, botones "Agregar abono", "Venta
+  o fiado", "Registrar" deben estar alineados a la derecha»*. **The one exception is the
+  client's page**, whose body is a centred 560 px column: there «Agregar abono» and «Venta o
+  fiado» are centred with it (*«frame 11 is the only exception»*).
+- **Step screens and the client's page: one centred column of 560 px**,
+  `md:mx-auto md:w-full md:max-w-[560px]` on the screen's root. Crear producto, the abono steps,
+  the four steps of registering an order, and the client's body. The bottom buttons fill their
+  column, so they stay 560 wide. With the sidebar open at 768 px only 480 px are left, and the
+  column takes them: `max-w`, never a fixed width.
+- **A list of clients: phone cards below `lg` (1024 px), the table from `lg`**, and «Puntaje» /
+  «Último abono» only from `xl` (1280 px). Between `md` and `lg` the card carries the table's
+  three actions beside it, outside its button (a button cannot hold buttons).
+- **An action menu, not a bottom sheet**, when a desktop button offers choices («Registrar»): a
+  `DropdownMenu` hanging from the button's right edge. The phone keeps the sheet. Both read the
+  same option list (`OPCIONES` in `register-sheet.tsx`), so they cannot drift.
+- **The sidebar folds to a 48 px strip of icons**, never away (`collapsible="icon"`), with every
+  item's name as a `tooltip` and its own fold button in its header; it reopens as it was left
+  (`sidebar_state`). Its `TooltipProvider` lives in `app-sidebar.tsx`: `Tooltip` throws without
+  one, and the first build without it took every screen down in dev.
+- **One fold button, the sidebar's.** The app bar (Reportes, Subir libreta, Mi negocio,
+  Notificaciones) had its own and the owner removed it on 2026-11-29 after seeing both 50 px
+  apart (*«sí, quítalo»*). Do not add another on a screen: the sidebar's is on all of them, and
+  Ctrl+B works everywhere.
+
 ## The document field takes digits and nothing else
 
 Every place that asks for a client's cédula uses `DocumentIdInput`, never a

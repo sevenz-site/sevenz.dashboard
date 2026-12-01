@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, type ReactNode } from "react";
+import { useEffect, useState, useTransition, type ReactNode } from "react";
 import { ChevronDown, Minus, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,11 +21,14 @@ import {
   createProduct,
   editarProductoDesdeVenta,
   productNameTaken,
+  promocionesParaProductoNuevo,
   updateProduct,
   type BloqueosDeEdicion,
 } from "@/app/(app)/productos/actions";
 import { contextoParaMonto } from "@/app/(app)/ventas/actions";
 import { DuplicateProductNameDialog } from "@/components/dashboard/duplicate-product-name-dialog";
+import { BolivarHint } from "@/components/dashboard/bolivar-hint";
+import type { BolivarRates } from "@/lib/products/price";
 import {
   currencyName,
   formatPriceAmount,
@@ -35,6 +38,9 @@ import {
 } from "@/lib/products/price";
 import { useGroupedAmount } from "@/hooks/use-grouped-amount";
 import { BarcodeField } from "@/components/barcode/barcode-field";
+import { PromoNewProductField } from "@/components/dashboard/promo-new-product-field";
+import { changedChoices, groupOf, initialChoices, type NewProductPromo, type NewProductPromoChoice } from "@/lib/promotions/new-product";
+import { applyPromotion } from "@/lib/promotions/pricing";
 
 // REGISTRAR UN PRODUCTO SIN SALIR DE LA VENTA — frame `1389:9169`, 2026-10-18.
 //
@@ -169,6 +175,47 @@ export function QuickProductSheet({
   const { ref: refCosto, onChange: alTeclearCosto } = useGroupedAmount(costo, setCosto);
   const [error, setError] = useState<string | null>(null);
   const [guardando, startTransition] = useTransition();
+  // TODAY'S RATES, for the «Bs. … hoy» line under the cost and the price (owner's request of
+  // 2026-11-28). Asked for when the sheet opens, not awaited: on slow data the line appears a
+  // moment later, and the sheet never waits for it. A failed read leaves `null`, which hides
+  // the line; it never blocks the save, which asks for its own rates as before.
+  const [ratesHoy, setRatesHoy] = useState<BolivarRates | null>(null);
+  // CT-184 (frames 32 to 34b, approved 2026-11-28): the campaigns on or scheduled, and what the
+  // owner chooses for each. Asked for when the sheet opens, like the rates; until it answers the
+  // block is not drawn, and a save sent before it goes without choices (the database's default).
+  // EDITING too since 2026-11-29 (frame 42, «También la hoja»): the box starts from what the
+  // product is in each campaign today, and only a changed box is sent.
+  const [promos, setPromos] = useState<NewProductPromo[]>([]);
+  const [promoChoices, setPromoChoices] = useState<NewProductPromoChoice[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    let vivo = true;
+    promocionesParaProductoNuevo(editando?.productId)
+      .then((p) => {
+        if (!vivo) return;
+        setPromos(p);
+        setPromoChoices(initialChoices(p));
+      })
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
+    // Keyed on the id, not on `editando`: the parents build that object inline, so it is new on
+    // every render, and depending on it cancelled each answer before it landed (found in the
+    // browser on 2026-11-29: the sheet opened with no checkbox and the total without discount).
+  }, [open, editando?.productId]);
+  useEffect(() => {
+    if (!open) return;
+    let vivo = true;
+    contextoParaMonto()
+      .then((c) => {
+        if (vivo) setRatesHoy(c?.rates ?? null);
+      })
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
+  }, [open]);
 
   // `parseTypedAmount` y no `parseAmount` desde el 2026-10-24, que es cuando
   // este campo pasó a agrupar los miles: en un campo agrupado la convención
@@ -184,7 +231,13 @@ export function QuickProductSheet({
   // La coma como separador decimal, igual que en la ficha pública: un tendero
   // venezolano escribe «2,5» antes que «2.5».
   const unidades = Number(cantidad.replace(",", ".")) || 0;
-  const total = Math.round(unitario * unidades * 100) / 100;
+  // CT-184: the button's total carries the campaign the product joins, when it is on now and
+  // reaches the owner's sale -- the price the cart will then charge.
+  const pctHoy = promos.reduce<number | null>((acc, p) => {
+    const g = !p.startsOn && p.saleApplies ? groupOf(p, promoChoices.find((c) => c.promotionId === p.id)) : null;
+    return acc ?? (g ? g.percent : null);
+  }, null);
+  const total = Math.round(applyPromotion(unitario, pctHoy, moneda) * unidades * 100) / 100;
   // `unidades > 0` ENTRA EN EL GUARDIA desde que el campo se puede escribir.
   // Antes el estado era un número que nunca bajaba de 1, así que no hacía
   // falta; ahora el tendero puede dejarlo vacío o en 0 mientras teclea, y sin
@@ -245,6 +298,7 @@ export function QuickProductSheet({
             descripcion: descripcion.trim() || null,
             costo: costoNumero != null ? costo : null,
             costoMoneda,
+            promociones: changedChoices(promos, promoChoices),
           });
         } catch (e) {
           console.error("[QuickProductSheet] save catalogue product:", e);
@@ -323,6 +377,7 @@ export function QuickProductSheet({
           photoPath,
           description: descripcion.trim() || null,
           barcodes: codigos === undefined ? undefined : listaDeCodigos,
+          promociones: editando ? changedChoices(promos, promoChoices) : promoChoices,
         };
         // THE SAME FIELDS EITHER WAY. The product was created from this sheet with no cost,
         // stock or wholesale price, so writing them back as null changes nothing the owner
@@ -432,7 +487,11 @@ export function QuickProductSheet({
                 </span>
               )}
             </div>
-            {bloqueo.costo ? <EnElCatalogo>Su costo está en otra moneda. Para cambiarlo,</EnElCatalogo> : null}
+            {bloqueo.costo ? (
+              <EnElCatalogo>Su costo está en otra moneda. Para cambiarlo,</EnElCatalogo>
+            ) : (
+              <BolivarHint amount={costoNumero} currency={costoMoneda} rates={ratesHoy} />
+            )}
           </div>
 
           <div className="flex flex-col gap-1">
@@ -479,10 +538,26 @@ export function QuickProductSheet({
             </div>
             {bloqueo.precio ? (
               <EnElCatalogo>Este producto solo se vende al mayor. Para cambiar su precio,</EnElCatalogo>
-            ) : bloqueo.moneda ? (
-              <EnElCatalogo>Tiene precios en varias monedas. Para cambiarlas,</EnElCatalogo>
-            ) : null}
+            ) : (
+              <>
+                <BolivarHint amount={unitario > 0 ? unitario : null} currency={moneda} rates={ratesHoy} />
+                {bloqueo.moneda ? (
+                  <EnElCatalogo>Tiene precios en varias monedas. Para cambiarlas,</EnElCatalogo>
+                ) : null}
+              </>
+            )}
           </div>
+
+          {/* CT-184: the campaign block, under the price (frames 32 to 34b; editing, 42). */}
+          {promos.length > 0 ? (
+            <PromoNewProductField
+              promos={promos}
+              choices={promoChoices}
+              onChange={setPromoChoices}
+              withWholesale={false}
+              disabled={guardando}
+            />
+          ) : null}
 
           {sinCantidad ? null : (
           <div className="flex flex-col gap-1">

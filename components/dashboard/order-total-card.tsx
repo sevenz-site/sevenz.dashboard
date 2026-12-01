@@ -3,7 +3,9 @@
 import { useBorrador } from "@/components/dashboard/order-registration-summary";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { formatBsHoy } from "@/lib/exchange-rate/format";
-import { totalDelBloque } from "@/lib/orders/bloques-de-moneda";
+import { totalesDelBloque, type LineaSelladaDelBloque } from "@/lib/orders/bloques-de-moneda";
+import { useOrderPromo } from "@/components/dashboard/order-promo-context";
+import { PromoPrice } from "@/components/public/promo-price";
 import {
   formatPriceAmount,
   priceIn,
@@ -60,7 +62,7 @@ export function OrderTotalCard({
   // Las líneas del bloque, tal y como el cliente las pidió. `productId` a
   // `null` es una línea descatalogada: no entra en la venta, así que tampoco
   // en el total.
-  lineas: { id: string; productId: string | null; cantidad: number; precioUnitario: number }[];
+  lineas: LineaSelladaDelBloque[];
   moneda: PriceCurrency;
   rates: BolivarRates | null;
 }) {
@@ -70,28 +72,47 @@ export function OrderTotalCard({
   // edited price (the owner's decision of 2026-10-26), and since 2026-11-19 the
   // products added on step 1/3 count too. The payment form's ceiling asks the
   // same function, so the two cannot disagree.
-  const total = totalDelBloque(lineas, moneda, borrador);
+  // CT-184: with the order's promotions (`totalesDelBloque`). The figure is de contado; when a
+  // promotion holds for one payment kind only, the line under it says which (frame 29).
+  const totales = totalesDelBloque(lineas, moneda, borrador, useOrderPromo());
+  const total = totales.cash;
+  const soloDe =
+    totales.aviso && Math.abs(totales.credit - totales.cash) > 0.005
+      ? totales.credit > totales.cash
+        ? "de contado"
+        : "a fiado"
+      : null;
+  const pcts = [...new Set(totales.aviso?.pcts ?? [])];
 
   const enBs = rates
     ? (priceIn("VES", { amount: total, currency: moneda }, rates)?.amount ?? null)
     : null;
 
   return (
-    <div className="flex items-start justify-between gap-2 rounded-xl border bg-card p-3">
-      <p className="text-sm text-muted-foreground">Total a pagar</p>
-      <div className="flex flex-col items-end gap-0.5">
-        <span className="flex items-center gap-1">
-          <span className="text-base font-semibold tabular-nums">
-            {formatPriceAmount(total, moneda)}
+    <div className="flex flex-col gap-2 rounded-xl border bg-card p-3">
+      <div className="flex items-start justify-between gap-2">
+        <p className="text-sm text-muted-foreground">Total a pagar</p>
+        <div className="flex flex-col items-end gap-0.5">
+          <span className="flex items-center gap-1">
+            <PromoPrice before={totales.list > total + 0.005 ? formatPriceAmount(totales.list, moneda) : null}>
+              <span className="text-base font-semibold tabular-nums">
+                {formatPriceAmount(total, moneda)}
+              </span>
+            </PromoPrice>
+            <CurrencyFlagIcon currency={moneda} className="size-4 shrink-0" />
           </span>
-          <CurrencyFlagIcon currency={moneda} className="size-4 shrink-0" />
-        </span>
-        {enBs != null ? (
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {formatBsHoy(enBs)}
-          </span>
-        ) : null}
+          {enBs != null ? (
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {formatBsHoy(enBs)}
+            </span>
+          ) : null}
+        </div>
       </div>
+      {soloDe ? (
+        <p className="text-xs leading-[17px] text-muted-foreground">
+          {pcts.length === 1 ? `El ${pcts[0]}% de este pedido` : "El descuento de este pedido"} aplica solo si se registra {soloDe}.
+        </p>
+      ) : null}
     </div>
   );
 }

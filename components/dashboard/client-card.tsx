@@ -93,6 +93,7 @@ export function ClientCardBody({
   ledger,
   note,
   conFlecha = true,
+  ocultarMonto = false,
 }: {
   name: string;
   documentId: string | null;
@@ -131,6 +132,10 @@ export function ClientCardBody({
   note?: React.ReactNode;
   // `false` donde la tarjeta no se puede tocar. Ver el comentario de abajo.
   conFlecha?: boolean;
+  // The figure as «••••••» when Inicio's eye hides the amounts (owner's request of 2026-11-29).
+  // The flag and the «+» of a second ledger stay: they show no amount, and removing them would
+  // shift the line the moment the owner covers it, as `HideableBalance` already reasons.
+  ocultarMonto?: boolean;
 }) {
   const usd = formatLedgerAmount(balanceUsd, "USD", ledger);
   const eur = formatLedgerAmount(balanceEur, "EUR", ledger);
@@ -192,7 +197,7 @@ export function ClientCardBody({
       </div>
 
       <p className="flex shrink-0 items-baseline gap-1">
-        <span className="text-xl text-foreground tabular-nums">{amount.primary}</span>
+        <span className="text-xl text-foreground tabular-nums">{ocultarMonto ? "••••••" : amount.primary}</span>
         {/* LA BANDERA EN VEZ DE LAS SIGLAS, desde el 2026-10-16, por
             instrucción del dueño: *«todo lo que muestre moneda debe contener
             el ícono (flag)»*. Decía "USD" / "EUR" en 11px grises al lado de

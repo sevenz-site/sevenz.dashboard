@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { ArrowUpRight, Eye, Loader2, PackagePlus, Pencil, RotateCcw, ScanBarcode, X } from "lucide-react";
 import { toast } from "sonner";
@@ -11,6 +11,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { CameraOverlay } from "@/components/barcode/camera-overlay";
 import { useGunGuard } from "@/components/barcode/use-gun-guard";
 import { QuickProductSheet } from "@/components/dashboard/quick-product-sheet";
+import { OpeningScreen } from "@/components/dashboard/opening-screen";
 import { productoPorCodigo, restoreProduct, type CodeLookup } from "@/app/(app)/productos/actions";
 import { monedasDelNegocio, productoParaVentaPorId } from "@/app/(app)/ventas/actions";
 import { gunOpensSheetsOn } from "@/lib/barcodes/routes";
@@ -71,7 +72,8 @@ type Found = Card & { code: string; productId: string };
 type Panel =
   | { kind: "loading"; code: string }
   | { kind: "found"; data: Found }
-  | { kind: "new"; code: string }
+  // `fromCatalog`: scanned on the Catálogo screen (frames 50 to 53, approved 2026-11-29).
+  | { kind: "new"; code: string; fromCatalog: boolean }
   | { kind: "trashed"; code: string; productId: string; name: string; card: Card | null };
 
 // The card from the same function the sale prices with, so the sheet and the cart can
@@ -115,6 +117,25 @@ export function BarcodeScannerProvider({
   const [creating, setCreating] = useState<{ code: string; monedas: PriceCurrency[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const saleHandlers = useRef<SaleHandler[]>([]);
+  // Where the scan happened, read by `lookup` (a stable callback) once the code resolves.
+  const pathRef = useRef(pathname);
+  useEffect(() => {
+    pathRef.current = pathname;
+  }, [pathname]);
+  // «ABRIENDO…» WHILE A SCAN'S DESTINATION LOADS (owner's report of 2026-11-28). Set in the same
+  // render that closes the panel or the sheet, cleared once the destination route has the
+  // screen. See `components/dashboard/opening-screen.tsx` for why a loading.tsx alone did not do.
+  const [abriendo, setAbriendo] = useState<{ texto: string; destino: string } | null>(null);
+  useEffect(() => {
+    if (!abriendo) return;
+    if (pathname === abriendo.destino || pathname.startsWith(`${abriendo.destino}/`)) {
+      setAbriendo(null);
+      return;
+    }
+    // A navigation that never lands (no connection) must not leave the app locked behind it.
+    const t = window.setTimeout(() => setAbriendo(null), 30_000);
+    return () => window.clearTimeout(t);
+  }, [abriendo, pathname]);
 
   const lookup = useCallback(async (code: string, source: "camera" | "gun") => {
     setPanel({ kind: "loading", code });
@@ -130,7 +151,7 @@ export function BarcodeScannerProvider({
         kind: "found",
         data: { code: r.code, productId: r.productId, ...(card ?? { name: r.name, photoPath: null, price: null, bs: null, stock: null }) },
       });
-    } else if (r.status === "not_found") setPanel({ kind: "new", code: r.code });
+    } else if (r.status === "not_found") setPanel({ kind: "new", code: r.code, fromCatalog: pathRef.current === "/productos" });
     else if (r.status === "trashed") {
       const card = await loadCard(r.productId, r.name, true);
       setPanel({ kind: "trashed", code: r.code, productId: r.productId, name: r.name, card });
@@ -163,10 +184,16 @@ export function BarcodeScannerProvider({
 
   const go = (href: string) => {
     setPanel(null);
+    setAbriendo({
+      texto: href.startsWith("/ventas") ? "Abriendo la venta…" : "Abriendo el producto…",
+      destino: href.split("?")[0],
+    });
     router.push(href);
   };
 
   async function startCreating(code: string) {
+    // The sale this sheet ends in, fetched ahead while the shopkeeper types.
+    router.prefetch("/ventas/nueva");
     setBusy(true);
     const monedas = await monedasDelNegocio().catch(() => [] as PriceCurrency[]);
     setBusy(false);
@@ -200,7 +227,15 @@ export function BarcodeScannerProvider({
       onEdit={(id) => go(`/productos/${id}/editar`)}
       onView={(id) => go(`/productos/${id}`)}
       onScanAgain={() => openCamera()}
-      onCreate={(code) => void startCreating(code)}
+      // FROM THE CATÁLOGO, the full «Crear producto» with the code already in (owner's request of
+      // 2026-11-29: «redirigirá al flujo de crear el producto completo del catálogo solo cuando el
+      // producto haya sido escaneado … desde la pantalla de "Catálogo"», frames 50 to 53). Anywhere
+      // else the quick sheet and «Guardar y vender» stay as they were (frame 8, 2026-11-23).
+      onCreate={(code) =>
+        panel?.kind === "new" && panel.fromCatalog
+          ? go(`/productos/nuevo?codigo=${encodeURIComponent(code)}`)
+          : void startCreating(code)
+      }
       onRestore={(id) => void restoreAndSell(id)}
     />
   ) : null;
@@ -250,11 +285,14 @@ export function BarcodeScannerProvider({
           textoBoton="Guardar y vender"
           onCreado={(productId, cantidad) => {
             setCreating(null);
-            // `creado=1`: its cart line gets «Editar», like one created inside the sale.
-            router.push(`/ventas/nueva?producto=${productId}&cantidad=${cantidad}&creado=1`);
+            // `creado=1`: its cart line gets «Editar», like one created inside the sale. Through
+            // `go`, so «Abriendo la venta…» covers the screen in the same render the sheet closes.
+            go(`/ventas/nueva?producto=${productId}&cantidad=${cantidad}&creado=1`);
           }}
         />
       ) : null}
+
+      {abriendo ? <OpeningScreen text={abriendo.texto} /> : null}
     </Ctx.Provider>
   );
 }
@@ -370,7 +408,9 @@ function PanelContent({
       {panel.kind === "new" ? (
         <>
           <p className="text-base">
-            El código {panel.code} no está en tus productos. Créalo y véndelo de una vez.
+            {/* From the Catálogo the flow does not end in a sale, so the sentence says what it does. */}
+            El código {panel.code} no está en tus productos.{" "}
+            {panel.fromCatalog ? "Créalo con todos sus datos." : "Créalo y véndelo de una vez."}
           </p>
           <OptionRow
             icon={busy ? <Loader2 className="size-6 animate-spin" aria-hidden="true" /> : <PackagePlus className="size-6" aria-hidden="true" />}

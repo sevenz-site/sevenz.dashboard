@@ -159,7 +159,8 @@ export async function lineasDe(
   const { data } = await supabase
     .from("sale_lines")
     // `id` AND THE SHELF, for the «⋮» of each product (migration 185).
-    .select("id, name, quantity, unit_price, currency, products(stock_opening)")
+    // `list_price` and `promo_percent` (migration 231): the struck price and chip of the line.
+    .select("id, name, quantity, unit_price, currency, list_price, promo_percent, products(stock_opening)")
     .eq("sale_id", saleId);
   // NORMALISED: `sale_lines` spells the Colombian book 'COP' and `movements`
   // spells it NULL, so comparing the raw columns found no line at all for a
@@ -175,6 +176,8 @@ export async function lineasDe(
     name: l.name as string,
     quantity: Number(l.quantity),
     unitPrice: Number(l.unit_price),
+    listPrice: l.list_price == null ? null : Number(l.list_price),
+    promoPercent: l.promo_percent == null ? null : Number(l.promo_percent),
     devuelto: devueltas.get(l.id as string)?.quantity ?? 0,
     devueltoValor: devueltas.get(l.id as string)?.value ?? 0,
     stockCounted:

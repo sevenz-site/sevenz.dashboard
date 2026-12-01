@@ -40,7 +40,10 @@ const env = Object.fromEntries(
 );
 const REF = new URL(env.NEXT_PUBLIC_SUPABASE_URL).hostname.split(".")[0];
 if (REF !== "vzqppwrwnmlbrxizskdh") throw new Error(`Dev only, not ${REF}.`);
-const BASE = "http://localhost:3000";
+// `AYUDA_BASE` points it at another local server (2026-11-28: the promotions captures ran
+// against a dev server on :3001 while :3000 was free for other sessions). Localhost only.
+const BASE = process.env.AYUDA_BASE ?? "http://localhost:3000";
+if (!/^http:\/\/localhost:\d+$/.test(BASE)) throw new Error(`AYUDA_BASE must be http://localhost:<port>, not ${BASE}`);
 
 // `email` defaults to the demo owner; the C1 walk signs in as another dev account by magic
 // link, never with a password (op `login-as`).
@@ -87,9 +90,20 @@ const send = (method, params = {}) => new Promise((res, rej) => { const id = ++n
 // documents that have to show both (CLAUDE.md, «Todo ajuste se evalúa también en la resolución web»).
 const W = Number(process.env.AYUDA_W ?? 375), H = Number(process.env.AYUDA_H ?? 812), SCALE = 2;
 await send("Page.enable"); await send("Network.enable"); await send("Runtime.enable");
-await send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: SCALE, mobile: W < 768 });
-await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
-await send("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (Linux; Android 14; SM-S906B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36" });
+// `AYUDA_DESKTOP=1` is a real desktop browser: Windows Chrome user agent, a mouse and no touch.
+// Without it every width, 1280 included, is an Android phone with a touchscreen, which is right
+// for the help-centre pictures but makes a desktop audit measure a big phone: anything that reads
+// the user agent or `(hover: hover)`/`(pointer: fine)` takes the phone's branch. Added on
+// 2026-11-28 for the web audit before activation moves to the desktop.
+const DESKTOP = process.env.AYUDA_DESKTOP === "1";
+await send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: DESKTOP ? 1 : SCALE, mobile: !DESKTOP && W < 768 });
+// CDP refuses `maxTouchPoints: 0`, so the desktop disables touch without passing a count.
+await send("Emulation.setTouchEmulationEnabled", DESKTOP ? { enabled: false } : { enabled: true, maxTouchPoints: 5 });
+await send("Emulation.setUserAgentOverride", {
+  userAgent: DESKTOP
+    ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+    : "Mozilla/5.0 (Linux; Android 14; SM-S906B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36",
+});
 for (const [name, value] of await sessionCookies()) await send("Network.setCookie", { name, value, url: BASE });
 // The Next dev indicator is not part of the app; neither is the install prompt.
 await send("Page.addScriptToEvaluateOnNewDocument", {

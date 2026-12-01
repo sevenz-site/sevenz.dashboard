@@ -1,5 +1,6 @@
 import type { SaleLineRow } from "@/lib/sale-lines";
 import { ProductoMasMenu, type ReturnMenuContext } from "@/components/dashboard/producto-mas-menu";
+import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 
 // QUÉ SE LLEVÓ EL CLIENTE, en la ficha de un movimiento ya guardado.
 //
@@ -58,10 +59,16 @@ export function ProductosDelMovimiento({
                 </span>
               ) : null}
             </span>
-            <span className="flex shrink-0 items-center gap-1">
-              <span className="text-sm leading-5 tabular-nums">
-                {p.quantity} × {formatearMonto(p.unitPrice)}
-              </span>
+            <span className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+              {/* THE DISCOUNT IS SEEN (CLAUDE.md, «Todo descuento se ve», 2026-11-28): the % and
+                  the unit price before it, as the sale froze them (migration 231). Both faces
+                  draw this component, so the owner and the customer read the same line. */}
+              {p.promoPercent ? <PromoChip percent={p.promoPercent} /> : null}
+              <PromoPrice before={p.listPrice != null && p.promoPercent ? formatearMonto(p.listPrice) : null}>
+                <span className="text-sm leading-5 tabular-nums">
+                  {p.quantity} × {formatearMonto(p.unitPrice)}
+                </span>
+              </PromoPrice>
               {devolucion && p.id && (p.devuelto ?? 0) < p.quantity ? (
                 <ProductoMasMenu line={p} context={devolucion} />
               ) : null}

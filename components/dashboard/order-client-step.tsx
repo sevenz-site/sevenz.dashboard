@@ -1,5 +1,7 @@
 "use client";
 
+import { useOrderPromo } from "@/components/dashboard/order-promo-context";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -219,7 +221,8 @@ export function OrderClientStep({
   // pendientes esta pantalla no escribe nada --solo guarda el cliente-- así
   // que el aviso sale donde de verdad se decide.
   const fichaMarcada = ficha != null && !cuentaSeparada && ficha.is_flagged;
-  const debeAvisar = fichaMarcada && quedaFiado(lineas, borradorActual);
+  const promoDelPedido = useOrderPromo();
+  const debeAvisar = fichaMarcada && quedaFiado(lineas, borradorActual, promoDelPedido);
   const [avisando, setAvisando] = useState(false);
   // ── SIN `!`, PORQUE HAY UN TERCER ESTADO DESDE HOY ──────────────────
   //
@@ -331,7 +334,10 @@ export function OrderClientStep({
     // empuja si el contenedor tiene alto que repartir. Sin esto la barra se
     // queda pegada al contenido, con media pantalla vacía debajo — el fallo
     // que el dueño reportó el 2026-10-25 en el paso 2/4.
-    <div className="flex flex-1 flex-col gap-4">
+    <div className="flex flex-1 flex-col gap-4 md:mx-auto md:w-full md:max-w-[560px]">
+      {/* CENTRED 560 PX COLUMN ON THE WEB (owner's approval of 2026-11-29, web proposal frames 9
+          and 10): the width of «Crear producto», so the owner's step screens share one column, and
+          the bottom buttons, which fill their column, stay 560 wide. Nothing changes on a phone. */}
       {/* ── ATRÁS ES EL PASO ANTERIOR, QUE ES EL PAGO ─────────────────
           «Registrar a cuenta separada» vuelve a la pantalla emparejada, no
           fuera del flujo: es un paso que el tendero dio, y retroceder

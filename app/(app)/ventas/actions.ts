@@ -19,6 +19,19 @@ import { bloqueDesdeRpc, escalonParaCantidad, precioEnMoneda } from "@/lib/produ
 import type { BolivarRates, PriceCurrency } from "@/lib/products/price";
 import { isMethodForBook, type PaymentMethod } from "@/lib/payments/methods";
 import { costoParaCongelar } from "@/lib/reports/ganancia";
+import { applyPromotion } from "@/lib/promotions/pricing";
+import {
+  ALL_CHANNELS,
+  channelsFromDb,
+  creditLeavesNothing,
+  holds,
+  lineUnitPrice,
+  modeOf,
+  reaches,
+  totalsByMode,
+  type PaymentMode,
+  type PromotionChannels,
+} from "@/lib/promotions/channels";
 import { formatDocumentId, formatReceiptDateTime } from "@/lib/format";
 import { claveDeFila, filasDeContado, type VentaDeContado } from "@/lib/ventas-de-contado";
 import {
@@ -84,9 +97,10 @@ export type ProductosParaVenta = {
   // `entry_currency` desde la migración `022`. El USDT no porque vuelve con
   // el paso 11 (`CT-79`).
   monedasDelLibro: PriceCurrency[];
-  // La fecha de la tasa prevista, si la hay. Solo para la casilla de la hoja
-  // de cobro: la cifra nunca viaja desde el navegador.
-  prevista: { fecha: string } | null;
+  // La tasa prevista, si la hay, for the payment sheet's checkbox. Its figures travel TO the
+  // browser so the sheet can show the equivalence it will produce; they never travel back: the
+  // server looks the prevista up again when it saves (see `registrarVenta`).
+  prevista: { fecha: string; usd: number; eur: number } | null;
   // How many products match the search and category, across every page. Set by the
   // paged search; absent on the one-product reads.
   total?: number;
@@ -150,7 +164,13 @@ type ContextoDeVenta =
       // eso necesita su FECHA, que es lo que el tendero lee. La cifra no viaja
       // al servidor: allí se vuelve a buscar, porque un número que llega del
       // navegador podría sellar cualquier cosa en el respaldo de un fiado.
-      prevista: { fecha: string } | null;
+      //
+      // ITS FIGURES DO GO TO THE BROWSER since 2026-11-29, one way only. With just the date, the
+      // sheet converted the bolívares with today's rate while the box said «prevista», so the
+      // box changed nothing the shopkeeper could see (owner's report of that day, with a
+      // screenshot). The screen needs the number to show the right equivalence; the server
+      // still ignores any number from the browser and re-reads its own.
+      prevista: { fecha: string; usd: number; eur: number } | null;
     }
   | { ok: false; error: string };
 
@@ -179,7 +199,9 @@ async function contextoDeVenta(
     ok: true,
     rates,
     monedasDelLibro: ["USD", "EUR"],
-    prevista: resultado.context.prevista ? { fecha: resultado.context.prevista.fecha } : null,
+    prevista: resultado.context.prevista
+      ? { fecha: resultado.context.prevista.fecha, usd: resultado.context.prevista.usd, eur: resultado.context.prevista.eur }
+      : null,
   };
 }
 
@@ -960,6 +982,12 @@ export type PagoDeVentaEntrada = {
   // still on the code from before it sends none, and the payment is stored without one, which
   // the Reportes chart counts as «Sin registrar». A value outside the book's list is refused.
   paymentMethod?: PaymentMethod | null;
+  // «Aplicar tasa BCV prevista» for THIS payment (owner's report of 2026-11-29). A flag, not a
+  // figure, exactly like `CreditoDeVentaEntrada.usarPrevista`: the rate is sealed from the
+  // server's own prevista, through `resolveMovementRateSnapshot`, the abono's door. Until that
+  // day the flag reached only the fiado left over, so a sale paid in bolívares with the box
+  // ticked sealed (and showed) today's rate.
+  usarPrevista?: boolean;
 };
 
 // EL PLAZO DEL RESTO QUE QUEDA FIADO, por moneda. Va por moneda porque una
@@ -1164,6 +1192,7 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
   //
   // Filtrados por el pedido Y por su dueño, para que un `orderItemId` de otro
   // negocio pegado en la petición no traiga su precio.
+  let canalesDelPedido: PromotionChannels = ALL_CHANNELS;
   const selladas = new Map<
     string,
     {
@@ -1173,16 +1202,43 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       // LA CANTIDAD QUE PIDIÓ EL CLIENTE. Es lo que dice si el sello sigue
       // siendo suyo: ver `usaSellado` más abajo.
       quantity: number;
+      // CT-184: the order line carried a promotion (migration 228).
+      promo: boolean;
+      // CT-184 (migration 231): what the sale line keeps of it, for the struck-through price.
+      listPrice: number | null;
+      promoPercent: number | null;
     }
   >();
   if (entrada.pedidoId) {
     const { data: pedido } = await supabase
       .from("catalog_orders")
-      .select("id")
+      .select("id, promotion_id")
       .eq("id", entrada.pedidoId)
       .eq("owner_id", user.id)
       .maybeSingle();
     if (!pedido) return rechazar("order_not_found", "No encontramos ese pedido.");
+    // WHERE THE ORDER'S PROMOTION HOLDS (migration 232): whether its sealed discount survives
+    // depends on how the order is registered -- de contado or a fiado -- and the owner decides
+    // that per promotion (answer of 2026-11-28: «debe seleccionar también si a fiado o de contado
+    // y ahí se decide»). Read at registration, so a change of mind on the promotion applies to
+    // orders not yet registered. `select("*")` so this still runs where 232 has not: everywhere.
+    // A promotion deleted since (promotion_id set null) keeps the discount the order sealed.
+    if (pedido.promotion_id) {
+      const { data: pr } = await supabase
+        .from("promotions")
+        .select("*")
+        .eq("id", pedido.promotion_id)
+        .eq("owner_id", user.id)
+        .maybeSingle();
+      if (pr && "channel_catalog_cash" in pr) {
+        canalesDelPedido = {
+          catalogCash: pr.channel_catalog_cash !== false,
+          catalogCredit: pr.channel_catalog_credit !== false,
+          saleCash: pr.channel_sale_cash !== false,
+          saleCredit: pr.channel_sale_credit !== false,
+        };
+      }
+    }
     // ── LA PARADA DURA, AHORA POR MONEDA Y NO POR PEDIDO ──────────────
     //
     // Sigue siendo la que vale: las pantallas ya tienen la suya, pero una
@@ -1217,7 +1273,7 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
     }
     const { data: lineasDelPedido } = await supabase
       .from("catalog_order_items")
-      .select("id, unit_price, currency, tier, quantity")
+      .select("id, unit_price, currency, tier, quantity, promo_percent, list_price")
       // SOLO LAS VIVAS -- migración `161`. Son los precios sellados, y una
       // línea quitada no tiene precio que sellar.
       .is("deleted_at", null)
@@ -1228,6 +1284,10 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
         currency: l.currency as PriceCurrency,
         tier: l.tier === "wholesale" ? "wholesale" : "retail",
         quantity: Number(l.quantity),
+        // CT-184 (migration 228): the line carried a promotion. Absent before 228 runs.
+        promo: (l as { promo_percent?: number | null }).promo_percent != null,
+        listPrice: (l as { list_price?: number | null }).list_price == null ? null : Number((l as { list_price?: number | null }).list_price),
+        promoPercent: (l as { promo_percent?: number | null }).promo_percent == null ? null : Number((l as { promo_percent?: number | null }).promo_percent),
       });
     }
   }
@@ -1241,7 +1301,55 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
     currency: PriceCurrency;
     // null: no product, so no price tier was chosen.
     tier: "retail" | "wholesale" | null;
+    // CT-184 (migration 231): the price before the promotion and its %, null without one.
+    listPrice?: number | null;
+    promoPercent?: number | null;
+    // Migration 232: whether that discount holds if this currency is paid de contado, and if it
+    // is left a fiado. Decided below, per currency, once the payments are known.
+    promoCash?: boolean;
+    promoCredit?: boolean;
   }[] = [];
+
+  // ── TODAY'S PROMOTION (CT-184, migrations 231 and 232) ──
+  //
+  // Owner's request of 2026-11-28: «En la venta directa los productos también deben reflejar el
+  // descuento de la promoción a la que pertenezcan». It displaces «Sí, solo catálogo»
+  // (2026-11-27). Read once, on the server, at the moment of saving (owner's decision that day:
+  // a cart built before the promotion ended is charged at the price of the moment it is saved).
+  //
+  // IT ALSO PRICES WHAT IS ADDED WHILE REGISTERING AN ORDER: a product the customer did not
+  // order, or units beyond what he ordered, go at «su precio de hoy», and today's price carries
+  // the promotion while it is on and the product belongs to it (CLAUDE.md, «UN DESCUENTO VA CON
+  // SU PRODUCTO», settled with the owner on 2026-11-28). Through the CATALOGUE channels, since
+  // the sale is that order; a direct sale goes through the SALE channels.
+  // Fails soft: without 231, or on an error, the sale goes at list price.
+  let promoHoy: { retail: Record<string, number>; wholesale: Record<string, number>; channels: PromotionChannels } | null = null;
+  {
+    const { data: pp, error: ppError } = await supabase.rpc("owner_promotion_percents");
+    if (ppError) console.error("registrarVenta promotion:", ppError.message);
+    else if (pp) {
+      const raw = pp as { retail?: Record<string, number>; wholesale?: Record<string, number>; channels?: unknown };
+      promoHoy = { retail: raw.retail ?? {}, wholesale: raw.wholesale ?? {}, channels: channelsFromDb(raw.channels) };
+    }
+  }
+  const origenDeHoy = entrada.pedidoId ? ("catalog" as const) : ("sale" as const);
+  // Today's % for a product and tier through this sale's channel, or null.
+  const pctDeHoy = (productId: string, tier: "retail" | "wholesale"): number | null => {
+    if (!promoHoy || !reaches(promoHoy.channels, origenDeHoy)) return null;
+    const pct = promoHoy[tier][productId];
+    return typeof pct === "number" && pct > 0 ? pct : null;
+  };
+  const conPromoDeHoy = (precio: number, currency: PriceCurrency, productId: string, tier: "retail" | "wholesale") => {
+    const pct = pctDeHoy(productId, tier);
+    if (!pct || !promoHoy) return { unitPrice: precio };
+    return {
+      unitPrice: applyPromotion(precio, pct, currency),
+      listPrice: precio,
+      promoPercent: pct,
+      promoCash: holds(promoHoy.channels, origenDeHoy, "cash"),
+      promoCredit: holds(promoHoy.channels, origenDeHoy, "credit"),
+    };
+  };
 
   // ── A SALE WITH NO PRODUCT: one line per currency, named by the shopkeeper ──
   for (const m of montosSinProducto) {
@@ -1313,17 +1421,64 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
     // lo decide la base comparando lo que el cliente pidió con lo que se va
     // a cobrar, y no se puede olvidar.
     const sellada = linea.orderItemId ? selladas.get(linea.orderItemId) : undefined;
+
+    // ── A LINE THAT CARRIED A PROMOTION KEEPS IT FOR WHAT THE CUSTOMER ORDERED (CT-184) ──
+    //
+    // Owner's decision of 2026-11-27, asked with the case in front of him (2 oils ordered at
+    // $2,28 in Black Friday, the owner raising them to 3 on Monday with the promotion over):
+    // «2 rebajados y 1 normal». What the customer ordered keeps the price the order sealed;
+    // the units added go at today's price, as a second line of the same product. Fewer units
+    // than ordered: all at the sealed price.
+    //
+    // ONLY FOR PROMOTION LINES, and that is the limit of the decision: it NUANCES the one of
+    // 2026-10-26 («B) Manda la edición», below), which keeps applying to every line without a
+    // promotion. There, recalculating the whole line at today's price costs nobody a discount.
+    if (sellada?.promo && sellada.currency === linea.currency && linea.quantity !== sellada.quantity) {
+      const selladas_ = Math.min(linea.quantity, sellada.quantity);
+      lineasResueltas.push({
+        productId: producto.id,
+        name: producto.name,
+        quantity: selladas_,
+        unitPrice: sellada.unit_price,
+        currency: linea.currency,
+        tier: sellada.tier,
+        listPrice: sellada.listPrice,
+        promoPercent: sellada.promoPercent,
+        promoCash: canalesDelPedido.catalogCash,
+        promoCredit: canalesDelPedido.catalogCredit,
+      });
+      const extra = linea.quantity - selladas_;
+      if (extra > 0) {
+        const bloqueHoy = tier === "retail" ? producto.producto.retail : producto.producto.wholesale;
+        const precioHoy = precioEnMoneda(bloqueHoy, linea.currency, rates);
+        if (precioHoy == null) {
+          return rechazar("price_missing", `No tenemos precio de ${producto.name} en esa moneda.`);
+        }
+        lineasResueltas.push({
+          productId: producto.id,
+          name: producto.name,
+          quantity: extra,
+          currency: linea.currency,
+          tier,
+          // «2 rebajados y 1 normal» held while the promotion was over; with it still on, the
+          // added unit carries it too (2026-11-28, see `promoHoy`).
+          ...conPromoDeHoy(precioHoy, linea.currency, producto.id, tier),
+        });
+      }
+      continue;
+    }
+
     const usaSellado =
       sellada != null &&
       sellada.currency === linea.currency &&
       sellada.quantity === linea.quantity;
     const tierFinal = usaSellado ? sellada.tier : tier;
     const bloque = tierFinal === "retail" ? producto.producto.retail : producto.producto.wholesale;
-    const unitPrice = usaSellado ? sellada.unit_price : precioEnMoneda(bloque, linea.currency, rates);
+    const precioLista = usaSellado ? sellada.unit_price : precioEnMoneda(bloque, linea.currency, rates);
     // `null` significa «no hay número», nunca cero: un producto sin precio en
     // esa moneda no se cobra a cero, se rechaza. Pasa de verdad cuando el
     // negocio es venezolano y ahora mismo no hay tasa para convertir.
-    if (unitPrice == null) {
+    if (precioLista == null) {
       return rechazar("price_missing", `No tenemos precio de ${producto.name} en esa moneda.`);
     }
 
@@ -1331,9 +1486,20 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       productId: producto.id,
       name: producto.name,
       quantity: linea.quantity,
-      unitPrice,
       currency: linea.currency,
       tier: tierFinal,
+      // A sealed line keeps what the order sealed (its price already discounted) and holds it
+      // through the order's catalogue channels; any other line is priced today, with today's
+      // promotion -- the same rounding as the catalogue (`applyPromotion`).
+      ...(usaSellado
+        ? {
+            unitPrice: precioLista,
+            listPrice: sellada.listPrice,
+            promoPercent: sellada.promoPercent,
+            promoCash: canalesDelPedido.catalogCash,
+            promoCredit: canalesDelPedido.catalogCredit,
+          }
+        : conPromoDeHoy(precioLista, linea.currency, producto.id, tierFinal)),
     });
   }
 
@@ -1391,7 +1557,16 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       if (!pago.entryAmount || !Number.isFinite(pago.entryAmount) || pago.entryAmount <= 0) {
         return rechazar("invalid_amount", "Revisa el monto en bolívares.");
       }
-      const tasa = pago.currency === "USD" ? rates.usd : rates.eur;
+      let tasa = pago.currency === "USD" ? rates.usd : rates.eur;
+      // THE PREVISTA, WHEN THE BOX WAS TICKED: the same resolver the abono and the fiado use, so
+      // the three agree on what «prevista» means and on when it stops applying (once its date is
+      // today in Caracas it is simply today's rate, and the flag is ignored without noise).
+      if (pago.usarPrevista === true) {
+        const sello = await resolveMovementRateSnapshot(supabase, user.id, libroDeMoneda(pago.currency), true);
+        if (sello.ok && sello.snapshot.rateModeUsed === "BCV_PREVISTA" && sello.snapshot.exchangeRateUsed) {
+          tasa = sello.snapshot.exchangeRateUsed;
+        }
+      }
       if (!tasa || tasa <= 0) {
         return rechazar("rate_missing", "Ahora mismo no tenemos la tasa del BCV para convertir los bolívares.");
       }
@@ -1420,6 +1595,60 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       paymentMethod: pago.paymentMethod ?? null,
     });
     pagado.set(pago.currency, redondear((pagado.get(pago.currency) ?? 0) + enElLibro));
+  }
+
+  // ── DE CONTADO O A FIADO, POR MONEDA, Y CON ELLO EL DESCUENTO (migration 232) ──
+  //
+  // A promotion may hold only de contado or only a fiado. Per currency -- `PagoCampos` decides
+  // its chip per currency too -- it is de contado when today's money covers the de-contado
+  // total, and a fiado otherwise («un fiado con abono parcial cuenta como fiado», owner's answer
+  // of 2026-11-28). The rule is `modeOf` in lib/promotions/channels.ts, shared with the screen,
+  // so the chip the owner saw and the price charged here cannot disagree.
+  //
+  // THE SALDO A FAVOR COUNTS AS MONEY PAID: it is money the customer already handed over, and
+  // taking the discount away for using it would punish a return. Proposed by us and confirmed by the owner on 2026-11-28 («Sí, las 4»).
+  // The amount claimed is checked against the real saldo further down, so it cannot be used to
+  // fake a contado.
+  const saldoPedido = new Map<PriceCurrency, number>();
+  for (const uso of entrada.saldoAFavor ?? []) {
+    if (Number.isFinite(uso.amount) && uso.amount > 0) saldoPedido.set(uso.currency, redondear((saldoPedido.get(uso.currency) ?? 0) + uso.amount));
+  }
+  const modoPorMoneda = new Map<PriceCurrency, PaymentMode>();
+  for (const currency of totales.keys()) {
+    const delaMoneda = lineasResueltas.filter((l) => l.currency === currency);
+    const comoCanal = delaMoneda.map((l) => ({
+      quantity: l.quantity,
+      unitPrice: l.unitPrice,
+      listPrice: l.listPrice ?? null,
+      cash: l.promoCash ?? true,
+      credit: l.promoCredit ?? true,
+    }));
+    const porModo = totalsByMode(comoCanal);
+    const hoy = (pagado.get(currency) ?? 0) + (saldoPedido.get(currency) ?? 0);
+    if (creditLeavesNothing(hoy, porModo)) {
+      // Filed as "overpayment": it is paying today all a fiado allows. Confirmed by the owner on 2026-11-28 («Sí, las 4»),
+      // knowing it mixes with ordinary overpayments in Mixpanel. A reason of its own would be a
+      // change to the event (analytics-event skill and its workbook), left for when this turns
+      // out to happen at all.
+      return rechazar(
+        "overpayment",
+        "Ese descuento es solo para ventas a fiado: tiene que quedar algo por pagar. Si paga todo hoy, cobra el precio de contado.",
+      );
+    }
+    const modo = modeOf(hoy, porModo.cash);
+    modoPorMoneda.set(currency, modo);
+    for (const l of delaMoneda) {
+      if (l.listPrice == null) continue;
+      const precio = lineUnitPrice({ quantity: l.quantity, unitPrice: l.unitPrice, listPrice: l.listPrice, cash: l.promoCash ?? true, credit: l.promoCredit ?? true }, modo);
+      if (precio !== l.unitPrice) {
+        // The discount does not hold for this payment: the line goes at its list price and
+        // carries no promotion, so neither screen draws a struck price that was not given.
+        l.unitPrice = precio;
+        l.listPrice = null;
+        l.promoPercent = null;
+      }
+    }
+    totales.set(currency, redondear(delaMoneda.reduce((s, l) => s + l.quantity * l.unitPrice, 0)));
   }
 
   const restos: { currency: PriceCurrency; amount: number }[] = [];
@@ -1572,6 +1801,9 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       currency: l.currency,
       tier: l.tier,
       unit_cost: costoDeLinea(l.productId, l.currency),
+      // CT-184 (migration 231): frozen, so an old sale shows that day's discount. Only sent when
+      // the line carried a promotion, so a sale without one still saves where 231 has not run.
+      ...(l.listPrice != null && l.promoPercent != null ? { list_price: l.listPrice, promo_percent: l.promoPercent } : {}),
       supplier: (l.productId ? costoPorId.get(l.productId)?.proveedor : null) ?? null,
     })),
   );
@@ -1774,7 +2006,8 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
 
 export type BloqueDelResumen = {
   currency: PriceCurrency;
-  lineas: { name: string; quantity: number; total: number }[];
+  // CT-184: `listTotal` and `promoPercent` when the line carried the promotion (migration 231).
+  lineas: { name: string; quantity: number; total: number; listTotal?: number | null; promoPercent?: number | null }[];
   total: number;
   // Lo que el cliente entregó hoy en este libro.
   cobrado: number;
@@ -1914,7 +2147,7 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
     // bounded: the lines of ONE purchase.
     supabase
       .from("sale_lines")
-      .select("name, quantity, unit_price, currency")
+      .select("name, quantity, unit_price, currency, list_price, promo_percent")
       .in("sale_id", idsDeLaCompra),
     // bounded: the payments of ONE purchase.
     supabase.from("sale_payments").select("currency, amount").in("sale_id", idsDeLaCompra),
@@ -1969,13 +2202,23 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
   }
 
   const totales = new Map<PriceCurrency, number>();
-  const porMoneda = new Map<PriceCurrency, { name: string; quantity: number; total: number }[]>();
+  const porMoneda = new Map<
+    PriceCurrency,
+    { name: string; quantity: number; total: number; listTotal?: number | null; promoPercent?: number | null }[]
+  >();
   for (const l of lineas ?? []) {
     const moneda = l.currency as PriceCurrency;
     const total = redondear(Number(l.quantity) * Number(l.unit_price));
     porMoneda.set(moneda, [
       ...(porMoneda.get(moneda) ?? []),
-      { name: l.name as string, quantity: Number(l.quantity), total },
+      {
+        name: l.name as string,
+        quantity: Number(l.quantity),
+        total,
+        ...(l.promo_percent != null && l.list_price != null
+          ? { listTotal: redondear(Number(l.quantity) * Number(l.list_price)), promoPercent: Number(l.promo_percent) }
+          : {}),
+      },
     ]);
     totales.set(moneda, redondear((totales.get(moneda) ?? 0) + total));
   }

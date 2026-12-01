@@ -33,6 +33,8 @@ import { ClientStatusLegend, useClientFilters } from "@/components/dashboard/cli
 import { ClientSearchInline } from "@/components/dashboard/client-search-sheet";
 import { useSharedClientFilters } from "@/components/dashboard/client-filter-context";
 import { ExchangeRateBalanceDisplay } from "@/components/exchange-rate-balance-display";
+import { useHiddenBalances } from "@/hooks/use-hidden-balances";
+import { conHoy } from "@/lib/exchange-rate/format";
 import { useTour } from "@/components/dashboard/tour-context";
 import { cn } from "@/lib/utils";
 import { track } from "@/lib/mixpanel";
@@ -123,6 +125,47 @@ export function ClientTable({
   const safePage = Math.min(page, pageCount);
   const pagedRows = sortedRows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
+  // INICIO'S EYE HIDES THE CLIENTS' AMOUNTS TOO (owner's request of 2026-11-29, before the
+  // v0.15.0 launch: «los botones del inicio de ocultar saldos de por cobrar y ventas deben
+  // ocultar también los saldos de la tabla y cards de clientes debajo en el home»). The same
+  // switch as the two cards above (`useHiddenBalances`, remembered between visits), so covering
+  // the total and leaving each client's debt in plain sight under it cannot happen. Only on
+  // Inicio (`source === "cartera"`), as asked: Clientes and Malas pagas keep their amounts.
+  // What stays: the status chips, the flags, «Puntaje» and «Último abono», none of them an amount.
+  const [montosOcultos] = useHiddenBalances();
+  const ocultarMontos = montosOcultos && source === "cartera";
+  // A hidden amount at the table's size, with its «hoy» line masked the same way
+  // (`HideableBalance`, «•••••• hoy»), so the row keeps its height.
+  const montoOculto = (conLineaHoy: boolean) => (
+    <div className="flex flex-col gap-0.5">
+      <p className="text-lg font-semibold tabular-nums">••••••</p>
+      {conLineaHoy ? <p className="text-xs text-muted-foreground tabular-nums">{conHoy("••••••")}</p> : null}
+    </div>
+  );
+
+  // «Ver más», «Compartir saldo» and «Recordar por WhatsApp»: one copy for the table's last
+  // column and the 768–1023 px cards, so the two widths offer the same three things.
+  const acciones = (row: (typeof sortedRows)[number]) => (
+    <div className="flex items-center justify-end gap-1">
+      <Button variant="ghost" size="icon" asChild title="Ver más">
+        <Link
+          href={clientHref(row.client_id, source)}
+          onClick={() => track("Client Details Opened", { client_id: row.client_id, source })}
+        >
+          <Eye className="size-4" />
+        </Link>
+      </Button>
+      <ShareActions
+        screen={source}
+        clientId={row.client_id}
+        clientName={row.name}
+        whatsapp={row.whatsapp}
+        balanceText={formatBalanceSummary(row.balance, row.balance_usd, row.balance_eur, ledger)}
+        ownerCountry={ownerCountry}
+      />
+    </div>
+  );
+
   if (rows.length === 0 && !tourDemoActive) {
     return (
       <EmptyState className="flex-1" title={emptyMessage} />
@@ -186,6 +229,7 @@ export function ClientTable({
                       balanceUsd={row.balance_usd}
                       balanceEur={row.balance_eur}
                       ledger={ledger}
+                      ocultarMonto={ocultarMontos}
                     />
                     </div>
                   </button>
@@ -193,7 +237,54 @@ export function ClientTable({
               })}
             </div>
 
-            <div className="hidden overflow-x-auto rounded-lg border md:block">
+            {/* FROM 768 TO 1023 PX, CARDS WITH THE TABLE'S ACTIONS (owner's approval of
+                2026-11-29, web proposal frame 1, `2363:26071`). With the sidebar open, 768 px
+                leaves 480 px of content: a phone's width, where seven columns scrolled inside
+                their frame and «Puntaje», «Último abono» and «Acciones» sat out of sight. The
+                card is the phone's, and the three actions (Ver más, Compartir saldo,
+                WhatsApp) go beside it, OUTSIDE its button, because a button cannot hold
+                buttons. The phone keeps its card as it was: it never had these actions. */}
+            <div className="hidden flex-col gap-3 md:flex lg:hidden">
+              {pagedRows.map((row) => {
+                const { status, currency, overdueCount } = estadoDe(row);
+                return (
+                  <div key={row.client_id} className={clientCardShell(status)}>
+                    <div className={cn(CLIENT_CARD_INNER, "flex items-center")}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          track("Client Details Opened", { client_id: row.client_id, source });
+                          router.push(clientHref(row.client_id, source));
+                        }}
+                        className={cn(CLIENT_CARD_ROW, "min-w-0 flex-1 text-left")}
+                      >
+                        <ClientCardBody
+                          name={row.name}
+                          documentId={row.document_id}
+                          documentType={row.document_type}
+                          status={status}
+                          overdueCount={overdueCount}
+                          monedaDelEstado={currency}
+                          hasPendingReview={row.has_pending_review}
+                          isFlagged={row.is_flagged}
+                          balance={row.balance}
+                          balanceUsd={row.balance_usd}
+                          balanceEur={row.balance_eur}
+                          ledger={ledger}
+                          ocultarMonto={ocultarMontos}
+                        />
+                      </button>
+                      <div className="shrink-0 pr-2">{acciones(row)}</div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* The table from 1024 px; «Puntaje» and «Último abono» only from 1280 (frame 2,
+                `2363:26345`): between 1024 and 1279 they no longer fit beside the amounts, and
+                both stay on the client's page. */}
+            <div className="hidden overflow-x-auto rounded-lg border lg:block">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -223,8 +314,8 @@ export function ClientTable({
                       <TableHead>Por cobrar</TableHead>
                     )}
                     <TableHead>Estado</TableHead>
-                    <TableHead className="hidden md:table-cell">Puntaje</TableHead>
-                    <TableHead className="hidden md:table-cell">Último abono</TableHead>
+                    <TableHead className="hidden xl:table-cell">Puntaje</TableHead>
+                    <TableHead className="hidden xl:table-cell">Último abono</TableHead>
                     <TableHead className="hidden text-right md:table-cell">Acciones</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -266,8 +357,8 @@ export function ClientTable({
                             {CLIENT_STATUS_LABEL.sin_deuda}
                           </Badge>
                         </TableCell>
-                        <TableCell className="hidden text-muted-foreground md:table-cell">—</TableCell>
-                        <TableCell className="hidden text-muted-foreground md:table-cell">—</TableCell>
+                        <TableCell className="hidden text-muted-foreground xl:table-cell">—</TableCell>
+                        <TableCell className="hidden text-muted-foreground xl:table-cell">—</TableCell>
                         <TableCell className="hidden md:table-cell" />
                       </TableRow>
                     </>
@@ -300,25 +391,31 @@ export function ClientTable({
                         {rateContext ? (
                           <>
                             <TableCell className="tabular-nums">
-                              <ExchangeRateBalanceDisplay
-                                balance={row.balance_usd}
-                                currency="USD"
-                                ledger={ledger}
-                                size="sm"
-                              />
+                              {ocultarMontos ? montoOculto(true) : (
+                                <ExchangeRateBalanceDisplay
+                                  balance={row.balance_usd}
+                                  currency="USD"
+                                  ledger={ledger}
+                                  size="sm"
+                                />
+                              )}
                             </TableCell>
                             <TableCell className="tabular-nums">
-                              <ExchangeRateBalanceDisplay
-                                balance={row.balance_eur}
-                                currency="EUR"
-                                ledger={ledger}
-                                size="sm"
-                              />
+                              {ocultarMontos ? montoOculto(true) : (
+                                <ExchangeRateBalanceDisplay
+                                  balance={row.balance_eur}
+                                  currency="EUR"
+                                  ledger={ledger}
+                                  size="sm"
+                                />
+                              )}
                             </TableCell>
                           </>
                         ) : (
                           <TableCell className="tabular-nums">
-                            <ExchangeRateBalanceDisplay balance={row.balance} currency={null} ledger={null} size="sm" />
+                            {ocultarMontos ? montoOculto(false) : (
+                              <ExchangeRateBalanceDisplay balance={row.balance} currency={null} ledger={null} size="sm" />
+                            )}
                           </TableCell>
                         )}
                         <TableCell>
@@ -333,7 +430,7 @@ export function ClientTable({
                             ) : null}
                           </div>
                         </TableCell>
-                        <TableCell className="hidden md:table-cell">
+                        <TableCell className="hidden xl:table-cell">
                           {score ? (
                             <div className="flex items-center gap-1.5">
                               <span className="tabular-nums">{score.score}</span>
@@ -345,31 +442,12 @@ export function ClientTable({
                             <span className="text-muted-foreground">—</span>
                           )}
                         </TableCell>
-                        <TableCell className="hidden text-muted-foreground md:table-cell">
+                        <TableCell className="hidden text-muted-foreground xl:table-cell">
                           {row.last_payment_at ? <Fecha iso={row.last_payment_at} /> : "Nunca"}
                           <span className="ml-1 text-xs">({row.days_since_payment}d)</span>
                         </TableCell>
                         <TableCell className="hidden md:table-cell" onClick={(e) => e.stopPropagation()}>
-                          <div className="flex items-center justify-end gap-1">
-                            <Button variant="ghost" size="icon" asChild title="Ver más">
-                              <Link
-                                href={clientHref(row.client_id, source)}
-                                onClick={() =>
-                                  track("Client Details Opened", { client_id: row.client_id, source })
-                                }
-                              >
-                                <Eye className="size-4" />
-                              </Link>
-                            </Button>
-                            <ShareActions
-                              screen={source}
-                              clientId={row.client_id}
-                              clientName={row.name}
-                              whatsapp={row.whatsapp}
-                              balanceText={formatBalanceSummary(row.balance, row.balance_usd, row.balance_eur, ledger)}
-                              ownerCountry={ownerCountry}
-                              />
-                          </div>
+                          {acciones(row)}
                         </TableCell>
                       </TableRow>
                     );

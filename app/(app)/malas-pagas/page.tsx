@@ -82,8 +82,11 @@ export default async function MalasPagasPage() {
 
             Solo escritorio: en teléfono esta acción vive en el botón
             flotante de la barra de abajo, y sin `hidden md:block`
-            saldrían los dos. */}
-        <div className="hidden md:block">
+            saldrían los dos.
+
+            On the RIGHT (owner's adjustment of 2026-11-29 to the web frames: «"Registrar" (…)
+            deben estar alineados a la derecha»). */}
+        <div className="hidden md:flex md:justify-end">
           <RegisterButton />
         </div>
 

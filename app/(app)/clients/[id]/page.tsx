@@ -304,6 +304,12 @@ export default async function ClientDetailPage({
         }
       />
 
+      {/* THE BODY IN A 560 PX COLUMN, CENTRED, FROM `md` UP (owner's choice of 2026-11-29: option
+          A of the web proposal, frame `2363:29749`). Full width, each balance sat 900 px from its
+          label. The dark header above stays full width; on the phone nothing changes, the column
+          is the screen. 560 is the width of «Crear producto» (frame 37) and of the abono and order
+          steps, so the owner's screens share one column on the web. */}
+      <div className="flex flex-col gap-4 md:mx-auto md:w-full md:max-w-[560px]">
       {/* A client reached from the Papelera looks identical to a live one
           otherwise — same name, same balance, same history — and an owner who
           records a payment here would be writing to a client no list shows.
@@ -405,6 +411,7 @@ export default async function ClientDetailPage({
       <Suspense fallback={null}>
         <ClientFlagHistory clientId={id} />
       </Suspense>
+      </div>
     </div>
   );
 }

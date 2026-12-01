@@ -15,6 +15,7 @@ import { OrderLineCard } from "@/components/dashboard/order-line-card";
 import { OrderLineStepper } from "@/components/dashboard/order-line-stepper";
 import { OrderLineEditSheet } from "@/components/dashboard/order-line-edit-sheet";
 import { ImporteDeLinea } from "@/components/dashboard/order-line-figures";
+import { useOrderPromo } from "@/components/dashboard/order-promo-context";
 import { useBorrador } from "@/components/dashboard/order-registration-summary";
 import { StockBadge } from "@/components/stock-badge";
 import { agregarAlBloque, type LineaDelPedidoParaEditar } from "@/lib/orders/editar-linea";
@@ -68,6 +69,7 @@ export function OrderAddProductButton({
   lineasDelBloque: LineaDelBloque[];
   lineasDelPedido: LineaDelPedidoParaEditar[];
 }) {
+  const promoDelPedido = useOrderPromo();
   const [abierta, setAbierta] = useState(false);
   // THE GRID'S RESULTS, held here as the sale wizard holds them in its parent.
   // Kept across openings on purpose: the second «Agregar producto» opens on the
@@ -124,6 +126,9 @@ export function OrderAddProductButton({
               ownerId={ownerId}
               umbralDeStock={umbralDeStock}
               monedaFija={moneda}
+              // CT-184: today's promotion, through the catalogue channels (what is added to an
+              // order goes at «su precio de hoy», which carries it while it is on).
+              promocion={promoDelPedido?.hoy ?? null}
               pantalla="order_add_product"
               // NO EVENT HERE, ON PURPOSE: adding to the draft is a step, not a
               // record. How often orders grow is counted on the server, as
@@ -266,6 +271,7 @@ export function OrderAddedLines({
                 moneda={moneda}
                 rates={rates}
                 hayProducto={ficha !== "sin-producto"}
+                productId={a.productId}
               />
             }
           >

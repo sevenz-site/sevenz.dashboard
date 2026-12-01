@@ -42,6 +42,7 @@ import { formatBsHoy } from "@/lib/exchange-rate/format";
 import { getBolivarRates } from "@/lib/products/catalog";
 import type { BolivarRates, PriceTier } from "@/lib/products/price";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
+import { PromoPrice } from "@/components/public/promo-price";
 
 // ONE ORDER'S PAGE. Deliverable D, reading half.
 //
@@ -497,6 +498,8 @@ export default async function OrdenPage({
                     moneda={item.currency as PriceCurrency}
                     escalon={item.tier as PriceTier}
                     fotoPath={producto?.photo_path ?? null}
+                    precioDeLista={item.list_price == null ? null : Number(item.list_price)}
+                    porcentaje={item.promo_percent == null ? null : Number(item.promo_percent)}
                   />
                 </OrderProductSheet>
               );
@@ -551,9 +554,17 @@ export default async function OrdenPage({
                     <span className="text-xs font-medium">
                       Total en {currencyName(moneda)}
                     </span>
-                    <span className="text-2xl font-semibold text-money-in tabular-nums">
-                      {formatPriceAmount(t.amount, moneda)}
-                    </span>
+                    {/* CT-184: the total before the promotion, struck beside it (owner's
+                        request of 2026-11-28, with the capture of this card: the lines
+                        carried the discount and the total did not). */}
+                    <PromoPrice
+                      before={t.listAmount > t.amount + 0.005 ? formatPriceAmount(t.listAmount, moneda) : null}
+                      beforeClassName="text-sm"
+                    >
+                      <span className="text-2xl font-semibold text-money-in tabular-nums">
+                        {formatPriceAmount(t.amount, moneda)}
+                      </span>
+                    </PromoPrice>
                   </div>
                   {/* CON MAYÚSCULA, como en el frame. `currencyName`
                       devuelve minúscula porque está escrita para ir dentro de

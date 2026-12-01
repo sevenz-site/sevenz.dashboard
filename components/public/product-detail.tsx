@@ -28,6 +28,8 @@ import {
   type BloquePrecio,
   type ProductoPublico,
 } from "@/lib/products/public-pricing";
+import { applyPromotion } from "@/lib/promotions/pricing";
+import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 
 // EL DETALLE DE UN PRODUCTO, LO QUE VE EL CLIENTE FINAL. Frame 1192:4185,
 // pantalla `1190:5833`.
@@ -111,6 +113,7 @@ export function ProductDetail({
   monedasPermitidas,
   rotuloDeMonedaFija,
   monedaExtra,
+  promoPercent,
 }: {
   token: string;
   productId: string;
@@ -203,6 +206,12 @@ export function ProductDetail({
   // null en un negocio colombiano: no hay equivalencias que enseñar.
   rates: BolivarRates | null;
   stock: number | null;
+  // CT-184: the promotion's % per tier. From the customer's product page (stored by
+  // `create_catalog_order_core`), and since 2026-11-28 from the owner's sale and an order's
+  // «Agregar al pedido» too (stored by `registrarVenta`), which displaced «solo catálogo» of
+  // 2026-11-27. The order line editor does not pass it: its line keeps the sealed price. This
+  // only shows the figure; the server decides it.
+  promoPercent?: { retail: number | null; wholesale: number | null };
 }) {
   const { agregar, lineas: lineasDelCarrito } = useCarrito(token);
   const router = useRouter();
@@ -273,21 +282,28 @@ export function ProductDetail({
   // Venezuelan business missing its BCV rate, and it would have looked like a
   // real price. `precioEnMoneda` returns null in that case, and a currency
   // with no number is not offered.
+  const pctDe = (t: "retail" | "wholesale") => promoPercent?.[t] ?? null;
+
   function precioEn(
     b: BloquePrecio | null,
     c: PriceCurrency,
-  ): { texto: string; bs: string | null; exacto: boolean } | null {
+    t: "retail" | "wholesale",
+  ): { texto: string; antes: string | null; bs: string | null; exacto: boolean } | null {
     // `b.base` AND NOT A SHARED ONE (114). Each tier is priced in its own
     // currency, so asking this with the other tier's base is the silent
     // mispricing the block shape exists to prevent.
-    const amount = precioEnMoneda(b, c, rates);
-    if (amount == null || b == null) return null;
+    const lista = precioEnMoneda(b, c, rates);
+    if (lista == null || b == null) return null;
+    const pct = pctDe(t);
+    const amount = applyPromotion(lista, pct, c);
     const exacto = c === b.base || b.pinned[c] != null;
     const texto = formatPriceAmount(amount, c);
-    if (rates == null || c === "VES") return { texto, bs: null, exacto };
+    const antes = pct ? formatPriceAmount(lista, c) : null;
+    if (rates == null || c === "VES") return { texto, antes, bs: null, exacto };
     const enBs = priceIn("VES", { amount, currency: c }, rates);
     return {
       texto,
+      antes,
       bs: enBs.amount == null ? null : formatBsHoy(enBs.amount),
       exacto,
     };
@@ -304,8 +320,9 @@ export function ProductDetail({
     // ONE PLACE COMPUTES THE UNIT PRICE. This used to ask `priceIn` again
     // with its own rate fallback, so the button could state an amount the
     // price block above was not showing.
-    const unidad = precioEnMoneda(bloque, moneda, rates);
-    if (unidad == null) return null;
+    const lista = precioEnMoneda(bloque, moneda, rates);
+    if (lista == null || escalon == null) return null;
+    const unidad = applyPromotion(lista, pctDe(escalon), moneda);
     return formatPriceAmount(unidad * Math.max(n, 0), moneda);
   })();
 
@@ -374,7 +391,7 @@ export function ProductDetail({
             {(["retail", "wholesale"] as const).map((t) => {
               const b = t === "retail" ? producto.retail : producto.wholesale;
               if (b == null) return null;
-              const p = moneda == null ? null : precioEn(b, moneda);
+              const p = moneda == null ? null : precioEn(b, moneda, t);
               if (p == null) return null;
               const aplica = t === escalon;
               return (
@@ -428,6 +445,12 @@ export function ProductDetail({
                           desde {producto.wholesale_min_quantity}
                         </span>
                       ) : null}
+                      {/* CT-184, frame 12 as approved on 2026-11-28: when the wholesale price
+                          carries its own % (migration 230), each row says its own; with one %
+                          for both, the chip by the title already says it. */}
+                      {pctDe(t) != null && pctDe("retail") !== pctDe("wholesale") ? (
+                        <PromoChip percent={pctDe(t)!} className="ml-1.5 align-middle" />
+                      ) : null}
                     </span>
                   </span>
                   <span
@@ -438,7 +461,13 @@ export function ProductDetail({
                         el tendero escribió. Sin esa palabra, un número
                         calculado se lee como un precio prometido. */}
                     {p.exacto ? null : <span className="text-xs">aprox. </span>}
-                    {p.texto}
+                    {p.antes ? (
+                      <PromoPrice before={p.antes} className="justify-end">
+                        <span>{p.texto}</span>
+                      </PromoPrice>
+                    ) : (
+                      p.texto
+                    )}
                     {p.bs ? (
                       <span className="block text-xs font-normal text-muted-foreground">
                         {p.bs}
@@ -470,7 +499,7 @@ export function ProductDetail({
               como si hubiera algo que activar. */}
           <div className="flex flex-col gap-0.5 border-t pt-2">
             {monedas.map((c) => {
-              const p = precioEn(bloque, c);
+              const p = escalon == null ? null : precioEn(bloque, c, escalon);
               if (p == null) return null;
               const elegida = c === moneda;
               const hayQueElegir = monedas.length > 1;

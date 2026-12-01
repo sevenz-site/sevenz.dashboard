@@ -6,6 +6,7 @@ import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
 import { NuevaVenta } from "@/components/dashboard/nueva-venta";
 import { getOwnerRateContext } from "@/lib/exchange-rate/owner-rate";
+import { loadOwnerPromotion } from "@/lib/promotions/owner";
 import type { PriceCurrency } from "@/lib/products/price";
 import type { ClientSummary, OwnerCountry } from "@/lib/types";
 
@@ -81,10 +82,12 @@ export default async function NuevaVentaPage({
   // lista de ids de abajo en vez de con un filtro. Aparecería como un cliente
   // llamado «Mostrador» al que se le puede fiar, que es justo lo que el paso 3
   // prohíbe; se llega a él sin elegirlo, con el botón de finalizar.
-  const [{ data: comodin }, rateContext] = await Promise.all([
+  const [{ data: comodin }, rateContext, promocion] = await Promise.all([
     // bounded: the walk-in client, one per business.
     supabase.from("clients").select("id").eq("owner_id", user.id).eq("is_walk_in", true),
     getOwnerRateContext(supabase, user.id),
+    // CT-184: the active promotion, shown in the cart; `registrarVenta` charges it again.
+    loadOwnerPromotion(supabase),
   ]);
   const idsComodin = new Set((comodin ?? []).map((c) => c.id as string));
 
@@ -191,6 +194,7 @@ export default async function NuevaVentaPage({
           ownerCountry={ownerCountry}
           rateContext={rateContext}
           productoInicial={productoInicial}
+          promocion={promocion}
         />
       );
     }
@@ -206,6 +210,7 @@ export default async function NuevaVentaPage({
       ownerCountry={ownerCountry}
       rateContext={rateContext}
       productoInicial={productoInicial}
+      promocion={promocion}
     />
   );
 }

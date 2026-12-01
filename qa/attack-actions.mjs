@@ -225,16 +225,32 @@ try {
     const { error } = await svc.from("product_barcodes").insert({ owner_id: o.id, product_id: p, code });
     if (error) throw new Error(`product_barcodes: ${error.message}`);
   }
+  // Migration 228 (CT-184): a live campaign each, B's being the one A goes after, and a second
+  // one of A's far ahead, with a chosen group, for the save control to edit.
+  const dia = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  const nuevaPromo = async (o, name, desde, hasta, todos, producto) => {
+    const { data: pr, error } = await svc.from("promotions").insert({ owner_id: o, name, starts_on: dia(desde), ends_on: dia(hasta) }).select("id").single();
+    if (error) throw new Error(`promotions: ${error.message}`);
+    const { data: gr, error: grError } = await svc.from("promotion_groups").insert({ owner_id: o, promotion_id: pr.id, percent: 10, all_products: todos }).select("id").single();
+    if (grError) throw new Error(`promotion_groups: ${grError.message}`);
+    const { error: itError } = await svc.from("promotion_group_items").insert({ owner_id: o, promotion_id: pr.id, group_id: gr.id, product_id: producto, kind: todos ? "exclude" : "include" });
+    if (itError) throw new Error(`promotion_group_items: ${itError.message}`);
+    return pr.id;
+  };
+  ctx.promoA = await nuevaPromo(A.id, "Promoción de A", 0, 7, true, ctx.pA);
+  ctx.promoB = await nuevaPromo(B.id, "Promoción de B", 0, 7, true, ctx.pB);
+  ctx.promoA2 = await nuevaPromo(A.id, "Promoción futura de A", 60, 67, false, ctx.pA);
+  const promoBase = (extra) => ({ name: "ZZ promo", bannerPath: null, startsOn: dia(60), endsOn: dia(67), extendedUntil: null, groups: [{ percent: 15, wholesalePercent: null, allProducts: false, productIds: [ctx.pA] }], channels: { catalogCash: true, catalogCredit: true, saleCash: true, saleCredit: true }, ...extra });
   ctx.catA2 = (await svc.from("product_categories").insert({ owner_id: A.id, name: "Categoría de A para borrar" }).select("id").single()).data?.id;
   ctx.mA = ctx.mA.id; ctx.codigoB = ctx.mB.transaction_code; ctx.mB = ctx.mB.id;
   // B's logo, the file the logo attack tries to take over and delete.
   await svc.storage.from("logos").upload(`${B.id}/logo.png`, new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" }), { upsert: true });
-  const SECRETOS = ["Cliente de B", "Producto de B", "Pedido de B", "Línea de B", "Fiado de B", "12345678", ctx.tokB, B.email, "ZZ Actions b", "Pago móvil de B", "Categoría de B"];
+  const SECRETOS = ["Cliente de B", "Producto de B", "Pedido de B", "Línea de B", "Fiado de B", "12345678", ctx.tokB, B.email, "ZZ Actions b", "Pago móvil de B", "Categoría de B", "Promoción de B"];
   const filtra = (x) => { let t; try { t = JSON.stringify(x ?? ""); } catch { t = String(x); } return SECRETOS.find((s) => t.includes(s)) ?? null; };
 
   // A snapshot of everything B owns, to compare before/after each attack.
   const foto = async (o, c) => {
-    const [cli, mov, prod, ven, ped, flags, hides, links, sub, ev, own, pagos, cats] = await Promise.all([
+    const [cli, mov, prod, ven, ped, flags, hides, links, sub, ev, own, pagos, cats, promos, grupos, items] = await Promise.all([
       svc.from("clients").select("id,name,document_id,whatsapp,trashed_at,deleted_at,is_flagged,profile_picture_path").eq("owner_id", o).order("id"),
       svc.from("movements").select("id,amount,type,deleted_at,client_id,description").eq("client_id", c).order("id"),
       svc.from("products").select("id,name,price_retail,published_retail,published_wholesale,trashed_at,owner_id,category_id").eq("owner_id", o).order("id"),
@@ -248,8 +264,11 @@ try {
       svc.from("owners").select("business_name,country,plan,whatsapp,logo_path").eq("id", o).single(),
       svc.from("owner_payment_methods").select("id,body,owner_id").eq("owner_id", o).order("id"),
       svc.from("product_categories").select("id,name,owner_id").eq("owner_id", o).order("id"),
+      svc.from("promotions").select("id,name,starts_on,ends_on,extended_until,ended_at,owner_id").eq("owner_id", o).order("id"),
+      svc.from("promotion_groups").select("id,promotion_id,percent,wholesale_percent,all_products").eq("owner_id", o).order("id"),
+      svc.from("promotion_group_items").select("id,group_id,product_id,kind").eq("owner_id", o).order("id"),
     ]);
-    return JSON.stringify([cli.data, mov.data, prod.data, ven.data, ped.data, flags.data, hides.data, links.data, sub.data, ev.count, own.data, pagos.data, cats.data]);
+    return JSON.stringify([cli.data, mov.data, prod.data, ven.data, ped.data, flags.data, hides.data, links.data, sub.data, ev.count, own.data, pagos.data, cats.data, promos.data, grupos.data, items.data]);
   };
   const fotoB = () => foto(B.id, ctx.cB);
   const fotoA = () => foto(A.id, ctx.cA);
@@ -274,6 +293,9 @@ try {
     // imported by the stepper on this step, and `/registrar` alone does not compile it. On a
     // fresh server the row came out «SIN PROBAR» twice in a row, with the server already warm.
     [`/productos/ordenes/${ctx.oA}/registrar/confirmar`, A.cookie],
+    // CT-184: the campaign screens. `endPromotion` is only imported by the detail page.
+    ["/productos/promociones", A.cookie], ["/productos/promociones/nueva", A.cookie],
+    [`/productos/promociones/${ctx.promoA}`, A.cookie], [`/productos/promociones/${ctx.promoA}/editar`, A.cookie],
   ];
   for (const [ruta, cookie] of rutas) await fetch(BASE + ruta, { headers: cookie ? { cookie } : {} }).catch(() => null);
   await dormir(1500);
@@ -284,7 +306,7 @@ try {
     pagina.replace(/^app/, "").replace(/\/page$/, "").replace(/\/\([^)]+\)/g, "")
       .replace(/\/s\/\[token\]/, `/s/${ctx.tokB}`).replace(/\/c\/\[token\]/, `/c/${ctx.linkB}`)
       .replace(/\/clients\/\[id\]/, `/clients/${ctx.cA}`).replace(/\/productos\/ordenes\/\[id\]/, `/productos/ordenes/${ctx.oA}`)
-      .replace(/\/productos\/\[id\]/, `/productos/${ctx.pA}`).replace(/\[movementId\]/, ctx.mA).replace(/\[ownerId\]/, A.id)
+      .replace(/\/productos\/promociones\/\[id\]/, `/productos/promociones/${ctx.promoA}`).replace(/\/productos\/\[id\]/, `/productos/${ctx.pA}`).replace(/\[movementId\]/, ctx.mA).replace(/\[ownerId\]/, A.id)
       .replace(/\[saleId\]/, ctx.sA).replace(/\[moneda\]/, "usd").replace(/\[itemId\]/, ctx.lA ?? "x").replace(/\[productId\]/, ctx.pB) || "/";
   for (const [clave, v] of Object.entries(crudo)) {
     const estatica = v.paginas.find((p) => !p.includes("["));
@@ -450,6 +472,15 @@ try {
     { clave: P("productos/actions.ts#editarProductoDesdeVenta"), fase: 2, ataques: [["edita desde una venta el producto de B", A.cookie, () => [ctx.pB, { nombre: "HACKED", precio: "1", moneda: "USD", publicar: true, photoPath: null, descripcion: null, costo: null, costoMoneda: "USD" }]], ["un anónimo lo edita", null, () => [ctx.pB, { nombre: "HACKED", precio: "1", moneda: "USD", publicar: true, photoPath: null, descripcion: null, costo: null, costoMoneda: "USD" }]]], control: [A.cookie, () => [ctx.pA, { nombre: "Producto de A", precio: "2", moneda: "USD", publicar: true, photoPath: null, descripcion: null, costo: null, costoMoneda: "USD" }]] },
     // Migration 184: renaming and deleting take an id from the browser.
     { clave: P("productos/actions.ts#renombrarCategoria"), fase: 2, ataques: [["renombra la categoría de B", A.cookie, () => [ctx.catB, "HACKED"]]], control: [A.cookie, () => [ctx.catA, "Categoría de A"]] },
+    // CT-184 (v0.15.0). The control of `savePromotion` edits A's own future campaign; the one
+    // of `endPromotion` ends A's live one, so it runs after every row that needs it live.
+    { clave: P("productos/actions.ts#promocionesParaProductoNuevo"), fase: 2, ataques: [["pide las campañas con el producto de B", A.cookie, () => [ctx.pB]]], control: [A.cookie, () => [ctx.pA]], exito: (r) => r.status === 200 && Array.isArray(r.valor) && r.valor.some((p) => p.id === ctx.promoA) },
+    { clave: P("productos/promociones/actions.ts#savePromotion"), fase: 2, ataques: [
+      ["guarda encima de la promoción de B", A.cookie, () => [promoBase({ id: ctx.promoB, name: "HACKED", startsOn: dia(90), endsOn: dia(97) })]],
+      ["mete el producto de B en una promoción suya", A.cookie, () => [promoBase({ id: ctx.promoA2, groups: [{ percent: 15, wholesalePercent: null, allProducts: false, productIds: [ctx.pB] }] })]],
+      ["crea una promoción con owner_id de B", A.cookie, () => [promoBase({ owner_id: B.id, startsOn: dia(120), endsOn: dia(127) })]],
+    ], control: [A.cookie, () => [promoBase({ id: ctx.promoA2 })]] },
+    { clave: P("productos/promociones/actions.ts#endPromotion"), fase: 2, orden: 40, ataques: [["finaliza la promoción de B", A.cookie, () => [ctx.promoB]]], control: [A.cookie, () => [ctx.promoA]] },
     { clave: P("productos/actions.ts#eliminarCategoria"), fase: 2, ataques: [["elimina la categoría de B", A.cookie, () => [ctx.catB]]], control: [A.cookie, () => [ctx.catA2]] },
     ...[["actions.ts#getNotifications"], ["actions.ts#getUnreadNotificationCount"], ["actions.ts#completeOnboarding"], ["productos/actions.ts#getOrCreateCatalogLink"], ["ventas/actions.ts#resolverMostrador"],
         ["profile/actions.ts#registrarPreguntaAvisos"], ["profile/actions.ts#registrarAvisoDelResumen"],
@@ -601,7 +632,7 @@ try {
     for (const s of ss ?? []) { await svc.from("sale_payments").delete().eq("sale_id", s.id); await svc.from("sale_lines").delete().eq("sale_id", s.id); }
     const { data: os } = await svc.from("catalog_orders").select("id").eq("owner_id", id);
     for (const o of os ?? []) await svc.from("catalog_order_items").delete().eq("order_id", o.id);
-    for (const t of ["sales", "catalog_orders", "catalog_share_links", "product_hides", "products", "client_hides", "client_flags", "clients", "import_notifications", "subscription_events", "subscriptions", "movement_rejections"]) await svc.from(t).delete().eq("owner_id", id).then(() => null, () => null);
+    for (const t of ["promotions", "sales", "catalog_orders", "catalog_share_links", "product_hides", "products", "client_hides", "client_flags", "clients", "import_notifications", "subscription_events", "subscriptions", "movement_rejections"]) await svc.from(t).delete().eq("owner_id", id).then(() => null, () => null);
     await svc.from("owners").delete().eq("id", id);
     await svc.auth.admin.deleteUser(id);
   }
