@@ -1,45 +1,49 @@
-// qa:fotos -- up to two photos per product (cap of 2026-11-15, migration 208; it was five
-// from CT-171, migration 204).
+// qa:fotos -- how many photos a product may have, BY PLAN (migrations 234 and 235,
+// 2026-12-03): Max up to 5, Pro, Free and the free trial 1. Before: 2 for everyone
+// (migration 208, 2026-11-15), and 5 before that (CT-171, migration 204).
 //
 // WHAT IT GUARDS, in the order it can fail:
+//   0. THE CATALOGUE (234): Max exists at US$29.50 with photos_per_product 5; Pro and Free
+//      say 1.
+//   C. THE CAP EACH ACCOUNT GETS, asked AS THE OWNER through `my_product_photo_cap`, the
+//      function the form and the save action read: Max active 5; Pro active, Free, and
+//      a trial (of Pro or of Max) 1. And nobody can ask it for another business.
 //   1. The owner can read and write `product_photos` WITH HIS OWN SESSION. A table with a
 //      correct policy and no grant fails every read with 42501 while a service-role suite
 //      passes -- migration 108 did exactly that (CLAUDE.md). So the owner's checks run as
-//      the owner, through a magic-link session, never through the service key.
+//      the owner, through a magic-link session, never through the service key. On Max he
+//      fills positions 1 to 4; 0 and 5 are refused.
 //   2. Nobody else can: anon and another owner see nothing and write nothing.
-//   3. The customer gets the photos of a product only when the public page would show it:
-//      `get_shared_product_photos` answers [] for a wrong token, an unpublished product
-//      or a trashed one.
-//   4. The nightly cleanup does NOT treat the extra photo as an orphan. Without the lines
-//      204 added to 182's functions, it would delete it a week after upload -- silently,
-//      and Storage is not in the backups.
-//   5. THE CAP, IN THE DATABASE: a new row only fits at position 1 (the cover is position
-//      0 and lives in `products.photo_path`). The owner's session can write this table
-//      directly, so this check is what a hand-written request meets. FAILS UNTIL
-//      MIGRATION 208 HAS RUN in the database the suite points at.
-//   6. THE CAP, IN THE RULE THE SERVER USES (`lib/products/photos.ts`): two for anything
-//      new, and a product saved before the cap keeps its three to five photos and can
-//      drop some, but cannot gain one. Checked on the pure functions, because once 208
-//      has run no script can build a product over the cap to try it against the action.
-//   7. THE CAP, THROUGH THE REAL ACTION, over HTTP: needs `npm run dev`. A third photo is
-//      refused on create and on edit. While 208 has not run it also builds a product over
-//      the cap and saves it four ways; after 208 that part prints as NOT TESTED.
-//   8. NO SCREEN ASKS SUPABASE TO RESIZE A PHOTO (read from the source): the thumbnail is
-//      a stored file since 2026-11-15, drawn by one component and uploaded through one
-//      function. The thumbnails themselves -- the cleanup keeping them, the nightly pass
-//      making the missing ones -- are in `qa:storage-cleanup`, rows T1 to T8.
-//      And 8d: every product photo is drawn whole, never cropped, through the same two
-//      components (owner's decision of 2026-11-15).
+//   3. The customer gets the photos of a product only when the public page would show it.
+//   4. The nightly cleanup does NOT treat an extra photo as an orphan.
+//   D. GOING DOWN FROM MAX TO PRO KEEPS THE PHOTOS (owner, 2026-12-02: «las conservan»): the
+//      rows stay, the customer still gets them, the owner can remove them, and cannot add one
+//      back. Not even the service key can.
+//   5. PRO, IN THE DATABASE: a second photo is refused, by the owner and by the server.
+//   6. THE CAP, IN THE RULE THE SERVER USES (`lib/products/photos.ts`), on the pure functions.
+//   7. THE CAP, THROUGH THE REAL ACTION, over HTTP: needs `npm run dev`. Pro refuses a 2nd
+//      photo on create and on edit; Max takes 5 and refuses a 6th; a Max product moved to
+//      Pro keeps its 5 through an edit and cannot gain a new one.
+//   8. NO SCREEN ASKS SUPABASE TO RESIZE A PHOTO, and every photo is drawn whole.
+//
+// IT CHANGES THE QA OWNER'S PLAN, and puts it back. The subscription row is copied to disk
+// before the first change, and a run that finds that copy (because the last one was killed
+// before its `finally`) restores it first. A `finally` is not enough on its own: a timeout
+// skips it.
 //
 // Writes only in dev and cleans up after itself.
 import { createClient } from "@supabase/supabase-js";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
+  BASE_PRODUCT_PHOTOS,
   LEGACY_MAX_PRODUCT_PHOTOS,
-  MAX_PRODUCT_PHOTOS,
+  MAX_PLAN_PRODUCT_PHOTOS,
   photoRowsToRemove,
   photosInOrder,
   photosWithinCap,
+  sanePhotoCap,
 } from "../lib/products/photos.ts";
 import { cookieDeDueno, idDeLaAccion, llamarAccion } from "./server-action.mjs";
 
@@ -57,7 +61,7 @@ const DEV_REF = "vzqppwrwnmlbrxizskdh";
 const ref = new URL(env.NEXT_PUBLIC_SUPABASE_URL).hostname.split(".")[0];
 if (ref !== DEV_REF) {
   console.error(`ME NIEGO A CORRER. .env.local apunta a "${ref}", no a la rama dev (${DEV_REF}).`);
-  console.error("Este script ESCRIBE. Nunca contra producción.");
+  console.error("Este script ESCRIBE y le cambia el plan al dueño de QA. Nunca contra producción.");
   process.exit(1);
 }
 
@@ -95,9 +99,64 @@ const BASE = process.env.QA_BASE_URL ?? "http://localhost:3000";
 const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
 const subidos = []; // paths in `product-photos`, removed at the end whatever happens
 
+// ── The QA owner's subscription: copied, changed, put back ─────────────────
+const RESPALDO = join(tmpdir(), "sevenz-qa-fotos-suscripcion.json");
+const CAMPOS = [
+  "plan_code",
+  "estado",
+  "limites",
+  "demo_termina_el",
+  "periodo_termina_el",
+  "periodicidad",
+  "precio_pactado_usd",
+  "bloqueo_motivo",
+];
+let ownerId = null;
+
+async function restaurar(fila) {
+  const { error } = await admin.from("subscriptions").update(fila).eq("owner_id", ownerId);
+  if (error) throw new Error(`restaurar la suscripción: ${error.message}`);
+}
+
+// What `admin_cambiar_plan` does, minus its history line: the plan, active, and the
+// catalogue's limits copied into the subscription. The dates keep the account writable,
+// so a refusal can only come from the photo cap and never from a block (migration 171).
+async function ponPlan(plan, estado) {
+  const { data: catalogo, error: eC } = await admin.from("plans").select("limites").eq("code", plan).single();
+  if (eC) throw new Error(`el plan ${plan} no está en el catálogo: ${eC.message}`);
+  const enUnMes = new Date(Date.now() + 30 * 86_400_000).toISOString();
+  const { error } = await admin
+    .from("subscriptions")
+    .update({
+      plan_code: plan,
+      estado,
+      limites: catalogo.limites,
+      demo_termina_el: estado === "demo" ? enUnMes : null,
+      periodo_termina_el: estado === "activa" && plan !== "free" ? enUnMes : null,
+      bloqueo_motivo: null,
+    })
+    .eq("owner_id", ownerId);
+  if (error) throw new Error(`poner ${plan}/${estado}: ${error.message}`);
+}
+
 try {
   if (!env.QA_OWNER_EMAIL) throw new Error("falta QA_OWNER_EMAIL en .env.local");
   const { data: dueno } = await admin.from("owners").select("id").eq("email", env.QA_OWNER_EMAIL).single();
+  ownerId = dueno.id;
+
+  if (existsSync(RESPALDO)) {
+    const previo = JSON.parse(readFileSync(RESPALDO, "utf8"));
+    await restaurar(previo);
+    console.log(`AVISO  la corrida anterior no terminó: suscripción restaurada desde ${RESPALDO}`);
+  }
+  const { data: suscripcion, error: eSus } = await admin
+    .from("subscriptions")
+    .select(CAMPOS.join(", "))
+    .eq("owner_id", ownerId)
+    .single();
+  if (eSus) throw new Error(`leer la suscripción del dueño de QA: ${eSus.message}`);
+  writeFileSync(RESPALDO, JSON.stringify(suscripcion));
+
   const { data: otro } = await admin
     .from("owners")
     .select("id, email")
@@ -113,6 +172,47 @@ try {
 
   const yo = await comoDueno(env.QA_OWNER_EMAIL);
   const ajeno = await comoDueno(otro.email);
+
+  // ── 0. The catalogue (234) ────────────────────────────────────────────────
+  const { data: planes } = await admin.from("plans").select("code, precio_usd, limites").in("code", ["free", "pro", "max"]);
+  const plan = (code) => (planes ?? []).find((p) => p.code === code);
+  check(
+    "0a. Max está en el catálogo a US$29,50 con hasta 5 fotos",
+    Number(plan("max")?.precio_usd) === 29.5 && plan("max")?.limites?.photos_per_product === 5,
+    plan("max") ? JSON.stringify(plan("max")) : "NO EXISTE: falta correr la 234 en esta base",
+  );
+  check(
+    "0b. Pro y Free dicen 1 foto",
+    plan("pro")?.limites?.photos_per_product === 1 && plan("free")?.limites?.photos_per_product === 1,
+    `pro ${plan("pro")?.limites?.photos_per_product}, free ${plan("free")?.limites?.photos_per_product}`,
+  );
+  if (!plan("max")) throw new Error("sin el plan Max no se puede seguir: corre la 234 en dev");
+
+  // ── C. The cap each account gets, asked as the owner ─────────────────────
+  const tope = async () => {
+    const { data, error } = await yo.rpc("my_product_photo_cap");
+    return error ? `${error.code} ${error.message}` : data;
+  };
+  const casos = [
+    ["max", "activa", 5, "Max activo"],
+    ["pro", "activa", 1, "Pro activo"],
+    ["free", "activa", 1, "Free"],
+    ["pro", "demo", 1, "la prueba gratis"],
+    ["max", "demo", 1, "una prueba con el plan Max puesto"],
+  ];
+  for (const [i, [code, estado, espera, nombre]] of casos.entries()) {
+    await ponPlan(code, estado);
+    const t = await tope();
+    check(`C${"abcde"[i]}. ${nombre}: el dueño, con su sesión, lee un tope de ${espera}`, t === espera, String(t));
+  }
+  const { error: eAnonTope } = await anon.rpc("my_product_photo_cap");
+  check("Cf. anon no puede preguntarlo", eAnonTope?.code === "42501", eAnonTope ? eAnonTope.code : "RESPONDIÓ");
+  const { error: eTopeAjeno } = await yo.rpc("product_photo_cap", { p_owner: otro.id });
+  check(
+    "Cg. ni un dueño puede preguntar el tope (o sea, el plan) de otro negocio",
+    eTopeAjeno?.code === "42501",
+    eTopeAjeno ? eTopeAjeno.code : "RESPONDIÓ",
+  );
 
   const crear = async (extra = {}) => {
     const { data, error } = await admin
@@ -135,13 +235,18 @@ try {
     return data.id;
   };
 
+  // ── 1. Max: the owner fills the four extra positions with his own session ──
+  await ponPlan("max", "activa");
   const p = await crear();
-  // ONE extra photo: with the cover, that is the two a product can hold.
-  const rutas = [`${dueno.id}/zz-qa-foto-1.jpg`];
-
-  // ── 1. The owner, with his own session ──────────────────────────────────
-  const { error: eIns } = await yo.from("product_photos").insert({ product_id: p, position: 1, path: rutas[0] });
-  check("1a. el dueño guarda la segunda foto con SU sesión", !eIns, eIns ? `${eIns.code} ${eIns.message}` : "1 fila");
+  const rutas = [1, 2, 3, 4].map((n) => `${dueno.id}/zz-qa-foto-${n}.jpg`);
+  const { error: eIns } = await yo
+    .from("product_photos")
+    .insert(rutas.map((path, i) => ({ product_id: p, position: i + 1, path })));
+  check(
+    "1a. con Max, el dueño guarda las fotos 2 a 5 con SU sesión",
+    !eIns,
+    eIns ? `${eIns.code} ${eIns.message}${eIns.code === "23514" ? " — ¿falta correr la 235?" : ""}` : "4 filas",
+  );
 
   const { data: leidas, error: eSel } = await yo
     .from("product_photos")
@@ -149,37 +254,16 @@ try {
     .eq("product_id", p)
     .order("position");
   check(
-    "1b. y la lee con su sesión",
+    "1b. y las lee con su sesión",
     !eSel && JSON.stringify((leidas ?? []).map((r) => r.path)) === JSON.stringify(rutas),
     eSel ? `${eSel.code} ${eSel.message}` : `${leidas?.length} filas`,
   );
-
-  // ── 5. The cap, in the database (migration 208) ──────────────────────────
-  // Positions 2, 3 and 4 were legal under 204. If any of them gets in, 208 has not run
-  // here, and the row is removed so the rest of the suite reads one photo.
-  const FALTA_208 = "ENTRÓ: falta correr la migración 208 en esta base";
-  for (const position of [2, 3, 4]) {
-    const { error } = await yo
-      .from("product_photos")
-      .insert({ product_id: p, position, path: `${dueno.id}/zz-qa-de-mas-${position}.jpg` });
-    check(
-      `5${"abc"[position - 2]}. una foto en la posición ${position} (la ${position + 1}.ª del producto) la rechaza la base`,
-      error?.code === "23514",
-      error ? error.code : FALTA_208,
-    );
-    if (!error) await admin.from("product_photos").delete().eq("product_id", p).eq("position", position);
-  }
   const { error: e5 } = await yo.from("product_photos").insert({ product_id: p, position: 5, path: `${dueno.id}/x.jpg` });
-  check("5d. la posición 5 la rechaza la base", e5?.code === "23514", e5 ? e5.code : "ENTRÓ");
+  check("1c. una 6.ª foto (posición 5) la rechaza la base, también en Max", e5?.code === "23514", e5 ? e5.code : "ENTRÓ");
   const { error: e0 } = await yo.from("product_photos").insert({ product_id: p, position: 0, path: `${dueno.id}/x.jpg` });
-  check("5e. la posición 0 es la portada y no entra en esta tabla", e0?.code === "23514", e0 ? e0.code : "ENTRÓ");
-  const { error: eAdmin } = await admin
-    .from("product_photos")
-    .insert({ product_id: p, position: 2, path: `${dueno.id}/zz-qa-servidor.jpg` });
-  check("5f. ni el servidor puede meter una tercera foto", eAdmin?.code === "23514", eAdmin ? eAdmin.code : FALTA_208);
-  if (!eAdmin) await admin.from("product_photos").delete().eq("product_id", p).eq("position", 2);
+  check("1d. la posición 0 es la portada y no entra en esta tabla", e0?.code === "23514", e0 ? e0.code : "ENTRÓ");
 
-  // ── 2. Nobody else ───────────────────────────────────────────────────────
+  // ── 2. Nobody else (still on Max, so a refusal can only be the policy's) ──
   const { data: anonLee, error: eAnon } = await anon.from("product_photos").select("path").eq("product_id", p);
   check(
     "2a. anon no lee la tabla",
@@ -188,8 +272,8 @@ try {
   );
   const { data: ajenoLee } = await ajeno.from("product_photos").select("path").eq("product_id", p);
   check("2b. otro dueño no ve las fotos de este producto", (ajenoLee ?? []).length === 0, `${ajenoLee?.length ?? 0} filas`);
-  // A second product with no photo row: position 1 is free there, so the refusal can only
-  // come from the policy and not from the primary key.
+  // A second product with no photo row, and the business on Max: position 1 is free and
+  // under the cap there, so the refusal can only come from the policy.
   const p2 = await crear();
   const { error: eAjenoIns } = await ajeno
     .from("product_photos")
@@ -203,11 +287,7 @@ try {
 
   // ── 3. The customer's door ───────────────────────────────────────────────
   const { data: publicas } = await anon.rpc("get_shared_product_photos", { p_token: enlace.token, p_product_id: p });
-  check(
-    "3a. el cliente recibe la segunda foto",
-    JSON.stringify(publicas) === JSON.stringify(rutas),
-    JSON.stringify(publicas),
-  );
+  check("3a. el cliente recibe las fotos 2 a 5", JSON.stringify(publicas) === JSON.stringify(rutas), JSON.stringify(publicas));
   const { data: tokenMalo } = await anon.rpc("get_shared_product_photos", { p_token: "no-existe", p_product_id: p });
   check("3b. con un enlace que no existe, nada", JSON.stringify(tokenMalo) === "[]", JSON.stringify(tokenMalo));
 
@@ -228,66 +308,98 @@ try {
   });
   const sueltas = (siguenSueltas ?? []).map((r) => (typeof r === "string" ? r : Object.values(r)[0]));
   check(
-    "4a. la limpieza no da por abandonada la segunda foto",
+    "4a. la limpieza no da por abandonada ninguna de las fotos extra",
     !eRe && rutas.every((r) => !sueltas.includes(r)),
     eRe ? eRe.message : `abandonadas: ${JSON.stringify(sueltas)}`,
   );
   check("4b. control: una ruta que nadie usa sí sale como abandonada", sueltas.includes(huerfana));
 
-  // ── Deleting: the owner removes a photo, and a product takes its rows with it ──
-  const { error: eBorra } = await yo.from("product_photos").delete().eq("product_id", p).eq("position", 1);
-  const { count: quedan } = await admin
+  // ── D. Down from Max to Pro: the photos stay ─────────────────────────────
+  await ponPlan("pro", "activa");
+  const { count: trasBajar } = await admin
     .from("product_photos")
     .select("path", { count: "exact", head: true })
     .eq("product_id", p);
-  check("4c. el dueño quita la segunda foto con su sesión", !eBorra && quedan === 0, `quedan ${quedan}`);
-  const { error: eVuelve } = await admin.from("product_photos").insert({ product_id: p, position: 1, path: rutas[0] });
+  check("Da. al bajar de Max a Pro el producto conserva sus 5 fotos", trasBajar === 4, `${trasBajar} filas extra`);
+  const { data: publicasPro } = await anon.rpc("get_shared_product_photos", { p_token: enlace.token, p_product_id: p });
+  check("Db. y el cliente las sigue viendo", JSON.stringify(publicasPro) === JSON.stringify(rutas), JSON.stringify(publicasPro));
+  const { error: eQuita } = await yo.from("product_photos").delete().eq("product_id", p).eq("position", 4);
+  const { count: trasQuitar } = await admin
+    .from("product_photos")
+    .select("path", { count: "exact", head: true })
+    .eq("product_id", p);
+  check("Dc. el dueño puede quitar una con su sesión", !eQuita && trasQuitar === 3, eQuita ? eQuita.code : `quedan ${trasQuitar}`);
+  const { error: eDevuelve } = await yo.from("product_photos").insert({ product_id: p, position: 4, path: rutas[3] });
+  check("Dd. pero no volver a ponerla: en Pro no se añaden fotos", eDevuelve?.code === "23514", eDevuelve ? eDevuelve.code : "ENTRÓ");
+  const { error: eServidorPro } = await admin.from("product_photos").insert({ product_id: p, position: 4, path: rutas[3] });
+  check("De. ni el servidor puede", eServidorPro?.code === "23514", eServidorPro ? eServidorPro.code : "ENTRÓ");
+  const { error: eMueve } = await yo.from("product_photos").update({ position: 4 }).eq("product_id", p).eq("position", 3);
+  check(
+    "Df. ni moverla de posición (un update también pasa por el tope)",
+    eMueve?.code === "23514",
+    eMueve ? eMueve.code : "SE MOVIÓ",
+  );
+
+  // ── 5. Pro, on a product with no extra photos ─────────────────────────────
+  const { error: eProDueno } = await yo
+    .from("product_photos")
+    .insert({ product_id: p2, position: 1, path: `${dueno.id}/zz-qa-pro-2.jpg` });
+  check("5a. en Pro, una 2.ª foto la rechaza la base (con la sesión del dueño)", eProDueno?.code === "23514", eProDueno ? eProDueno.code : "ENTRÓ");
+  const { error: eProAdmin } = await admin
+    .from("product_photos")
+    .insert({ product_id: p2, position: 1, path: `${dueno.id}/zz-qa-pro-2.jpg` });
+  check("5b. y con la llave del servidor", eProAdmin?.code === "23514", eProAdmin ? eProAdmin.code : "ENTRÓ");
+  await ponPlan("pro", "demo");
+  const { error: eDemo } = await yo
+    .from("product_photos")
+    .insert({ product_id: p2, position: 1, path: `${dueno.id}/zz-qa-demo-2.jpg` });
+  check("5c. en la prueba gratis, igual", eDemo?.code === "23514", eDemo ? eDemo.code : "ENTRÓ");
+
+  // Deleting the product takes its rows with it.
   await admin.from("products").delete().eq("id", p);
   const { count: trasBorrar } = await admin
     .from("product_photos")
     .select("path", { count: "exact", head: true })
     .eq("product_id", p);
-  check(
-    "4d. borrar el producto se lleva sus fotos por cascada",
-    !eVuelve && trasBorrar === 0,
-    eVuelve ? `no se pudo montar: ${eVuelve.message}` : `quedan ${trasBorrar}`,
-  );
+  check("5d. borrar el producto se lleva sus fotos por cascada", trasBorrar === 0, `quedan ${trasBorrar}`);
 
   // ── 6. The cap, in the rule the server action uses ───────────────────────
-  // Pure functions, no database. A to E stand for the five photos of a product saved
-  // while the cap was five; N is a photo uploaded now.
+  // Pure functions, no database. A to E are the five photos of a product saved while its
+  // cap was five (Max, or before 2026-11-15); N is a photo uploaded now.
   const [A, B, C, D, E, N] = ["a", "b", "c", "d", "e", "n"].map((x) => `${dueno.id}/${x}.jpg`);
   const antes = [A, B, C, D, E];
   check(
-    "6a. el tope es 2, y lo más que la tabla llegó a guardar, 5",
-    MAX_PRODUCT_PHOTOS === 2 && LEGACY_MAX_PRODUCT_PHOTOS === 5,
-    `${MAX_PRODUCT_PHOTOS} y ${LEGACY_MAX_PRODUCT_PHOTOS}`,
+    "6a. tope de Pro 1, de Max 5, y lo más que la tabla puede guardar 5",
+    BASE_PRODUCT_PHOTOS === 1 && MAX_PLAN_PRODUCT_PHOTOS === 5 && LEGACY_MAX_PRODUCT_PHOTOS === 5,
+    `${BASE_PRODUCT_PHOTOS}, ${MAX_PLAN_PRODUCT_PHOTOS} y ${LEGACY_MAX_PRODUCT_PHOTOS}`,
   );
-  check("6b. un producto nuevo con 2 fotos se guarda", photosWithinCap([A, B], []));
-  check("6c. un producto nuevo con 3 fotos se rechaza", !photosWithinCap([A, B, C], []));
-  check("6d. uno que ya tenía 5 las conserva al guardar sin tocarlas", photosWithinCap(antes, antes));
-  check("6e. y puede quitar una, la portada incluida, y quedarse con 4", photosWithinCap([B, C, D, E], antes));
-  check("6f. pero no ganar una nueva mientras pase de 2", !photosWithinCap([A, B, C, N], antes));
-  check("6g. ni cambiar una por otra nueva mientras pase de 2", !photosWithinCap([A, B, N], antes));
-  check("6h. ni reordenarlas", !photosWithinCap([B, A, C], antes));
-  check("6i. si baja a 1 y sube otra nueva, se guarda", photosWithinCap([C, N], antes));
-  check("6j. más de 5 no entra nunca", !photosWithinCap([A, B, C, D, E, N], [A, B, C, D, E, N]));
+  check("6b. Pro: un producto nuevo con 1 foto se guarda", photosWithinCap([A], [], 1));
+  check("6c. Pro: uno nuevo con 2 se rechaza", !photosWithinCap([A, B], [], 1));
+  check("6d. Max: uno nuevo con 5 se guarda", photosWithinCap(antes, [], 5));
+  check("6e. Max: uno nuevo con 6 se rechaza", !photosWithinCap([A, B, C, D, E, N], [], 5));
+  check("6f. bajado a Pro, uno de 5 las conserva al guardar sin tocarlas", photosWithinCap(antes, antes, 1));
+  check("6g. y puede quitar una, la portada incluida, y quedarse con 4", photosWithinCap([B, C, D, E], antes, 1));
+  check("6h. pero no ganar una nueva", !photosWithinCap([A, B, C, N], antes, 1));
+  check("6i. ni cambiar una por otra nueva", !photosWithinCap([A, B, N], antes, 1));
+  check("6j. ni reordenarlas", !photosWithinCap([B, A, C], antes, 1));
+  check("6k. ni, ya con 2, subir otra nueva: en Pro solo cabe 1", !photosWithinCap([C, N], antes, 1));
+  check("6l. al quedarse con 1, sí la puede cambiar por otra", photosWithinCap([N], antes, 1));
   const leidasDeAntes = photosInOrder(A, [B, C, D, E]);
-  check("6k. al leer no se recorta: un producto de 5 fotos abre con las 5", leidasDeAntes.length === 5, `${leidasDeAntes.length} fotos`);
+  check("6m. al leer no se recorta: un producto de 5 fotos abre con las 5", leidasDeAntes.length === 5, `${leidasDeAntes.length} fotos`);
   const filasDeAntes = [B, C, D, E].map((path, i) => ({ path, position: i + 1 }));
   const sinTocar = photoRowsToRemove(filasDeAntes, [B, C, D, E]);
-  check("6l. guardar uno de 5 sin tocar sus fotos no borra ninguna fila", sinTocar.length === 0, JSON.stringify(sinTocar));
+  check("6n. guardar uno de 5 sin tocar sus fotos no borra ninguna fila", sinTocar.length === 0, JSON.stringify(sinTocar));
   const sinPortada = photoRowsToRemove(filasDeAntes, [C, D, E]);
-  check("6m. quitar la portada borra solo la fila de la que pasa a serlo", JSON.stringify(sinPortada) === "[1]", JSON.stringify(sinPortada));
-  const sinCuarta = photoRowsToRemove(filasDeAntes, [B, C, E]);
-  check("6n. quitar la cuarta foto borra solo su fila", JSON.stringify(sinCuarta) === "[3]", JSON.stringify(sinCuarta));
+  check("6o. quitar la portada borra solo la fila de la que pasa a serlo", JSON.stringify(sinPortada) === "[1]", JSON.stringify(sinPortada));
+  check(
+    "6p. una respuesta rara de la base se lee como tope 1, y nunca más de 5",
+    sanePhotoCap(null) === 1 && sanePhotoCap("5") === 1 && sanePhotoCap(0) === 1 && sanePhotoCap(9) === 5 && sanePhotoCap(5) === 5,
+  );
 
   // ── 8. No screen asks Supabase to resize a photo ─────────────────────────
   // Read from the source, no database. v0.7.0 drew every grid through `/render/image/`,
   // which bills each distinct photo once per billing cycle, and the quota of 100 was gone
   // within hours. Since 2026-11-15 the thumbnail is a stored file (owner's option B).
-  // These three rows are what stops the next screen from going back: a new grid written
-  // with the old URL works perfectly and nothing else would notice.
   const fuentes = [];
   const recorrer = (dir) => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -305,12 +417,8 @@ try {
       .filter((l) => !/^\s*(\/\/|\*|\/\*|\{\/\*)/.test(l))
       .join("\n");
   const conTransformacion = fuentes.filter((f) => codigo(f).includes("/render/image/"));
-  // THE BRAND CARD OF A SHARED LINK IS THE OTHER ONE, and it is allowed (2026-11-26). Since
-  // v0.13.0 (2026-11-25) the catalogue's WhatsApp card asks Supabase for the business LOGO
-  // shrunk to the card, and this check, written before that, failed from then on. It is not
-  // a product photo and not a grid: one logo per business, at one size, so one transformation
-  // per business per billing cycle. The balance link's card (2026-11-26) asks for the same logo
-  // with the same parameters, from the same file, so it adds none.
+  // THE BRAND CARD OF A SHARED LINK IS THE OTHER ONE, and it is allowed (2026-11-26): one
+  // logo per business, at one size, so one transformation per business per billing cycle.
   check(
     "8a. solo las vistas previas de WhatsApp piden una transformación a Supabase",
     JSON.stringify(conTransformacion) ===
@@ -341,9 +449,7 @@ try {
   );
 
   // The whole product, never a crop (owner, 2026-11-15: «Sí, siempre el producto entero,
-  // también en web»). Twenty screens used to set their own fit, so one of them was always
-  // going to crop again. Now every product photo goes through `ProductPhoto` or
-  // `ProductThumbnail`, and both put `PRODUCT_PHOTO_FIT` last, where no caller can beat it.
+  // también en web»).
   const conUrlDeFoto = fuentes.filter(
     (f) =>
       !["lib/supabase/storage.ts", "components/product-thumbnail.tsx", "components/product-photo.tsx"].includes(f) &&
@@ -361,7 +467,8 @@ try {
 
   // ── 7. The cap, through the real server action ───────────────────────────
   // Over HTTP, the way the browser calls it, so this needs `npm run dev`. It is the one
-  // section that proves the action itself refuses, and not only the function it calls.
+  // section that proves the action itself reads the plan and refuses.
+  await ponPlan("pro", "activa");
   const cookie = await cookieDeDueno(env, dueno.id);
   const accionCrear = await idDeLaAccion(BASE, "/productos/nuevo", "createProduct", cookie).catch(() => null);
   if (!accionCrear) throw new Error(`no encontré createProduct en ${BASE}: la sección 7 necesita \`npm run dev\``);
@@ -373,7 +480,9 @@ try {
     subidos.push(path);
     return path;
   };
-  const [f1, f2, f3, f4, f5] = [await archivo(1), await archivo(2), await archivo(3), await archivo(4), await archivo(5)];
+  const f = [];
+  for (let n = 1; n <= 7; n += 1) f.push(await archivo(n));
+  const [f1, f2, f3, f4, f5, f6, f7] = f;
   const entrada = (nombre, fotos, extra = {}) => ({
     name: nombre,
     unit: null,
@@ -408,78 +517,108 @@ try {
     for (const r of data ?? []) if (!productos.includes(r.id)) productos.push(r.id);
     return data ?? [];
   };
+  const crearPorAccion = (nombre, fotos) =>
+    llamarAccion(BASE, "/productos/nuevo", accionCrear, cookie, [entrada(nombre, fotos)], '{"error":');
 
-  const nombre3 = `${MARCA} tres ${stamp}`;
-  const r7a = await llamarAccion(BASE, "/productos/nuevo", accionCrear, cookie, [entrada(nombre3, [f1, f2, f3])], '{"error":');
-  const creados3 = await porNombre(nombre3);
+  // Pro.
+  const nombrePro2 = `${MARCA} pro dos ${stamp}`;
+  const r7a = await crearPorAccion(nombrePro2, [f1, f2]);
+  const creadosPro2 = await porNombre(nombrePro2);
   check(
-    "7a. crear un producto con 3 fotos lo rechaza el servidor, y no se crea",
-    /hasta 2 fotos/.test(r7a.error ?? "") && creados3.length === 0,
+    "7a. Pro: crear un producto con 2 fotos lo rechaza el servidor, y no se crea",
+    /hasta 1 foto\b/.test(r7a.error ?? "") && creadosPro2.length === 0,
     r7a.error ?? "SE GUARDÓ",
   );
-
-  const nombre2 = `${MARCA} dos ${stamp}`;
-  const r7b = await llamarAccion(BASE, "/productos/nuevo", accionCrear, cookie, [entrada(nombre2, [f1, f2])], '{"error":');
-  const [creado] = await porNombre(nombre2);
-  const tras7b = creado ? await guardadas(creado.id) : null;
+  const nombrePro1 = `${MARCA} pro una ${stamp}`;
+  const r7b = await crearPorAccion(nombrePro1, [f1]);
+  const [creadoPro] = await porNombre(nombrePro1);
+  const tras7b = creadoPro ? await guardadas(creadoPro.id) : null;
   check(
-    "7b. CONTROL: con 2 fotos se guarda, la segunda en la posición 1",
-    !r7b.error && tras7b?.portada === f1 && JSON.stringify(tras7b.filas) === JSON.stringify([`1:${f2}`]),
+    "7b. CONTROL: Pro con 1 foto se guarda, sin filas extra",
+    !r7b.error && tras7b?.portada === f1 && tras7b.filas.length === 0,
     r7b.error ?? JSON.stringify(tras7b),
   );
-
-  const accionEditar = await idDeLaAccion(BASE, `/productos/${creado.id}/editar`, "updateProduct", cookie);
-  if (!accionEditar) throw new Error("no encontré updateProduct en los chunks de la pantalla de editar");
-  const editar = (fotos, extra) =>
-    llamarAccion(BASE, `/productos/${creado.id}/editar`, accionEditar, cookie, [creado.id, entrada(nombre2, fotos, extra)], '{"error":');
-  const r7c = await editar([f1, f2, f3]);
-  const tras7c = await guardadas(creado.id);
+  const accionEditarPro = await idDeLaAccion(BASE, `/productos/${creadoPro.id}/editar`, "updateProduct", cookie);
+  if (!accionEditarPro) throw new Error("no encontré updateProduct en los chunks de la pantalla de editar");
+  const r7c = await llamarAccion(
+    BASE,
+    `/productos/${creadoPro.id}/editar`,
+    accionEditarPro,
+    cookie,
+    [creadoPro.id, entrada(nombrePro1, [f1, f2])],
+    '{"error":',
+  );
+  const tras7c = await guardadas(creadoPro.id);
   check(
-    "7c. editar para añadirle una tercera foto se rechaza, y el producto conserva sus 2",
-    /hasta 2 fotos/.test(r7c.error ?? "") && JSON.stringify(tras7c.filas) === JSON.stringify([`1:${f2}`]),
+    "7c. Pro: editar para añadirle una 2.ª foto se rechaza, y el producto sigue con 1",
+    /hasta 1 foto\b/.test(r7c.error ?? "") && tras7c.filas.length === 0,
     r7c.error ?? JSON.stringify(tras7c),
   );
 
-  // A PRODUCT FROM BEFORE THE CAP, against the real action. It can only be built while
-  // the database still takes positions 2 and 3, that is, before migration 208. Once 208
-  // has run these three lines print as NOT TESTED and count neither way: sections 6l to
-  // 6n cover the same rule on the pure functions.
-  const { error: eLegado } = await admin.from("product_photos").insert([
-    { product_id: creado.id, position: 2, path: f3 },
-    { product_id: creado.id, position: 3, path: f4 },
-  ]);
-  if (eLegado) {
-    console.log("SIN PROBAR  7d-7f. un producto de antes del tope, contra la acción  — la 208 ya corrió: la base no deja montar uno");
-  } else {
-    const antesDe = [`1:${f2}`, `2:${f3}`, `3:${f4}`];
-    const r7d = await editar([f1, f2, f3, f4], { priceRetail: "12" });
-    const tras7d = await guardadas(creado.id);
+  // Max.
+  await ponPlan("max", "activa");
+  const nombreMax6 = `${MARCA} max seis ${stamp}`;
+  const r7d = await crearPorAccion(nombreMax6, [f1, f2, f3, f4, f5, f6]);
+  const creadosMax6 = await porNombre(nombreMax6);
+  check(
+    "7d. Max: crear con 6 fotos lo rechaza el servidor, y no se crea",
+    /hasta 5 fotos/.test(r7d.error ?? "") && creadosMax6.length === 0,
+    r7d.error ?? "SE GUARDÓ",
+  );
+  const nombreMax = `${MARCA} max cinco ${stamp}`;
+  const r7e = await crearPorAccion(nombreMax, [f1, f2, f3, f4, f5]);
+  const [creadoMax] = await porNombre(nombreMax);
+  const cinco = [`1:${f2}`, `2:${f3}`, `3:${f4}`, `4:${f5}`];
+  const tras7e = creadoMax ? await guardadas(creadoMax.id) : null;
+  check(
+    "7e. Max: con 5 fotos se guarda, la portada y las otras 4 en las posiciones 1 a 4",
+    !r7e.error && tras7e?.portada === f1 && JSON.stringify(tras7e.filas) === JSON.stringify(cinco),
+    r7e.error ?? JSON.stringify(tras7e),
+  );
+
+  // Max product, account moved down to Pro.
+  if (creadoMax) {
+    await ponPlan("pro", "activa");
+    const accionEditar = await idDeLaAccion(BASE, `/productos/${creadoMax.id}/editar`, "updateProduct", cookie);
+    const editar = (fotos, extra) =>
+      llamarAccion(BASE, `/productos/${creadoMax.id}/editar`, accionEditar, cookie, [creadoMax.id, entrada(nombreMax, fotos, extra)], '{"error":');
+    const r7f = await editar([f1, f2, f3, f4, f5], { priceRetail: "12" });
+    const tras7f = await guardadas(creadoMax.id);
     check(
-      "7d. uno de 4 fotos cambia de precio y conserva las 4",
-      !r7d.error && tras7d.precio === 12 && tras7d.portada === f1 && JSON.stringify(tras7d.filas) === JSON.stringify(antesDe),
-      r7d.error ?? JSON.stringify(tras7d),
-    );
-    const r7e = await editar([f1, f2, f3, f5]);
-    const tras7e = await guardadas(creado.id);
-    check(
-      "7e. cambiarle una foto por otra nueva mientras pasa de 2 se rechaza, y no pierde ninguna",
-      /hasta 2 fotos/.test(r7e.error ?? "") && JSON.stringify(tras7e.filas) === JSON.stringify(antesDe),
-      r7e.error ?? JSON.stringify(tras7e),
-    );
-    const r7f = await editar([f2, f3, f4]);
-    const tras7f = await guardadas(creado.id);
-    check(
-      "7f. quitarle la portada asciende a la segunda y deja las otras dos filas como estaban",
-      !r7f.error && tras7f.portada === f2 && JSON.stringify(tras7f.filas) === JSON.stringify([`2:${f3}`, `3:${f4}`]),
+      "7f. bajado a Pro, cambia de precio y conserva sus 5 fotos",
+      !r7f.error && tras7f.precio === 12 && tras7f.portada === f1 && JSON.stringify(tras7f.filas) === JSON.stringify(cinco),
       r7f.error ?? JSON.stringify(tras7f),
     );
-    const r7g = await editar([f2, f5]);
-    const tras7g = await guardadas(creado.id);
+    const r7g = await editar([f1, f2, f3, f4, f7]);
+    const tras7g = await guardadas(creadoMax.id);
     check(
-      "7g. y al bajar a 1 ya admite una nueva: queda con 2, la segunda en la posición 1",
-      !r7g.error && tras7g.portada === f2 && JSON.stringify(tras7g.filas) === JSON.stringify([`1:${f5}`]),
+      "7g. cambiarle una foto por otra nueva se rechaza, y no pierde ninguna",
+      /hasta 1 foto\b/.test(r7g.error ?? "") && JSON.stringify(tras7g.filas) === JSON.stringify(cinco),
       r7g.error ?? JSON.stringify(tras7g),
     );
+    const r7h = await editar([f2, f3, f4, f5]);
+    const tras7h = await guardadas(creadoMax.id);
+    check(
+      "7h. quitarle la portada asciende a la segunda y deja las otras tres filas como estaban",
+      !r7h.error && tras7h.portada === f2 && JSON.stringify(tras7h.filas) === JSON.stringify([`2:${f3}`, `3:${f4}`, `4:${f5}`]),
+      r7h.error ?? JSON.stringify(tras7h),
+    );
+    const r7i = await editar([f2, f7]);
+    const tras7i = await guardadas(creadoMax.id);
+    check(
+      "7i. y aunque baje a 2, no admite una nueva: en Pro solo cabe 1",
+      /hasta 1 foto\b/.test(r7i.error ?? "") && tras7i.filas.length === 3,
+      r7i.error ?? JSON.stringify(tras7i),
+    );
+    const r7j = await editar([f2]);
+    const tras7j = await guardadas(creadoMax.id);
+    check(
+      "7j. quedarse con 1 se guarda y borra las filas que quitó",
+      !r7j.error && tras7j.portada === f2 && tras7j.filas.length === 0,
+      r7j.error ?? JSON.stringify(tras7j),
+    );
+  } else {
+    console.log("SIN PROBAR  7f-7j. bajar de Max a Pro contra la acción  — 7e no creó el producto");
   }
 } catch (error) {
   check("la suite corrió entera", false, error instanceof Error ? error.message : String(error));
@@ -491,6 +630,18 @@ try {
     .select("id", { count: "exact", head: true })
     .like("name", `${MARCA}%`);
   check("limpieza: no queda nada de la prueba en dev", count === 0, `quedan ${count}`);
+  if (ownerId && existsSync(RESPALDO)) {
+    const original = JSON.parse(readFileSync(RESPALDO, "utf8"));
+    try {
+      await restaurar(original);
+      const { data: ahora } = await admin.from("subscriptions").select(CAMPOS.join(", ")).eq("owner_id", ownerId).single();
+      const igual = CAMPOS.every((c) => JSON.stringify(ahora?.[c]) === JSON.stringify(original[c]));
+      check("limpieza: la suscripción del dueño de QA quedó como estaba", igual, `${original.plan_code}/${original.estado}`);
+      if (igual) unlinkSync(RESPALDO);
+    } catch (e) {
+      check("limpieza: la suscripción del dueño de QA quedó como estaba", false, `${e.message}; copia en ${RESPALDO}`);
+    }
+  }
 }
 
 const fallos = filas.filter((f) => !f.pasa).length;

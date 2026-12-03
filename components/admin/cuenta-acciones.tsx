@@ -32,6 +32,7 @@ import {
   type AccionState,
 } from "@/app/admin/cuentas/actions";
 import type { Cuenta } from "@/lib/admin/subscriptions";
+import { isPaidPlan, toOwnerPlan } from "@/lib/plans";
 import {
   adjuntaComprobante,
   ComprobanteInput,
@@ -347,12 +348,12 @@ function CambiarPlan({ cuenta }: { cuenta: Cuenta }) {
   const formId = useId();
   const [state, formAction, pending] = useActionState(accionCambiarPlan, inicial);
   const [comprobante, setComprobante] = useComprobante(state);
-  const [plan, setPlan] = useState(cuenta.plan_code === "pro" ? "pro" : "free");
+  const [plan, setPlan] = useState<string>(toOwnerPlan(cuenta.plan_code));
 
   return (
     <DialogoDeAccion
       titulo={`Cambiar el plan de ${cuenta.business_name}`}
-      descripcion="Free es un regalo: acceso indefinido, revocable cuando quieras. Pro es de pago."
+      descripcion="Free es un regalo: acceso indefinido, revocable cuando quieras. Pro y Max son de pago."
       disparador={
         <Button type="button" variant="outline" size="sm">
           <CalendarClock className="size-4" />
@@ -376,6 +377,9 @@ function CambiarPlan({ cuenta }: { cuenta: Cuenta }) {
             {[
               { code: "free", label: "Free (regalo)" },
               { code: "pro", label: "Pro (de pago)" },
+              // Max (migration 234, 2026-12-03): up to 5 photos per product. The
+              // server copies the catalogue's limits into the subscription.
+              { code: "max", label: "Max (de pago)" },
             ].map((p) => (
               <Button
                 key={p.code}
@@ -391,7 +395,7 @@ function CambiarPlan({ cuenta }: { cuenta: Cuenta }) {
           </div>
         </div>
 
-        {plan === "pro" ? (
+        {isPaidPlan(plan) ? (
           <>
             <div className="flex flex-col gap-2">
               <Label htmlFor="periodicidad">Cada cuánto paga</Label>
@@ -415,13 +419,13 @@ function CambiarPlan({ cuenta }: { cuenta: Cuenta }) {
                 min="0"
                 step="0.01"
                 inputMode="decimal"
-                placeholder="19.50"
+                placeholder={plan === "max" ? "29.50" : "19.50"}
                 defaultValue={cuenta.precio_pactado_usd ?? ""}
                 className="w-32"
               />
               <p className="text-xs text-muted-foreground">
                 Vacío usa el del catálogo. Lo que pongas aquí es lo que paga ESTE negocio, y no
-                cambia si mañana subes el precio de Pro.
+                cambia si mañana subes el precio de {plan === "max" ? "Max" : "Pro"}.
               </p>
             </div>
           </>

@@ -1,6 +1,7 @@
 import type { createClient } from "@/lib/supabase/server";
 import type { OwnerPlan } from "@/lib/types";
 import { getOwnerShellRow } from "@/lib/supabase/current-user";
+import { toOwnerPlan } from "@/lib/plans";
 
 type SupabaseServerClient = Awaited<ReturnType<typeof createClient>>;
 
@@ -35,7 +36,9 @@ export async function getImportUsageForOwner(
       .gte("created_at", startOfCurrentMonthIso()),
   ]);
 
-  const plan: OwnerPlan = owner?.plan === "pro" ? "pro" : "free";
+  // Max included (migration 234): reading it as "free" would put a paying Max business on
+  // the Free side of the import screen's counter.
+  const plan: OwnerPlan = toOwnerPlan(owner?.plan);
   const used = count ?? 0;
 
   // SIN LÍMITE EN NINGÚN PLAN, desde el 2026-09-28. El plan Free tenía 5 fotos

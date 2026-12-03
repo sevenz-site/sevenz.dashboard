@@ -138,8 +138,11 @@ export function ProductoFlujo({
   lastCostCurrency,
   ownerId,
   extraPhotos = [],
+  photoCap,
   initialCodes = [],
 }: {
+  // How many photos this business's plan allows per product (migration 235).
+  photoCap: number;
   product: ProductRow | null;
   // A code scanned on the Catálogo that is not in the catalogue yet (frames 50 to 53,
   // 2026-11-29): «Crear producto» opens with it already in «Código de barras». Creating only.
@@ -1153,6 +1156,7 @@ export function ProductoFlujo({
                 ownerId={ownerId}
                 value={photos}
                 onChange={setPhotos}
+                cap={photoCap}
                 disabled={saving}
               />
             </div>

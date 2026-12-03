@@ -13,12 +13,8 @@ import { cargarProductoParaEditar } from "@/lib/products/datos-del-flujo";
 import type { ProductRow } from "@/lib/products/catalog";
 import { contextoParaMonto } from "@/app/(app)/ventas/actions";
 import { MAX_DESCRIPTION_LENGTH } from "@/lib/products/description";
-import {
-  LEGACY_MAX_PRODUCT_PHOTOS,
-  MAX_PRODUCT_PHOTOS,
-  photoRowsToRemove,
-  photosWithinCap,
-} from "@/lib/products/photos";
+import { LEGACY_MAX_PRODUCT_PHOTOS, photoRowsToRemove, photosWithinCap } from "@/lib/products/photos";
+import { readProductPhotoCap } from "@/lib/products/photo-cap";
 import type { CostCurrency, PriceCurrency, PriceTier } from "@/lib/products/price";
 import { foldForSearch } from "@/lib/search/fold";
 import { normalizeBarcodeList } from "@/lib/barcodes/normalize";
@@ -106,9 +102,9 @@ function ownPhotoPath(photoPath: string | null | undefined, userId: string): str
 // `ProductInput.extraPhotoPaths`.
 //
 // THIS ONLY CLEANS; THE CAP IS `photosWithinCap`, CHECKED BY EACH ACTION. The slice here
-// is the most the table ever held (a product from before the cap of two may keep up to
-// four extras). Slicing to the new cap instead would silently drop photos 3 to 5 of such
-// a product on its next save, which is the one thing lowering the cap must not do.
+// is the most the table ever held (a product over its plan's cap may keep up to four
+// extras). Slicing to the plan's cap instead would silently drop photos 2 to 5 of such a
+// product on its next save, which is the one thing lowering a cap must not do.
 function cleanExtraPhotos(
   extras: string[] | undefined,
   cover: string | null,
@@ -126,8 +122,12 @@ function cleanExtraPhotos(
 // What a save answers when it carries more photos than the cap. Refused, not cut, same as
 // the description over 500 characters: cutting would save a product without the photos
 // the shopkeeper believes he attached. What reaches this is a tab still holding the
-// bundle from when the cap was five, or a request written by hand.
-const TOO_MANY_PHOTOS = `Un producto puede llevar hasta ${MAX_PRODUCT_PHOTOS} fotos. Quita las que sobran y guarda de nuevo.`;
+// bundle from before a lower cap, or a request written by hand: the form itself shows the
+// Max notice instead of letting a photo over the cap in. The cap is the plan's (migration
+// 235), so the sentence is built per save.
+function tooManyPhotos(cap: number): string {
+  return `Un producto puede llevar hasta ${cap} ${cap === 1 ? "foto" : "fotos"}. Quita las que sobran y guarda de nuevo.`;
+}
 
 // What a save answers when the photo it points at no longer exists: a draft
 // older than the nightly cleanup's 7 days (`DM-12`, migration 182). See
@@ -420,7 +420,8 @@ async function writeSatellites(
   productId: string,
   checked: Checked,
   input: ProductInput,
-  extras?: string[],
+  extras: string[] | undefined,
+  photoCap: number,
 ): Promise<string | null> {
   const { error: eDelCur } = await supabase
     .from("product_currencies")
@@ -492,20 +493,24 @@ async function writeSatellites(
 
   // THE EXTRA PHOTOS (CT-171), and only when the caller manages them.
   //
-  // WITHIN THE CAP OF TWO (2026-11-15) there is at most one extra, and it is rewritten
-  // whole like the two tables above: delete, then insert at position 1. If the insert
-  // fails after the delete, the extra photo is gone from the product but its file stays in
-  // Storage for a week (the nightly cleanup's `min_age`), so saving again restores it; the
-  // message says exactly that much.
+  // WITHIN THE PLAN'S CAP (migration 235: Max 5, everyone else 1) the extras are rewritten
+  // whole like the two tables above: delete, then insert at positions 1 onwards. Under a cap
+  // of 1 that writes nothing here. If the insert fails after the delete, the extra photos
+  // are gone from the product but their files stay in Storage for a week (the nightly
+  // cleanup's `min_age`), so saving again restores them; the message says exactly that.
   //
-  // OVER THE CAP -- a product that kept three to five photos from before -- NOTHING IS
-  // REWRITTEN. Migration 208 only lets new rows in at position 1, so re-inserting rows 2
-  // to 4 would be refused AFTER the delete had already taken them: every extra photo lost
-  // on a save that only changed a price. So only the rows the shopkeeper removed are
-  // deleted, and the ones he kept are never touched. `photosWithinCap` has already made
-  // sure each kept extra is a row that exists.
+  // OVER THE CAP -- a product that kept more photos than its plan takes today, from the
+  // cap of five before 2026-11-15 or from Max before going down to Pro -- NOTHING IS
+  // REWRITTEN. Migration 235 refuses new rows at or above the cap, so re-inserting them
+  // would be refused AFTER the delete had already taken them: every extra photo lost on a
+  // save that only changed a price. So only the rows the shopkeeper removed are deleted,
+  // and the ones he kept are never touched. `photosWithinCap` has already made sure each
+  // kept extra is a row that exists.
+  //
+  // `photoCap` is the one the action checked the list against, so the two branches and
+  // that check cannot disagree within a save.
   if (extras !== undefined) {
-    if (extras.length > MAX_PRODUCT_PHOTOS - 1) {
+    if (extras.length > photoCap - 1) {
       const { data: rows, error: eRows } = await supabase
         .from("product_photos")
         .select("path, position")
@@ -795,11 +800,12 @@ export async function createProduct(input: ProductInput): Promise<ProductResult>
   const photo = ownPhotoPath(input.photoPath, user.id);
   if (photo && !(await storageFileExists("product-photos", photo))) return rechazar("photo_gone", PHOTO_GONE);
   const extras = cleanExtraPhotos(input.extraPhotoPaths, photo, user.id);
-  // THE CAP, ON THE SERVER (2026-11-15). A new product has nothing saved, so it can never
-  // carry more than `MAX_PRODUCT_PHOTOS`. Checked before Storage: no point asking whether
+  // THE CAP, ON THE SERVER: the plan's (migration 235). A new product has nothing saved, so
+  // it can never carry more than the cap. Checked before Storage: no point asking whether
   // five files exist to then refuse them.
+  const photoCap = await readProductPhotoCap(supabase);
   const todas = [photo, ...(extras ?? [])].filter((p): p is string => Boolean(p));
-  if (!photosWithinCap(todas, [])) return rechazar("validation", TOO_MANY_PHOTOS);
+  if (!photosWithinCap(todas, [], photoCap)) return rechazar("validation", tooManyPhotos(photoCap));
   for (const path of extras ?? []) {
     if (!(await storageFileExists("product-photos", path))) return rechazar("photo_gone", PHOTO_GONE);
   }
@@ -835,7 +841,7 @@ export async function createProduct(input: ProductInput): Promise<ProductResult>
   }
 
   // Both run whatever the other says: a failed price write must not leave the codes unsaved.
-  const avisoSatelites = await writeSatellites(supabase, data.id, checked, input, extras);
+  const avisoSatelites = await writeSatellites(supabase, data.id, checked, input, extras, photoCap);
   const avisoCodigos = await writeBarcodes(supabase, user.id, data.id, codigos.codes);
   const aviso = avisoSatelites ?? avisoCodigos;
   revalidatePath("/productos");
@@ -1091,6 +1097,9 @@ export async function updateProduct(
     return { error: PHOTO_GONE };
   }
   const extras = cleanExtraPhotos(input.extraPhotoPaths, photo, user.id);
+  // Read even when the photos are not being managed: `writeSatellites` takes it either way,
+  // and one RPC is cheaper than a second code path.
+  const photoCap = await readProductPhotoCap(supabase);
   if (extras !== undefined) {
     const { data: guardadas, error: eGuardadas } = await supabase
       .from("product_photos")
@@ -1105,10 +1114,10 @@ export async function updateProduct(
       return { error: "No pudimos guardar los cambios. Intenta de nuevo." };
     }
     const guardadasEnOrden = [savedPhoto, ...(guardadas ?? []).map((r) => r.path as string)];
-    // THE CAP, ON THE SERVER (2026-11-15): up to two, or what the product already had
-    // with nothing new. See `photosWithinCap`.
+    // THE CAP, ON THE SERVER: up to the plan's cap (migration 235), or what the product
+    // already had with nothing new. See `photosWithinCap`.
     const todas = [photo, ...extras].filter((p): p is string => Boolean(p));
-    if (!photosWithinCap(todas, guardadasEnOrden)) return { error: TOO_MANY_PHOTOS };
+    if (!photosWithinCap(todas, guardadasEnOrden, photoCap)) return { error: tooManyPhotos(photoCap) };
     const ya = new Set(guardadasEnOrden);
     for (const path of extras) {
       if (!ya.has(path) && !(await storageFileExists("product-photos", path))) return { error: PHOTO_GONE };
@@ -1141,7 +1150,7 @@ export async function updateProduct(
   }
 
   // Both run whatever the other says: a failed price write must not leave the codes unsaved.
-  const avisoSatelites = await writeSatellites(supabase, productId, checked, input, extras);
+  const avisoSatelites = await writeSatellites(supabase, productId, checked, input, extras, photoCap);
   const avisoCodigos = await writeBarcodes(supabase, user.id, productId, codigos.codes);
   // THE CAMPAIGNS, when the owner changed a checkbox (CT-184, frames 38 to 43). Unlike
   // creating, the product cannot be undone here, so a failure is said instead: the worst case

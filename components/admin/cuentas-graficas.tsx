@@ -72,6 +72,7 @@ export function CuentasGraficas({
   const porPlan = [
     { nombre: "Free", valor: cuentas.filter((c) => c.plan_code === "free").length },
     { nombre: "Pro", valor: cuentas.filter((c) => c.plan_code === "pro").length },
+    { nombre: "Max", valor: cuentas.filter((c) => c.plan_code === "max").length },
   ];
 
   const hayCobros = ingresos.some((i) => Number(i.total_usd) > 0);

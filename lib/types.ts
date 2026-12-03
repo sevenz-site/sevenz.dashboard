@@ -121,7 +121,8 @@ export const PLAZO_PAGO_OTRO = "otro";
 // number rather than a bigger one.
 export const BADGE_MAX = 9;
 
-export type OwnerPlan = "free" | "pro";
+// "max" since migration 234 (owner's decision of 2026-12-02). Names: `lib/plans.ts`.
+export type OwnerPlan = "free" | "pro" | "max";
 // Gates the exchange-rate feature end to end: only 'VE' owners see any of
 // the Bs/BCV UI. 'CO' is the default — every existing owner is unaffected.
 export type OwnerCountry = "CO" | "VE";

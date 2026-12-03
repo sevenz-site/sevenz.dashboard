@@ -316,6 +316,7 @@ export function CuentasTabla({
             <SelectItem value="todos">Todo plan</SelectItem>
             <SelectItem value="free">Free</SelectItem>
             <SelectItem value="pro">Pro</SelectItem>
+            <SelectItem value="max">Max</SelectItem>
           </SelectContent>
         </Select>
         <span className="text-xs text-muted-foreground">

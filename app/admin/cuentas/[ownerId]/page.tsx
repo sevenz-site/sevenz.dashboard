@@ -21,6 +21,7 @@ import { listAccountDeletions } from "@/lib/admin/account-deletions";
 import { formatDateLong } from "@/lib/format";
 import { Fila, Grupo } from "@/components/dashboard/detail-rows";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
+import { planLabel } from "@/lib/plans";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -163,7 +164,7 @@ export default async function CuentaDetallePage({
 
       <dl className="flex flex-col gap-4 rounded-lg border p-4">
         <Grupo>
-          <Fila nombre="Plan">{cuenta.plan_code === "pro" ? "Pro" : "Free"}</Fila>
+          <Fila nombre="Plan">{planLabel(cuenta.plan_code)}</Fila>
           <Fila nombre="Estado">{ESTADO[cuenta.estado] ?? cuenta.estado}</Fila>
           <Fila nombre="Clientes">{cuenta.clientes}</Fila>
         </Grupo>
