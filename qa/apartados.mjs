@@ -83,6 +83,8 @@ const MARK = "ZZ QA apartados";
 const productIds = [];
 const clientIds = [];
 const layawayIds = [];
+const saleIds = [];
+const movementIds = [];
 let createdWalkInId = null;
 
 const isoInDays = (n) => {
@@ -341,11 +343,255 @@ try {
     const { data: anonRows, error: eA } = await anon.from("layaways").select("id").eq("id", L);
     check("7c. sin sesión no se lee nada", !!eA || (anonRows ?? []).length === 0, eA?.message);
   }
+
+  // ════════════════════════════════════════════════════════════════════
+  // STAGE 2 · migration 237: deliver, cancel, deadline, trash
+  // ════════════════════════════════════════════════════════════════════
+  const simple = async (lines, extra = {}) => {
+    const byCurrency = {};
+    for (const l of lines) byCurrency[l.currency] = (byCurrency[l.currency] ?? 0) + Math.round(l.quantity * l.unit_price * 100) / 100;
+    const initial = extra.p_initial_payment?.amount ?? 0;
+    const initialCur = extra.p_initial_payment?.currency;
+    const rowsCal = Object.entries(byCurrency)
+      .map(([currency, total]) => ({ number: 1, due_date: isoInDays(30), currency, amount: Math.round((total - (currency === initialCur ? initial : 0)) * 100) / 100 }))
+      .filter((r) => r.amount > 0);
+    const { data, error } = await create(db, { p_installments: 1, p_lines: lines, p_installment_rows: rowsCal, ...extra });
+    const id = data?.[0]?.layaway_id;
+    if (id) layawayIds.push(id);
+    if (!id) throw new Error(`crear apartado de prueba: ${error?.message}`);
+    return id;
+  };
+  const linesOf = async (id) =>
+    (await admin.from("layaway_lines").select("id, product_id, delivered_at, released_at, charged_amount, sale_id").eq("layaway_id", id).order("created_at").order("id")).data ?? [];
+  const deliver = (client, id, lineIds, charges = []) =>
+    client.rpc("deliver_layaway", { p_layaway_id: id, p_line_ids: lineIds, p_charges: charges });
+  const usdCharge = { currency: "USD", plazo_dias: 30, cuotas: null, description: null, rate_mode_used: null };
+  const remember = (sale, movs = []) => {
+    if (sale) saleIds.push(sale);
+    for (const m of movs ?? []) movementIds.push(m);
+  };
+
+  // ── 8. Deliver everything, paid: one sale, and the stock is NOT taken twice ──
+  {
+    const p = await newProduct(10, 10);
+    const id = await simple([line(p, 2, 10)]);
+    await pay(db, id, "USD", 20);
+    const before = Number(await stockOf(p));
+    const [l1] = await linesOf(id);
+    const { data, error } = await deliver(db, id, [l1.id]);
+    const r = data?.[0];
+    remember(r?.sale_id, r?.charge_ids);
+    check("8a. el dueño entrega lo pagado con su sesión", !!r?.sale_id && r.fully_delivered === true, error?.message);
+    check("8b. el inventario NO baja otra vez al entregar (sigue en 8)", before === 8 && Number(await stockOf(p)) === 8, `antes ${before}, después ${await stockOf(p)}`);
+    if (r?.sale_id) {
+      const { data: sale } = await db.from("sales").select("layaway_id, client_id").eq("id", r.sale_id).single();
+      check("8c. la venta apunta a su apartado y la lee el dueño", sale?.layaway_id === id);
+      const { data: sl } = await db.from("sale_lines").select("quantity, unit_price, stock_taken").eq("sale_id", r.sale_id);
+      check("8d. la línea de venta anota lo que tomó del estante (2)", sl?.length === 1 && Number(sl[0].stock_taken) === 2, JSON.stringify(sl));
+      const { data: sp } = await db.from("sale_payments").select("currency, amount, entry_currency, entry_amount").eq("sale_id", r.sale_id);
+      check("8e. su pago es lo cubierto, $20, tecleado en dólares", sp?.length === 1 && Number(sp[0].amount) === 20 && sp[0].entry_currency === "USD" && Number(sp[0].entry_amount) === 20, JSON.stringify(sp));
+      const { data: mv } = await admin.from("movements").select("id").eq("sale_id", r.sale_id);
+      check("8f. y no deja ningún fiado", (mv ?? []).length === 0);
+    }
+    const { data: st } = await db.from("layaways").select("status").eq("id", id).single();
+    check("8g. el apartado queda «delivered»", st?.status === "delivered");
+    const again = await pay(db, id, "USD", 1);
+    check("8h. un apartado entregado ya no acepta abonos", refusedWith(again.error, "apartado_cerrado"), again.error?.message);
+    const twice = await deliver(db, id, [l1.id]);
+    check("8i. ni se entrega dos veces", refusedWith(twice.error, "apartado_cerrado"), twice.error?.message);
+    const trash = await db.rpc("trash_layaway", { p_layaway_id: id });
+    check("8j. entregado y con abonos no va a la papelera", refusedWith(trash.error, "tiene_abonos"), trash.error?.message);
+  }
+
+  // ── 9. Partial delivery, then the rest early as a fiado ─────────────
+  let fiadoId = null;
+  {
+    const pa = await newProduct(5, 10);
+    const pb = await newProduct(5, 5);
+    const id = await simple([line(pa, 1, 10), line(pb, 1, 5)]);
+    await pay(db, id, "USD", 10);
+    const [la, lb] = await linesOf(id);
+    const part = await deliver(db, id, [lb.id]);
+    remember(part.data?.[0]?.sale_id, part.data?.[0]?.charge_ids);
+    check("9a. entregar solo lo cubierto ($5 de $10 pagados) deja el apartado abierto", part.data?.[0]?.fully_delivered === false, part.error?.message);
+    const { data: st } = await db.from("layaways").select("status").eq("id", id).single();
+    check("9b. sigue «open» (Entregado en parte se calcula)", st?.status === "open");
+
+    const noCharge = await deliver(db, id, [la.id]);
+    check("9c. entregar $10 con $5 cubiertos y sin fiado se rechaza", refusedWith(noCharge.error, "falta_fiado"), noCharge.error?.message);
+    const extraCharge = await deliver(db, id, [la.id], [usdCharge, { ...usdCharge, currency: "EUR" }]);
+    check("9d. un fiado para una moneda que no queda debiendo se rechaza", !!extraCharge.error, extraCharge.error?.message);
+
+    const early = await deliver(db, id, [la.id], [usdCharge]);
+    const r = early.data?.[0];
+    remember(r?.sale_id, r?.charge_ids);
+    check("9e. entregar sin completar el pago crea UN fiado", !early.error && r?.charge_ids?.length === 1, early.error?.message);
+    if (r?.charge_ids?.length) {
+      fiadoId = r.charge_ids[0];
+      const { data: mv } = await admin.from("movements").select("type, amount, currency, sale_id, plazo_dias").eq("id", fiadoId).single();
+      check("9f. el fiado es de $5, en dólares, de esa venta, a 30 días", mv?.type === "charge" && Number(mv.amount) === 5 && mv.currency === "USD" && mv.sale_id === r.sale_id && mv.plazo_dias === 30, JSON.stringify(mv));
+      const { data: sp } = await db.from("sale_payments").select("amount").eq("sale_id", r.sale_id);
+      check("9g. y la venta lleva como pago solo lo cubierto, $5", sp?.length === 1 && Number(sp[0].amount) === 5, JSON.stringify(sp));
+    }
+    const after = await linesOf(id);
+    check("9h. la línea anota $5 pasados a fiado", Number(after.find((x) => x.id === la.id)?.charged_amount) === 5, JSON.stringify(after));
+    const { data: st2 } = await db.from("layaways").select("status").eq("id", id).single();
+    check("9i. con todo entregado, queda «delivered»", st2?.status === "delivered");
+  }
+
+  // ── 10. After an early delivery the ceiling discounts the fiado ──────
+  {
+    const pa = await newProduct(null, 10);
+    const pb = await newProduct(null, 10);
+    const id = await simple([line(pa, 1, 10), line(pb, 1, 10)]);
+    await pay(db, id, "USD", 5);
+    const [la] = await linesOf(id);
+    const early = await deliver(db, id, [la.id], [usdCharge]);
+    remember(early.data?.[0]?.sale_id, early.data?.[0]?.charge_ids);
+    const over = await pay(db, id, "USD", 10.01);
+    check("10a. con $5 pasados a fiado, abonar $10,01 se rechaza (faltan $10)", refusedWith(over.error, "abono_excede_lo_que_falta"), over.error?.message);
+    const exact = await pay(db, id, "USD", 10);
+    check("10b. y $10 lo deja pagado", exact.data?.[0]?.fully_paid === true, exact.error?.message);
+  }
+
+  // ── 11. Cancel: every currency spoken for, retention capped ─────────
+  {
+    const p = await newProduct(4, 10);
+    const id = await simple([line(p, 1, 10), line(null, 1, 6, "EUR")], { p_retention_percent: 10 });
+    await pay(db, id, "USD", 10);
+    await pay(db, id, "EUR", 3);
+    const stockBefore = Number(await stockOf(p));
+    const cancel = (by, settlement, other = false) =>
+      db.rpc("cancel_layaway", { p_layaway_id: id, p_cancelled_by: by, p_moved_to_other_product: other, p_settlement: settlement });
+    const eurCredit = { currency: "EUR", refunded: 0, retained: 0, to_credit: 3 };
+
+    let r = await cancel("business", [{ currency: "USD", refunded: 9, retained: 1, refund_method: "cash" }, eurCredit]);
+    check("11a. si cancela el negocio no hay retención", refusedWith(r.error, "sin_retencion_si_cancela_el_negocio"), r.error?.message);
+    r = await cancel("client", [{ currency: "USD", refunded: 8.99, retained: 1.01, refund_method: "cash" }, eurCredit]);
+    check("11b. retener más del 10 % acordado se rechaza", refusedWith(r.error, "retencion_mayor_a_la_acordada"), r.error?.message);
+    r = await cancel("client", [{ currency: "USD", refunded: 9, retained: 1, refund_method: "cash" }]);
+    check("11c. sin decir qué pasa con los euros se rechaza", refusedWith(r.error, "falta_decidir_el_dinero"), r.error?.message);
+    r = await cancel("client", [{ currency: "USD", refunded: 8, retained: 1, refund_method: "cash" }, eurCredit]);
+    check("11d. un reparto que no suma lo abonado se rechaza", refusedWith(r.error, "reparto_no_cuadra"), r.error?.message);
+    r = await cancel("client", [{ currency: "USD", refunded: 9, retained: 1 }, eurCredit]);
+    check("11e. devolver sin método de pago se rechaza", refusedWith(r.error, "falta_metodo"), r.error?.message);
+    check("11f. ningún intento fallido movió el inventario", Number(await stockOf(p)) === stockBefore);
+
+    r = await cancel("client", [{ currency: "USD", refunded: 9, retained: 1, refund_method: "mobile_payment" }, eurCredit]);
+    remember(null, r.data?.[0]?.movement_ids);
+    check("11g. el cliente desiste: $9 devueltos, $1 retenido, €3 a favor", !r.error, r.error?.message);
+    check("11h. el producto vuelve al estante (+1)", Number(await stockOf(p)) === stockBefore + 1, `${stockBefore} → ${await stockOf(p)}`);
+    const { data: head } = await db.from("layaways").select("status, cancelled_by, cancelled_at").eq("id", id).single();
+    check("11i. queda «cancelled», por el cliente, con fecha", head?.status === "cancelled" && head?.cancelled_by === "client" && !!head?.cancelled_at, JSON.stringify(head));
+    const { data: rows, error: eRows } = await db.from("layaway_cancellations").select("currency, held, refunded, retained, to_credit, refund_method").eq("layaway_id", id).order("currency");
+    check(
+      "11j. el dueño lee qué pasó con el dinero, por moneda",
+      rows?.length === 2 && Number(rows[0].refunded) === 0 && Number(rows[0].to_credit) === 3 && Number(rows[1].refunded) === 9 && Number(rows[1].retained) === 1 && rows[1].refund_method === "mobile_payment",
+      eRows?.message ?? JSON.stringify(rows),
+    );
+    const { data: mv } = await admin.from("movements").select("type, amount, currency, layaway_id").eq("layaway_id", id);
+    check("11k. el saldo a favor es UNA fila «return» de €3 con su apartado", mv?.length === 1 && mv[0].type === "return" && Number(mv[0].amount) === 3 && mv[0].currency === "EUR", JSON.stringify(mv));
+    const { data: credit } = await db.rpc("get_client_credit", { p_client_id: cli.id });
+    check("11l. y el cliente queda con €3 a favor", Number((credit ?? []).find((c) => c.currency === "EUR")?.credit) === 3, JSON.stringify(credit));
+    const ls = await linesOf(id);
+    check("11m. sus productos quedan «liberados»", ls.every((x) => !!x.released_at));
+    const t = await db.rpc("trash_layaway", { p_layaway_id: id });
+    check("11n. cancelado, sí va a la papelera", !t.error, t.error?.message);
+    const { data: mv2 } = await admin.from("movements").select("id").eq("layaway_id", id);
+    const { data: cr2 } = await db.from("layaway_cancellations").select("id").eq("layaway_id", id);
+    check("11o. y lo que pasó con el dinero se queda", (mv2 ?? []).length === 1 && (cr2 ?? []).length === 2);
+  }
+
+  // ── 12. Credit with a fiado in the same currency: the shopkeeper chooses ──
+  if (fiadoId) {
+    const id = await simple([line(null, 1, 8)]);
+    await pay(db, id, "USD", 8);
+    const cancel = (settlement) =>
+      db.rpc("cancel_layaway", { p_layaway_id: id, p_cancelled_by: "client", p_moved_to_other_product: false, p_settlement: settlement });
+    let r = await cancel([{ currency: "USD", refunded: 0, retained: 0, to_credit: 8 }]);
+    check("12a. dejar a favor con un fiado abierto en dólares se rechaza", refusedWith(r.error, "hay_deuda_en_esa_moneda"), r.error?.message);
+    r = await cancel([{ currency: "USD", refunded: 0, retained: 0, to_credit: 0, fiados: [{ fiado_id: fiadoId, amount: 6 }] }]);
+    check("12b. abonar al fiado más de lo que debe se rechaza", refusedWith(r.error, "excede_el_fiado"), r.error?.message);
+    r = await cancel([{ currency: "USD", refunded: 3, retained: 0, refund_method: "cash", to_credit: 0, fiados: [{ fiado_id: fiadoId, amount: 5 }] }]);
+    remember(null, r.data?.[0]?.movement_ids);
+    check("12c. $5 al fiado elegido y $3 devueltos", !r.error, r.error?.message);
+    const { data: open } = await db.rpc("get_open_charges_for_client", { p_client_id: cli.id });
+    check("12d. el fiado queda saldado", !(open ?? []).some((o) => o.movement_id === fiadoId), JSON.stringify(open));
+    const { data: mv } = await admin.from("movements").select("amount, applies_to_movement_id, payment_group_id").eq("layaway_id", id).order("amount");
+    check(
+      "12e. dos filas «return» agrupadas: la propia a $0 y la del fiado a $5",
+      mv?.length === 2 && Number(mv[0].amount) === 0 && Number(mv[1].amount) === 5 && mv[1].applies_to_movement_id === fiadoId && mv[0].payment_group_id === mv[1].payment_group_id,
+      JSON.stringify(mv),
+    );
+  } else {
+    check("12. el fiado de la sección 9 hacía falta para esta", false);
+  }
+
+  // ── 13. Changing the deadline: paid installments stay ───────────────
+  {
+    const { data, error } = await create(db, {
+      p_installments: 3,
+      p_lines: [line(null, 1, 30)],
+      p_installment_rows: [
+        { number: 1, due_date: isoInDays(10), currency: "USD", amount: 10 },
+        { number: 2, due_date: isoInDays(20), currency: "USD", amount: 10 },
+        { number: 3, due_date: isoInDays(30), currency: "USD", amount: 10 },
+      ],
+    });
+    const id = data?.[0]?.layaway_id;
+    if (id) layawayIds.push(id);
+    if (!id) throw new Error(`crear apartado de cuotas: ${error?.message}`);
+    await pay(db, id, "USD", 12);
+    const change = (rows, reason = "Pidió dos semanas más") =>
+      db.rpc("change_layaway_deadline", { p_layaway_id: id, p_deadline: isoInDays(60), p_installments: 1, p_installment_rows: rows, p_reason: reason });
+    let r = await change([{ number: 2, due_date: isoInDays(60), currency: "USD", amount: 15 }]);
+    check("13a. cuotas nuevas que no suman lo que falta se rechazan", refusedWith(r.error, "cuotas_no_cuadran"), r.error?.message);
+    const { data: still } = await db.from("layaway_installments").select("id").eq("layaway_id", id).is("superseded_at", null);
+    check("13b. y el calendario de antes sigue entero", (still ?? []).length === 3);
+    r = await change([{ number: 2, due_date: isoInDays(60), currency: "USD", amount: 20 }]);
+    check("13c. con $12 abonados se queda la cuota 1 y se sustituyen 2", !r.error && r.data?.[0]?.kept === 1 && r.data?.[0]?.superseded === 2, r.error?.message ?? JSON.stringify(r.data));
+    const { data: live } = await db.from("layaway_installments").select("number, amount").eq("layaway_id", id).is("superseded_at", null).order("number");
+    check("13d. quedan dos cuotas vivas, $10 pagada y $20 nueva", live?.length === 2 && Number(live[0].amount) === 10 && Number(live[1].amount) === 20, JSON.stringify(live));
+    const { data: old } = await db.from("layaway_installments").select("id").eq("layaway_id", id).not("superseded_at", "is", null);
+    check("13e. las sustituidas no se borran", (old ?? []).length === 2);
+    const { data: ch } = await db.from("layaway_deadline_changes").select("previous_deadline, new_deadline, reason").eq("layaway_id", id);
+    check("13f. la fecha anterior y el motivo quedan escritos", ch?.length === 1 && ch[0].previous_deadline === isoInDays(30) && ch[0].new_deadline === isoInDays(60) && ch[0].reason === "Pidió dos semanas más", JSON.stringify(ch));
+    const { data: hd } = await db.from("layaways").select("deadline").eq("id", id).single();
+    check("13g. y el apartado lleva la nueva fecha", hd?.deadline === isoInDays(60));
+  }
+
+  // ── 14. The trash: only without payments, unless cancelled ──────────
+  {
+    const p = await newProduct(3, 2);
+    const id = await simple([line(p, 2, 2)]);
+    check("14a. apartar 2 deja 1 en el estante", Number(await stockOf(p)) === 1);
+    const t = await db.rpc("trash_layaway", { p_layaway_id: id });
+    check("14b. sin abonos va a la papelera", !t.error && t.data?.[0]?.stock_returned === true, t.error?.message);
+    check("14c. y los 2 vuelven al estante", Number(await stockOf(p)) === 3);
+    const { data: gone } = await db.from("layaways").select("deleted_at").eq("id", id).single();
+    check("14d. queda marcado como borrado, no borrado de verdad", !!gone?.deleted_at);
+    const id2 = await simple([line(null, 1, 4)]);
+    await pay(db, id2, "USD", 1);
+    const t2 = await db.rpc("trash_layaway", { p_layaway_id: id2 });
+    check("14e. con abonos y vivo se rechaza", refusedWith(t2.error, "tiene_abonos"), t2.error?.message);
+    const t3 = await dbOutsider.rpc("trash_layaway", { p_layaway_id: id2 });
+    check("14f. otro dueño no puede mandarlo a la papelera", refusedWith(t3.error, "apartado_no_encontrado"), t3.error?.message);
+    const [l2] = await linesOf(id2);
+    const d3 = await deliver(dbOutsider, id2, [l2.id], [usdCharge]);
+    check("14g. ni entregarlo", refusedWith(d3.error, "apartado_no_encontrado"), d3.error?.message);
+    const c3 = await dbOutsider.rpc("cancel_layaway", { p_layaway_id: id2, p_cancelled_by: "client", p_moved_to_other_product: false, p_settlement: [] });
+    check("14h. ni cancelarlo", refusedWith(c3.error, "apartado_no_encontrado"), c3.error?.message);
+    const w = await db.from("layaway_cancellations").insert({ layaway_id: id2, currency: "USD", held: 0 });
+    check("14i. el dueño no escribe cancelaciones a mano", !!w.error, w.error?.message);
+  }
 } catch (e) {
   check("la suite terminó sin romperse", false, e.message);
 } finally {
   // By id, never by name (see memory «Borrar por id, no por nombre»).
   for (const id of layawayIds) await admin.from("layaways").delete().eq("id", id);
+  // Fiado payments first: they point at the charges.
+  for (const id of [...movementIds].reverse()) await admin.from("movements").delete().eq("id", id);
+  for (const id of saleIds) await admin.from("sales").delete().eq("id", id);
   for (const id of productIds) await admin.from("products").delete().eq("id", id);
   for (const id of clientIds) await admin.from("clients").delete().eq("id", id);
   if (createdWalkInId) await admin.from("clients").delete().eq("id", createdWalkInId);
