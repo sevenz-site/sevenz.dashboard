@@ -42,6 +42,11 @@ const EN_LA_TIENDA = "Para activarlo, escríbenos desde Soporte en sevenz.site."
 // The account's email goes inside the message, as in the paused account: the business is
 // looked up by email in /admin, and without it the first reply is always «¿con qué correo
 // entras?».
+// 1f's buttons: 40 tall, full width, 16px medium. The size is marked important because
+// AlertDialogCancel hands its classes to Radix through a Slot, which joins them to the
+// button's own instead of replacing them, and the button's smaller size won.
+const BOTON = "h-10 w-full text-base!";
+
 function enlaceDeWhatsapp(correo: string | null): string {
   const texto = correo
     ? `Hola, mi cuenta ${correo} de Sevenz quiere activar el plan Max.`
@@ -84,7 +89,10 @@ export function MaxPlanNotice({
 
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className="max-w-[calc(100%-2rem)] gap-4 p-6 sm:max-w-[440px]">
+      {/* 1f / 1fw measured: 343 wide on a 375 phone (16 each side), 440 on the web. The
+          widths carry the same data-size condition as the base component's own widths;
+          without it the base ones win, and it rendered 384 wide until 2026-12-03. */}
+      <AlertDialogContent className="gap-4 p-6 data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-[440px]">
         <AlertDialogHeader className="place-items-start text-left">
           <AlertDialogTitle className="text-lg font-semibold">{title}</AlertDialogTitle>
           {description ? <AlertDialogDescription>{description}</AlertDialogDescription> : null}
@@ -94,12 +102,12 @@ export function MaxPlanNotice({
         </AlertDialogHeader>
         <AlertDialogFooter className="m-0 flex-col gap-2 rounded-none border-0 bg-transparent p-0 sm:flex-col">
           {inPlayStoreApp ? (
-            <AlertDialogCancel variant="default" className="w-full">
+            <AlertDialogCancel variant="default" className={BOTON}>
               Entendido
             </AlertDialogCancel>
           ) : (
             <>
-              <Button asChild className="w-full">
+              <Button asChild className={BOTON}>
                 <a
                   href={enlaceDeWhatsapp(correo)}
                   target="_blank"
@@ -112,7 +120,7 @@ export function MaxPlanNotice({
                   Escríbenos para activarlo
                 </a>
               </Button>
-              <AlertDialogCancel className="w-full">Ahora no</AlertDialogCancel>
+              <AlertDialogCancel className={BOTON}>Ahora no</AlertDialogCancel>
             </>
           )}
         </AlertDialogFooter>
