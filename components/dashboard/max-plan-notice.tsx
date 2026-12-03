@@ -76,6 +76,9 @@ export function MaxPlanNotice({
 
   // ONCE PER OPENING, not per render: the ref is cleared when it closes, so opening it
   // again counts again -- that is a second attempt, and the question counts attempts.
+  // `store_app` says whether it was seen inside the Play Store app, where the notice has no
+  // WhatsApp button: without it, those views would read as people who chose not to write.
+  // Added unasked and approved by the owner on 2026-12-03.
   const contado = useRef(false);
   useEffect(() => {
     if (!open) {

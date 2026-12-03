@@ -13,7 +13,10 @@ create table if not exists public.owners (
   address text,
   tax_id text,
   logo_path text,
-  plan text not null default 'free' check (plan in ('free', 'pro')),
+  -- 'max' since 234_plan_max (owner's decision of 2026-12-02). The live constraint is the one
+  -- 234 adds by name, `owners_plan_check`; 234 drops this inline one by lookup, so running
+  -- this file and then the migrations still ends with a single check.
+  plan text not null default 'free' check (plan in ('free', 'pro', 'max')),
   payment_info text check (char_length(payment_info) <= 500),
   -- Gates the exchange-rate feature end to end: only 'VE' owners see any of
   -- the Bs/BCV UI (Ajustes → Tasa de cambio, rate strip, currency selects on
