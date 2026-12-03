@@ -13,7 +13,7 @@ import { cargarProductoParaEditar } from "@/lib/products/datos-del-flujo";
 import type { ProductRow } from "@/lib/products/catalog";
 import { contextoParaMonto } from "@/app/(app)/ventas/actions";
 import { MAX_DESCRIPTION_LENGTH } from "@/lib/products/description";
-import { LEGACY_MAX_PRODUCT_PHOTOS, photoRowsToRemove, photosWithinCap } from "@/lib/products/photos";
+import { photoRowsToRemove, photosWithinCap } from "@/lib/products/photos";
 import { readProductPhotoCap } from "@/lib/products/photo-cap";
 import type { CostCurrency, PriceCurrency, PriceTier } from "@/lib/products/price";
 import { foldForSearch } from "@/lib/search/fold";
@@ -101,10 +101,11 @@ function ownPhotoPath(photoPath: string | null | undefined, userId: string): str
 // repeated or cover-equal paths are dropped. `undefined` stays `undefined`: see
 // `ProductInput.extraPhotoPaths`.
 //
-// THIS ONLY CLEANS; THE CAP IS `photosWithinCap`, CHECKED BY EACH ACTION. The slice here
-// is the most the table ever held (a product over its plan's cap may keep up to four
-// extras). Slicing to the plan's cap instead would silently drop photos 2 to 5 of such a
-// product on its next save, which is the one thing lowering a cap must not do.
+// THIS ONLY CLEANS; IT NEVER CUTS. The cap is `photosWithinCap`, checked by each action,
+// and it refuses anything over five. This used to slice to four extras, which with Max's
+// cap of five turned a sixth photo into a silent drop instead of a refusal: qa:fotos 7d
+// saved five of six on 2026-12-03. Cutting to the plan's cap would be worse still: it would
+// drop photos 2 to 5 of a product kept over its cap on its next save.
 function cleanExtraPhotos(
   extras: string[] | undefined,
   cover: string | null,
@@ -116,7 +117,7 @@ function cleanExtraPhotos(
     const path = ownPhotoPath(raw, userId);
     if (path && path !== cover && !out.includes(path)) out.push(path);
   }
-  return out.slice(0, LEGACY_MAX_PRODUCT_PHOTOS - 1);
+  return out;
 }
 
 // What a save answers when it carries more photos than the cap. Refused, not cut, same as

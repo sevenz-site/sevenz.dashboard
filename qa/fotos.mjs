@@ -72,10 +72,16 @@ const anon = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.NEXT_PUBLIC_SUPABASE
   auth: { persistSession: false },
 });
 
+// The sign-in goes through a throwaway client, never through `anon`: verifyOtp leaves the
+// client it runs on signed in, even without persisting the session. Until 2026-12-03 it ran
+// on `anon`, so every «anon» check below was really running as the last owner signed in.
 async function comoDueno(email) {
   const { data: link, error: eL } = await admin.auth.admin.generateLink({ type: "magiclink", email });
   if (eL) throw new Error(`generateLink: ${eL.message}`);
-  const { data: s, error: eV } = await anon.auth.verifyOtp({
+  const paraEntrar = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.NEXT_PUBLIC_SUPABASE_ANON_KEY, {
+    auth: { persistSession: false },
+  });
+  const { data: s, error: eV } = await paraEntrar.auth.verifyOtp({
     type: "magiclink",
     token_hash: link.properties.hashed_token,
   });
@@ -333,9 +339,18 @@ try {
   check("Dd. pero no volver a ponerla: en Pro no se añaden fotos", eDevuelve?.code === "23514", eDevuelve ? eDevuelve.code : "ENTRÓ");
   const { error: eServidorPro } = await admin.from("product_photos").insert({ product_id: p, position: 4, path: rutas[3] });
   check("De. ni el servidor puede", eServidorPro?.code === "23514", eServidorPro ? eServidorPro.code : "ENTRÓ");
-  const { error: eMueve } = await yo.from("product_photos").update({ position: 4 }).eq("product_id", p).eq("position", 3);
+  // The owner has no UPDATE grant on this table (204 grants select, insert, delete), so his
+  // move is refused before it reaches the trigger. The trigger's own update branch is only
+  // reachable with the service key, so that is what tests it.
+  const { error: eMueveDueno } = await yo.from("product_photos").update({ position: 4 }).eq("product_id", p).eq("position", 3);
   check(
-    "Df. ni moverla de posición (un update también pasa por el tope)",
+    "Df. el dueño no puede mover una foto de posición",
+    eMueveDueno?.code === "42501" || eMueveDueno?.code === "23514",
+    eMueveDueno ? eMueveDueno.code : "SE MOVIÓ",
+  );
+  const { error: eMueve } = await admin.from("product_photos").update({ position: 4 }).eq("product_id", p).eq("position", 3);
+  check(
+    "Dg. ni el servidor la mueve por encima del tope (un update también pasa por el disparador)",
     eMueve?.code === "23514",
     eMueve ? eMueve.code : "SE MOVIÓ",
   );
