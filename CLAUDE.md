@@ -1641,6 +1641,56 @@ Real example (the `openForPayment()` currency bug, 2026-08-28):
   charge" instead, with zero explanation. The owner tapped a button that
   said "record a payment" and landed on "add a debt" instead.
 
+## Toda pregunta al dueño lleva un caso con nombre, sin jerga
+
+**Regla del dueño, 2026-12-03**, a la tercera vez que lo pidió en la misma sesión:
+*«dame contexto de tu pregunta, no logro ubicarme respecto a cuáles opciones te
+refieres»*, *«Dame contexto para entenderte mejor con caso de uso y lenguaje no dev»* y
+*«Explícame mejor… con caso y lenguaje no dev»*. A la tercera: *«Sí anótalo en la regla»*.
+
+**La regla**: cada pregunta de producto que se le hace al dueño (por escrito o en un
+diálogo de opciones) se entiende sola y lleva:
+
+1. **Un caso concreto con nombre y cifras**: «María aparta unos zapatos de $60 y abona
+   $20», no «un apartado con abono parcial».
+2. **Cada opción contada como lo que vería el tendero o el cliente en pantalla**, no
+   como lo que cambia en el código. Ni nombres de columnas, ni funciones, ni «frame 1b»
+   sin decir qué pantalla es.
+3. **El peor escenario de cada opción**, en el mismo caso, cuando lo hay.
+4. **La recomendación**, marcada como tal.
+
+**Por qué merece regla propia.** Es la hermana de «Explain bugs in two languages», que
+cubre los fallos y no las preguntas. Un diálogo de opciones se lee sin el resto de la
+conversación delante, así que una opción con jerga obliga al dueño a reconstruir de qué
+se habla, y una respuesta dada sin entender la pregunta acaba en código como si fuera
+una decisión.
+
+## En el apartado, todo monto va con su porcentaje
+
+**Regla del dueño, 2026-12-03**: *«en todas las interfaces del sistema de apartado/plan
+separe, deben mostrarse siempre monto y porcentaje en los abonos del sistema de
+apartado»*, y su alcance, ese mismo día: *«Retención y abono»*.
+
+**La regla**: en cualquier pantalla, comprobante o mensaje del apartado, de las dos caras
+(dueño y cliente), **la retención y cada abono** se escriben con su monto y su porcentaje
+del total de su moneda:
+
+- Retención: «Retienes $6,00 (10 %)».
+- Abono: «Abonó $20,00 · 33 % del total».
+- Lo mismo para «Abonado» y lo que falta.
+
+**El porcentaje sale de una sola función en `lib/`**, igual en las dos caras. Nunca se
+calcula a mano en una pantalla. El monto es el guardado, y en bolívares el tecleado (la
+regla «SIEMPRE MANDA EL MONTO QUE TECLEÓ EL TENDERO»).
+
+**La base es el total de esa moneda en el apartado**, no lo abonado: es la decisión B del
+2026-12-03 para la retención (`CT-187`), y el abono usa la misma base para que los dos
+porcentajes se lean en la misma escala.
+
+**Por qué merece regla propia.** Un tendero y su cliente pueden hablar del mismo dinero
+en las dos unidades («ya llevas un tercio», «te quedo con 6 dólares»). Si una pantalla
+enseña solo una, la conversación se hace con la calculadora, delante del cliente.
+
 ## SIEMPRE MANDA EL MONTO QUE TECLEÓ EL TENDERO
 
 **Regla crítica, pedida por el dueño el 2026-10-24 después de ver Bs. 100.001,87
