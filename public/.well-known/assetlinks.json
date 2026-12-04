@@ -1,1 +1,15 @@
-[]
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "site.sevenz.app",
+      "sha256_cert_fingerprints": [
+        "00:1B:E6:92:50:A3:E6:B2:EA:16:AE:FB:A1:F9:1F:7C:B2:48:87:07:F8:EB:D6:A5:74:72:39:3E:E9:9E:92:4F",
+        "CB:BA:EB:96:6C:B8:4D:65:E9:B7:5A:0C:FF:B6:C5:88:D6:E2:AD:76:B1:F8:27:17:DD:E8:51:7C:D7:0A:42:04",
+        "A8:F4:A3:0F:DE:49:52:E2:FF:D4:5D:46:41:43:75:68:6E:D2:13:E0:67:19:59:B5:74:92:39:65:FF:0D:2C:8C",
+        "86:FA:BC:DE:00:59:50:22:7A:39:DF:E2:95:97:E8:92:8B:19:B9:91:65:FF:73:1B:48:4D:8F:03:3D:3A:E6:54"
+      ]
+    }
+  }
+]
