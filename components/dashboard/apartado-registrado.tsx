@@ -9,9 +9,9 @@
 // ===========================================================================
 // WHAT FRAME 2 DRAWS THAT IS NOT HERE YET, said so it is not assumed
 //
-//   · «Compartir» and «Ver apartado»: the share link is stage 6 and the layaway's detail stage 4.
-//     A button that leads nowhere is worse than none (the lesson of CT-92), so the screen ends on
-//     the summary until they exist.
+//   · «Compartir»: the share link is stage 6. A button that leads nowhere is worse than none (the
+//     lesson of CT-92), so it waits. «Ver apartado» arrived with stage 4 (2026-12-04): it opens
+//     the layaway's detail, `/apartados/<id>`.
 //   · The note «Le enviamos a María el resumen por WhatsApp…»: stage 7, it needs the T1 template.
 //
 // WHAT IS HERE AND NOT IN THE FRAME
@@ -23,6 +23,8 @@
 //     frame's phrase would now be false. «Devuelves todo lo abonado» when nothing is kept.
 // ===========================================================================
 
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
@@ -30,12 +32,14 @@ import { NOMBRE } from "@/components/dashboard/pago-campos";
 import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 import { formatBs } from "@/lib/exchange-rate/format";
 import { layawayWords } from "@/lib/layaways/naming";
+import { retentionPhrase } from "@/lib/layaways/retention-phrase";
 import { percentLabel } from "@/lib/layaways/percent";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { dayLabel } from "@/lib/promotions/rules";
 
 export type ApartadoResumen = {
+  id: string;
   clientName: string;
   country: string | null;
   deadline: string;
@@ -64,34 +68,14 @@ export type ApartadoResumen = {
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const ORDEN: PriceCurrency[] = ["USD", "EUR", "COP"];
 
-function lista(partes: string[]): string {
-  return partes.length > 1 ? `${partes.slice(0, -1).join(", ")} y ${partes.at(-1)}` : (partes[0] ?? "");
-}
-
 export function ApartadoRegistrado({ resumen }: { resumen: ApartadoResumen }) {
   const words = layawayWords(resumen.country);
   const monedas = ORDEN.filter((c) => resumen.lineas.some((l) => l.currency === c));
 
-  // «Retienes $6,00 (10 %) y €1,50 (10 %)», with the bolívares typed when they were typed
-  // (CLAUDE.md, «SIEMPRE MANDA EL MONTO QUE TECLEÓ EL TENDERO»). All zero: nothing is kept.
-  const retenidas = resumen.retenciones.filter((r) => r.amount > 0);
-  const siCancela =
-    retenidas.length === 0
-      ? "Devuelves todo lo abonado"
-      : `Retienes ${lista(
-          ORDEN.flatMap((c) => {
-            const r = retenidas.find((x) => x.currency === c);
-            if (!r) return [];
-            const total = r2(
-              resumen.lineas
-                .filter((l) => l.currency === c)
-                .reduce((s, l) => s + r2(l.quantity * l.unitPrice), 0),
-            );
-            const cifra =
-              r.entryCurrency === "VES" && r.entryAmount != null ? formatBs(r.entryAmount) : formatPriceAmount(r.amount, c);
-            return [`${cifra} (${percentLabel(r.amount, total)})`];
-          }),
-        )}`;
+  // «Retienes $6,00 (10 %) y €1,50 (10 %)», one function for this screen and the detail.
+  const siCancela = retentionPhrase(resumen.retenciones, (c) =>
+    r2(resumen.lineas.filter((l) => l.currency === c).reduce((s, l) => s + r2(l.quantity * l.unitPrice), 0)),
+  );
 
   const cuotas = resumen.installments > 1 ? `${resumen.installments} cuotas` : "pago único";
 
@@ -196,6 +180,10 @@ export function ApartadoRegistrado({ resumen }: { resumen: ApartadoResumen }) {
           <span className="text-right text-sm">{siCancela}</span>
         </div>
       </div>
+
+      <Button asChild variant="outline" className="h-10 w-full text-base">
+        <Link href={`/apartados/${resumen.id}`}>Ver {words.lower}</Link>
+      </Button>
     </div>
   );
 }

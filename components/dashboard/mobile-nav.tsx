@@ -316,7 +316,11 @@ function MobileNavBar({ onRegistrar }: { onRegistrar: () => void }) {
     // this bar would be.
     isCatalogBrandingRoute(pathname) ||
     // Promociones (CT-184), since 2026-11-27: full screens with their buttons pinned at the bottom.
-    isPromotionsRoute(pathname);
+    isPromotionsRoute(pathname) ||
+    // A layaway's detail and its abono receipt (CT-186, stage 4, 2026-12-04): the frames draw
+    // neither, and at 375px the floating «Registrar» and the scan button sat on top of the «Pagos»
+    // cards. Must match `enAsistenteDeVenta` in app-main.tsx.
+    pathname.startsWith("/apartados");
 
   // EL RESUMEN SÍ LLEVA EL FLOTANTE, desde el 2026-10-18 y a petición del
   // dueño: «en la pantalla final de transacción exitosa se debe ver el botón

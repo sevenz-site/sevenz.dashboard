@@ -65,6 +65,7 @@ export default async function ApartadoRegistradoPage({
   // generator; read both.
   const uno = <T,>(x: T | T[] | null | undefined): T | null => (Array.isArray(x) ? (x[0] ?? null) : (x ?? null));
   const resumen: ApartadoResumen = {
+    id: apartado.id,
     clientName: uno(apartado.clients as { name: string } | { name: string }[] | null)?.name ?? "",
     country: uno(apartado.owners as { country: string | null } | { country: string | null }[] | null)?.country ?? null,
     deadline: apartado.deadline,
