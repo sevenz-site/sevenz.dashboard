@@ -2239,6 +2239,15 @@ verdad. Dos reglas del dueño, del 2026-11-25, al revisar el primero
    el archivo se le manda en el mismo mensaje en que se da por terminado. Si son varios,
    van juntos en un solo `.zip`, para que no tenga que bajarlos uno por uno. Se pidió el
    día en que se entregaron 24 videos de la Ayuda en `output/reels/` sin mandarle ninguno.
+4. **En un carrusel, la portada y el resto llevan fondos contrarios.** Regla del dueño del
+   2026-12-04: *«si el background del cover es primary el resto de los slides debe ser
+   secondary y viceversa»*. Primary es `--brand-primary` `#272727` y secondary es
+   `--brand-secondary` `#DADADA`. Lo que cambia con el fondo:
+   - **Sobre secondary, los textos van en `#272727`, y el logo es `logo-primary`**
+     (el oscuro, en `Web/public/`). El logo claro sobre `#DADADA` no se ve.
+   - **El naranja no va como texto sobre secondary**: da 2,1:1 y no se lee. Es el mismo
+     límite de la regla 1. En esos slides, el naranja solo puede ir en lo que no es texto,
+     como el borde que resalta un botón en una captura.
 
 ## Toda decisión se documenta, y cada tipo tiene su sitio
 
