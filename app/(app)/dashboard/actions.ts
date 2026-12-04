@@ -513,6 +513,10 @@ export async function guardarWhatsappDeCliente(
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { error: "Sesión expirada, vuelve a entrar." };
+  // Asked first because the update below does NOT fail for a paused account: the policy of
+  // 061 hides the row, zero rows change, no error comes back, and the screen said «Guardamos
+  // el WhatsApp de …» with nothing saved. Measured in dev, 2026-12-03.
+  if (!(await puedeEscribir(supabase, user.id))) return { error: MENSAJE_CUENTA_PAUSADA };
 
   const numero = whatsapp.trim();
   if (!numero) return { error: "Escribe el número de WhatsApp." };

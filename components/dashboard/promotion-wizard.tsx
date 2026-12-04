@@ -23,6 +23,7 @@ import { checkPromotion, countOf, dayLabel, groupLine, type PromotionInput } fro
 import type { PromoProduct, PromotionRow } from "@/lib/promotions/load";
 import { ALL_CHANNELS, channelsLine, type PromotionChannels } from "@/lib/promotions/channels";
 import { savePromotion } from "@/app/(app)/productos/promociones/actions";
+import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
 
 // «CREAR PROMOCIÓN» IN FOUR STEPS (CT-184), frames 3 to 8, 3b and 17 of section
 // `2300:21627`, approved by the owner on 2026-11-27. Read with the frames' own copy.
@@ -247,6 +248,8 @@ export function PromotionWizard({ ownerId, today, initial, products, categories 
     if (!validate(STEPS)) return;
     startTransition(async () => {
       const r = await savePromotion(input);
+      // A paused account gets the app's own dialog, not a red line under the summary.
+      if (!r.ok && avisarCuentaPausada(r.error)) return;
       if (!r.ok) {
         setError({ field: r.field, text: r.error });
         if (r.field && stepOf[r.field]) setStep(stepOf[r.field]);
