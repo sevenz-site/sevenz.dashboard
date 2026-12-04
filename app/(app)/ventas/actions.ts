@@ -21,8 +21,9 @@ import { isMethodForBook, type PaymentMethod } from "@/lib/payments/methods";
 import { costoParaCongelar } from "@/lib/reports/ganancia";
 import { applyPromotion } from "@/lib/promotions/pricing";
 import {
-  ALL_CHANNELS,
+  EVERY_CHANNEL,
   channelsFromDb,
+  channelsFromRow,
   creditLeavesNothing,
   holds,
   lineUnitPrice,
@@ -1192,7 +1193,7 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
   //
   // Filtrados por el pedido Y por su dueño, para que un `orderItemId` de otro
   // negocio pegado en la petición no traiga su precio.
-  let canalesDelPedido: PromotionChannels = ALL_CHANNELS;
+  let canalesDelPedido: PromotionChannels = EVERY_CHANNEL;
   const selladas = new Map<
     string,
     {
@@ -1230,14 +1231,7 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
         .eq("id", pedido.promotion_id)
         .eq("owner_id", user.id)
         .maybeSingle();
-      if (pr && "channel_catalog_cash" in pr) {
-        canalesDelPedido = {
-          catalogCash: pr.channel_catalog_cash !== false,
-          catalogCredit: pr.channel_catalog_credit !== false,
-          saleCash: pr.channel_sale_cash !== false,
-          saleCredit: pr.channel_sale_credit !== false,
-        };
-      }
+      if (pr && "channel_catalog_cash" in pr) canalesDelPedido = channelsFromRow(pr);
     }
     // ── LA PARADA DURA, AHORA POR MONEDA Y NO POR PEDIDO ──────────────
     //

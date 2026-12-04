@@ -66,13 +66,14 @@ export function partesDeLaLinea({
     percent: sellada ? sellada.percent : null,
     cash: promo?.canales.catalogCash ?? true,
     credit: promo?.canales.catalogCredit ?? true,
+    layaway: promo?.canales.catalogLayaway ?? true,
   });
   const parteDeHoy = (n: number): ParteDeLinea => {
     const lista = precioDeHoy ?? precioSellado ?? 0;
     const hoy = promo?.hoy;
     const pct =
       hoy && productId && reaches(hoy.channels, "catalog") ? (hoy[tier ?? "retail"][productId] ?? null) : null;
-    if (!pct || !hoy) return { quantity: n, unitPrice: lista, listPrice: null, percent: null, cash: true, credit: true };
+    if (!pct || !hoy) return { quantity: n, unitPrice: lista, listPrice: null, percent: null, cash: true, credit: true, layaway: true };
     return {
       quantity: n,
       unitPrice: applyPromotion(lista, pct, moneda as PromoCurrency),
@@ -80,6 +81,7 @@ export function partesDeLaLinea({
       percent: pct,
       cash: holds(hoy.channels, "catalog", "cash"),
       credit: holds(hoy.channels, "catalog", "credit"),
+      layaway: holds(hoy.channels, "catalog", "layaway"),
     };
   };
 

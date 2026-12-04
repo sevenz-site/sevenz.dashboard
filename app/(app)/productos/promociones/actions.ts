@@ -75,8 +75,10 @@ export async function savePromotion(raw: PromotionInput): Promise<SavePromotionR
     channels: {
       catalogCash: raw.channels?.catalogCash === true,
       catalogCredit: raw.channels?.catalogCredit === true,
+      catalogLayaway: raw.channels?.catalogLayaway === true,
       saleCash: raw.channels?.saleCash === true,
       saleCredit: raw.channels?.saleCredit === true,
+      saleLayaway: raw.channels?.saleLayaway === true,
     },
   };
   const check = checkPromotion(input);
@@ -172,6 +174,9 @@ export async function savePromotion(raw: PromotionInput): Promise<SavePromotionR
       catalog_credit: input.channels.catalogCredit,
       sale_cash: input.channels.saleCash,
       sale_credit: input.channels.saleCredit,
+      // Migration 238 (CT-186): the layaway channels.
+      catalog_layaway: input.channels.catalogLayaway,
+      sale_layaway: input.channels.saleLayaway,
     },
   });
   if (error) {

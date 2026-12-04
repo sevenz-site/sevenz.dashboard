@@ -53,15 +53,16 @@ export function priceToday(
   tier: "retail" | "wholesale",
   listPrice: number,
   currency: PromoCurrency,
-): { unitPrice: number; listPrice: number | null; percent: number | null; cash: boolean; credit: boolean } {
+): { unitPrice: number; listPrice: number | null; percent: number | null; cash: boolean; credit: boolean; layaway: boolean } {
   const pct = promo && reaches(promo.channels, origin) ? ownerPercent(promo, productId, tier) : null;
-  if (!pct || !promo) return { unitPrice: listPrice, listPrice: null, percent: null, cash: true, credit: true };
+  if (!pct || !promo) return { unitPrice: listPrice, listPrice: null, percent: null, cash: true, credit: true, layaway: true };
   return {
     unitPrice: applyPromotion(listPrice, pct, currency),
     listPrice,
     percent: pct,
     cash: holds(promo.channels, origin, "cash"),
     credit: holds(promo.channels, origin, "credit"),
+    layaway: holds(promo.channels, origin, "layaway"),
   };
 }
 

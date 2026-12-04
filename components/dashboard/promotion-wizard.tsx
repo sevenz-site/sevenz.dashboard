@@ -21,7 +21,8 @@ import { formatPriceAmount } from "@/lib/products/price";
 import { applyPromotion } from "@/lib/promotions/pricing";
 import { checkPromotion, countOf, dayLabel, groupLine, type PromotionInput } from "@/lib/promotions/rules";
 import type { PromoProduct, PromotionRow } from "@/lib/promotions/load";
-import { ALL_CHANNELS, channelsLine, type PromotionChannels } from "@/lib/promotions/channels";
+import { EVERY_CHANNEL, channelsLine, type PromotionChannels } from "@/lib/promotions/channels";
+import { layawayWords } from "@/lib/layaways/naming";
 import { savePromotion } from "@/app/(app)/productos/promociones/actions";
 import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
 
@@ -77,6 +78,8 @@ const STEPS = STEP_LABEL.length;
 type Props = {
   ownerId: string;
   today: string;
+  // For «Registro apartado» / «Registro plan separe» (238, CT-186).
+  country: string | null;
   initial: PromotionRow | null;
   products: PromoProduct[];
   categories: { id: string; name: string }[];
@@ -85,7 +88,8 @@ type Props = {
 let keySeq = 0;
 const newKey = () => `g${++keySeq}`;
 
-export function PromotionWizard({ ownerId, today, initial, products, categories }: Props) {
+export function PromotionWizard({ ownerId, today, country, initial, products, categories }: Props) {
+  const layaway = layawayWords(country);
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -102,8 +106,8 @@ export function PromotionWizard({ ownerId, today, initial, products, categories 
   const [extend, setExtend] = useState(Boolean(initial?.extendedUntil));
   const [extendedUntil, setExtendedUntil] = useState(initial?.extendedUntil ?? "");
   // Everywhere by default: what every promotion did before the owner could choose.
-  const [channels, setChannels] = useState<PromotionChannels>(initial?.channels ?? ALL_CHANNELS);
-  const catalogOn = channels.catalogCash || channels.catalogCredit;
+  const [channels, setChannels] = useState<PromotionChannels>(initial?.channels ?? EVERY_CHANNEL);
+  const catalogOn = channels.catalogCash || channels.catalogCredit || channels.catalogLayaway;
   // 2/4
   const [groups, setGroups] = useState<GroupState[]>(
     initial?.groups.length
@@ -364,7 +368,7 @@ export function PromotionWizard({ ownerId, today, initial, products, categories 
             <div role="group" aria-labelledby="promo-channels" className="flex flex-col gap-2.5 rounded-[10px] border p-3.5">
               <p id="promo-channels" className="text-sm leading-5 font-medium">¿Dónde aplica el descuento?</p>
               <label className="flex items-center gap-2 text-sm leading-5">
-                <Checkbox checked={catalogOn} onCheckedChange={(v) => setChannels((c) => ({ ...c, catalogCash: v === true, catalogCredit: v === true }))} />
+                <Checkbox checked={catalogOn} onCheckedChange={(v) => setChannels((c) => ({ ...c, catalogCash: v === true, catalogCredit: v === true, catalogLayaway: v === true }))} />
                 Pedidos del catálogo
               </label>
               {catalogOn ? (
@@ -379,6 +383,12 @@ export function PromotionWizard({ ownerId, today, initial, products, categories 
                     <Checkbox checked={channels.catalogCredit} onCheckedChange={(v) => setChannels((c) => ({ ...c, catalogCredit: v === true }))} />
                     Registro fiado o crédito
                   </label>
+                  {/* 238 (CT-186), owner's decision of 2026-12-03: «igual que la selección de
+                      canales». No frame drew it yet: same row as its two siblings. */}
+                  <label className="flex items-center gap-2 pl-[26px] text-sm leading-5">
+                    <Checkbox checked={channels.catalogLayaway} onCheckedChange={(v) => setChannels((c) => ({ ...c, catalogLayaway: v === true }))} />
+                    Registro {layaway.lower}
+                  </label>
                 </>
               ) : null}
               <label className="flex items-center gap-2 text-sm leading-5">
@@ -388,6 +398,10 @@ export function PromotionWizard({ ownerId, today, initial, products, categories 
               <label className="flex items-center gap-2 text-sm leading-5">
                 <Checkbox checked={channels.saleCredit} onCheckedChange={(v) => setChannels((c) => ({ ...c, saleCredit: v === true }))} />
                 Ventas a fiado
+              </label>
+              <label className="flex items-center gap-2 text-sm leading-5">
+                <Checkbox checked={channels.saleLayaway} onCheckedChange={(v) => setChannels((c) => ({ ...c, saleLayaway: v === true }))} />
+                Ventas en {layaway.lower}
               </label>
               {errorFor(["channels"])}
               <p className="text-xs leading-[17px] text-muted-foreground">Marca al menos uno. Un fiado con abono parcial cuenta como fiado.</p>
@@ -497,7 +511,7 @@ export function PromotionWizard({ ownerId, today, initial, products, categories 
                 ["Nombre", name.trim()],
                 ["Fechas", `${dayLabel(startsOn)} – ${dayLabel(endsOn, true)}.${extend && extendedUntil ? ` Se extiende hasta el ${dayLabel(extendedUntil)}.` : ""}`],
                 ["Descuentos", groups.map((g) => groupLine({ percent: num(g.percent), wholesalePercent: wholesaleOf(g), allProducts: g.allProducts, productIds: g.productIds }, covered(g).length)).join("\n")],
-                ["Dónde aplica", channelsLine(channels)],
+                ["Dónde aplica", channelsLine(channels, layaway.lower)],
               ].map(([k, v]) => (
                 <div key={k} className="flex flex-col gap-0.5">
                   <dt className="text-xs leading-[17px] text-muted-foreground">{k}</dt>
