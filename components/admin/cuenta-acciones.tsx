@@ -32,7 +32,7 @@ import {
   type AccionState,
 } from "@/app/admin/cuentas/actions";
 import type { Cuenta } from "@/lib/admin/subscriptions";
-import { isPaidPlan, toOwnerPlan } from "@/lib/plans";
+import { isPaidPlan, planLabel, toOwnerPlan } from "@/lib/plans";
 import {
   adjuntaComprobante,
   ComprobanteInput,
@@ -349,6 +349,10 @@ function CambiarPlan({ cuenta }: { cuenta: Cuenta }) {
   const [state, formAction, pending] = useActionState(accionCambiarPlan, inicial);
   const [comprobante, setComprobante] = useComprobante(state);
   const [plan, setPlan] = useState<string>(toOwnerPlan(cuenta.plan_code));
+  // Owner's rule of 2026-12-03: a change of plan, up or down, asks the price. So a new paid
+  // plan starts with the field empty and required, instead of carrying over the price of the
+  // plan the business is leaving. `accionCambiarPlan` checks the same thing on the server.
+  const newPlan = plan !== toOwnerPlan(cuenta.plan_code);
 
   return (
     <DialogoDeAccion
@@ -412,20 +416,27 @@ function CambiarPlan({ cuenta }: { cuenta: Cuenta }) {
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="precio">Precio pactado (USD)</Label>
+              {/* Keyed by plan so going from one plan to another starts empty again: a price
+                  typed for Pro is not Max's. */}
               <Input
+                key={newPlan ? `new-${plan}` : "current"}
                 id="precio"
                 name="precio"
                 type="number"
-                min="0"
+                min={newPlan ? "0.01" : "0"}
                 step="0.01"
                 inputMode="decimal"
+                required={newPlan}
                 placeholder={plan === "max" ? "29.50" : "19.50"}
-                defaultValue={cuenta.precio_pactado_usd ?? ""}
+                defaultValue={newPlan ? "" : (cuenta.precio_pactado_usd ?? "")}
                 className="w-32"
               />
               <p className="text-xs text-muted-foreground">
-                Vacío usa el del catálogo. Lo que pongas aquí es lo que paga ESTE negocio, y no
-                cambia si mañana subes el precio de {plan === "max" ? "Max" : "Pro"}.
+                {newPlan
+                  ? `Obligatorio al cambiar de plan: escribe lo que pagará este negocio en ${planLabel(plan)}.`
+                  : "Vacío usa el del catálogo."}{" "}
+                Lo que pongas aquí es lo que paga ESTE negocio, y no cambia si mañana subes el
+                precio de {planLabel(plan)}.
               </p>
             </div>
           </>
