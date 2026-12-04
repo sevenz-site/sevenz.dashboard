@@ -68,7 +68,16 @@ export type ApartadoResumen = {
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const ORDEN: PriceCurrency[] = ["USD", "EUR", "COP"];
 
-export function ApartadoRegistrado({ resumen }: { resumen: ApartadoResumen }) {
+export function ApartadoRegistrado({
+  resumen,
+  ventaId = null,
+}: {
+  resumen: ApartadoResumen;
+  // The sale written in the same wizard run, when some currencies were sold and the rest set
+  // aside (owner's decision of 2026-12-04: this screen at the end, with «Ver venta»). No frame
+  // draws that button yet.
+  ventaId?: string | null;
+}) {
   const words = layawayWords(resumen.country);
   const monedas = ORDEN.filter((c) => resumen.lineas.some((l) => l.currency === c));
 
@@ -183,9 +192,16 @@ export function ApartadoRegistrado({ resumen }: { resumen: ApartadoResumen }) {
 
       {/* Frame 2 (`2424:23920`) draws it as the dark, primary button under an outlined «Compartir».
           With «Compartir» still waiting for stage 6, it is the screen's only action. */}
-      <Button asChild className="h-10 w-full text-base">
-        <Link href={`/apartados/${resumen.id}`}>Ver {words.lower}</Link>
-      </Button>
+      <div className="flex flex-col gap-3">
+        {ventaId ? (
+          <Button asChild variant="outline" className="h-10 w-full text-base">
+            <Link href={`/ventas/${ventaId}`}>Ver venta</Link>
+          </Button>
+        ) : null}
+        <Button asChild className="h-10 w-full text-base">
+          <Link href={`/apartados/${resumen.id}`}>Ver {words.lower}</Link>
+        </Button>
+      </div>
     </div>
   );
 }

@@ -19,12 +19,18 @@ export const metadata = { title: "Apartado registrado — Sevenz" };
 // a layaway that passed it. RLS is the second layer. Not found and not yours answer the same 404.
 export default async function ApartadoRegistradoPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ layawayId: string }>;
+  // `?venta=<id>`: the sale written in the same wizard run, when some currencies were sold and
+  // others set aside (owner's decisions of 2026-12-04: «por moneda», «un apartado», and this
+  // screen, not the sale's, at the end).
+  searchParams: Promise<{ venta?: string }>;
 }) {
   if (!isSupabaseConfigured()) return <SetupNotice />;
 
   const { layawayId } = await params;
+  const { venta } = await searchParams;
   if (!/^[0-9a-f-]{36}$/i.test(layawayId)) notFound();
   const supabase = await createClient();
   const {
@@ -61,6 +67,21 @@ export default async function ApartadoRegistradoPage({
     if (r.error) console.error("[ApartadoRegistrado] read:", r.error.message);
   }
 
+  // «Ver venta» only for a live sale of this owner and this same client: the id comes from the
+  // address bar, so a made-up or foreign one simply draws no button.
+  let ventaId: string | null = null;
+  if (venta && /^[0-9a-f-]{36}$/i.test(venta)) {
+    const { data: v } = await supabase
+      .from("sales")
+      .select("id")
+      .eq("id", venta)
+      .eq("owner_id", user.id)
+      .eq("client_id", apartado.client_id)
+      .is("deleted_at", null)
+      .maybeSingle();
+    ventaId = v?.id ?? null;
+  }
+
   // Supabase types an embedded to-one relation as an object or an array depending on the
   // generator; read both.
   const uno = <T,>(x: T | T[] | null | undefined): T | null => (Array.isArray(x) ? (x[0] ?? null) : (x ?? null));
@@ -95,5 +116,5 @@ export default async function ApartadoRegistradoPage({
     })),
   };
 
-  return <ApartadoRegistrado resumen={resumen} />;
+  return <ApartadoRegistrado resumen={resumen} ventaId={ventaId} />;
 }

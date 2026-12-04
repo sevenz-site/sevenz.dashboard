@@ -393,24 +393,38 @@ export function NuevaVenta({
 
   // ── THE LAYAWAY («APARTADO» / «PLAN SEPARE», CT-186, stage 3) ───────────
   //
-  // Chosen from the pay sheet's third chip, and it covers the WHOLE sale: every currency at once
-  // (APARTADO-PLAN, owner's decision of 2026-12-03). Never in a sale with no product: there is
-  // nothing to keep aside.
+  // Chosen from the pay sheet's third chip, PER CURRENCY: each currency of the sale is de contado,
+  // a fiado or set aside. Owner's decision of 2026-12-04 («Sí, por moneda»), which displaces the
+  // stage-3 rule «"Apartado" vale para la venta entera» (2026-12-03). The currencies set aside in
+  // one sale form ONE layaway, with one deadline and one set of installments (same day, «B · Un
+  // apartado»): the sheet opened from any of them shows them all, so changing the deadline from
+  // the euros' card visibly changes it for the dollars too -- the worst case the owner chose
+  // knowing it. Never in a sale with no product: there is nothing to keep aside.
   //
   // THE DRAFT IS TIED TO THE TOTALS IT WAS AGREED ON. Going back to the cart and changing a line
   // changes what the layaway adds up to, and an initial payment or an «Otro monto» typed for the
-  // old cart could then exceed the new one. So the draft keeps the totals' signature and stops
-  // counting the moment they differ: the cards go back to «Pagar» and the sheet asks again. The
-  // server refuses an overpayment anyway; this keeps the screen from offering one.
+  // old cart could then exceed the new one. So the draft keeps the signature of ITS currencies'
+  // totals and stops counting the moment they differ: the cards go back to «Pagar» and the sheet
+  // asks again. The server refuses an overpayment anyway; this keeps the screen from offering one.
   const words = layawayWords(ownerCountry);
-  const totalesApartado: LayawayTotal[] = total.map((t) => ({
+  // Every currency's layaway total: the sheet opened from a currency not yet set aside shows the
+  // layaway as it would be with it.
+  const totalesTodos: LayawayTotal[] = total.map((t) => ({
     currency: t.currency,
     amount: t.amountLayaway,
     listTotal: t.listTotal,
   }));
-  const firmaApartado = JSON.stringify(totalesApartado);
-  const [borrador, setBorrador] = useState<{ draft: LayawayDraft; firma: string } | null>(null);
-  const apartado = !sinProducto && borrador?.firma === firmaApartado ? borrador.draft : null;
+  const firmaDe = (monedas: readonly PriceCurrency[]) =>
+    JSON.stringify(totalesTodos.filter((t) => monedas.includes(t.currency)));
+  const [borrador, setBorrador] = useState<{ draft: LayawayDraft; monedas: PriceCurrency[]; firma: string } | null>(null);
+  const vigente = !sinProducto && borrador != null && borrador.monedas.length > 0 && borrador.firma === firmaDe(borrador.monedas);
+  const apartado = vigente ? borrador.draft : null;
+  const monedasApartadas: PriceCurrency[] = vigente ? borrador.monedas : [];
+  const apartada = (c: PriceCurrency) => monedasApartadas.includes(c);
+  const totalesApartado = totalesTodos.filter((t) => apartada(t.currency));
+  // A sale saved in this run while its layaway then failed: a retry writes only the layaway, never
+  // the sale a second time (see `guardar`).
+  const [ventaHecha, setVentaHecha] = useState<string | null>(null);
   const [registros, setRegistros] = useState<Partial<Record<PriceCurrency, Registro>>>({});
   // LO QUE EL CLIENTE YA DEBÍA ANTES DE ESTA VENTA, para la fila «Deuda
   // antigua» del frame `1389:8504`. Vacío mientras no haya cliente: hasta
@@ -492,7 +506,12 @@ export function NuevaVenta({
     };
   });
 
-  const hayDeuda = cuentas.some((c) => c.registro != null && c.debe > 0.005);
+  // THE SALE'S PART: every currency not set aside. Everything below that speaks of a sale -- what
+  // is owed, the mala-paga warning, what is left to register, what `registrarVenta` receives --
+  // reads these, never `cuentas`: a currency set aside has no registro and would otherwise count
+  // as «fiada entera».
+  const cuentasDeVenta = cuentas.filter((c) => !apartada(c.currency));
+  const hayDeuda = cuentasDeVenta.some((c) => c.registro != null && c.debe > 0.005);
 
   // ── ¿QUEDA ALGO DEBIENDO EN ESTA VENTA? ───────────────────────────
   //
@@ -503,7 +522,7 @@ export function NuevaVenta({
   //
   // Así que la pregunta del aviso es sobre `debe` a secas: una venta pagada
   // entera deja todas las cuentas en cero y no presta nada.
-  const quedaFiadoEnLaVenta = cuentas.some((c) => c.debe > 0.005);
+  const quedaFiadoEnLaVenta = cuentasDeVenta.some((c) => c.debe > 0.005);
 
   // ── EL AVISO DE «MALA PAGA», IGUAL QUE EN EL PEDIDO ───────────────
   //
@@ -520,9 +539,10 @@ export function NuevaVenta({
   //
   // EL ABONO NO PASA POR AQUÍ: es otra pantalla (`abono-monto.tsx`), y por eso
   // no hay nada que apagar para cumplir esa mitad del encargo.
-  // NOT IN A LAYAWAY (APARTADO-PLAN, decision of 2026-12-03): nothing is lent -- the products
-  // stay in the shop until they are paid -- so a mala paga has nothing to be warned about.
-  const marcadaYFiando = apartado == null && cliente?.marcada === true && quedaFiadoEnLaVenta;
+  // NOT FOR WHAT IS SET ASIDE (APARTADO-PLAN, decision of 2026-12-03): nothing is lent -- the
+  // products stay in the shop until they are paid. `quedaFiadoEnLaVenta` reads only the sale's
+  // part, so a fiado in euros next to a layaway in dollars still warns.
+  const marcadaYFiando = cliente?.marcada === true && quedaFiadoEnLaVenta;
   const [avisando, setAvisando] = useState<Elegido | null>(null);
 
   // ── NO SE TERMINA UNA VENTA A MEDIO REGISTRAR ──────────────────────
@@ -538,28 +558,18 @@ export function NuevaVenta({
   //
   // PAID ENTIRELY WITH SALDO A FAVOR COUNTS AS REGISTERED: there is nothing to
   // open the pay sheet for.
-  // A LAYAWAY REGISTERS EVERY CURRENCY AT ONCE, so nothing is left unregistered.
-  const sinRegistrar = apartado ? [] : cuentas.filter((c) => c.registro == null && c.debe > 0.005);
+  // A CURRENCY SET ASIDE IS REGISTERED: the layaway's card is its decision.
+  const sinRegistrar = cuentasDeVenta.filter((c) => c.registro == null && c.debe > 0.005);
 
-  // SAVING A LAYAWAY. Its own action, `crearApartado`: nothing of the sale's is written (no
-  // `sales`, no `movements`) until the layaway is delivered.
-  //
-  // NO MOSTRADOR: a layaway needs someone to give the money back to and to call when the
-  // deadline comes (frame 1b). The button that reaches here without a client is disabled, and
-  // this says so anyway, because `crearApartado` refuses it too.
-  //
-  // NO MALA PAGA WARNING, see `marcadaYFiando`.
-  async function guardarApartado(draft: LayawayDraft, destinoForzado?: Elegido) {
-    setError(null);
-    const destino = destinoForzado ?? cliente;
-    if (!destino || destino.esMostrador) {
-      setError(`Para ${words.verb.toLowerCase()} tienes que elegir o crear un cliente.`);
-      return;
-    }
-    setGuardando(true);
+  // SAVING THE LAYAWAY. Its own action, `crearApartado`, with only the lines of the currencies set
+  // aside: nothing of the layaway's is written as a sale (no `sales`, no `movements`) until it is
+  // delivered. Called by `guardar`, after the sale's part when there is one.
+  async function escribirApartado(draft: LayawayDraft, destino: Elegido, saleId: string | null) {
     const r = await crearApartado({
       clientId: destino.id,
-      lineas: lineas.map((l) => ({ productId: l.productId, quantity: l.quantity, currency: l.currency })),
+      lineas: lineas
+        .filter((l) => apartada(l.currency))
+        .map((l) => ({ productId: l.productId, quantity: l.quantity, currency: l.currency })),
       plazoDias: draft.plazoDias,
       cuotas: draft.cuotas,
       retencion: draft.retencion,
@@ -579,11 +589,20 @@ export function NuevaVenta({
       analitica: { flowId: flujo, entryPoint },
     });
     if (!r.ok) {
-      setError(r.error);
+      // HALF WAY: the sale is written and the layaway is not. Said by name, so the shopkeeper does
+      // not register the sale again; the retry (`ventaHecha`) writes only the layaway.
+      setError(
+        saleId
+          ? `La venta en ${listaDeMonedas(cuentasDeVenta.map((c) => c.currency))} ya quedó guardada. Falta ${words.verb.toLowerCase()} lo de ${listaDeMonedas(monedasApartadas)}: ${r.error}`
+          : r.error,
+      );
       setGuardando(false);
       return;
     }
-    router.push(`/ventas/apartado/${r.layawayId}`);
+    // THE LAYAWAY'S SCREEN, with «Ver venta» when a sale was written too (owner's decision of
+    // 2026-12-04, «A · La del apartado»): what the shopkeeper has to tell the client right now is
+    // how much is left and until when.
+    router.push(`/ventas/apartado/${r.layawayId}${saleId ? `?venta=${saleId}` : ""}`);
   }
 
   // `destinoForzado` LLEGA DEL PASO 4 cuando acaba de crear al cliente. Sin
@@ -592,10 +611,17 @@ export function NuevaVenta({
   // `yaConfirmado` VIENE DEL DIÁLOGO de «mala paga». Sin él, confirmar
   // volvería a abrir el mismo diálogo para siempre.
   async function guardar(destinoForzado?: Elegido, yaConfirmado = false) {
-    // EVERY DOOR OF STEP 4 PASSES HERE (see «ANTES DE ESCRIBIR, EL AVISO» below), so a layaway
-    // forks here and not in each button.
-    if (apartado) return guardarApartado(apartado, destinoForzado);
+    // EVERY DOOR OF STEP 4 PASSES HERE (see «ANTES DE ESCRIBIR, EL AVISO» below), so the layaway
+    // is handled here and not in each button.
     setError(null);
+    // NO MOSTRADOR WITH A LAYAWAY: it needs someone to give the money back to and to call when
+    // the deadline comes (frame 1b). The button that reaches here without a client is disabled,
+    // and this says so anyway, because `crearApartado` refuses it too. Checked BEFORE the sale's
+    // part is written, so a refusal leaves nothing half done.
+    if (apartado && (!(destinoForzado ?? cliente) || (destinoForzado ?? cliente)?.esMostrador)) {
+      setError(`Para ${words.verb.toLowerCase()} tienes que elegir o crear un cliente.`);
+      return;
+    }
     setGuardando(true);
 
     // ── A NOMBRE DE QUIÉN QUEDA ESTA VENTA ──────────────────────────
@@ -632,24 +658,39 @@ export function NuevaVenta({
     // SE MIRA `destino` Y NO `cliente`: con un destino forzado --el cliente
     // recién creado, o el duplicado que se decide usar-- el estado todavía no
     // se ha repintado, y preguntarle a él dejaría pasar justo esos dos casos.
-    if (!yaConfirmado && destino.marcada && quedaFiadoEnLaVenta) {
+    // Not again once the sale is written: a retry of the layaway lends nothing.
+    if (!yaConfirmado && !ventaHecha && destino.marcada && quedaFiadoEnLaVenta) {
       setAvisando(destino);
       setGuardando(false);
       return;
     }
 
+    // ── TWO WRITES WHEN SOME CURRENCIES ARE SOLD AND OTHERS SET ASIDE ───────
+    //
+    // The sale first, then the layaway: they are two actions and cannot share a transaction. If
+    // the layaway then fails, the sale stays written -- money already taken, recorded -- and the
+    // error names both halves; `ventaHecha` makes the retry write only the layaway. Undoing the
+    // sale instead would delete a charge the customer was already told about. The same reasoning
+    // as the catalogue order's loop (`lib/orders/registrar-todo.ts`).
+    if (cuentasDeVenta.length === 0 || ventaHecha) {
+      if (apartado) return escribirApartado(apartado, destino, ventaHecha);
+      setGuardando(false);
+      return;
+    }
     const resultado = await registrarVenta({
       analitica: { flowId: flujo, entryPoint },
       clientId: destino.id,
-      lineas: lineas.map((l) => ({
-        productId: l.productId,
-        quantity: l.quantity,
-        currency: l.currency,
-      })),
+      lineas: lineas
+        .filter((l) => !apartada(l.currency))
+        .map((l) => ({
+          productId: l.productId,
+          quantity: l.quantity,
+          currency: l.currency,
+        })),
       sinProducto: sinProducto
         ? { montos: total.map((t) => ({ currency: t.currency, amount: t.amount })), descripcion: descripcionVenta }
         : undefined,
-      pagos: cuentas
+      pagos: cuentasDeVenta
         .filter((c) => c.cobrado > 0)
         .map((c) => ({
           currency: c.currency,
@@ -662,14 +703,14 @@ export function NuevaVenta({
           // The prevista box applies to what is paid now as well as to the fiado left over.
           usarPrevista: c.registro?.usarPrevista === true,
         })),
-      saldoAFavor: cuentas
+      saldoAFavor: cuentasDeVenta
         .filter((c) => c.saldoUsado > 0)
         .map((c) => ({ currency: c.currency, amount: c.saldoUsado })),
       // EL CRÉDITO VA POR MONEDA Y NO POR REGISTRO: el servidor calcula el
       // resto él mismo —total menos pagos— y de aquí solo toma los TÉRMINOS.
       // Por eso lo pactado y lo que quedó suelto se mandan en una sola fila:
       // son la misma deuda.
-      credito: cuentas
+      credito: cuentasDeVenta
         .filter((c) => c.debe > 0.005)
         .map((c) => {
           const k = c.registro;
@@ -696,6 +737,13 @@ export function NuevaVenta({
       setError(resultado.error);
       setGuardando(false);
       return;
+    }
+
+    // THE OTHER HALF: the currencies set aside. Remembered first, so a failed layaway is retried
+    // without writing this sale again.
+    if (apartado) {
+      setVentaHecha(resultado.saleId);
+      return escribirApartado(apartado, destino, resultado.saleId);
     }
 
     // AL RESUMEN DE LA VENTA, frame `1389:8595`. Encargo del dueño el
@@ -988,20 +1036,33 @@ export function NuevaVenta({
               ? null
               : {
                   words,
-                  totales: totalesApartado,
+                  totalesTodos,
+                  monedas: monedasApartadas,
                   today: businessToday(ownerCountry),
                   draft: apartado,
-                  onGuardar: (draft) => {
-                    // «Apartado» covers the whole sale: what was registered in any currency, and
-                    // the saldo a favor ticked, are dropped (APARTADO-PLAN, 2026-12-03).
-                    setBorrador({ draft, firma: firmaApartado });
-                    setRegistros({});
-                    setConSaldo({});
+                  onGuardar: (draft, monedas) => {
+                    // Set aside PER CURRENCY (owner, 2026-12-04): only what was registered in the
+                    // currencies now set aside, and their saldo a favor, are dropped. The other
+                    // currencies keep their payment.
+                    setBorrador({ draft, monedas, firma: firmaDe(monedas) });
+                    setRegistros((xs) =>
+                      Object.fromEntries(Object.entries(xs).filter(([c]) => !monedas.includes(c as PriceCurrency))),
+                    );
+                    setConSaldo((xs) =>
+                      Object.fromEntries(Object.entries(xs).filter(([c]) => !monedas.includes(c as PriceCurrency))),
+                    );
                     setError(null);
                   },
-                  // A payment registered from the sheet after a layaway was drafted turns the
-                  // sale back into a sale.
-                  onDescartar: () => setBorrador(null),
+                  // A payment registered from the sheet for a currency that was set aside takes
+                  // that currency out of the layaway; the rest of the layaway stays.
+                  onQuitarMoneda: (c) =>
+                    setBorrador((b) => {
+                      if (!b || !b.monedas.includes(c)) return b;
+                      const monedas = b.monedas.filter((x) => x !== c);
+                      return monedas.length === 0
+                        ? null
+                        : { draft: sinMoneda(b.draft, c), monedas, firma: firmaDe(monedas) };
+                    }),
                 }
           }
         />
@@ -1688,9 +1749,12 @@ function PasoPago({
   // The chip touched to come back from the layaway's fields, so it is the one lit.
   const [tipoAlVolver, setTipoAlVolver] = useState<"contado" | "credito" | undefined>(undefined);
   const draft = layaway?.draft ?? null;
+  // The currencies set aside (owner, 2026-12-04, «por moneda»); empty without a draft.
+  const apartadas: PriceCurrency[] = draft && layaway ? layaway.monedas : [];
+  const esApartada = (c: PriceCurrency) => apartadas.includes(c);
 
   function abrir(currency: PriceCurrency) {
-    setModo(draft ? "apartado" : "pago");
+    setModo(esApartada(currency) ? "apartado" : "pago");
     setTipoAlVolver(undefined);
     setCobrando(currency);
   }
@@ -1700,8 +1764,8 @@ function PasoPago({
   // aviso al pulsar y la que dejaba guardar— y dos condiciones para la misma
   // pregunta es como acaban diciendo cosas distintas.
   // A discount only a fiado with nothing left owed cannot be saved (see `conflicto`).
-  // A drafted layaway registers every currency at once.
-  const todoRegistrado = draft != null || (sinRegistrar.length === 0 && !cuentas.some((c) => c.conflicto));
+  // A currency set aside is registered by its layaway card, and has no sale price to conflict.
+  const todoRegistrado = sinRegistrar.length === 0 && !cuentas.some((c) => !esApartada(c.currency) && c.conflicto);
 
   // EL TOTAL EN BOLÍVARES es la primera tarjeta del frame, y SOLO existe
   // teniendo tasa — o sea, en un negocio venezolano.
@@ -1711,12 +1775,14 @@ function PasoPago({
   // son dos deudas independientes que se cobran por separado. Esto es otra
   // cosa — lo que cuesta esta cesta, hoy, si se pagara entera — y es una
   // referencia para quien está cobrando. No se escribe en ninguna parte.
-  // With a layaway drafted, the layaway's totals: a promotion may not reach it (migration 238).
+  // A currency set aside counts at its layaway total: a promotion may not reach it (migration 238).
   const totalEnBolivares = rates
-    ? (draft && layaway ? layaway.totales : cuentas).reduce(
-        (acc, c) => acc + c.amount * (c.currency === "EUR" ? rates.eur : rates.usd),
-        0,
-      )
+    ? cuentas.reduce((acc, c) => {
+        const monto = esApartada(c.currency)
+          ? (layaway?.totalesTodos.find((t) => t.currency === c.currency)?.amount ?? c.amount)
+          : c.amount;
+        return acc + monto * (c.currency === "EUR" ? rates.eur : rates.usd);
+      }, 0)
     : null;
 
 
@@ -1747,21 +1813,24 @@ function PasoPago({
         </div>
       ) : null}
 
-      {draft && layaway
-        ? layaway.totales.map((t) => (
+      {cuentas.map((c) => {
+        // A CURRENCY SET ASIDE DRAWS THE LAYAWAY'S CARD, in its place among the others.
+        const delApartado = esApartada(c.currency)
+          ? layaway?.totalesTodos.find((t) => t.currency === c.currency)
+          : undefined;
+        if (draft && layaway && delApartado) {
+          return (
             <TarjetaDeApartado
-              key={t.currency}
-              total={t}
+              key={c.currency}
+              total={delApartado}
               draft={draft}
               words={layaway.words}
               today={layaway.today}
               rates={rates}
-              onAbrir={() => abrir(t.currency)}
+              onAbrir={() => abrir(c.currency)}
             />
-          ))
-        : null}
-
-      {(draft ? [] : cuentas).map((c) => {
+          );
+        }
         const bs = rates ? c.amount * (c.currency === "EUR" ? rates.eur : rates.usd) : null;
         // LA DEUDA QUE DEJA ESTA VENTA: lo pactado a crédito más lo que quedó
         // suelto. Las dos cosas acaban en el mismo cargo — el servidor calcula
@@ -2031,12 +2100,13 @@ function PasoPago({
               else onContinuar();
             }}
           >
-            {/* With a layaway drafted, «Apartar» / «Separar»: the frame's own button, and it says
-                that nothing is sold yet. Without a client the next step is choosing one. */}
+            {/* Every currency set aside: «Apartar» / «Separar», the frame's own button, and it says
+                that nothing is sold yet. Some sold and some set aside: «Finalizar», which is ours
+                -- no frame draws the mixed case. Without a client the next step is choosing one. */}
             {guardando
               ? "Guardando…"
               : conCliente
-                ? draft && layaway
+                ? layaway && cuentas.length > 0 && cuentas.every((c) => esApartada(c.currency))
                   ? layaway.words.verb
                   : "Finalizar"
                 : "Continuar"}
@@ -2062,7 +2132,10 @@ function PasoPago({
             <LayawayPaymentFields
               words={layaway.words}
               ownerId={ownerId}
-              totales={layaway.totales}
+              // The layaway as it would be with this currency in it: the ones already set aside
+              // plus this one, in the cards' order. So the deadline and installments, shared by
+              // all of them (owner, «B · Un apartado»), are edited with every currency in view.
+              totales={layaway.totalesTodos.filter((t) => esApartada(t.currency) || t.currency === cobrando)}
               rates={rates}
               prevista={prevista}
               today={layaway.today}
@@ -2072,7 +2145,10 @@ function PasoPago({
                 setModo("pago");
               }}
               onGuardar={(d) => {
-                layaway.onGuardar(d);
+                layaway.onGuardar(
+                  d,
+                  cuentas.map((c) => c.currency).filter((c) => esApartada(c) || c === cobrando),
+                );
                 setCobrando(null);
               }}
             />
@@ -2088,18 +2164,17 @@ function PasoPago({
               rates={rates}
               prevista={prevista}
               pideDescripcion={pideDescripcion}
-              // Coming back from a drafted layaway, nothing of this currency is registered.
-              inicial={draft ? null : (registros[cobrando] ?? null)}
+              // Coming back from a currency set aside, nothing of it is registered.
+              inicial={esApartada(cobrando) ? null : (registros[cobrando] ?? null)}
               tipoInicial={tipoAlVolver}
               apartado={layaway ? { texto: layaway.words.noun, onElegir: () => setModo("apartado") } : undefined}
               onGuardar={(r) => {
                 const aPagar = cuentas.find((x) => x.currency === cobrando);
                 const falta = aPagar ? aPagar.aPagarContado : 0;
                 onPagoDecidido(cobrando, r.amount <= 0 ? "none" : r.amount >= falta - 0.005 ? "full" : "partial");
-                // A PAYMENT SAVED HERE ENDS A DRAFTED LAYAWAY: the sale is a sale again, and
-                // the other currencies go back to «Pagar» (their registros were dropped when
-                // the layaway was drafted).
-                layaway?.onDescartar();
+                // A PAYMENT SAVED HERE TAKES THIS CURRENCY OUT OF THE LAYAWAY, and only this one:
+                // the other currencies set aside stay set aside.
+                if (esApartada(cobrando)) layaway?.onQuitarMoneda(cobrando);
                 setRegistros((xs) => ({ ...xs, [cobrando]: r }));
                 setCobrando(null);
               }}
@@ -2631,14 +2706,33 @@ function PagoSheet({
 // ── WHAT THE PAY STEP NEEDS FOR A LAYAWAY (CT-186) ────────────────────────
 type LayawayEnPago = {
   words: LayawayWords;
-  totales: LayawayTotal[];
+  // Every currency of the sale, as a layaway would add it up.
+  totalesTodos: LayawayTotal[];
+  // The currencies set aside so far (owner's decision of 2026-12-04, «por moneda»).
+  monedas: PriceCurrency[];
   today: string;
   draft: LayawayDraft | null;
-  onGuardar: (draft: LayawayDraft) => void;
-  onDescartar: () => void;
+  onGuardar: (draft: LayawayDraft, monedas: PriceCurrency[]) => void;
+  onQuitarMoneda: (currency: PriceCurrency) => void;
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+
+// THE LAYAWAY WITHOUT ONE OF ITS CURRENCIES, when the shopkeeper registers a sale payment for it
+// instead. What belonged to that currency goes with it: its «Otro monto» retention, and the
+// initial payment if it was paid into that currency -- that money is now the sale's payment the
+// shopkeeper just typed, and keeping it would count it twice. The other currencies' cards then
+// show no «Abono inicial», which is how the shopkeeper sees that it went.
+function sinMoneda(draft: LayawayDraft, c: PriceCurrency): LayawayDraft {
+  return {
+    ...draft,
+    abono: draft.abono?.currency === c ? null : draft.abono,
+    retencion:
+      draft.retencion.tipo === "montos"
+        ? { ...draft.retencion, montos: draft.retencion.montos.filter((m) => m.currency !== c) }
+        : draft.retencion,
+  };
+}
 
 // «Falta para retirar: $40,00 y €15,00», for step 4's client card (frame 1b). What is left per
 // currency after the initial payment, which goes to one currency only.
@@ -2758,11 +2852,14 @@ function TarjetaDeApartado({
 // pagar hoy».
 //
 // Tono in-app: neutro y sin jerga. Es la pantalla del dinero.
-function textoFaltaRegistrar(monedas: PriceCurrency[]): string {
+function listaDeMonedas(monedas: readonly PriceCurrency[]): string {
   const nombres = monedas.map((c) => NOMBRE[c] ?? c);
-  const lista =
-    nombres.length > 1 ? `${nombres.slice(0, -1).join(", ")} y ${nombres.at(-1)}` : nombres[0];
-  return nombres.length > 1
+  return nombres.length > 1 ? `${nombres.slice(0, -1).join(", ")} y ${nombres.at(-1)}` : (nombres[0] ?? "");
+}
+
+function textoFaltaRegistrar(monedas: PriceCurrency[]): string {
+  const lista = listaDeMonedas(monedas);
+  return monedas.length > 1
     ? `Falta registrar el pago en ${lista}. Toca «Pagar» en cada una y di si fue de contado o fiado.`
     : `Falta registrar el pago en ${lista}. Toca «Pagar» en esa tarjeta y di si fue de contado o fiado.`;
 }

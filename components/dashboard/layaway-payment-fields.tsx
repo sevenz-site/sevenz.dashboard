@@ -369,7 +369,8 @@ export function LayawayPaymentFields({
 
   return (
     <div className="flex flex-col gap-5">
-      {/* ── ONE TOTAL CARD PER CURRENCY, the whole sale (frame 1) ── */}
+      {/* ── ONE TOTAL CARD PER CURRENCY OF THE LAYAWAY (frame 1). Since 2026-12-04 a sale sets
+          aside per currency, so these are the currencies set aside, not always the whole sale. ── */}
       {(mostrarTotales ? totales : []).map((t) => {
         const tasa = tasaDe(t.currency);
         return (
