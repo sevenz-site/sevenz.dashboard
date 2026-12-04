@@ -1100,6 +1100,369 @@ const HOLGURA = 0.005;
 // colombiano guarda `currency` nulo, que es la respuesta y no una ausencia.
 const libroDeMoneda = (c: PriceCurrency): LedgerCurrency | null => (c === "USD" || c === "EUR" ? c : null);
 
+// THE PRICES OF A SALE'S LINES, AS THE SERVER CHARGES THEM. Taken out of `registrarVenta` on
+// 2026-12-03 (CT-186) so that a layaway set aside from the same cart is priced by the SAME code:
+// the sealed price of a catalogue order, the tier for the quantity, today's promotion. Two copies
+// would drift the way `CLAUDE.md` warns about («calcularla en SQL para una cara y en TypeScript
+// para la otra es la trampa de CT-124»). Nothing in it changed when it moved; it only learned the
+// layaway channel (`promoLayaway`), which `registrarVenta` ignores.
+//
+// It refuses with a reason and a message instead of calling `rechazar`, so each caller files the
+// refusal under its own event.
+export type LineaResuelta = {
+  // null: a sale with no product. `sale_lines.product_id` has always been nullable.
+  productId: string | null;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  currency: PriceCurrency;
+  // null: no product, so no price tier was chosen.
+  tier: "retail" | "wholesale" | null;
+  // CT-184 (migration 231): the price before the promotion and its %, null without one.
+  listPrice?: number | null;
+  promoPercent?: number | null;
+  // Migration 232: whether that discount holds if this currency is paid de contado, and if it
+  // is left a fiado. Decided below, per currency, once the payments are known.
+  promoCash?: boolean;
+  promoCredit?: boolean;
+  // Migration 238 (CT-186): whether it holds if the sale is set aside as a layaway instead.
+  promoLayaway?: boolean;
+};
+
+type LineasResueltas =
+  | { ok: true; lineas: LineaResuelta[]; ids: string[] }
+  | { ok: false; reason: SaleRejectionReason; error: string };
+
+async function resolverLineasDeVenta(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  ownerId: string,
+  args: {
+    lineas: LineaDeVentaEntrada[];
+    montosSinProducto: MontoSinProducto[];
+    descripcionSinProducto: string | null | undefined;
+    pedidoId: string | undefined;
+    rates: BolivarRates | null;
+    monedasDelLibro: PriceCurrency[];
+  },
+): Promise<LineasResueltas> {
+  const fallo = (reason: SaleRejectionReason, error: string): LineasResueltas => ({ ok: false, reason, error });
+  const { rates, monedasDelLibro } = args;
+
+  // ── LOS PRECIOS SE VUELVEN A CALCULAR AQUÍ ──────────────────────────
+  const ids = [...new Set(args.lineas.map((l) => l.productId))];
+  // bounded: the products on the lines of ONE sale.
+  const { data: filas, error: errorProductos } = await supabase
+    .from("products")
+    .select(COLUMNAS_PRODUCTO)
+    .eq("owner_id", ownerId)
+    .is("trashed_at", null)
+    .in("id", ids);
+  if (errorProductos) {
+    console.error("registrarVenta productos:", errorProductos.message);
+    return fallo("products_unreadable", "No pudimos leer tus productos. Vuelve a intentarlo.");
+  }
+
+  const productos = await armarProductos(supabase, (filas ?? []) as FilaDeProducto[]);
+  const porId = new Map(productos.map((p) => [p.id, p]));
+
+  // ── LOS PRECIOS SELLADOS DEL PEDIDO ─────────────────────────────────
+  //
+  // Filtrados por el pedido Y por su dueño, para que un `orderItemId` de otro
+  // negocio pegado en la petición no traiga su precio.
+  let canalesDelPedido: PromotionChannels = EVERY_CHANNEL;
+  const selladas = new Map<
+    string,
+    {
+      unit_price: number;
+      currency: PriceCurrency;
+      tier: "retail" | "wholesale";
+      // LA CANTIDAD QUE PIDIÓ EL CLIENTE. Es lo que dice si el sello sigue
+      // siendo suyo: ver `usaSellado` más abajo.
+      quantity: number;
+      // CT-184: the order line carried a promotion (migration 228).
+      promo: boolean;
+      // CT-184 (migration 231): what the sale line keeps of it, for the struck-through price.
+      listPrice: number | null;
+      promoPercent: number | null;
+    }
+  >();
+  if (args.pedidoId) {
+    const { data: pedido } = await supabase
+      .from("catalog_orders")
+      .select("id, promotion_id")
+      .eq("id", args.pedidoId)
+      .eq("owner_id", ownerId)
+      .maybeSingle();
+    if (!pedido) return fallo("order_not_found", "No encontramos ese pedido.");
+    // WHERE THE ORDER'S PROMOTION HOLDS (migration 232): whether its sealed discount survives
+    // depends on how the order is registered -- de contado or a fiado -- and the owner decides
+    // that per promotion (answer of 2026-11-28: «debe seleccionar también si a fiado o de contado
+    // y ahí se decide»). Read at registration, so a change of mind on the promotion applies to
+    // orders not yet registered. `select("*")` so this still runs where 232 has not: everywhere.
+    // A promotion deleted since (promotion_id set null) keeps the discount the order sealed.
+    if (pedido.promotion_id) {
+      const { data: pr } = await supabase
+        .from("promotions")
+        .select("*")
+        .eq("id", pedido.promotion_id)
+        .eq("owner_id", ownerId)
+        .maybeSingle();
+      if (pr && "channel_catalog_cash" in pr) canalesDelPedido = channelsFromRow(pr);
+    }
+    // ── LA PARADA DURA, AHORA POR MONEDA Y NO POR PEDIDO ──────────────
+    //
+    // Sigue siendo la que vale: las pantallas ya tienen la suya, pero una
+    // petición repetida --un doble toque, una pestaña vieja-- llega aquí sin
+    // pasar por ninguna, y lo que está en juego es que el cliente deba el
+    // doble.
+    //
+    // LO QUE CAMBIÓ ES QUÉ CUENTA COMO REPETIDA. Hasta la migración `158` un
+    // pedido daba UNA venta, así que `sale_id != null` bastaba. Desde la
+    // decisión del dueño del 2026-10-25 --dos monedas son dos ventas-- esa
+    // condición rechazaría la SEGUNDA moneda, que es trabajo legítimo. Lo
+    // repetido es volver a registrar una moneda que este pedido ya tiene
+    // vendida.
+    //
+    // SE PREGUNTA POR `sales.catalog_order_id` Y NO POR `catalog_orders.
+    // sale_id`: el segundo solo guarda la PRIMERA venta, así que con él la
+    // tercera moneda pasaría dos veces.
+    const { data: ventasDelPedido } = await supabase
+      .from("sales")
+      .select("id, sale_lines(currency)")
+      .eq("catalog_order_id", pedido.id)
+      .is("deleted_at", null);
+    const monedasVendidas = new Set<string>();
+    for (const v of ventasDelPedido ?? []) {
+      for (const l of (v.sale_lines ?? []) as { currency: string | null }[]) {
+        if (l.currency != null) monedasVendidas.add(String(l.currency));
+      }
+    }
+    const repetida = args.lineas.find((l) => monedasVendidas.has(String(l.currency)));
+    if (repetida) {
+      return fallo("order_part_registered", "Esa parte del pedido ya se registró.");
+    }
+    const { data: lineasDelPedido } = await supabase
+      .from("catalog_order_items")
+      .select("id, unit_price, currency, tier, quantity, promo_percent, list_price")
+      // SOLO LAS VIVAS -- migración `161`. Son los precios sellados, y una
+      // línea quitada no tiene precio que sellar.
+      .is("deleted_at", null)
+      .eq("order_id", args.pedidoId);
+    for (const l of lineasDelPedido ?? []) {
+      selladas.set(l.id, {
+        unit_price: Number(l.unit_price),
+        currency: l.currency as PriceCurrency,
+        tier: l.tier === "wholesale" ? "wholesale" : "retail",
+        quantity: Number(l.quantity),
+        // CT-184 (migration 228): the line carried a promotion. Absent before 228 runs.
+        promo: (l as { promo_percent?: number | null }).promo_percent != null,
+        listPrice: (l as { list_price?: number | null }).list_price == null ? null : Number((l as { list_price?: number | null }).list_price),
+        promoPercent: (l as { promo_percent?: number | null }).promo_percent == null ? null : Number((l as { promo_percent?: number | null }).promo_percent),
+      });
+    }
+  }
+
+  const lineasResueltas: LineaResuelta[] = [];
+
+  // ── TODAY'S PROMOTION (CT-184, migrations 231 and 232) ──
+  //
+  // Owner's request of 2026-11-28: «En la venta directa los productos también deben reflejar el
+  // descuento de la promoción a la que pertenezcan». It displaces «Sí, solo catálogo»
+  // (2026-11-27). Read once, on the server, at the moment of saving (owner's decision that day:
+  // a cart built before the promotion ended is charged at the price of the moment it is saved).
+  //
+  // IT ALSO PRICES WHAT IS ADDED WHILE REGISTERING AN ORDER: a product the customer did not
+  // order, or units beyond what he ordered, go at «su precio de hoy», and today's price carries
+  // the promotion while it is on and the product belongs to it (CLAUDE.md, «UN DESCUENTO VA CON
+  // SU PRODUCTO», settled with the owner on 2026-11-28). Through the CATALOGUE channels, since
+  // the sale is that order; a direct sale goes through the SALE channels.
+  // Fails soft: without 231, or on an error, the sale goes at list price.
+  let promoHoy: { retail: Record<string, number>; wholesale: Record<string, number>; channels: PromotionChannels } | null = null;
+  {
+    const { data: pp, error: ppError } = await supabase.rpc("owner_promotion_percents");
+    if (ppError) console.error("registrarVenta promotion:", ppError.message);
+    else if (pp) {
+      const raw = pp as { retail?: Record<string, number>; wholesale?: Record<string, number>; channels?: unknown };
+      promoHoy = { retail: raw.retail ?? {}, wholesale: raw.wholesale ?? {}, channels: channelsFromDb(raw.channels) };
+    }
+  }
+  const origenDeHoy = args.pedidoId ? ("catalog" as const) : ("sale" as const);
+  // Today's % for a product and tier through this sale's channel, or null.
+  const pctDeHoy = (productId: string, tier: "retail" | "wholesale"): number | null => {
+    if (!promoHoy || !reaches(promoHoy.channels, origenDeHoy)) return null;
+    const pct = promoHoy[tier][productId];
+    return typeof pct === "number" && pct > 0 ? pct : null;
+  };
+  const conPromoDeHoy = (precio: number, currency: PriceCurrency, productId: string, tier: "retail" | "wholesale") => {
+    const pct = pctDeHoy(productId, tier);
+    if (!pct || !promoHoy) return { unitPrice: precio };
+    return {
+      unitPrice: applyPromotion(precio, pct, currency),
+      listPrice: precio,
+      promoPercent: pct,
+      promoCash: holds(promoHoy.channels, origenDeHoy, "cash"),
+      promoCredit: holds(promoHoy.channels, origenDeHoy, "credit"),
+      promoLayaway: holds(promoHoy.channels, origenDeHoy, "layaway"),
+    };
+  };
+
+  // ── A SALE WITH NO PRODUCT: one line per currency, named by the shopkeeper ──
+  for (const m of args.montosSinProducto) {
+    if (!monedasDelLibro.includes(m.currency)) {
+      return fallo("currency_not_allowed", "Tu negocio no maneja esa moneda.");
+    }
+    // Two amounts in one currency would read as two sales added up: the screen has one field
+    // per currency, so a second one is not something a person typed.
+    if (lineasResueltas.some((l) => l.currency === m.currency)) {
+      return fallo("invalid_amount", "Hay dos montos en la misma moneda.");
+    }
+    const monto = Number.isFinite(m.amount) ? redondear(m.amount) : 0;
+    // The ceiling is the one of `sale_lines.unit_price` (migration 124).
+    if (monto <= 0 || monto > 1e11) return fallo("invalid_amount", "Revisa el monto de la venta.");
+    lineasResueltas.push({
+      productId: null,
+      name: args.descripcionSinProducto?.trim().slice(0, 120) || NOMBRE_SIN_PRODUCTO,
+      quantity: 1,
+      unitPrice: monto,
+      currency: m.currency,
+      tier: null,
+    });
+  }
+
+  for (const linea of args.lineas) {
+    const producto = porId.get(linea.productId);
+    // Un producto que no es suyo, o que está en la papelera, ni siquiera llegó
+    // en `filas`: el filtro por `owner_id` es el que lo dejó fuera. No se
+    // distingue de «no existe», que es lo mismo que hace la vista previa del
+    // catálogo con un id al azar.
+    if (!producto) return fallo("product_gone", "Uno de los productos ya no está disponible.");
+
+    if (!Number.isFinite(linea.quantity) || linea.quantity <= 0) {
+      return fallo("invalid_quantity", `Revisa la cantidad de ${producto.name}.`);
+    }
+    if (!monedasDelLibro.includes(linea.currency)) {
+      return fallo("currency_not_allowed", `No puedes cobrar ${producto.name} en esa moneda.`);
+    }
+
+    const tier = escalonParaCantidad(producto.producto, linea.quantity);
+    if (!tier) return fallo("below_minimum", `La cantidad de ${producto.name} es menor que el mínimo que vendes.`);
+
+    // ── EL PRECIO SELLADO MANDA MIENTRAS NADIE TOQUE LA LÍNEA ───────
+    //
+    // Un precio sellado es lo que el CLIENTE vio y aceptó, así que vale
+    // mientras la línea siga siendo la suya. Deja de valer en dos casos, y
+    // los dos son el tendero cambiándola con «Editar pedido»:
+    //
+    //   · LA MONEDA. Un precio sellado existe en UNA moneda --la que el
+    //     cliente vio--, así que movida a otra no hay nada sellado que
+    //     cobrar y el precio sale del catálogo.
+    //
+    //   · LA CANTIDAD. Decisión del dueño el 2026-10-26, preguntada con las
+    //     dos salidas delante: *«B) Manda la edición»*. Subir de 1 a 5
+    //     unidades cobra al MAYOR.
+    //
+    // ESTO DESPLAZA LO QUE ESTE MISMO COMENTARIO DECÍA, y la razón vieja
+    // queda escrita porque era buena: *«recalcularlo por la cantidad nueva
+    // podría saltar a mayoreo y cambiar el precio por detrás»*. Lo que la
+    // desmontó es que ya no era «por detrás»: la hoja «Editar pedido»
+    // recalcula el escalón y enseña el precio nuevo en su propio botón desde
+    // que existe. Medido en dev el 2026-10-26 con el Alicate --al detal
+    // $57,00, al mayor desde 5 a $5,75--: la hoja prometía «Agregar $28,75»
+    // y la venta se escribía por $285,00. No había un precio estable; había
+    // dos pantallas diciendo cosas distintas.
+    //
+    // SE COMPARA CONTRA LA CANTIDAD DEL PEDIDO, no contra una bandera que
+    // mande la pantalla. Una bandera habría que acordarse de ponerla; esto
+    // lo decide la base comparando lo que el cliente pidió con lo que se va
+    // a cobrar, y no se puede olvidar.
+    const sellada = linea.orderItemId ? selladas.get(linea.orderItemId) : undefined;
+
+    // ── A LINE THAT CARRIED A PROMOTION KEEPS IT FOR WHAT THE CUSTOMER ORDERED (CT-184) ──
+    //
+    // Owner's decision of 2026-11-27, asked with the case in front of him (2 oils ordered at
+    // $2,28 in Black Friday, the owner raising them to 3 on Monday with the promotion over):
+    // «2 rebajados y 1 normal». What the customer ordered keeps the price the order sealed;
+    // the units added go at today's price, as a second line of the same product. Fewer units
+    // than ordered: all at the sealed price.
+    //
+    // ONLY FOR PROMOTION LINES, and that is the limit of the decision: it NUANCES the one of
+    // 2026-10-26 («B) Manda la edición», below), which keeps applying to every line without a
+    // promotion. There, recalculating the whole line at today's price costs nobody a discount.
+    if (sellada?.promo && sellada.currency === linea.currency && linea.quantity !== sellada.quantity) {
+      const selladas_ = Math.min(linea.quantity, sellada.quantity);
+      lineasResueltas.push({
+        productId: producto.id,
+        name: producto.name,
+        quantity: selladas_,
+        unitPrice: sellada.unit_price,
+        currency: linea.currency,
+        tier: sellada.tier,
+        listPrice: sellada.listPrice,
+        promoPercent: sellada.promoPercent,
+        promoCash: canalesDelPedido.catalogCash,
+        promoCredit: canalesDelPedido.catalogCredit,
+        promoLayaway: canalesDelPedido.catalogLayaway,
+      });
+      const extra = linea.quantity - selladas_;
+      if (extra > 0) {
+        const bloqueHoy = tier === "retail" ? producto.producto.retail : producto.producto.wholesale;
+        const precioHoy = precioEnMoneda(bloqueHoy, linea.currency, rates);
+        if (precioHoy == null) {
+          return fallo("price_missing", `No tenemos precio de ${producto.name} en esa moneda.`);
+        }
+        lineasResueltas.push({
+          productId: producto.id,
+          name: producto.name,
+          quantity: extra,
+          currency: linea.currency,
+          tier,
+          // «2 rebajados y 1 normal» held while the promotion was over; with it still on, the
+          // added unit carries it too (2026-11-28, see `promoHoy`).
+          ...conPromoDeHoy(precioHoy, linea.currency, producto.id, tier),
+        });
+      }
+      continue;
+    }
+
+    const usaSellado =
+      sellada != null &&
+      sellada.currency === linea.currency &&
+      sellada.quantity === linea.quantity;
+    const tierFinal = usaSellado ? sellada.tier : tier;
+    const bloque = tierFinal === "retail" ? producto.producto.retail : producto.producto.wholesale;
+    const precioLista = usaSellado ? sellada.unit_price : precioEnMoneda(bloque, linea.currency, rates);
+    // `null` significa «no hay número», nunca cero: un producto sin precio en
+    // esa moneda no se cobra a cero, se rechaza. Pasa de verdad cuando el
+    // negocio es venezolano y ahora mismo no hay tasa para convertir.
+    if (precioLista == null) {
+      return fallo("price_missing", `No tenemos precio de ${producto.name} en esa moneda.`);
+    }
+
+    lineasResueltas.push({
+      productId: producto.id,
+      name: producto.name,
+      quantity: linea.quantity,
+      currency: linea.currency,
+      tier: tierFinal,
+      // A sealed line keeps what the order sealed (its price already discounted) and holds it
+      // through the order's catalogue channels; any other line is priced today, with today's
+      // promotion -- the same rounding as the catalogue (`applyPromotion`).
+      ...(usaSellado
+        ? {
+            unitPrice: precioLista,
+            listPrice: sellada.listPrice,
+            promoPercent: sellada.promoPercent,
+            promoCash: canalesDelPedido.catalogCash,
+            promoCredit: canalesDelPedido.catalogCredit,
+            promoLayaway: canalesDelPedido.catalogLayaway,
+          }
+        : conPromoDeHoy(precioLista, linea.currency, producto.id, tierFinal)),
+    });
+  }
+
+  return { ok: true, lineas: lineasResueltas, ids };
+}
+
 export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVenta> {
   const supabase = await createClient();
   const {
@@ -1172,330 +1535,17 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
   if (!contexto.ok) return rechazar("context_unavailable", contexto.error);
   const { rates, monedasDelLibro } = contexto;
 
-  // ── LOS PRECIOS SE VUELVEN A CALCULAR AQUÍ ──────────────────────────
-  const ids = [...new Set(entrada.lineas.map((l) => l.productId))];
-  // bounded: the products on the lines of ONE sale.
-  const { data: filas, error: errorProductos } = await supabase
-    .from("products")
-    .select(COLUMNAS_PRODUCTO)
-    .eq("owner_id", user.id)
-    .is("trashed_at", null)
-    .in("id", ids);
-  if (errorProductos) {
-    console.error("registrarVenta productos:", errorProductos.message);
-    return rechazar("products_unreadable", "No pudimos leer tus productos. Vuelve a intentarlo.");
-  }
-
-  const productos = await armarProductos(supabase, (filas ?? []) as FilaDeProducto[]);
-  const porId = new Map(productos.map((p) => [p.id, p]));
-
-  // ── LOS PRECIOS SELLADOS DEL PEDIDO ─────────────────────────────────
-  //
-  // Filtrados por el pedido Y por su dueño, para que un `orderItemId` de otro
-  // negocio pegado en la petición no traiga su precio.
-  let canalesDelPedido: PromotionChannels = EVERY_CHANNEL;
-  const selladas = new Map<
-    string,
-    {
-      unit_price: number;
-      currency: PriceCurrency;
-      tier: "retail" | "wholesale";
-      // LA CANTIDAD QUE PIDIÓ EL CLIENTE. Es lo que dice si el sello sigue
-      // siendo suyo: ver `usaSellado` más abajo.
-      quantity: number;
-      // CT-184: the order line carried a promotion (migration 228).
-      promo: boolean;
-      // CT-184 (migration 231): what the sale line keeps of it, for the struck-through price.
-      listPrice: number | null;
-      promoPercent: number | null;
-    }
-  >();
-  if (entrada.pedidoId) {
-    const { data: pedido } = await supabase
-      .from("catalog_orders")
-      .select("id, promotion_id")
-      .eq("id", entrada.pedidoId)
-      .eq("owner_id", user.id)
-      .maybeSingle();
-    if (!pedido) return rechazar("order_not_found", "No encontramos ese pedido.");
-    // WHERE THE ORDER'S PROMOTION HOLDS (migration 232): whether its sealed discount survives
-    // depends on how the order is registered -- de contado or a fiado -- and the owner decides
-    // that per promotion (answer of 2026-11-28: «debe seleccionar también si a fiado o de contado
-    // y ahí se decide»). Read at registration, so a change of mind on the promotion applies to
-    // orders not yet registered. `select("*")` so this still runs where 232 has not: everywhere.
-    // A promotion deleted since (promotion_id set null) keeps the discount the order sealed.
-    if (pedido.promotion_id) {
-      const { data: pr } = await supabase
-        .from("promotions")
-        .select("*")
-        .eq("id", pedido.promotion_id)
-        .eq("owner_id", user.id)
-        .maybeSingle();
-      if (pr && "channel_catalog_cash" in pr) canalesDelPedido = channelsFromRow(pr);
-    }
-    // ── LA PARADA DURA, AHORA POR MONEDA Y NO POR PEDIDO ──────────────
-    //
-    // Sigue siendo la que vale: las pantallas ya tienen la suya, pero una
-    // petición repetida --un doble toque, una pestaña vieja-- llega aquí sin
-    // pasar por ninguna, y lo que está en juego es que el cliente deba el
-    // doble.
-    //
-    // LO QUE CAMBIÓ ES QUÉ CUENTA COMO REPETIDA. Hasta la migración `158` un
-    // pedido daba UNA venta, así que `sale_id != null` bastaba. Desde la
-    // decisión del dueño del 2026-10-25 --dos monedas son dos ventas-- esa
-    // condición rechazaría la SEGUNDA moneda, que es trabajo legítimo. Lo
-    // repetido es volver a registrar una moneda que este pedido ya tiene
-    // vendida.
-    //
-    // SE PREGUNTA POR `sales.catalog_order_id` Y NO POR `catalog_orders.
-    // sale_id`: el segundo solo guarda la PRIMERA venta, así que con él la
-    // tercera moneda pasaría dos veces.
-    const { data: ventasDelPedido } = await supabase
-      .from("sales")
-      .select("id, sale_lines(currency)")
-      .eq("catalog_order_id", pedido.id)
-      .is("deleted_at", null);
-    const monedasVendidas = new Set<string>();
-    for (const v of ventasDelPedido ?? []) {
-      for (const l of (v.sale_lines ?? []) as { currency: string | null }[]) {
-        if (l.currency != null) monedasVendidas.add(String(l.currency));
-      }
-    }
-    const repetida = entrada.lineas.find((l) => monedasVendidas.has(String(l.currency)));
-    if (repetida) {
-      return rechazar("order_part_registered", "Esa parte del pedido ya se registró.");
-    }
-    const { data: lineasDelPedido } = await supabase
-      .from("catalog_order_items")
-      .select("id, unit_price, currency, tier, quantity, promo_percent, list_price")
-      // SOLO LAS VIVAS -- migración `161`. Son los precios sellados, y una
-      // línea quitada no tiene precio que sellar.
-      .is("deleted_at", null)
-      .eq("order_id", entrada.pedidoId);
-    for (const l of lineasDelPedido ?? []) {
-      selladas.set(l.id, {
-        unit_price: Number(l.unit_price),
-        currency: l.currency as PriceCurrency,
-        tier: l.tier === "wholesale" ? "wholesale" : "retail",
-        quantity: Number(l.quantity),
-        // CT-184 (migration 228): the line carried a promotion. Absent before 228 runs.
-        promo: (l as { promo_percent?: number | null }).promo_percent != null,
-        listPrice: (l as { list_price?: number | null }).list_price == null ? null : Number((l as { list_price?: number | null }).list_price),
-        promoPercent: (l as { promo_percent?: number | null }).promo_percent == null ? null : Number((l as { promo_percent?: number | null }).promo_percent),
-      });
-    }
-  }
-
-  const lineasResueltas: {
-    // null: a sale with no product. `sale_lines.product_id` has always been nullable.
-    productId: string | null;
-    name: string;
-    quantity: number;
-    unitPrice: number;
-    currency: PriceCurrency;
-    // null: no product, so no price tier was chosen.
-    tier: "retail" | "wholesale" | null;
-    // CT-184 (migration 231): the price before the promotion and its %, null without one.
-    listPrice?: number | null;
-    promoPercent?: number | null;
-    // Migration 232: whether that discount holds if this currency is paid de contado, and if it
-    // is left a fiado. Decided below, per currency, once the payments are known.
-    promoCash?: boolean;
-    promoCredit?: boolean;
-  }[] = [];
-
-  // ── TODAY'S PROMOTION (CT-184, migrations 231 and 232) ──
-  //
-  // Owner's request of 2026-11-28: «En la venta directa los productos también deben reflejar el
-  // descuento de la promoción a la que pertenezcan». It displaces «Sí, solo catálogo»
-  // (2026-11-27). Read once, on the server, at the moment of saving (owner's decision that day:
-  // a cart built before the promotion ended is charged at the price of the moment it is saved).
-  //
-  // IT ALSO PRICES WHAT IS ADDED WHILE REGISTERING AN ORDER: a product the customer did not
-  // order, or units beyond what he ordered, go at «su precio de hoy», and today's price carries
-  // the promotion while it is on and the product belongs to it (CLAUDE.md, «UN DESCUENTO VA CON
-  // SU PRODUCTO», settled with the owner on 2026-11-28). Through the CATALOGUE channels, since
-  // the sale is that order; a direct sale goes through the SALE channels.
-  // Fails soft: without 231, or on an error, the sale goes at list price.
-  let promoHoy: { retail: Record<string, number>; wholesale: Record<string, number>; channels: PromotionChannels } | null = null;
-  {
-    const { data: pp, error: ppError } = await supabase.rpc("owner_promotion_percents");
-    if (ppError) console.error("registrarVenta promotion:", ppError.message);
-    else if (pp) {
-      const raw = pp as { retail?: Record<string, number>; wholesale?: Record<string, number>; channels?: unknown };
-      promoHoy = { retail: raw.retail ?? {}, wholesale: raw.wholesale ?? {}, channels: channelsFromDb(raw.channels) };
-    }
-  }
-  const origenDeHoy = entrada.pedidoId ? ("catalog" as const) : ("sale" as const);
-  // Today's % for a product and tier through this sale's channel, or null.
-  const pctDeHoy = (productId: string, tier: "retail" | "wholesale"): number | null => {
-    if (!promoHoy || !reaches(promoHoy.channels, origenDeHoy)) return null;
-    const pct = promoHoy[tier][productId];
-    return typeof pct === "number" && pct > 0 ? pct : null;
-  };
-  const conPromoDeHoy = (precio: number, currency: PriceCurrency, productId: string, tier: "retail" | "wholesale") => {
-    const pct = pctDeHoy(productId, tier);
-    if (!pct || !promoHoy) return { unitPrice: precio };
-    return {
-      unitPrice: applyPromotion(precio, pct, currency),
-      listPrice: precio,
-      promoPercent: pct,
-      promoCash: holds(promoHoy.channels, origenDeHoy, "cash"),
-      promoCredit: holds(promoHoy.channels, origenDeHoy, "credit"),
-    };
-  };
-
-  // ── A SALE WITH NO PRODUCT: one line per currency, named by the shopkeeper ──
-  for (const m of montosSinProducto) {
-    if (!monedasDelLibro.includes(m.currency)) {
-      return rechazar("currency_not_allowed", "Tu negocio no maneja esa moneda.");
-    }
-    // Two amounts in one currency would read as two sales added up: the screen has one field
-    // per currency, so a second one is not something a person typed.
-    if (lineasResueltas.some((l) => l.currency === m.currency)) {
-      return rechazar("invalid_amount", "Hay dos montos en la misma moneda.");
-    }
-    const monto = Number.isFinite(m.amount) ? redondear(m.amount) : 0;
-    // The ceiling is the one of `sale_lines.unit_price` (migration 124).
-    if (monto <= 0 || monto > 1e11) return rechazar("invalid_amount", "Revisa el monto de la venta.");
-    lineasResueltas.push({
-      productId: null,
-      name: entrada.sinProducto?.descripcion?.trim().slice(0, 120) || NOMBRE_SIN_PRODUCTO,
-      quantity: 1,
-      unitPrice: monto,
-      currency: m.currency,
-      tier: null,
-    });
-  }
-
-  for (const linea of entrada.lineas) {
-    const producto = porId.get(linea.productId);
-    // Un producto que no es suyo, o que está en la papelera, ni siquiera llegó
-    // en `filas`: el filtro por `owner_id` es el que lo dejó fuera. No se
-    // distingue de «no existe», que es lo mismo que hace la vista previa del
-    // catálogo con un id al azar.
-    if (!producto) return rechazar("product_gone", "Uno de los productos ya no está disponible.");
-
-    if (!Number.isFinite(linea.quantity) || linea.quantity <= 0) {
-      return rechazar("invalid_quantity", `Revisa la cantidad de ${producto.name}.`);
-    }
-    if (!monedasDelLibro.includes(linea.currency)) {
-      return rechazar("currency_not_allowed", `No puedes cobrar ${producto.name} en esa moneda.`);
-    }
-
-    const tier = escalonParaCantidad(producto.producto, linea.quantity);
-    if (!tier) return rechazar("below_minimum", `La cantidad de ${producto.name} es menor que el mínimo que vendes.`);
-
-    // ── EL PRECIO SELLADO MANDA MIENTRAS NADIE TOQUE LA LÍNEA ───────
-    //
-    // Un precio sellado es lo que el CLIENTE vio y aceptó, así que vale
-    // mientras la línea siga siendo la suya. Deja de valer en dos casos, y
-    // los dos son el tendero cambiándola con «Editar pedido»:
-    //
-    //   · LA MONEDA. Un precio sellado existe en UNA moneda --la que el
-    //     cliente vio--, así que movida a otra no hay nada sellado que
-    //     cobrar y el precio sale del catálogo.
-    //
-    //   · LA CANTIDAD. Decisión del dueño el 2026-10-26, preguntada con las
-    //     dos salidas delante: *«B) Manda la edición»*. Subir de 1 a 5
-    //     unidades cobra al MAYOR.
-    //
-    // ESTO DESPLAZA LO QUE ESTE MISMO COMENTARIO DECÍA, y la razón vieja
-    // queda escrita porque era buena: *«recalcularlo por la cantidad nueva
-    // podría saltar a mayoreo y cambiar el precio por detrás»*. Lo que la
-    // desmontó es que ya no era «por detrás»: la hoja «Editar pedido»
-    // recalcula el escalón y enseña el precio nuevo en su propio botón desde
-    // que existe. Medido en dev el 2026-10-26 con el Alicate --al detal
-    // $57,00, al mayor desde 5 a $5,75--: la hoja prometía «Agregar $28,75»
-    // y la venta se escribía por $285,00. No había un precio estable; había
-    // dos pantallas diciendo cosas distintas.
-    //
-    // SE COMPARA CONTRA LA CANTIDAD DEL PEDIDO, no contra una bandera que
-    // mande la pantalla. Una bandera habría que acordarse de ponerla; esto
-    // lo decide la base comparando lo que el cliente pidió con lo que se va
-    // a cobrar, y no se puede olvidar.
-    const sellada = linea.orderItemId ? selladas.get(linea.orderItemId) : undefined;
-
-    // ── A LINE THAT CARRIED A PROMOTION KEEPS IT FOR WHAT THE CUSTOMER ORDERED (CT-184) ──
-    //
-    // Owner's decision of 2026-11-27, asked with the case in front of him (2 oils ordered at
-    // $2,28 in Black Friday, the owner raising them to 3 on Monday with the promotion over):
-    // «2 rebajados y 1 normal». What the customer ordered keeps the price the order sealed;
-    // the units added go at today's price, as a second line of the same product. Fewer units
-    // than ordered: all at the sealed price.
-    //
-    // ONLY FOR PROMOTION LINES, and that is the limit of the decision: it NUANCES the one of
-    // 2026-10-26 («B) Manda la edición», below), which keeps applying to every line without a
-    // promotion. There, recalculating the whole line at today's price costs nobody a discount.
-    if (sellada?.promo && sellada.currency === linea.currency && linea.quantity !== sellada.quantity) {
-      const selladas_ = Math.min(linea.quantity, sellada.quantity);
-      lineasResueltas.push({
-        productId: producto.id,
-        name: producto.name,
-        quantity: selladas_,
-        unitPrice: sellada.unit_price,
-        currency: linea.currency,
-        tier: sellada.tier,
-        listPrice: sellada.listPrice,
-        promoPercent: sellada.promoPercent,
-        promoCash: canalesDelPedido.catalogCash,
-        promoCredit: canalesDelPedido.catalogCredit,
-      });
-      const extra = linea.quantity - selladas_;
-      if (extra > 0) {
-        const bloqueHoy = tier === "retail" ? producto.producto.retail : producto.producto.wholesale;
-        const precioHoy = precioEnMoneda(bloqueHoy, linea.currency, rates);
-        if (precioHoy == null) {
-          return rechazar("price_missing", `No tenemos precio de ${producto.name} en esa moneda.`);
-        }
-        lineasResueltas.push({
-          productId: producto.id,
-          name: producto.name,
-          quantity: extra,
-          currency: linea.currency,
-          tier,
-          // «2 rebajados y 1 normal» held while the promotion was over; with it still on, the
-          // added unit carries it too (2026-11-28, see `promoHoy`).
-          ...conPromoDeHoy(precioHoy, linea.currency, producto.id, tier),
-        });
-      }
-      continue;
-    }
-
-    const usaSellado =
-      sellada != null &&
-      sellada.currency === linea.currency &&
-      sellada.quantity === linea.quantity;
-    const tierFinal = usaSellado ? sellada.tier : tier;
-    const bloque = tierFinal === "retail" ? producto.producto.retail : producto.producto.wholesale;
-    const precioLista = usaSellado ? sellada.unit_price : precioEnMoneda(bloque, linea.currency, rates);
-    // `null` significa «no hay número», nunca cero: un producto sin precio en
-    // esa moneda no se cobra a cero, se rechaza. Pasa de verdad cuando el
-    // negocio es venezolano y ahora mismo no hay tasa para convertir.
-    if (precioLista == null) {
-      return rechazar("price_missing", `No tenemos precio de ${producto.name} en esa moneda.`);
-    }
-
-    lineasResueltas.push({
-      productId: producto.id,
-      name: producto.name,
-      quantity: linea.quantity,
-      currency: linea.currency,
-      tier: tierFinal,
-      // A sealed line keeps what the order sealed (its price already discounted) and holds it
-      // through the order's catalogue channels; any other line is priced today, with today's
-      // promotion -- the same rounding as the catalogue (`applyPromotion`).
-      ...(usaSellado
-        ? {
-            unitPrice: precioLista,
-            listPrice: sellada.listPrice,
-            promoPercent: sellada.promoPercent,
-            promoCash: canalesDelPedido.catalogCash,
-            promoCredit: canalesDelPedido.catalogCredit,
-          }
-        : conPromoDeHoy(precioLista, linea.currency, producto.id, tierFinal)),
-    });
-  }
+  // ── LOS PRECIOS SE VUELVEN A CALCULAR AQUÍ: `resolverLineasDeVenta`, above ──
+  const resueltas = await resolverLineasDeVenta(supabase, user.id, {
+    lineas: entrada.lineas,
+    montosSinProducto,
+    descripcionSinProducto: entrada.sinProducto?.descripcion,
+    pedidoId: entrada.pedidoId,
+    rates,
+    monedasDelLibro,
+  });
+  if (!resueltas.ok) return rechazar(resueltas.reason, resueltas.error);
+  const { lineas: lineasResueltas, ids } = resueltas;
 
   // ── TOTALES Y RESTO, POR MONEDA ─────────────────────────────────────
   const totales = new Map<PriceCurrency, number>();
