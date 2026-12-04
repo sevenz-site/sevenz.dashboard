@@ -110,7 +110,7 @@ alter table public.layaway_lines
   add column if not exists stock_added numeric(14, 3) check (stock_added is null or stock_added >= 0);
 
 comment on column public.layaway_lines.stock_added is
-  'CT-186, migration 238. Units added to the product''s stock because they were not on the shelf when set aside (owner''s decision of 2026-12-03). Cancelling with «Eliminar producto» takes them back off instead of returning them.';
+  'CT-186, migration 238. Units added to the product''s stock because they were not on the shelf when set aside (owner''s decision of 2026-12-03). Cancelling with «No volver al inventario» takes them back off instead of returning them.';
 
 -- THE RESERVATION, NOW WHOLE. Same lock and the same «never invent a quantity
 -- for a product that has none» as 236 (107: a 0 switches it off in the public
@@ -485,7 +485,7 @@ begin
     end if;
   end loop;
 
-  -- «ELIMINAR PRODUCTO» ONLY FOR A LINE STILL SET ASIDE THAT ADDED UNITS: the
+  -- «NO VOLVER AL INVENTARIO» ONLY FOR A LINE STILL SET ASIDE THAT ADDED UNITS: the
   -- question is never asked for the others, so naming one is a mistake of the
   -- screen, not something to ignore.
   if exists (
@@ -719,7 +719,7 @@ begin
       raise exception 'tiene_entregas' using errcode = 'P0001';
     end if;
 
-    -- «ELIMINAR PRODUCTO» ONLY FOR A LINE STILL SET ASIDE THAT ADDED UNITS: the
+    -- «NO VOLVER AL INVENTARIO» ONLY FOR A LINE STILL SET ASIDE THAT ADDED UNITS: the
     -- question is never asked for the others, so naming one is a mistake of the
     -- screen, not something to ignore.
     if exists (

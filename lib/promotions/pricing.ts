@@ -43,7 +43,8 @@ export type SharedPromotion = {
 // 238 (CT-186), owner's approval of 2026-12-03: with the layaway channel on, «Solo pagando de
 // contado o apartando» (cash + layaway) and «Solo apartando» (layaway only); «separando» in
 // Colombia. With all three on, nothing. Without the layaway channel, exactly as before.
-// Fiado + layaway («Solo comprando a fiado o apartando») is ours, by symmetry, pending his OK.
+// Fiado + layaway: «Solo comprando a fiado o apartando», proposed by symmetry and approved by
+// the owner the same day («a fiado o apartando»).
 // `layawayGerund` comes from `layawayWords(country).gerund`: no import here, see the header.
 export function catalogModeNote(promo: SharedPromotion, layawayGerund = "apartando"): string | null {
   const cash = promo.catalog_cash !== false;

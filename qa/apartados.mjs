@@ -795,9 +795,9 @@ try {
     const other = await simple([line(null, 1, 2)]);
     const [ol] = await linesOf(other);
     let r = await db.rpc("cancel_layaway", { p_layaway_id: id, p_cancelled_by: "client", p_moved_to_other_product: false, p_settlement: [], p_discard_added: [ol.id] });
-    check("17b. «Eliminar producto» con una línea de otro apartado se rechaza", refusedWith(r.error, "linea_no_valida"), r.error?.message);
+    check("17b. «No volver al inventario» con una línea de otro apartado se rechaza", refusedWith(r.error, "linea_no_valida"), r.error?.message);
     r = await db.rpc("cancel_layaway", { p_layaway_id: id, p_cancelled_by: "client", p_moved_to_other_product: false, p_settlement: [], p_discard_added: [l.id] });
-    check("17c. cancelar con «Eliminar producto»: vuelve solo el que había (5 + 1 = 6)", !r.error && Number(await stockOf(p)) === 6, r.error?.message ?? `stock ${await stockOf(p)}`);
+    check("17c. cancelar con «No volver al inventario»: vuelve solo el que había (5 + 1 = 6)", !r.error && Number(await stockOf(p)) === 6, r.error?.message ?? `stock ${await stockOf(p)}`);
 
     const q = await newProduct(0, 5);
     const id2 = await simple([line(q, 1, 5)]);
