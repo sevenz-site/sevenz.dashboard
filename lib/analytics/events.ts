@@ -126,6 +126,43 @@ export type RestoreRejectionReason =
   | "no_longer_fits"
   | "db_error";
 
+// Every layaway door shares one list: the database answers them all with the same codes.
+export type LayawayRejectionReason =
+  | "paused_account"
+  | "no_session"
+  | "not_found"
+  | "closed"
+  | "empty_layaway"
+  | "too_many_lines"
+  | "client_invalid"
+  | "term_invalid"
+  | "installments_invalid"
+  | "context_unavailable"
+  | "lines_refused"
+  | "zero_total"
+  | "currency_not_in_layaway"
+  | "currency_paid"
+  | "payment_method_invalid"
+  | "rate_missing"
+  | "invalid_amount"
+  | "exceeds_remaining"
+  | "retention_missing"
+  | "retention_invalid"
+  | "no_lines"
+  | "line_invalid"
+  | "fiado_missing"
+  | "changed_meanwhile"
+  | "canceller_missing"
+  | "settlement_invalid"
+  | "fiado_invalid"
+  | "debt_in_currency"
+  | "deadline_invalid"
+  | "reason_too_long"
+  | "has_payments"
+  | "has_deliveries"
+  | "order_reregistered"
+  | "db_error";
+
 export type CatalogOrderRejectionReason =
   | "invalid_link"
   | "too_many_orders"
@@ -268,6 +305,71 @@ export type EventProps = {
   };
   "Transaction Restore Rejected": { reason: RestoreRejectionReason };
 
+  // ── Layaways (CT-186, since 2026-12-04) ────────────────────────────────
+  // Business question: the owner's request of 2026-11-04, «Todas las transacciones deben
+  // tener eventos», applied to the layaway. See each `trackServer` call for what it decides.
+  "Layaway Created": FlowContext &
+    Money<"total"> &
+    Money<"initial_payment"> & {
+      layaway_id: string;
+      client_id: string;
+      origin: "wizard" | "catalog_order";
+      lines: number;
+      units: number;
+      currencies_count: number;
+      has_initial_payment: boolean;
+      // «VES» when the initial payment was typed in bolívares; null without one.
+      initial_payment_entry: string | null;
+      term_days: number;
+      installments: number;
+      retention: "none" | "percent" | "amounts";
+      retention_percent: number | null;
+    };
+  "Layaway Rejected": FlowContext & {
+    origin: "wizard" | "catalog_order";
+    reason: LayawayRejectionReason;
+  };
+  "Layaway Payment Recorded": Money<"amount"> & {
+    layaway_id: string;
+    client_id: string;
+    currency: string;
+    entry_currency: string;
+    // This payment left nothing to pay in its currency.
+    completes_currency: boolean;
+  };
+  "Layaway Delivered": {
+    layaway_id: string;
+    client_id: string;
+    sale_id: string | null;
+    lines_delivered: number;
+    fully_delivered: boolean;
+    // Currencies the payments did not cover, left as a fiado (frame 9).
+    fiados_created: number;
+  };
+  "Layaway Cancelled": Money<"refunded"> &
+    Money<"retained"> &
+    Money<"to_credit"> &
+    Money<"to_fiados"> & {
+      layaway_id: string;
+      client_id: string;
+      cancelled_by: "client" | "business";
+      moved_to_other_product: boolean;
+      // Lines whose added units did not go back to the inventory.
+      stock_discarded_lines: number;
+    };
+  "Layaway Deadline Changed": {
+    layaway_id: string;
+    days_to_deadline: number;
+    installments: number;
+    has_reason: boolean;
+  };
+  "Layaway Deleted": { layaway_id: string; client_id: string; from_order: boolean };
+  "Layaway Restored": { layaway_id: string; client_id: string; stock_added_lines: number };
+  "Layaway Action Rejected": {
+    action: "payment" | "delivery" | "cancel" | "deadline" | "delete" | "restore";
+    reason: LayawayRejectionReason;
+  };
+
   // ── The steps of the owner's funnels. Gestures, so they go through the browser
   // and are a floor; what was saved is counted by the server events above. ───────
   "Register Menu Opened": { surface: "fab" | "desktop_button" | "report"; screen: string };
@@ -338,7 +440,12 @@ export type EventProps = {
   "Order Step Viewed": FlowContext & { order_id: string; step: "blocks" | "confirm" | "payment" | "client" };
   "Order Currency Registered": FlowContext & {
     order_id: string;
-    sale_id: string;
+    // null when the currency was set aside as a layaway (CT-186, frame 14): then `layaway_id`.
+    sale_id: string | null;
+    layaway_id: string | null;
+    // «sale» or «layaway»: which operation this currency became. Every event before 2026-12-04
+    // lacks it and was a sale.
+    operation: "sale" | "layaway";
     currency: string;
     currencies_left: number;
     // Products the shopkeeper added on step 1/3 that the customer did not order

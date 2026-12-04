@@ -64,7 +64,7 @@ function skip(name, why) {
 }
 
 const MARK = "ZZ QA apartado-accion";
-const ids = { clients: [], products: [], layaways: [], promotions: [] };
+const ids = { clients: [], products: [], layaways: [], promotions: [], sales: [] };
 const r2 = (n) => Math.round(n * 100) / 100;
 
 // The business's day, as `businessToday` computes it (Venezuela).
@@ -78,9 +78,11 @@ const addDays = (iso, n) => {
 // Same discovery as `qa/venta-accion.mjs` (see its comment «EL PATRÓN, Y LAS DOS FORMAS DE
 // EQUIVOCARLO»): the id sits next to the action's name inside its own call, with no parenthesis
 // in between.
-async function actionId(name, cookie) {
-  const res = await fetch(`${BASE}/ventas/nueva`, { headers: { Cookie: cookie } });
-  if (!res.ok) throw new Error(`/ventas/nueva respondió HTTP ${res.status} en ${BASE}`);
+// `page` is the screen whose chunks import the action: the layaway's own actions live on its
+// detail screen, not on the sale wizard.
+async function actionId(name, cookie, page = "/ventas/nueva") {
+  const res = await fetch(`${BASE}${page}`, { headers: { Cookie: cookie } });
+  if (!res.ok) throw new Error(`${page} respondió HTTP ${res.status} en ${BASE}`);
   const html = await res.text();
   const urls = [...new Set([...html.matchAll(/(?:src|href)="(\/_next\/[^"]+\.js)"/g)].map((m) => m[1]))];
   if (urls.length === 0) throw new Error("la página no declara ningún chunk — ¿la sesión no entró?");
@@ -346,12 +348,87 @@ try {
       check("5d. y las medias, fuera de la promoción, siguen a €5", r6.ok && Number((await linesOf(r6.layawayId)).find((l) => l.currency === "EUR")?.unit_price) === 5, "");
     }
   }
+
+  // ── 6. The detail screen's four sheets, through their own actions ──
+  // Same transport as the shopkeeper's taps: the owner's cookie and the action id found in the
+  // detail screen's chunks. The RPCs behind them are covered row by row in `qa/apartados.mjs`;
+  // these rows prove the doors (and that each one answers, which is also when its Mixpanel event
+  // is sent).
+  const soloZapatos = (over = {}) => base({ lineas: [{ productId: zapatos, quantity: 1, currency: "USD" }], plazoDias: 30, cuotas: 2, ...over });
+  const r7 = await crear(soloZapatos());
+  check("6. un apartado de dólares para las hojas del detalle", r7.ok === true, r7.ok ? r7.transactionCode : r7.error);
+  if (r7.ok) {
+    const page = `/apartados/${r7.layawayId}`;
+    const names = ["cambiarFechaLimite", "abonarApartado", "entregarApartado", "cancelarApartado"];
+    const idsOf = {};
+    for (const n of names) idsOf[n] = await actionId(n, cookie, page);
+    const missing = names.filter((n) => !idsOf[n]);
+    check("6a. los ids de las cuatro acciones se descubren en la pantalla del detalle", missing.length === 0, missing.length ? `faltan: ${missing.join(", ")}` : "");
+    const call = async (name, entrada) => {
+      const res = await fetch(`${BASE}${page}`, {
+        method: "POST",
+        headers: { "Next-Action": idsOf[name], "Content-Type": "text/plain;charset=UTF-8", Cookie: cookie },
+        body: JSON.stringify([entrada]),
+      });
+      const text = await res.text();
+      if (!res.ok) throw new Error(`HTTP ${res.status} llamando a ${name}`);
+      const r = resultOf(text);
+      if (!r) throw new Error(`${name}: respuesta sin resultado legible: ${text.slice(0, 160)}`);
+      return r;
+    };
+    if (missing.length === 0) {
+      const total = r7.totales.find((t) => t.currency === "USD")?.amount ?? 0;
+      const id = r7.layawayId;
+
+      const f = await call("cambiarFechaLimite", { layawayId: id, deadline: addDays(today, 40), cuotas: 2, motivo: "QA" });
+      check("6b. cambiar la fecha límite a 40 días", f.ok === true && (await installmentsOf(id)).length === 2, f.ok ? "" : f.error);
+
+      const a1 = await call("abonarApartado", { layawayId: id, currency: "USD", amount: 10, paymentMethod: "cash" });
+      check("6c. abonar $10", a1.ok === true && (await paymentsOf(id)).length === 1, a1.ok ? "" : a1.error);
+
+      const a2 = await call("abonarApartado", { layawayId: id, currency: "USD", amount: total, paymentMethod: "cash" });
+      check(`6d. abonar $${total} cuando faltan $${r2(total - 10)}: rechazado`, a2.ok === false, a2.ok ? "SE GUARDÓ" : a2.error);
+
+      const a3 = await call("abonarApartado", { layawayId: id, currency: "USD", amount: r2(total - 10), paymentMethod: "cash" });
+      check("6e. abonar lo que falta lo deja pagado", a3.ok === true && (await paymentsOf(id)).length === 2, a3.ok ? "" : a3.error);
+
+      const lineIds = (await linesOf(id)).map((l) => l.id);
+      const e = await call("entregarApartado", { layawayId: id, lineIds });
+      check("6f. entregarlo entero", e.ok === true && e.entregadoCompleto === true && !!e.saleId, e.ok ? `venta ${e.saleId}` : e.error);
+      if (e.ok && e.saleId) ids.sales.push(e.saleId);
+
+      // A second one, cancelled by the client with a $10 payment: 10 % of the total is kept.
+      const r8 = await crear(soloZapatos());
+      if (r8.ok) {
+        const id8 = r8.layawayId;
+        await call("abonarApartado", { layawayId: id8, currency: "USD", amount: 10, paymentMethod: "cash" });
+        const retained = Math.min(10, r2(total * 0.1));
+        const c = await call("cancelarApartado", {
+          layawayId: id8,
+          cancelledBy: "client",
+          settlement: [{ currency: "USD", refunded: r2(10 - retained), retained, toCredit: 0, refundMethod: "cash" }],
+        });
+        check(`6g. cancelar por el cliente: devuelve $${r2(10 - retained)} y retiene $${retained}`, c.ok === true && (await layawayOf(id8))?.status === "cancelled", c.ok ? (await layawayOf(id8))?.status : c.error);
+        const c2 = await call("cancelarApartado", { layawayId: id8, cancelledBy: "client", settlement: [] });
+        check("6h. cancelarlo otra vez: rechazado", c2.ok === false, c2.ok ? "SE GUARDÓ" : c2.error);
+      } else {
+        check("6g. el segundo apartado se guarda", false, r8.error);
+      }
+    }
+  }
 } catch (e) {
   check("ERROR: la corrida se detuvo", false, e instanceof Error ? e.message : String(e));
 } finally {
   // By id, never by name (memory «Borrar por id, no por nombre»). Layaways first: their lines
   // point at the products.
   for (const id of ids.layaways) await admin.from("layaways").delete().eq("id", id);
+  // Whatever a delivery or a cancellation wrote for the fixture clients, listed first and then
+  // deleted one id at a time.
+  if (ids.clients.length) {
+    const { data: movs } = await admin.from("movements").select("id").in("client_id", ids.clients).order("created_at", { ascending: false });
+    for (const m of movs ?? []) await admin.from("movements").delete().eq("id", m.id);
+  }
+  for (const id of ids.sales) await admin.from("sales").delete().eq("id", id);
   for (const id of ids.promotions) await admin.from("promotions").delete().eq("id", id);
   for (const id of ids.products) await admin.from("products").delete().eq("id", id);
   for (const id of ids.clients) await admin.from("clients").delete().eq("id", id);

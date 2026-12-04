@@ -41,6 +41,7 @@ import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { MetodoDePagoField } from "@/components/dashboard/metodo-de-pago-field";
 import { ChipDePago } from "@/components/dashboard/chip-de-pago";
 import { MovementDescriptionField } from "@/components/dashboard/movement-description-field";
+import { StickyActions } from "@/components/dashboard/sticky-actions";
 import { NOMBRE } from "@/components/dashboard/pago-campos";
 import { PromoPrice } from "@/components/public/promo-price";
 import { useGroupedAmount } from "@/hooks/use-grouped-amount";
@@ -140,7 +141,20 @@ export function LayawayPaymentFields({
   inicial,
   onTipo,
   onGuardar,
+  botonPegadoAbajo = false,
+  mostrarTotales = true,
+  etiquetaBoton,
 }: {
+  // THE CATALOGUE ORDER'S PAY STEP (frame 14, 2026-12-04) is a full screen, not a sheet: its
+  // button sticks to the bottom and hides with the keyboard, like `PagoCampos`'s there
+  // (`botonPegadoAbajo`, owner's request of 2026-10-27).
+  botonPegadoAbajo?: boolean;
+  // That screen draws its own «Total a pagar» card above. The fields' card is then shown only
+  // when the layaway total differs from it (the order's promotion not reaching «como apartado»),
+  // the way `PagoCampos` shows «Total a fiar» only when a fiado's total differs (frame 29).
+  mostrarTotales?: boolean;
+  // The button's label; `words.verb` («Apartar» / «Separar») when absent.
+  etiquetaBoton?: string;
   words: LayawayWords;
   ownerId: string;
   totales: LayawayTotal[];
@@ -345,10 +359,18 @@ export function LayawayPaymentFields({
 
   const dosMonedas = monedas.length > 1;
 
+  // ONE BUTTON, written once whether or not it is stuck to the bottom (the lesson of
+  // `PagoCampos`'s `Pie`: two copies of a button that writes money drift apart).
+  const boton = (
+    <Button type="button" className="h-10 w-full" disabled={abonoDeMas || retencionDeMas || !plazoValido} onClick={guardar}>
+      {etiquetaBoton ?? words.verb}
+    </Button>
+  );
+
   return (
     <div className="flex flex-col gap-5">
       {/* ── ONE TOTAL CARD PER CURRENCY, the whole sale (frame 1) ── */}
-      {totales.map((t) => {
+      {(mostrarTotales ? totales : []).map((t) => {
         const tasa = tasaDe(t.currency);
         return (
           <div key={t.currency} className="flex flex-col gap-1.5 rounded-[14px] border p-4">
@@ -657,7 +679,13 @@ export function LayawayPaymentFields({
         ) : null}
 
         {textoRetiene ? <p className="text-xs font-medium tabular-nums">{textoRetiene}</p> : null}
-        <p className="text-xs text-muted-foreground">Tu cliente lo ve en su enlace y en el mensaje de WhatsApp.</p>
+        {/* Frames 1, 14 and 16 write «Tu cliente lo ve en su enlace y en el mensaje de WhatsApp.»
+            under this field. It is not drawn yet because it is not true yet: the customer's link
+            shows no layaways until stage 6 (`get_shared_balance`), and no WhatsApp leaves until
+            stage 7 (T1). The owner flagged it on 2026-12-04 («Frase que todavía no es verdad»).
+            Stage 6 brings back «Tu cliente lo ve en su enlace.»; stage 7 adds «y en el mensaje de
+            WhatsApp» only when the notices box is ticked, since without the Max plan, the switch
+            or a phone number no message is sent and the half about WhatsApp would be false. */}
       </div>
 
       <div className="flex flex-col gap-2">
@@ -675,9 +703,11 @@ export function LayawayPaymentFields({
         </p>
       </div>
 
-      <Button type="button" className="h-10 w-full" disabled={abonoDeMas || retencionDeMas || !plazoValido} onClick={guardar}>
-        {words.verb}
-      </Button>
+      {botonPegadoAbajo ? (
+        <StickyActions>{boton}</StickyActions>
+      ) : (
+        boton
+      )}
     </div>
   );
 }

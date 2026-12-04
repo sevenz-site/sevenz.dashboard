@@ -1,4 +1,5 @@
 import type { PaymentMethod } from "@/lib/payments/methods";
+import type { LayawayDraft } from "@/components/dashboard/layaway-payment-fields";
 
 // THE ORDER BEING TURNED INTO A SALE, LINE BY LINE, WHILE THE SHOPKEEPER
 // WALKS THE FLOW.
@@ -88,6 +89,11 @@ export type PagoDeMoneda = {
   // How the money arrived (migration 214). Optional: a draft saved before 2026-11-17 has none,
   // and its payment is then registered without a method.
   paymentMethod?: PaymentMethod | null;
+  // CT-186, frame 14: THIS CURRENCY IS SET ASIDE AS A LAYAWAY, not sold. Owner's decision of
+  // 2026-12-04, «cada moneda es una operación independiente». The fields above are then empty
+  // (amount 0) and ignored by the server; a currency with this is resolved like any other, so
+  // its block stops offering «Registrar». Absent on every draft written before.
+  apartado?: LayawayDraft | null;
 };
 
 // WHAT «EDITAR» CHANGED ON A LINE, which is quantity and currency and

@@ -842,6 +842,51 @@ try {
       .or("channel_sale_layaway.eq.true,channel_catalog_layaway.eq.true").not("id", "in", `(${promotionIds.join(",") || "00000000-0000-0000-0000-000000000000"})`);
     check("18d. ninguna promoción anterior quedó con los canales de apartado encendidos", before === 0, `${before}`);
   }
+
+  // ── 19. Restoring from the trash (migration 239) ─────────────────────
+  //
+  // Owner's decision of 2026-12-04, «Construir restaurar»: a cancelled layaway
+  // comes back as it was, moving no money; an open one with no payments sets
+  // its products aside again, adding what is missing as setting aside does,
+  // and says how much it added.
+  {
+    // A cancelled one: its payments and its cancellation stay as they were.
+    const a = await simple([line(null, 1, 10)]);
+    await pay(db, a, "USD", 4);
+    let r = await db.rpc("cancel_layaway", {
+      p_layaway_id: a, p_cancelled_by: "business", p_moved_to_other_product: false,
+      p_settlement: [{ currency: "USD", refunded: 4, retained: 0, refund_method: "cash" }],
+    });
+    const t = await db.rpc("trash_layaway", { p_layaway_id: a });
+    check("19a. un cancelado va a la papelera", !r.error && !t.error, r.error?.message ?? t.error?.message);
+    const before = await admin.from("layaway_payments").select("id, amount").eq("layaway_id", a).order("id");
+    r = await db.rpc("restore_layaway", { p_layaway_id: a });
+    const { data: back } = await admin.from("layaways").select("status, deleted_at").eq("id", a).single();
+    const after = await admin.from("layaway_payments").select("id, amount").eq("layaway_id", a).order("id");
+    check("19b. y vuelve cancelado, fuera de la papelera, sin sumar nada", !r.error && back?.status === "cancelled" && !back?.deleted_at && (r.data?.[0]?.added ?? []).length === 0, r.error?.message ?? JSON.stringify(back));
+    check("19c. sus abonos no se tocan", JSON.stringify(before.data) === JSON.stringify(after.data), `${before.data?.length} → ${after.data?.length}`);
+
+    // An open one with no payments, whose product ran out while it was in the trash.
+    const p = await newProduct(1, 3);
+    const b = await simple([line(p, 1, 3)]);
+    await db.rpc("trash_layaway", { p_layaway_id: b });
+    check("19d. a la papelera, el producto vuelve al estante (0 → 1)", Number(await stockOf(p)) === 1);
+    await admin.from("products").update({ stock_opening: 0 }).eq("id", p);
+    r = await db.rpc("restore_layaway", { p_layaway_id: b });
+    const added = r.data?.[0]?.added ?? [];
+    const [lb] = await linesOf(b);
+    check("19e. sin estante, restaurar suma 1 y lo dice", !r.error && added.length === 1 && Number(added[0].added) === 1, r.error?.message ?? JSON.stringify(added));
+    check("19f. la línea vuelve apartada, con lo sumado anotado", !lb?.released_at && Number(lb?.stock_taken) === 1 && Number(lb?.stock_added) === 1 && Number(await stockOf(p)) === 0, JSON.stringify(lb));
+
+    // Refusals.
+    const c = await simple([line(null, 1, 5)]);
+    r = await db.rpc("restore_layaway", { p_layaway_id: c });
+    check("19g. uno que no está en la papelera no se restaura", refusedWith(r.error, "apartado_no_encontrado"), r.error?.message);
+    await db.rpc("trash_layaway", { p_layaway_id: c });
+    r = await dbOutsider.rpc("restore_layaway", { p_layaway_id: c });
+    const { data: still } = await admin.from("layaways").select("deleted_at").eq("id", c).single();
+    check("19h. otro dueño no puede restaurarlo", refusedWith(r.error, "apartado_no_encontrado") && !!still?.deleted_at, r.error?.message);
+  }
 } catch (e) {
   check("la suite terminó sin romperse", false, e.message);
 } finally {

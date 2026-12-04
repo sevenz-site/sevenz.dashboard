@@ -2,7 +2,7 @@
 
 import { trackServer } from "@/lib/mixpanel-server";
 import { flowContext, moneyProps, paymentForm, type FlowInput } from "@/lib/analytics/amounts";
-import type { DeleteRejectionReason, SaleRejectionReason } from "@/lib/analytics/events";
+import type { DeleteRejectionReason, LayawayRejectionReason, SaleRejectionReason } from "@/lib/analytics/events";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { recalcularSelloDelPedido } from "@/lib/orders/monedas-pendientes";
@@ -1130,6 +1130,12 @@ export type LineaResuelta = {
   promoCredit?: boolean;
   // Migration 238 (CT-186): whether it holds if the sale is set aside as a layaway instead.
   promoLayaway?: boolean;
+  // CT-186, frame 14: the order line this one comes from, only when the order really has it
+  // (`selladas` is read filtered by the order and its owner). A layaway stores it in
+  // `layaway_lines.catalog_order_item_id`; a sale has no such column and ignores it. A line that
+  // split in two (the units ordered and the units added) carries it on both halves: both came
+  // from that card of the order.
+  orderItemId?: string | null;
 };
 
 type LineasResueltas =
@@ -1237,6 +1243,23 @@ async function resolverLineasDeVenta(
     const monedasVendidas = new Set<string>();
     for (const v of ventasDelPedido ?? []) {
       for (const l of (v.sale_lines ?? []) as { currency: string | null }[]) {
+        if (l.currency != null) monedasVendidas.add(String(l.currency));
+      }
+    }
+    // A CURRENCY SET ASIDE AS A LAYAWAY IS REGISTERED TOO (CT-186, frame 14). Owner's decision
+    // of 2026-12-04: «cada moneda es una operación independiente», so the dollars of an order can
+    // be a layaway and its euros a sale. A second door for the same dollars -- a double tap, an
+    // old tab -- would set the goods aside twice or sell what is already set aside. Every layaway
+    // out of the trash counts, a cancelled one included: it answered for that currency, and
+    // registering it again is a decision the shopkeeper takes by sending it to the trash first.
+    const { data: apartadosDelPedido } = await supabase
+      .from("layaways")
+      .select("id, layaway_lines(currency)")
+      .eq("catalog_order_id", pedido.id)
+      .eq("owner_id", ownerId)
+      .is("deleted_at", null);
+    for (const a of apartadosDelPedido ?? []) {
+      for (const l of (a.layaway_lines ?? []) as { currency: string | null }[]) {
         if (l.currency != null) monedasVendidas.add(String(l.currency));
       }
     }
@@ -1405,6 +1428,7 @@ async function resolverLineasDeVenta(
         promoCash: canalesDelPedido.catalogCash,
         promoCredit: canalesDelPedido.catalogCredit,
         promoLayaway: canalesDelPedido.catalogLayaway,
+        orderItemId: linea.orderItemId,
       });
       const extra = linea.quantity - selladas_;
       if (extra > 0) {
@@ -1422,6 +1446,7 @@ async function resolverLineasDeVenta(
           // «2 rebajados y 1 normal» held while the promotion was over; with it still on, the
           // added unit carries it too (2026-11-28, see `promoHoy`).
           ...conPromoDeHoy(precioHoy, linea.currency, producto.id, tier),
+          orderItemId: linea.orderItemId,
         });
       }
       continue;
@@ -1460,6 +1485,9 @@ async function resolverLineasDeVenta(
             promoLayaway: canalesDelPedido.catalogLayaway,
           }
         : conPromoDeHoy(precioLista, linea.currency, producto.id, tierFinal)),
+      // Only an id the order really has: `selladas` holds this order's live lines, read with
+      // its owner, so an id pasted from another business's order stores nothing.
+      orderItemId: linea.orderItemId && selladas.has(linea.orderItemId) ? linea.orderItemId : null,
     });
   }
 
@@ -2069,9 +2097,14 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
 //     currency. The % and the amount are both stored, and the one not chosen is computed here.
 // What does travel is what only the shopkeeper knows: how much was paid today, and in what.
 //
+// A LAYAWAY BORN FROM A CATALOGUE ORDER (frame 14, 2026-12-04) comes through here too, with
+// `pedidoId`: `registrarPedidoComoVenta` calls this for a currency the shopkeeper set aside. The
+// order's sealed prices then apply exactly as in a sale of it, the order's promotion holds only
+// through its catalogue-layaway channel (`catalogLayaway`, migration 238), and the layaway carries
+// `catalog_order_id`. Sealing the
+// order is the caller's job, as it is for a sale.
+//
 // NOT YET HERE, said so it is not assumed:
-//   · a layaway born from a catalogue order (frame 14): sealing the order without a sale touches
-//     the order screens, and goes in with them;
 //   · the WhatsApp notices checkbox (stage 7, needs T1);
 //   · a Mixpanel event: it goes through the `analytics-event` skill and its workbook.
 // ===========================================================================
@@ -2096,6 +2129,11 @@ export type ApartadoEntrada = {
   abonoInicial?: PagoDeVentaEntrada | null;
   photoPath?: string | null;
   descripcion?: string | null;
+  // Frame 14: the catalogue order this currency comes from. Only `registrarPedidoComoVenta`
+  // sends it, after its own guards (discarded order, owner, the lines of this currency).
+  pedidoId?: string;
+  // The sale wizard's or the order's flow, so «Layaway Created» closes the same funnel attempt.
+  analitica?: FlowInput;
 };
 
 export type ResultadoApartado =
@@ -2125,20 +2163,43 @@ const ERRORES_DEL_APARTADO: Record<string, string> = {
   abono_excede_lo_que_falta: "El abono inicial es mayor que el total en esa moneda.",
 };
 
+// The database's codes above, as the English codes Mixpanel groups «Layaway Rejected» by.
+const MOTIVO_DEL_APARTADO: Record<string, LayawayRejectionReason> = {
+  sin_sesion: "no_session",
+  cuenta_pausada: "paused_account",
+  cliente_no_valido: "client_invalid",
+  fecha_limite_no_valida: "term_invalid",
+  productos_no_validos: "empty_layaway",
+  producto_de_otro_negocio: "lines_refused",
+  falta_la_retencion: "retention_missing",
+  retencion_no_valida: "retention_invalid",
+  cuotas_no_cuadran: "installments_invalid",
+  moneda_sin_productos: "currency_not_in_layaway",
+  abono_excede_lo_que_falta: "exceeds_remaining",
+};
+
 export async function crearApartado(entrada: ApartadoEntrada): Promise<ResultadoApartado> {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: ERRORES_DEL_APARTADO.sin_sesion };
-  const fallo = (error: string): ResultadoApartado => ({ ok: false, error });
+  const flujo = flowContext(entrada.analitica);
+  // The order registers through this same action (frame 14), so `origin` keeps the two apart.
+  const origin = entrada.pedidoId ? "catalog_order" : "wizard";
+  // HOW OFTEN SETTING ASIDE IS REFUSED, AND WHY: the drop-off of the layaway funnel, told apart
+  // from a shopkeeper who simply left. Same shape as «Sale Rejected». Filed under the owner.
+  const fallo = (error: string, reason: LayawayRejectionReason): ResultadoApartado => {
+    trackServer("Layaway Rejected", user.id, { ...flujo, origin, reason }, user.email);
+    return { ok: false, error };
+  };
 
   // Asked before writing, like every action that writes (see `registrarVenta`). The database
   // asks again (`owner_puede_escribir` inside `create_layaway`).
-  if (!(await puedeEscribir(supabase, user.id))) return fallo(MENSAJE_CUENTA_PAUSADA);
+  if (!(await puedeEscribir(supabase, user.id))) return fallo(MENSAJE_CUENTA_PAUSADA, "paused_account");
 
-  if (entrada.lineas.length === 0) return fallo(ERRORES_DEL_APARTADO.productos_no_validos);
-  if (entrada.lineas.length > 60) return fallo("Son demasiados productos para un solo apartado.");
+  if (entrada.lineas.length === 0) return fallo(ERRORES_DEL_APARTADO.productos_no_validos, "empty_layaway");
+  if (entrada.lineas.length > 60) return fallo("Son demasiados productos para un solo apartado.", "too_many_lines");
 
   // THE CUSTOMER, explicitly against the session's owner (CLAUDE.md), and never the walk-in
   // one: a layaway needs someone to give the money back to (frame 1b, «sin Mostrador»).
@@ -2149,22 +2210,22 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
     .eq("owner_id", user.id)
     .is("trashed_at", null)
     .maybeSingle();
-  if (!cliente || cliente.is_walk_in) return fallo(ERRORES_DEL_APARTADO.cliente_no_valido);
+  if (!cliente || cliente.is_walk_in) return fallo(ERRORES_DEL_APARTADO.cliente_no_valido, "client_invalid");
 
   // THE DEADLINE, in the business's own day. Whole days, 1 to 365 like the fiado's «Otro».
   const plazo = Number(entrada.plazoDias);
-  if (!Number.isInteger(plazo) || plazo < 1 || plazo > 365) return fallo(ERRORES_DEL_APARTADO.fecha_limite_no_valida);
+  if (!Number.isInteger(plazo) || plazo < 1 || plazo > 365) return fallo(ERRORES_DEL_APARTADO.fecha_limite_no_valida, "term_invalid");
   const cuotas = Number(entrada.cuotas);
   // Never more installments than days: two on the same date would read as a mistake.
   if (!Number.isInteger(cuotas) || cuotas < 1 || cuotas > 36 || cuotas > plazo) {
-    return fallo("Revisa las cuotas: no pueden ser más que los días del plazo.");
+    return fallo("Revisa las cuotas: no pueden ser más que los días del plazo.", "installments_invalid");
   }
   const { data: owner } = await supabase.from("owners").select("country").eq("id", user.id).maybeSingle();
   const today = businessToday((owner?.country as string | null) ?? null);
   const deadline = addDays(today, plazo);
 
   const contexto = await contextoDeVenta(supabase, user.id);
-  if (!contexto.ok) return fallo(contexto.error);
+  if (!contexto.ok) return fallo(contexto.error, "context_unavailable");
   const { rates, monedasDelLibro } = contexto;
 
   // ── THE PRICES: the sale's own code ──
@@ -2172,11 +2233,13 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
     lineas: entrada.lineas,
     montosSinProducto: [],
     descripcionSinProducto: null,
-    pedidoId: undefined,
+    // With an order, the resolver reads its sealed prices and refuses a currency the order
+    // already sold or set aside, the hard stop against a double tap.
+    pedidoId: entrada.pedidoId,
     rates,
     monedasDelLibro,
   });
-  if (!resueltas.ok) return fallo(resueltas.error.replace("la venta", "el apartado"));
+  if (!resueltas.ok) return fallo(resueltas.error.replace("la venta", "el apartado"), "lines_refused");
   const { lineas, ids } = resueltas;
 
   // THE PROMOTION, THROUGH ITS LAYAWAY CHANNEL (migration 238): a line keeps its discount only
@@ -2197,7 +2260,7 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
   for (const [currency, total] of totales) {
     // A layaway of nothing has nothing to give back or to deliver: a cart of free items is
     // refused rather than stored as a promise of zero.
-    if (!(total > 0)) return fallo(`El total en ${currency === "EUR" ? "euros" : currency === "COP" ? "pesos" : "dólares"} es cero.`);
+    if (!(total > 0)) return fallo(`El total en ${currency === "EUR" ? "euros" : currency === "COP" ? "pesos" : "dólares"} es cero.`, "zero_total");
   }
 
   // THE RATE FOR BOLÍVARES, sealed by the server like a sale's payment: «Aplicar tasa BCV
@@ -2219,17 +2282,17 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
   const pagado = new Map<PriceCurrency, number>();
   const a = entrada.abonoInicial;
   if (a && Number.isFinite(a.amount) && a.amount > 0) {
-    if (!totales.has(a.currency)) return fallo(ERRORES_DEL_APARTADO.moneda_sin_productos);
-    if (a.paymentMethod != null && !isMethodForBook(a.paymentMethod, a.currency)) return fallo("Elige el método de pago otra vez.");
+    if (!totales.has(a.currency)) return fallo(ERRORES_DEL_APARTADO.moneda_sin_productos, "currency_not_in_layaway");
+    if (a.paymentMethod != null && !isMethodForBook(a.paymentMethod, a.currency)) return fallo("Elige el método de pago otra vez.", "payment_method_invalid");
     let rateUsed: number | null = null;
     if (a.entryCurrency === "VES") {
-      if (!a.entryAmount || !Number.isFinite(a.entryAmount) || a.entryAmount <= 0) return fallo("Revisa el monto en bolívares.");
+      if (!a.entryAmount || !Number.isFinite(a.entryAmount) || a.entryAmount <= 0) return fallo("Revisa el monto en bolívares.", "invalid_amount");
       rateUsed = await tasaPara(a.currency, a.usarPrevista === true);
-      if (!rateUsed) return fallo("Ahora mismo no tenemos la tasa del BCV para convertir los bolívares.");
+      if (!rateUsed) return fallo("Ahora mismo no tenemos la tasa del BCV para convertir los bolívares.", "rate_missing");
     }
     const amount = redondear(a.amount);
     // The trigger refuses it too; asked here so the message names the case.
-    if (amount - (totales.get(a.currency) ?? 0) > HOLGURA) return fallo(ERRORES_DEL_APARTADO.abono_excede_lo_que_falta);
+    if (amount - (totales.get(a.currency) ?? 0) > HOLGURA) return fallo(ERRORES_DEL_APARTADO.abono_excede_lo_que_falta, "exceeds_remaining");
     pagado.set(a.currency, amount);
     abono = {
       currency: a.currency,
@@ -2248,9 +2311,9 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
   // ── THE RETENTION, one per currency (migration 238, decision B: a % of the TOTAL) ──
   const retenciones: Record<string, unknown>[] = [];
   const r = entrada.retencion;
-  if (!r || !["ninguna", "porcentaje", "montos"].includes(r.tipo)) return fallo(ERRORES_DEL_APARTADO.falta_la_retencion);
+  if (!r || !["ninguna", "porcentaje", "montos"].includes(r.tipo)) return fallo(ERRORES_DEL_APARTADO.falta_la_retencion, "retention_missing");
   if (r.tipo === "porcentaje" && !(RETENTION_PRESETS as readonly number[]).includes(r.porcentaje)) {
-    return fallo(ERRORES_DEL_APARTADO.retencion_no_valida);
+    return fallo(ERRORES_DEL_APARTADO.retencion_no_valida, "retention_invalid");
   }
   for (const [currency, total] of totales) {
     if (r.tipo === "ninguna") {
@@ -2259,7 +2322,7 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
       retenciones.push({ currency, percent: r.porcentaje, amount: redondear((total * r.porcentaje) / 100), entry_currency: null, entry_amount: null, rate_used: null });
     } else {
       const m = r.montos.find((x) => x.currency === currency);
-      if (!m) return fallo(ERRORES_DEL_APARTADO.falta_la_retencion);
+      if (!m) return fallo(ERRORES_DEL_APARTADO.falta_la_retencion, "retention_missing");
       let amount: number;
       let entry: { entry_currency: string | null; entry_amount: number | null; rate_used: number | null } = {
         entry_currency: null,
@@ -2267,20 +2330,20 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
         rate_used: null,
       };
       if (m.entryCurrency === "VES") {
-        if (!m.entryAmount || !Number.isFinite(m.entryAmount) || m.entryAmount < 0) return fallo(ERRORES_DEL_APARTADO.retencion_no_valida);
+        if (!m.entryAmount || !Number.isFinite(m.entryAmount) || m.entryAmount < 0) return fallo(ERRORES_DEL_APARTADO.retencion_no_valida, "retention_invalid");
         const tasa = await tasaPara(currency, false);
-        if (!tasa) return fallo("Ahora mismo no tenemos la tasa del BCV para convertir los bolívares.");
+        if (!tasa) return fallo("Ahora mismo no tenemos la tasa del BCV para convertir los bolívares.", "rate_missing");
         amount = redondear(m.entryAmount / tasa);
         entry = { entry_currency: "VES", entry_amount: m.entryAmount, rate_used: tasa };
       } else {
         amount = redondear(Number(m.amount));
       }
-      if (!Number.isFinite(amount) || amount < 0) return fallo(ERRORES_DEL_APARTADO.retencion_no_valida);
-      if (amount - total > HOLGURA) return fallo("Lo que retienes no puede pasar del total de esa moneda.");
+      if (!Number.isFinite(amount) || amount < 0) return fallo(ERRORES_DEL_APARTADO.retencion_no_valida, "retention_invalid");
+      if (amount - total > HOLGURA) return fallo("Lo que retienes no puede pasar del total de esa moneda.", "retention_invalid");
       retenciones.push({ currency, percent: percentOfTotal(amount, total), amount, ...entry });
     }
   }
-  if (r.tipo === "montos" && r.montos.length !== totales.size) return fallo(ERRORES_DEL_APARTADO.falta_la_retencion);
+  if (r.tipo === "montos" && r.montos.length !== totales.size) return fallo(ERRORES_DEL_APARTADO.falta_la_retencion, "retention_missing");
 
   // ── THE CALENDAR: what is left per currency, in equal installments up to the deadline ──
   const falta: Record<string, number> = {};
@@ -2314,7 +2377,8 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
     p_retentions: retenciones,
     p_description: entrada.descripcion?.trim() ? entrada.descripcion.trim().slice(0, 500) : null,
     p_photo_path: entrada.photoPath ?? null,
-    p_catalog_order_id: null,
+    // `create_layaway` checks again that the order is this owner's (`pedido_no_valido`).
+    p_catalog_order_id: entrada.pedidoId ?? null,
     p_lines: lineas.map((l) => {
       const costo = l.productId ? costoPorId.get(l.productId) : undefined;
       return {
@@ -2328,7 +2392,7 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
         promo_percent: l.promoPercent ?? null,
         unit_cost: costo ? costoParaCongelar(costo, l.currency, rates) : null,
         supplier: costo?.proveedor ?? null,
-        catalog_order_item_id: null,
+        catalog_order_item_id: l.orderItemId ?? null,
       };
     }),
     p_installment_rows: calendario,
@@ -2337,10 +2401,43 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
   if (error) {
     const codigo = Object.keys(ERRORES_DEL_APARTADO).find((k) => error.message.includes(k));
     if (!codigo) console.error("crearApartado create_layaway:", error.message);
-    return fallo(codigo ? ERRORES_DEL_APARTADO[codigo] : "No pudimos guardar el apartado. Vuelve a intentarlo.");
+    return fallo(
+      codigo ? ERRORES_DEL_APARTADO[codigo] : "No pudimos guardar el apartado. Vuelve a intentarlo.",
+      codigo ? (MOTIVO_DEL_APARTADO[codigo] ?? "db_error") : "db_error",
+    );
   }
   const creado = (data as { layaway_id: string; transaction_code: string | null }[] | null)?.[0];
-  if (!creado?.layaway_id) return fallo("No pudimos guardar el apartado. Vuelve a intentarlo.");
+  if (!creado?.layaway_id) return fallo("No pudimos guardar el apartado. Vuelve a intentarlo.", "db_error");
+
+  // HOW MUCH IS SET ASIDE, AND ON WHAT TERMS. The owner's request of 2026-11-04, «Todas las
+  // transacciones deben tener eventos», applied to the layaway (CT-186). What it decides: next to
+  // «Sale Completed», how much of a business's selling goes through a layaway; with its term,
+  // installments and retention, which defaults of the form shopkeepers keep and which they change;
+  // with «Layaway Delivered» and «Layaway Cancelled», how many layaways end in a sale. Once per
+  // layaway, here and not on the success screen, which can be reloaded. Filed under the owner;
+  // Supabase stays the source of truth for money.
+  trackServer(
+    "Layaway Created",
+    user.id,
+    {
+      ...flujo,
+      layaway_id: creado.layaway_id,
+      client_id: cliente.id,
+      origin,
+      lines: lineas.length,
+      units: lineas.reduce((t, l) => t + l.quantity, 0),
+      currencies_count: totales.size,
+      ...moneyProps("total", totales),
+      ...moneyProps("initial_payment", pagado),
+      has_initial_payment: pagado.size > 0,
+      initial_payment_entry: abono ? String(abono.entry_currency) : null,
+      term_days: plazo,
+      installments: cuotas,
+      retention: r.tipo === "ninguna" ? "none" : r.tipo === "porcentaje" ? "percent" : "amounts",
+      retention_percent: r.tipo === "porcentaje" ? r.porcentaje : null,
+    },
+    user.email,
+  );
 
   revalidatePath("/dashboard");
   revalidatePath(`/clients/${cliente.id}`);

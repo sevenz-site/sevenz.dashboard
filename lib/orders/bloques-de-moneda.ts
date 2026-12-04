@@ -197,7 +197,14 @@ export function totalesDelBloque(
   moneda: string,
   borrador: BorradorDeRegistro | null,
   promo: PromoDelPedido | null = null,
-): { cash: number; credit: number; list: number; aviso: { pcts: number[]; nombres: string[] } | null } {
+): {
+  cash: number;
+  credit: number;
+  // CT-186, frame 14: the block set aside as a layaway. See `totalesDeLasPartes`.
+  layaway: number;
+  list: number;
+  aviso: { pcts: number[]; nombres: string[] } | null;
+} {
   const porLinea: { nombre: string; partes: ParteDeLinea[] }[] = [];
   for (const l of lineas) {
     if (l.productId == null) continue;

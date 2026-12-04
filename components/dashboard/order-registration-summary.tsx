@@ -194,7 +194,11 @@ export function quedaFiado(
 ): boolean {
   // De contado when the payment covers the de-contado total; anything less is a fiado
   // (lib/promotions/channels.ts), so comparing against that total is the whole question.
-  for (const [, { total, abonado }] of resumirPorMoneda(lineas, borrador, promo)) {
+  for (const [moneda, { total, abonado }] of resumirPorMoneda(lineas, borrador, promo)) {
+    // A CURRENCY SET ASIDE AS A LAYAWAY LENDS NOTHING (CT-186, frame 14): the goods stay on the
+    // shelf until it is paid, so it does not ask the «mala paga» question. The sale wizard does
+    // the same (`marcadaYFiando` in `nueva-venta.tsx`).
+    if (borrador?.monedas[moneda]?.apartado) continue;
     if (Math.round((total - abonado) * 100) / 100 > 0) return true;
   }
   return false;

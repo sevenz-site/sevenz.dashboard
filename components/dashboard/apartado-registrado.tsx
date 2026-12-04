@@ -181,7 +181,9 @@ export function ApartadoRegistrado({ resumen }: { resumen: ApartadoResumen }) {
         </div>
       </div>
 
-      <Button asChild variant="outline" className="h-10 w-full text-base">
+      {/* Frame 2 (`2424:23920`) draws it as the dark, primary button under an outlined «Compartir».
+          With «Compartir» still waiting for stage 6, it is the screen's only action. */}
+      <Button asChild className="h-10 w-full text-base">
         <Link href={`/apartados/${resumen.id}`}>Ver {words.lower}</Link>
       </Button>
     </div>

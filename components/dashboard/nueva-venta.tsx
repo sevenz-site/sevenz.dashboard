@@ -575,6 +575,8 @@ export function NuevaVenta({
         : null,
       photoPath: draft.photoPath,
       descripcion: draft.descripcion,
+      // The same attempt as the sale's steps, so the funnel closes on «Layaway Created».
+      analitica: { flowId: flujo, entryPoint },
     });
     if (!r.ok) {
       setError(r.error);

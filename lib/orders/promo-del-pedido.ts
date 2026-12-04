@@ -1,5 +1,12 @@
 import { applyPromotion, type PromoCurrency } from "@/lib/promotions/pricing";
-import { holds, reaches, totalsByMode, type ChannelLine, type PromotionChannels } from "@/lib/promotions/channels";
+import {
+  holds,
+  lineUnitPrice,
+  reaches,
+  totalsByMode,
+  type ChannelLine,
+  type PromotionChannels,
+} from "@/lib/promotions/channels";
 import type { OwnerPromotion } from "@/lib/promotions/owner";
 
 // WHAT A CATALOGUE ORDER CHARGES WHILE IT IS BEING REGISTERED, WITH ITS PROMOTIONS (CT-184,
@@ -96,11 +103,25 @@ export function partesDeLaLinea({
   return [parteDeHoy(cantidad)];
 }
 
-/** A line's or a block's totals de contado and a fiado, and before any discount. */
-export function totalesDeLasPartes(partes: readonly ParteDeLinea[]): { cash: number; credit: number; list: number } {
+/**
+ * A line's or a block's totals de contado, a fiado and as a layaway (CT-186, frame 14), and
+ * before any discount.
+ */
+export function totalesDeLasPartes(partes: readonly ParteDeLinea[]): {
+  cash: number;
+  credit: number;
+  layaway: number;
+  list: number;
+} {
   const { cash, credit } = totalsByMode(partes);
   const list = partes.reduce((s, p) => s + p.quantity * (p.listPrice ?? p.unitPrice), 0);
-  return { cash, credit, list: Math.round(list * 100) / 100 };
+  // THE LAYAWAY TOTAL, the way `crearApartado` adds it up: each part rounded to cents, then the
+  // sum, with the discount only where the order's promotion reaches «como apartado»
+  // (`catalogLayaway`, migration 238). If the screen summed differently, the layaway sheet would
+  // promise one «Falta para retirar» and the server would store another.
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const layaway = r2(partes.reduce((s, p) => s + r2(p.quantity * lineUnitPrice(p, "layaway")), 0));
+  return { cash, credit, layaway, list: Math.round(list * 100) / 100 };
 }
 
 /** The products whose discount depends on how the block is paid: the pay step's warning. */
