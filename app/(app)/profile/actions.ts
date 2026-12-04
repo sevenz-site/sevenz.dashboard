@@ -8,6 +8,8 @@ import { mensajeDeError } from "@/lib/errores-legibles";
 import { storageFileExists } from "@/lib/storage-file-exists";
 import { logSecurityAudit, securityFacts, verifyCode } from "@/lib/security/second-factor";
 import { normalizeCode, rejectionText } from "@/lib/security/code-text";
+import { puedeEscribir } from "@/lib/cuenta-pausada-server";
+import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
 
 export type ProfileState = { error: string | null; success: boolean };
 
@@ -441,6 +443,16 @@ export async function guardarAvisosWhatsapp(
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { error: "Sesión expirada, vuelve a entrar." };
+
+  // PAUSED ACCOUNT: OFF YES, ON NO. Owner's decision of 2026-12-03: «puede apagarlos pero no
+  // activarlos desde mi negocio y a cada cliente individual». Turning them off stays open on
+  // purpose: an opt-out is honoured whatever the account's state (Meta asks for it, and a paused
+  // owner who no longer wants messages must be able to stop them). Turning them on is new
+  // activity, which a paused account does not get. Until this check, nothing refused it: RLS on
+  // `owners` lets him update his own row whether paused or not.
+  if (activar && !(await puedeEscribir(supabase, user.id))) {
+    return { error: MENSAJE_CUENTA_PAUSADA };
+  }
 
   // Sin número no hay a dónde mandar nada, y dejar aceptar en ese estado
   // guardaría un consentimiento que no se puede usar. El WhatsApp del dueño es

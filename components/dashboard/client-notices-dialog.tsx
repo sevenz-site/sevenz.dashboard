@@ -15,6 +15,8 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { setClientWhatsappNotices } from "@/app/(app)/clients/[id]/actions";
+import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
+import { useGuardiaDeCuentaPausada } from "@/components/dashboard/cuenta-pausada";
 
 // LOS AVISOS DE WHATSAPP DE UN CLIENTE, DESDE SU FICHA (MS-35).
 //
@@ -47,6 +49,7 @@ export function ClientNoticesDialog({
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  const guardia = useGuardiaDeCuentaPausada();
 
   // El interruptor se deriva de la prop y solo se adelanta durante el viaje de
   // ida y vuelta. Es el mismo arreglo que la tarjeta del catálogo necesitó el
@@ -62,11 +65,23 @@ export function ClientNoticesDialog({
   const encendido = optimista ?? activo;
 
   function cambiar(siguiente: boolean) {
+    // Paused: turning ON is refused before the switch moves (owner's decision of 2026-12-03,
+    // «puede apagarlos pero no activarlos … a cada cliente individual»). Turning off stays open.
+    if (siguiente && guardia()) {
+      onOpenChange(false);
+      return;
+    }
     setOptimista(siguiente);
     startTransition(async () => {
       const r = await setClientWhatsappNotices(clientId, siguiente);
       if (r.error) {
         setOptimista(null);
+        // Paused (only when turning on: off is always allowed, owner's decision of 2026-12-03).
+        // This dialog closes so the app's paused-account dialog is the one left on screen.
+        if (avisarCuentaPausada(r.error)) {
+          onOpenChange(false);
+          return;
+        }
         toast.error(r.error);
         return;
       }

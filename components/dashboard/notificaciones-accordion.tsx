@@ -18,6 +18,8 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { guardarAvisosWhatsapp, guardarConsejosSevenz } from "@/app/(app)/profile/actions";
 import { TEXTO_AVISOS_WHATSAPP_V2, aceptaAvisosWhatsapp } from "@/lib/whatsapp-opt-in";
+import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
+import { useGuardiaDeCuentaPausada } from "@/components/dashboard/cuenta-pausada";
 import type { Owner } from "@/lib/types";
 
 // "Notificaciones", plegado por defecto.
@@ -39,6 +41,7 @@ export function NotificacionesAccordion({ owner }: { owner: Owner }) {
   const [abierto, setAbierto] = useState(false);
   const [confirmandoBaja, setConfirmandoBaja] = useState(false);
   const [guardando, startTransition] = useTransition();
+  const guardia = useGuardiaDeCuentaPausada();
   // «Consejos de Sevenz» (2026-11-17): its own switch and its own transition, so saving one
   // never greys out the other.
   const [consejos, setConsejos] = useState(!owner.product_tips_opt_out_at);
@@ -68,6 +71,9 @@ export function NotificacionesAccordion({ owner }: { owner: Owner }) {
       const r = await guardarAvisosWhatsapp(siguiente, TEXTO_AVISOS_WHATSAPP_V2);
       if (r.error) {
         setActivo(!siguiente);
+        // Paused (only when turning on: off is always allowed, owner's decision of 2026-12-03).
+        // The app's paused-account dialog says why, instead of a toast that does not.
+        if (avisarCuentaPausada(r.error)) return;
         toast.error(r.error);
         return;
       }
@@ -87,6 +93,9 @@ export function NotificacionesAccordion({ owner }: { owner: Owner }) {
       setConfirmandoBaja(true);
       return;
     }
+    // Paused: turning ON is refused before the switch moves (owner's decision of 2026-12-03,
+    // «puede apagarlos pero no activarlos»). Turning off above stays open.
+    if (guardia()) return;
     guardar(true);
   }
 

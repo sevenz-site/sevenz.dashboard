@@ -662,6 +662,15 @@ export async function setClientWhatsappNotices(
   } = await supabase.auth.getUser();
   if (!user) return { error: "Sesión expirada, vuelve a entrar." };
 
+  // PAUSED ACCOUNT: OFF YES, ON NO. Owner's decision of 2026-12-03: «puede apagarlos pero no
+  // activarlos desde mi negocio y a cada cliente individual». The client's «no me mandes más»
+  // reaches the shopkeeper at the counter, and Meta asks for it to be honoured, so revoking
+  // stays open whatever the account's state. Recording a new consent does not. Neither RPC
+  // (migration 098) checks the pause, so this line is the only thing that refuses it.
+  if (activar && !(await puedeEscribir(supabase, user.id))) {
+    return { error: MENSAJE_CUENTA_PAUSADA };
+  }
+
   const { data: cliente, error: errorCliente } = await supabase
     .from("clients")
     .select("id, name")

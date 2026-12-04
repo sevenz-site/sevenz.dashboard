@@ -16,6 +16,8 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { guardarAvisosWhatsapp, registrarPreguntaAvisos } from "@/app/(app)/profile/actions";
 import { TEXTO_AVISOS_WHATSAPP_V2 } from "@/lib/whatsapp-opt-in";
+import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
+import { useCuentaPausada } from "@/components/dashboard/cuenta-pausada";
 
 // "Notificaciones por WhatsApp" — la pregunta a los dueños que ya estaban
 // cuando esto se construyó, y que por tanto nunca vieron nada.
@@ -48,20 +50,30 @@ export function PedirAvisosWhatsappDialog({ whatsapp }: { whatsapp: string | nul
   const [guardando, startTransition] = useTransition();
   const anotado = useRef(false);
   const switchId = useId();
+  // A paused owner is not asked: he could not accept (owner's decision of 2026-12-03, «puede
+  // apagarlos pero no activarlos»), and showing it would also spend one of the three asks that
+  // `tocaPreguntarAvisos()` allows. It comes back once the account is active again.
+  const { pausada } = useCuentaPausada();
 
   // Se anota que se enseñó EN CUANTO aparece, no al contestarlo: recargar
   // antes de responder volvería a sacarlo si no. `useRef` y no estado porque
   // React monta los efectos dos veces en desarrollo y serían dos cuentas.
   useEffect(() => {
-    if (anotado.current) return;
+    if (anotado.current || pausada) return;
     anotado.current = true;
     void registrarPreguntaAvisos();
-  }, []);
+  }, [pausada]);
 
   function responder() {
     startTransition(async () => {
       const r = await guardarAvisosWhatsapp(activo, TEXTO_AVISOS_WHATSAPP_V2);
       if (r.error) {
+        // Paused: this question closes and the app's paused-account dialog says why. A backstop
+        // only, since the dashboard does not ask a paused owner (see `pedirAvisos` there).
+        if (avisarCuentaPausada(r.error)) {
+          setAbierto(false);
+          return;
+        }
         toast.error(r.error);
         return;
       }
@@ -79,6 +91,8 @@ export function PedirAvisosWhatsappDialog({ whatsapp }: { whatsapp: string | nul
       );
     });
   }
+
+  if (pausada) return null;
 
   return (
     // onOpenChange sin más: cerrar con la X, con Escape o tocando fuera cuenta
