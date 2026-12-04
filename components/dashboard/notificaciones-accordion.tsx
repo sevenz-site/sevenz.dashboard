@@ -50,11 +50,16 @@ export function NotificacionesAccordion({ owner }: { owner: Owner }) {
   function cambiarConsejos(siguiente: boolean) {
     // No confirmation, unlike the WhatsApp notices: switching off tips loses nothing about his
     // own business, and a question in the way of leaving is what turns tips into spam.
+    //
+    // Paused: turning ON is refused before the switch moves, same rule as the notices (owner's
+    // decision of 2026-12-03, «Sí, igual»). Off stays open.
+    if (siguiente && guardia()) return;
     setConsejos(siguiente);
     startConsejos(async () => {
       const r = await guardarConsejosSevenz(siguiente);
       if (r.error) {
         setConsejos(!siguiente);
+        if (avisarCuentaPausada(r.error)) return;
         toast.error(r.error);
         return;
       }

@@ -506,6 +506,14 @@ export async function guardarConsejosSevenz(activar: boolean): Promise<{ error: 
   } = await supabase.auth.getUser();
   if (!user) return { error: "Sesión expirada, vuelve a entrar." };
 
+  // PAUSED ACCOUNT: OFF YES, ON NO, same as the WhatsApp notices above. Owner's decision of
+  // 2026-12-03, asked whether the tips follow that rule: «Sí, igual». Switching them off stays
+  // open; the email's unsubscribe link (lib/inactivity-nudge/unsubscribe.ts) only ever turns
+  // them off, so it needs no check.
+  if (activar && !(await puedeEscribir(supabase, user.id))) {
+    return { error: MENSAJE_CUENTA_PAUSADA };
+  }
+
   const { error } = await supabase
     .from("owners")
     .update({ product_tips_opt_out_at: activar ? null : new Date().toISOString() })
