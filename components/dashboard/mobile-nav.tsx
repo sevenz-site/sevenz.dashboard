@@ -529,7 +529,12 @@ function MobileNavBar({ onRegistrar }: { onRegistrar: () => void }) {
   // misma razón que `(?!nuevo)` en la línea de al lado: `/ventas/nueva` ya
   // sale por `enAsistenteDeVenta`, y excluirlo aquí deja la intención legible
   // sin ir a buscar la otra bandera.
-  const enVentaRegistrada = /^\/ventas\/(?!nueva$)[^/]+$/.test(pathname);
+  // THE LAYAWAY JUST SET ASIDE (`/ventas/apartado/<id>`, CT-186) is the same end of the same
+  // flow, so it follows the same rule. It needs its own clause because it has two segments
+  // and `[^/]+$` stops at one. Measured on 2026-12-04 at 375px, scrolled to the end: the scan
+  // button (584-640) sat on its last row, «Si cancela» (584-604).
+  const enVentaRegistrada =
+    /^\/ventas\/(?!nueva$)[^/]+$/.test(pathname) || /^\/ventas\/apartado\/[^/]+$/.test(pathname);
 
   // ── REPORTES SE QUEDA SIN FLOTANTE, DESDE EL 2026-10-29 ─────────────
   //
