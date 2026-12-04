@@ -410,7 +410,12 @@ try {
     const pb = await newProduct(5, 5);
     const id = await simple([line(pa, 1, 10), line(pb, 1, 5)]);
     await pay(db, id, "USD", 10);
-    const [la, lb] = await linesOf(id);
+    // BY PRODUCT, never by position: lines saved in one transaction share
+    // `created_at`, so their order falls to the random uuid. Taking them by
+    // position made 9g pass one run and fail the next.
+    const all = await linesOf(id);
+    const la = all.find((x) => x.product_id === pa);
+    const lb = all.find((x) => x.product_id === pb);
     const part = await deliver(db, id, [lb.id]);
     remember(part.data?.[0]?.sale_id, part.data?.[0]?.charge_ids);
     check("9a. entregar solo lo cubierto ($5 de $10 pagados) deja el apartado abierto", part.data?.[0]?.fully_delivered === false, part.error?.message);
@@ -445,7 +450,7 @@ try {
     const pb = await newProduct(null, 10);
     const id = await simple([line(pa, 1, 10), line(pb, 1, 10)]);
     await pay(db, id, "USD", 5);
-    const [la] = await linesOf(id);
+    const la = (await linesOf(id)).find((x) => x.product_id === pa);
     const early = await deliver(db, id, [la.id], [usdCharge]);
     remember(early.data?.[0]?.sale_id, early.data?.[0]?.charge_ids);
     const over = await pay(db, id, "USD", 10.01);
@@ -583,6 +588,95 @@ try {
     check("14h. ni cancelarlo", refusedWith(c3.error, "apartado_no_encontrado"), c3.error?.message);
     const w = await db.from("layaway_cancellations").insert({ layaway_id: id2, currency: "USD", held: 0 });
     check("14i. el dueño no escribe cancelaciones a mano", !!w.error, w.error?.message);
+  }
+
+  // ── 15. A paused account cannot touch a layaway ─────────────────────
+  //
+  // Owner's decision of 2026-11-30: «No se permite entregar con cuenta
+  // pausada». The account is FOUND, never named: this repo is public, so no
+  // owner's address goes in it. A paused account cannot create a layaway
+  // either, so this one is set up with the service key -- the only part of
+  // this section that does not go through the owner's session.
+  {
+    const { data: everyone } = await admin
+      .from("owners")
+      .select("id")
+      .order("created_at", { ascending: true })
+      .limit(300);
+    let paused = null;
+    for (const o of everyone ?? []) {
+      if (o.id === owner.id || o.id === outsider.id) continue;
+      const { data: ok } = await admin.rpc("owner_puede_escribir", { p_owner: o.id });
+      if (ok === false) {
+        paused = o;
+        break;
+      }
+    }
+    if (!paused) {
+      check("15. hay una cuenta pausada en dev para probarlo", false, "no se encontró ninguna: fila «no probado»");
+    } else {
+      const { data: pc, error: ePc } = await admin
+        .from("clients")
+        .insert({ owner_id: paused.id, name: `${MARK} cliente de la pausada` })
+        .select("id")
+        .single();
+      if (ePc) throw new Error(`cliente de la cuenta pausada: ${ePc.message}`);
+      clientIds.push(pc.id);
+      const { data: pl, error: ePl } = await admin
+        .from("layaways")
+        .insert({ owner_id: paused.id, client_id: pc.id, deadline: isoInDays(30), installments: 1, created_by: paused.id })
+        .select("id")
+        .single();
+      if (ePl) throw new Error(`apartado de la cuenta pausada: ${ePl.message}`);
+      layawayIds.push(pl.id);
+      const { data: pline, error: eLine } = await admin
+        .from("layaway_lines")
+        .insert({ layaway_id: pl.id, name: `${MARK} línea`, quantity: 1, unit_price: 5, currency: "USD" })
+        .select("id")
+        .single();
+      if (eLine) throw new Error(`línea de la cuenta pausada: ${eLine.message}`);
+      const { error: ePay } = await admin
+        .from("layaway_payments")
+        .insert({ layaway_id: pl.id, currency: "USD", amount: 5, entry_currency: "USD", entry_amount: 5, payment_method: "cash" });
+      if (ePay) throw new Error(`abono de la cuenta pausada: ${ePay.message}`);
+
+      const dbPaused = await asOwner(paused.id);
+      const r1 = await deliver(dbPaused, pl.id, [pline.id]);
+      check("15a. con la cuenta pausada no se entrega, aunque esté pagado", refusedWith(r1.error, "cuenta_pausada"), r1.error?.message);
+      const r2 = await pay(dbPaused, pl.id, "USD", 1);
+      check("15b. ni se abona", refusedWith(r2.error, "cuenta_pausada"), r2.error?.message);
+      const r3 = await dbPaused.rpc("cancel_layaway", {
+        p_layaway_id: pl.id, p_cancelled_by: "client", p_moved_to_other_product: false,
+        p_settlement: [{ currency: "USD", refunded: 5, retained: 0, to_credit: 0, refund_method: "cash" }],
+      });
+      check("15c. ni se cancela", refusedWith(r3.error, "cuenta_pausada"), r3.error?.message);
+      const r4 = await dbPaused.rpc("change_layaway_deadline", {
+        p_layaway_id: pl.id, p_deadline: isoInDays(60), p_installments: 1, p_installment_rows: [], p_reason: null,
+      });
+      check("15d. ni se cambia la fecha", refusedWith(r4.error, "cuenta_pausada"), r4.error?.message);
+      const r5 = await dbPaused.rpc("trash_layaway", { p_layaway_id: pl.id });
+      check("15e. ni va a la papelera", refusedWith(r5.error, "cuenta_pausada"), r5.error?.message);
+      const r6 = await dbPaused.rpc("create_layaway", {
+        p_client_id: pc.id, p_deadline: isoInDays(30), p_installments: 1, p_retention_percent: null,
+        p_description: null, p_photo_path: null, p_catalog_order_id: null,
+        p_lines: [{ product_id: null, name: `${MARK} línea`, quantity: 1, unit_price: 1, currency: "USD" }],
+        p_installment_rows: [{ number: 1, due_date: isoInDays(30), currency: "USD", amount: 1 }],
+        p_initial_payment: null,
+      });
+      if (r6.data?.[0]?.layaway_id) layawayIds.push(r6.data[0].layaway_id);
+      check("15f. ni se crea uno nuevo", refusedWith(r6.error, "cuenta_pausada"), r6.error?.message);
+
+      const { data: after } = await admin.from("layaways").select("status, deleted_at").eq("id", pl.id).single();
+      const { data: sales } = await admin.from("sales").select("id").eq("layaway_id", pl.id);
+      const { data: lineAfter } = await admin.from("layaway_lines").select("delivered_at, released_at").eq("id", pline.id).single();
+      const { data: paysAfter } = await admin.from("layaway_payments").select("id").eq("layaway_id", pl.id);
+      check(
+        "15g. y nada cambió: sigue abierto, sin venta, el producto apartado y un solo abono",
+        after?.status === "open" && !after?.deleted_at && (sales ?? []).length === 0 &&
+          !lineAfter?.delivered_at && !lineAfter?.released_at && (paysAfter ?? []).length === 1,
+        JSON.stringify({ after, sales: sales?.length, lineAfter, pays: paysAfter?.length }),
+      );
+    }
   }
 } catch (e) {
   check("la suite terminó sin romperse", false, e.message);
