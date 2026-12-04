@@ -85,6 +85,7 @@ const clientIds = [];
 const layawayIds = [];
 const saleIds = [];
 const movementIds = [];
+const promotionIds = [];
 let createdWalkInId = null;
 
 const isoInDays = (n) => {
@@ -154,12 +155,18 @@ try {
     currency,
     tier: "retail",
   });
+  // 238: one retention per currency of the lines, 10 % of that currency's total by default.
+  const retentionsFor = (lines, pct = 10) => {
+    const totals = {};
+    for (const l of lines ?? []) totals[l.currency] = (totals[l.currency] ?? 0) + Math.round(l.quantity * l.unit_price * 100) / 100;
+    return Object.entries(totals).map(([currency, total]) => ({ currency, percent: pct, amount: Math.round(total * pct) / 100 }));
+  };
   const create = (client, args) =>
     client.rpc("create_layaway", {
       p_client_id: cli.id,
       p_deadline: isoInDays(30),
       p_installments: 3,
-      p_retention_percent: 10,
+      p_retentions: retentionsFor(args.p_lines),
       p_description: null,
       p_photo_path: null,
       p_catalog_order_id: null,
@@ -213,19 +220,25 @@ try {
   const L = created.layaway_id;
 
   check("1c. el producto con 10 baja a 8", Number(await stockOf(plenty)) === 8);
-  check("1d. el que tenía 1 queda en 0 (se apartaron 3, se topó en lo que había)", Number(await stockOf(scarce)) === 0);
+  check("1d. el que tenía 1 queda en 0 (se apartaron 3: se sumaron 2 y se reservaron los 3)", Number(await stockOf(scarce)) === 0);
   check("1e. el que no lleva cantidad sigue sin ella", (await stockOf(uncounted)) === null);
 
   const { data: lines, error: eLines } = await db
     .from("layaway_lines")
-    .select("product_id, stock_taken")
+    .select("product_id, stock_taken, stock_added")
     .eq("layaway_id", L);
   const taken = Object.fromEntries((lines ?? []).map((r) => [r.product_id, r.stock_taken]));
+  const added = Object.fromEntries((lines ?? []).map((r) => [r.product_id, r.stock_added]));
   check("1f. el dueño lee sus líneas con su sesión (RLS + grant)", (lines ?? []).length === 3, eLines?.message);
   check(
-    "1g. stock_taken anota lo que de verdad se tomó: 2, 1 y nada",
-    Number(taken[plenty]) === 2 && Number(taken[scarce]) === 1 && taken[uncounted] === null,
+    "1g. stock_taken anota la cantidad entera: 2, 3 y nada (238)",
+    Number(taken[plenty]) === 2 && Number(taken[scarce]) === 3 && taken[uncounted] === null,
     JSON.stringify(taken),
+  );
+  check(
+    "1g2. y stock_added lo que se sumó: 0, 2 y nada",
+    Number(added[plenty]) === 0 && Number(added[scarce]) === 2 && added[uncounted] === null,
+    JSON.stringify(added),
   );
 
   const { data: head } = await db.from("layaways").select("status, installments, deadline").eq("id", L).single();
@@ -362,7 +375,7 @@ try {
     return id;
   };
   const linesOf = async (id) =>
-    (await admin.from("layaway_lines").select("id, product_id, delivered_at, released_at, charged_amount, sale_id").eq("layaway_id", id).order("created_at").order("id")).data ?? [];
+    (await admin.from("layaway_lines").select("id, product_id, delivered_at, released_at, charged_amount, sale_id, stock_taken, stock_added").eq("layaway_id", id).order("created_at").order("id")).data ?? [];
   const deliver = (client, id, lineIds, charges = []) =>
     client.rpc("deliver_layaway", { p_layaway_id: id, p_line_ids: lineIds, p_charges: charges });
   const usdCharge = { currency: "USD", plazo_dias: 30, cuotas: null, description: null, rate_mode_used: null };
@@ -462,7 +475,7 @@ try {
   // ── 11. Cancel: every currency spoken for, retention capped ─────────
   {
     const p = await newProduct(4, 10);
-    const id = await simple([line(p, 1, 10), line(null, 1, 6, "EUR")], { p_retention_percent: 10 });
+    const id = await simple([line(p, 1, 10), line(null, 1, 6, "EUR")]);
     await pay(db, id, "USD", 10);
     await pay(db, id, "EUR", 3);
     const stockBefore = Number(await stockOf(p));
@@ -473,7 +486,7 @@ try {
     let r = await cancel("business", [{ currency: "USD", refunded: 9, retained: 1, refund_method: "cash" }, eurCredit]);
     check("11a. si cancela el negocio no hay retención", refusedWith(r.error, "sin_retencion_si_cancela_el_negocio"), r.error?.message);
     r = await cancel("client", [{ currency: "USD", refunded: 8.99, retained: 1.01, refund_method: "cash" }, eurCredit]);
-    check("11b. retener más del 10 % acordado se rechaza", refusedWith(r.error, "retencion_mayor_a_la_acordada"), r.error?.message);
+    check("11b. retener más de lo acordado ($1, el 10 % de $10) se rechaza", refusedWith(r.error, "retencion_mayor_a_la_acordada"), r.error?.message);
     r = await cancel("client", [{ currency: "USD", refunded: 9, retained: 1, refund_method: "cash" }]);
     check("11c. sin decir qué pasa con los euros se rechaza", refusedWith(r.error, "falta_decidir_el_dinero"), r.error?.message);
     r = await cancel("client", [{ currency: "USD", refunded: 8, retained: 1, refund_method: "cash" }, eurCredit]);
@@ -657,7 +670,8 @@ try {
       const r5 = await dbPaused.rpc("trash_layaway", { p_layaway_id: pl.id });
       check("15e. ni va a la papelera", refusedWith(r5.error, "cuenta_pausada"), r5.error?.message);
       const r6 = await dbPaused.rpc("create_layaway", {
-        p_client_id: pc.id, p_deadline: isoInDays(30), p_installments: 1, p_retention_percent: null,
+        p_client_id: pc.id, p_deadline: isoInDays(30), p_installments: 1,
+        p_retentions: [{ currency: "USD", percent: 0, amount: 0 }],
         p_description: null, p_photo_path: null, p_catalog_order_id: null,
         p_lines: [{ product_id: null, name: `${MARK} línea`, quantity: 1, unit_price: 1, currency: "USD" }],
         p_installment_rows: [{ number: 1, due_date: isoInDays(30), currency: "USD", amount: 1 }],
@@ -678,6 +692,156 @@ try {
       );
     }
   }
+
+  // ════════════════════════════════════════════════════════════════════
+  // STAGE 3 · migration 238: retention per currency, stock added, channels
+  // ════════════════════════════════════════════════════════════════════
+
+  // ── 16. The retention: one answer per currency, a % of the TOTAL ──────
+  {
+    const two = [line(null, 1, 60), line(null, 1, 15, "EUR")];
+    const cal = [
+      { number: 1, due_date: isoInDays(30), currency: "USD", amount: 60 },
+      { number: 1, due_date: isoInDays(30), currency: "EUR", amount: 15 },
+    ];
+    const tryCreate = async (p_retentions) => {
+      const r = await create(db, { p_installments: 1, p_lines: two, p_installment_rows: cal, p_retentions });
+      if (r.data?.[0]?.layaway_id) layawayIds.push(r.data[0].layaway_id);
+      return r;
+    };
+    let r = await tryCreate([]);
+    check("16a. sin retención no se crea (es obligatoria)", refusedWith(r.error, "falta_la_retencion"), r.error?.message);
+    r = await tryCreate([{ currency: "USD", percent: 10, amount: 6 }]);
+    check("16b. con retención solo en dólares, faltando euros, tampoco", refusedWith(r.error, "falta_la_retencion"), r.error?.message);
+    r = await tryCreate([{ currency: "USD", percent: 10, amount: 6.5 }, { currency: "EUR", percent: 0, amount: 0 }]);
+    check("16c. un % y un monto que no dicen lo mismo se rechazan", refusedWith(r.error, "retencion_no_valida"), r.error?.message);
+    r = await tryCreate([{ currency: "USD", percent: 100, amount: 60.01 }, { currency: "EUR", percent: 0, amount: 0 }]);
+    check("16d. retener más que el total se rechaza", refusedWith(r.error, "retencion_no_valida"), r.error?.message);
+    r = await tryCreate([
+      { currency: "USD", percent: 10, amount: 6, entry_currency: "VES", entry_amount: 3000, rate_used: 400 },
+      { currency: "EUR", percent: 0, amount: 0 },
+    ]);
+    check("16e. bolívares que no convierten al monto ($7,50 ≠ $6) se rechazan", refusedWith(r.error, "retencion_no_valida"), r.error?.message);
+    r = await tryCreate([
+      { currency: "USD", percent: 8.3333, amount: 5, entry_currency: "VES", entry_amount: 2000, rate_used: 400 },
+      { currency: "EUR", percent: 20, amount: 3 },
+    ]);
+    const okId = r.data?.[0]?.layaway_id;
+    check("16f. «Otro monto» en bolívares (Bs. 2.000 = $5, 8,33 %) y 20 % en euros", !!okId, r.error?.message);
+    if (okId) {
+      const { data: ret, error: eRet } = await db.from("layaway_retentions").select("currency, percent, amount, entry_currency, entry_amount, rate_used").eq("layaway_id", okId).order("currency");
+      check(
+        "16g. el dueño lee una retención por moneda, con lo tecleado en bolívares",
+        ret?.length === 2 && Number(ret[0].amount) === 3 && Number(ret[0].percent) === 20 && ret[0].entry_currency === null &&
+          Number(ret[1].amount) === 5 && ret[1].entry_currency === "VES" && Number(ret[1].entry_amount) === 2000,
+        eRet?.message ?? JSON.stringify(ret),
+      );
+    }
+
+    // $60 at 10 %: $6 fixed from day one, whatever was paid.
+    const a = await simple([line(null, 1, 60)]);
+    await pay(db, a, "USD", 20);
+    const cancelA = (retained) =>
+      db.rpc("cancel_layaway", {
+        p_layaway_id: a, p_cancelled_by: "client", p_moved_to_other_product: false,
+        p_settlement: [{ currency: "USD", refunded: Math.round((20 - retained) * 100) / 100, retained, refund_method: "cash" }],
+      });
+    r = await cancelA(6.01);
+    check("16h. con $20 abonados, retener $6,01 de $6 acordados se rechaza", refusedWith(r.error, "retencion_mayor_a_la_acordada"), r.error?.message);
+    r = await cancelA(6);
+    check("16i. y $6 (el 10 % del TOTAL, no de lo abonado) entra", !r.error, r.error?.message);
+
+    const b = await simple([line(null, 1, 60)]);
+    await pay(db, b, "USD", 4);
+    r = await db.rpc("cancel_layaway", {
+      p_layaway_id: b, p_cancelled_by: "client", p_moved_to_other_product: false,
+      p_settlement: [{ currency: "USD", refunded: 0, retained: 4 }],
+    });
+    check("16j. con $4 abonados y $6 acordados, se retienen los $4 (nunca más de lo pagado)", !r.error, r.error?.message);
+
+    const c = await simple([line(null, 1, 60)], { p_retentions: [{ currency: "USD", percent: 0, amount: 0 }] });
+    await pay(db, c, "USD", 10);
+    r = await db.rpc("cancel_layaway", {
+      p_layaway_id: c, p_cancelled_by: "client", p_moved_to_other_product: false,
+      p_settlement: [{ currency: "USD", refunded: 9.99, retained: 0.01, refund_method: "cash" }],
+    });
+    check("16k. «Devolver todo lo abonado»: ni un céntimo retenido", refusedWith(r.error, "retencion_mayor_a_la_acordada"), r.error?.message);
+
+    // Partial delivery: $10 + $10 at 10 % = $2; half delivered, the ceiling is $1.
+    const d = await simple([line(null, 1, 10), line(null, 1, 10)]);
+    await pay(db, d, "USD", 15);
+    const [dl] = await linesOf(d);
+    const part = await deliver(db, d, [dl.id]);
+    remember(part.data?.[0]?.sale_id, part.data?.[0]?.charge_ids);
+    const cancelD = (retained) =>
+      db.rpc("cancel_layaway", {
+        p_layaway_id: d, p_cancelled_by: "client", p_moved_to_other_product: false,
+        p_settlement: [{ currency: "USD", refunded: Math.round((5 - retained) * 100) / 100, retained, refund_method: "cash" }],
+      });
+    r = await cancelD(1.01);
+    check("16l. entregada la mitad, retener $1,01 de $1 se rechaza", !part.error && refusedWith(r.error, "retencion_mayor_a_la_acordada"), part.error?.message ?? r.error?.message);
+    r = await cancelD(1);
+    check("16m. y $1 (la mitad de los $2 acordados) entra", !r.error, r.error?.message);
+  }
+
+  // ── 17. Setting aside what is not there adds it; cancelling asks ───────
+  {
+    const p = await newProduct(1, 5);
+    const id = await simple([line(p, 3, 5)]);
+    const [l] = await linesOf(id);
+    check("17a. con 1 en el estante, apartar 3 suma 2 y reserva los 3", Number(l?.stock_taken) === 3 && Number(l?.stock_added) === 2 && Number(await stockOf(p)) === 0, JSON.stringify(l));
+    // Five arrive and the shopkeeper records them.
+    await admin.from("products").update({ stock_opening: 5 }).eq("id", p);
+    const other = await simple([line(null, 1, 2)]);
+    const [ol] = await linesOf(other);
+    let r = await db.rpc("cancel_layaway", { p_layaway_id: id, p_cancelled_by: "client", p_moved_to_other_product: false, p_settlement: [], p_discard_added: [ol.id] });
+    check("17b. «Eliminar producto» con una línea de otro apartado se rechaza", refusedWith(r.error, "linea_no_valida"), r.error?.message);
+    r = await db.rpc("cancel_layaway", { p_layaway_id: id, p_cancelled_by: "client", p_moved_to_other_product: false, p_settlement: [], p_discard_added: [l.id] });
+    check("17c. cancelar con «Eliminar producto»: vuelve solo el que había (5 + 1 = 6)", !r.error && Number(await stockOf(p)) === 6, r.error?.message ?? `stock ${await stockOf(p)}`);
+
+    const q = await newProduct(0, 5);
+    const id2 = await simple([line(q, 1, 5)]);
+    r = await db.rpc("cancel_layaway", { p_layaway_id: id2, p_cancelled_by: "client", p_moved_to_other_product: false, p_settlement: [] });
+    check("17d. cancelar con «Devolver a inventario»: el sumado vuelve (0 → 1)", !r.error && Number(await stockOf(q)) === 1, r.error?.message ?? `stock ${await stockOf(q)}`);
+
+    const s = await newProduct(4, 5);
+    const id3 = await simple([line(s, 2, 5)]);
+    const [l3] = await linesOf(id3);
+    r = await db.rpc("trash_layaway", { p_layaway_id: id3, p_discard_added: [l3.id] });
+    check("17e. «Eliminar» en una línea que no sumó nada se rechaza", refusedWith(r.error, "linea_no_valida"), r.error?.message);
+    const t2 = await newProduct(0, 5);
+    const id4 = await simple([line(t2, 2, 5)]);
+    const [l4] = await linesOf(id4);
+    r = await db.rpc("trash_layaway", { p_layaway_id: id4, p_discard_added: [l4.id] });
+    check("17f. a la papelera con «Eliminar»: los 2 sumados no vuelven (sigue en 0)", !r.error && Number(await stockOf(t2)) === 0, r.error?.message ?? `stock ${await stockOf(t2)}`);
+  }
+
+  // ── 18. The layaway channels of a promotion ─────────────────────────
+  {
+    const save = (channels) =>
+      db.rpc("save_promotion", {
+        p_id: null, p_name: `${MARK} promo`, p_banner_path: null,
+        // Far in the future, so it is never the active promotion of this owner.
+        p_starts_on: "2099-01-01", p_ends_on: "2099-01-31", p_extended_until: null,
+        p_includes_wholesale: true, p_code: null, p_code_percent: null, p_code_max_uses: null,
+        p_groups: [{ percent: 10, wholesale_percent: null, all_products: true, include: [], exclude: [] }],
+        p_channels: channels,
+      });
+    const off = { catalog_cash: false, catalog_credit: false, sale_cash: false, sale_credit: false };
+    let r = await save(off);
+    if (r.data) promotionIds.push(r.data);
+    check("18a. sin ningún canal se rechaza", refusedWith(r.error, "sin_canales"), r.error?.message);
+    r = await save({ ...off, sale_layaway: true });
+    if (r.data) promotionIds.push(r.data);
+    check("18b. solo «Ventas en apartado» se guarda", !r.error && !!r.data, r.error?.message);
+    if (r.data) {
+      const { data: pr } = await db.from("promotions").select("channel_sale_layaway, channel_catalog_layaway, channel_sale_cash").eq("id", r.data).single();
+      check("18c. y queda guardado así", pr?.channel_sale_layaway === true && pr?.channel_catalog_layaway === false && pr?.channel_sale_cash === false, JSON.stringify(pr));
+    }
+    const { count: before } = await admin.from("promotions").select("id", { count: "exact", head: true })
+      .or("channel_sale_layaway.eq.true,channel_catalog_layaway.eq.true").not("id", "in", `(${promotionIds.join(",") || "00000000-0000-0000-0000-000000000000"})`);
+    check("18d. ninguna promoción anterior quedó con los canales de apartado encendidos", before === 0, `${before}`);
+  }
 } catch (e) {
   check("la suite terminó sin romperse", false, e.message);
 } finally {
@@ -686,6 +850,7 @@ try {
   // Fiado payments first: they point at the charges.
   for (const id of [...movementIds].reverse()) await admin.from("movements").delete().eq("id", id);
   for (const id of saleIds) await admin.from("sales").delete().eq("id", id);
+  for (const id of promotionIds) await admin.from("promotions").delete().eq("id", id);
   for (const id of productIds) await admin.from("products").delete().eq("id", id);
   for (const id of clientIds) await admin.from("clients").delete().eq("id", id);
   if (createdWalkInId) await admin.from("clients").delete().eq("id", createdWalkInId);
