@@ -493,11 +493,46 @@ export async function resolverMostrador(): Promise<{ id: string; name: string } 
   // quedaría sin mostrador por una carrera que dura milisegundos.
   const existente = await supabase
     .from("clients")
-    .select("id, name")
+    .select("id, name, trashed_at, deleted_at")
     .eq("owner_id", user.id)
     .eq("is_walk_in", true)
     .maybeSingle();
-  if (existente.data) return existente.data;
+  if (existente.data) {
+    // A WALK-IN IN THE BIN COMES BACK OUT, here and silently. Until 2026-12-06
+    // this returned the trashed row as is, and `registrarVenta` -- which only
+    // accepts clients with `trashed_at is null` -- refused every counter sale
+    // with «No encontramos ese cliente.» from then on, with no way out short of
+    // finding «Mostrador» in the Papelera and restoring it by hand. Reported by
+    // the owner the same day.
+    //
+    // Restoring, and not creating a second one: the unique index
+    // `clients_one_walk_in_per_owner` (migration 124) allows one walk-in per
+    // business whether trashed or not, and a second one would split the counter
+    // sales across two clients. Both hide states are cleared, the same as
+    // `restoreClient`, because «Ocultar definitivamente» blocks the sale just
+    // the same. No `client_hides` row is written: it would surface as a
+    // notification about a client the owner never sees in any list.
+    const { id, name, trashed_at, deleted_at } = existente.data;
+    if (trashed_at || deleted_at) {
+      const { error: restoreError } = await supabase
+        .from("clients")
+        .update({
+          trashed_at: null,
+          deleted_at: null,
+          trashed_balance: null,
+          trashed_balance_usd: null,
+          trashed_balance_eur: null,
+        })
+        .eq("id", id)
+        .eq("owner_id", user.id);
+      if (restoreError) {
+        console.error("resolverMostrador: restore failed", restoreError.message);
+        return { error: "No pudimos abrir la venta de mostrador. Vuelve a intentarlo." };
+      }
+      revalidatePath("/papelera");
+    }
+    return { id, name };
+  }
 
   const creado = await supabase
     .from("clients")
