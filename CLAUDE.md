@@ -2056,7 +2056,40 @@ Hola {{owner_name}}, este es el resumen de tu negocio en Sevenz.
 
 • Por cobrar: {{amount_due}}.
 • Plazos vencidos: {{overdue_summary}}.
+• Toca el botón para ver el detalle.
 ```
+
+*(El ejemplo terminaba en `{{overdue_summary}}.` hasta el 2026-12-06, y eso es justo lo que Meta
+rechaza: ver la regla siguiente.)*
+
+## El cuerpo de una plantilla no empieza ni termina en una variable
+
+**Regla del dueño, 2026-12-06**, cuando Meta rechazó `layaway_created`: *«Meta rechazó
+layaway_created porque no admite mensajes que terminen en variables, corrígelo en las reglas
+para que no se repita el rechazo»*.
+
+**La regla**: la primera y la última línea del cuerpo son texto fijo. La última viñeta no lleva
+ninguna variable.
+
+- **El punto final no salva una variable.** `layaway_created` terminaba en
+  `• Si cancelas: {{cancellation_terms}}.`, con su punto, y Meta la rechazó igual.
+- **Tampoco se empieza con una.** `{{client_name}}, tu cuota…` se rechaza por lo mismo. Por eso
+  todas abren con «Hola {{client_name}}».
+- **El cierre fijo tiene que decir algo útil**: qué hacer con el mensaje («Conserva este mensaje
+  como comprobante.») o qué hacer después («Pasa por el negocio a retirarlo.»). Una frase de
+  relleno solo para tapar la variable alarga el mensaje sin ayudar al cliente.
+- **Sigue con su viñeta y su punto**, como todas las líneas después del saludo (regla de arriba).
+
+**Se comprueba antes de pasarle la plantilla al dueño**, junto con las viñetas y el nombre en
+inglés: se lee la última línea del cuerpo y no puede tener `{{`.
+
+**Que una vieja pasara no es un argumento.** `cartera_summary_v2` se aprobó en octubre de 2026
+terminando en `{{overdue_clients}}`. Meta no aplica este control siempre igual, o lo endureció
+después; de cualquier forma, una plantilla nueva no apuesta a pasar.
+
+**Por qué merece regla propia.** Las dos de la misma familia que terminaban en texto fijo
+(`layaway_ready_for_pickup` y `layaway_installment_due`) se aprobaron el mismo día. La que
+terminaba en variable se rechazó, y cada rechazo es otra ronda de espera con Meta.
 
 ## Las plantillas se nombran en inglés
 
