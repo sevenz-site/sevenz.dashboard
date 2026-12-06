@@ -8,10 +8,13 @@ export type LayawayWords = {
   lower: string; // «apartado» / «plan separe»
   verb: string; // «Apartar» / «Separar»
   gerund: string; // «apartando» / «separando»
+  // «Apartados» / «Planes separe»: the title of the list, the section of the profile and the card
+  // of Inicio (stage 5). No Colombian frame draws the plural; this one is ours.
+  plural: string;
 };
 
 export function layawayWords(country: string | null | undefined): LayawayWords {
   return country === "CO"
-    ? { noun: "Plan separe", lower: "plan separe", verb: "Separar", gerund: "separando" }
-    : { noun: "Apartado", lower: "apartado", verb: "Apartar", gerund: "apartando" };
+    ? { noun: "Plan separe", lower: "plan separe", verb: "Separar", gerund: "separando", plural: "Planes separe" }
+    : { noun: "Apartado", lower: "apartado", verb: "Apartar", gerund: "apartando", plural: "Apartados" };
 }

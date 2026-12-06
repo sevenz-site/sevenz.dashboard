@@ -31,6 +31,8 @@ import {
   type DesgloseDelCierre,
 } from "@/components/dashboard/reportes-cierre-del-mes";
 import type { CierreDelDia, CierreDelMes, FilaDelDia } from "@/lib/reports/cierre-del-mes";
+import type { PorLibro } from "@/lib/reports/abonos-a-apartados";
+import { layawayWords } from "@/lib/layaways/naming";
 import type {
   ClavePlazo,
   ClienteDePlazo,
@@ -42,7 +44,8 @@ import type {
 // LA PESTAÑA «FACTURACIÓN» — frame `1502:10283`
 //
 // Since the owner's frame of 2026-11-17 (2189:28237), in this order: the day's and the month's
-// close, Por cobrar, Ventas de contado, Transacciones, Abonos, Fiados, Devoluciones, Pedidos,
+// close, Por cobrar, Ventas de contado, Abonos a apartados (CT-186, 2026-12-06), Transacciones,
+// Abonos, Fiados, Devoluciones, Pedidos,
 // Métodos de pago, Plazos de pago and Mejores pagadores. Where each figure comes from, and the
 // decisions the mock does not take, is in `lib/reports/facturacion.ts`.
 // ═══════════════════════════════════════════════════════════════════════
@@ -268,8 +271,14 @@ export function ReportesFacturacion({
   cierreDelMes,
   desgloseDelMes,
   country,
+  abonosAApartados,
 }: {
   datos: Facturacion;
+  /**
+   * «Abonos a apartados» for the period (`lib/reports/abonos-a-apartados.ts`). Null: not drawn --
+   * the read failed, or the business never set anything aside.
+   */
+  abonosAApartados: PorLibro | null;
   /** Today so far, and its sales (`lib/reports/cierre-del-mes.ts`). Null: not drawn. */
   cierreDelDia: CierreDelDia | null;
   /** The four types of each close (Facturación's own arithmetic over its span). */
@@ -501,6 +510,48 @@ export function ReportesFacturacion({
                 clase: i === 0 ? "bg-money-in" : "bg-sky-600",
               }))}
             />
+          </div>
+        </section>
+      ) : null}
+
+      {/* ══ ABONOS A APARTADOS — frames 23 (`2424:26862`) and 23w (`2429:32376`), CT-186 ══════
+          Money received in the period that the business still holds for layaways not yet
+          delivered; the definition and its worst case are in `lib/reports/abonos-a-apartados.ts`.
+          IT CHANGES WITH THE PERIOD, owner's answer of 2026-12-06.
+
+          AFTER «VENTAS DE CONTADO»: the frame is a fragment and does not place it. It goes next to
+          the block its money moves to on delivery, which is what its grey note talks about.
+
+          The cards are the frame's own (12px label, flag and 16px semibold amount, bolívares of
+          today), not `TarjetaDeMonto`; the title uses `TituloDeBloque`, the style the owner set
+          for every block of this tab on 2026-11-17 (the frame writes it 16 semibold). */}
+      {abonosAApartados ? (
+        <section id="abonos-a-apartados" className="flex scroll-mt-28 flex-col">
+          <TituloDeBloque
+            texto={`Abonos a ${layawayWords(country).plural.toLowerCase()}`}
+            subtitulo={`Dinero recibido por ${layawayWords(country).plural.toLowerCase()} que todavía no se entregan.`}
+          />
+          <div className="flex flex-col gap-3">
+            <div className="flex gap-2">
+              {libros.map((l) => (
+                <div key={l} className="flex min-w-0 flex-1 flex-col gap-1.5 rounded-xl border p-3">
+                  <span className="text-xs text-muted-foreground">
+                    {libros.length > 1 ? `En ${NOMBRE_EN_PLURAL[l]}` : "Total"}
+                  </span>
+                  <Monto
+                    valor={abonosAApartados[l] ?? 0}
+                    libro={l}
+                    oculto={oculto}
+                    className="gap-1.5 text-base leading-5 font-semibold"
+                  />
+                  <EnBolivares valor={abonosAApartados[l] ?? 0} libro={l} oculto={oculto} tasas={tasas} />
+                </div>
+              ))}
+            </div>
+            <p className="rounded-lg bg-neutral-100 p-3 text-xs leading-4 text-brand-primary">
+              Pasan a «Ventas» el día que se entregan. Si el {layawayWords(country).lower} se cancela, lo
+              devuelto sale de aquí y lo retenido queda.
+            </p>
           </div>
         </section>
       ) : null}

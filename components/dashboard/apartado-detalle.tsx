@@ -26,7 +26,7 @@
 // ===========================================================================
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronRight, Info, MoreVertical } from "lucide-react";
 import { toast } from "sonner";
@@ -164,11 +164,34 @@ export const primerNombre = (n: string) => n.trim().split(/\s+/)[0] ?? n;
 
 type Hoja = null | "abonar" | "entregar" | "cancelar" | "fecha";
 
-export function ApartadoDetalle({ detalle }: { detalle: DetalleDeApartado }) {
+export function ApartadoDetalle({
+  detalle,
+  abrirEntregar = false,
+  desdeLista = false,
+}: {
+  detalle: DetalleDeApartado;
+  // «Entregar» tapped on a card of the profile or the list (stage 5): the sheet opens on arrival,
+  // only if there is still something to deliver -- a stale link on a delivered layaway opens
+  // nothing, it just shows the detail.
+  abrirEntregar?: boolean;
+  // Arrived from `/apartados`: the back arrow returns there, not to the client.
+  desdeLista?: boolean;
+}) {
   const words = layawayWords(detalle.country);
   const zona = zonaDelNegocio(detalle.country);
   const dia = (iso: string) => dayLabel(dayInZone(iso, zona), true);
-  const [hoja, setHoja] = useState<Hoja>(null);
+  const router = useRouter();
+  const sePuedeEntregar =
+    detalle.status !== "delivered" &&
+    detalle.status !== "cancelled" &&
+    detalle.lines.some((l) => !l.deliveredAt && !l.releasedAt);
+  const [hoja, setHoja] = useState<Hoja>(abrirEntregar && sePuedeEntregar ? "entregar" : null);
+  // THE MARKER IS CLEARED ONCE READ, so a reload after closing the sheet (or after delivering)
+  // does not open it again. `desde` stays: the back arrow still needs it.
+  useEffect(() => {
+    if (!abrirEntregar) return;
+    router.replace(`/apartados/${detalle.id}${desdeLista ? "?desde=lista" : ""}`, { scroll: false });
+  }, [abrirEntregar, desdeLista, detalle.id, router]);
 
   const s = detalle.status;
   const abierto = s !== "delivered" && s !== "cancelled";
@@ -202,8 +225,8 @@ export function ApartadoDetalle({ detalle }: { detalle: DetalleDeApartado }) {
   return (
     <div className="flex flex-1 flex-col">
       <ScreenBackRow
-        href={`/clients/${detalle.clientId}`}
-        label="Volver al cliente"
+        href={desdeLista ? "/apartados" : `/clients/${detalle.clientId}`}
+        label={desdeLista ? `Volver a ${words.plural.toLowerCase()}` : "Volver al cliente"}
         soloEnTelefono={false}
         acciones={<MenuDelApartado detalle={detalle} abierto={abierto} onHoja={setHoja} />}
       />

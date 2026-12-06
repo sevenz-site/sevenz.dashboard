@@ -6,14 +6,16 @@
 // ===========================================================================
 // WHY A COMPONENT OF ITS OWN AND NOT A FOURTH BRANCH OF `PagoCampos`
 //
-// `PagoCampos` registers ONE currency: the sheet opens from a currency's card and the chip is a
-// consequence of the amount («paga todo o no paga todo»). A layaway is the opposite on both
-// counts: it covers the WHOLE sale, every currency at once (APARTADO-PLAN, «"Apartado" vale para
-// la venta entera: elegirlo descarta lo registrado en las otras monedas, y la hoja enseña
-// todas»), and the chip is a real choice, not something the amount decides. Folding that into
-// `PagoCampos` would put a second model of money inside the file that already carries the
-// sale's and the catalogue order's. So the sheet swaps components when the chip is touched, and
-// touching «De contado» or «Fiado o crédito» here swaps back (`onTipo`).
+// `PagoCampos` registers a payment whose chip is a consequence of the amount («paga todo o no
+// paga todo»). In a layaway the chip is a real choice, not something the amount decides, and it
+// carries its own fields (deadline, installments, retention). Folding that into `PagoCampos` would
+// put a second model of money inside the file that already carries the sale's and the catalogue
+// order's. So the sheet swaps components when the chip is touched, and touching «De contado» or
+// «Fiado o crédito» here swaps back (`onTipo`).
+//
+// PER CURRENCY SINCE 4063d5c (2026-12-04). Until then «Apartado» covered the WHOLE sale, every
+// currency at once; now each currency's card sets aside its own part, like the catalogue order of
+// frame 14. This comment said «the whole sale» until 2026-12-06.
 //
 // ===========================================================================
 // WHAT THE FRAMES DRAW THAT IS NOT HERE YET, said so it is not assumed

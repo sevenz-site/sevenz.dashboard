@@ -18,6 +18,7 @@ import { apartadoDe } from "@/lib/reports/apartados";
 import { etiquetaDelRango, rangoDe, textoDelRango } from "@/lib/reports/rango";
 import { ReportesFacturacion } from "@/components/dashboard/reportes-facturacion";
 import { cargarFacturacion } from "@/lib/reports/facturacion";
+import { cargarAbonosAApartados } from "@/lib/reports/abonos-a-apartados";
 import { ReportesInventario } from "@/components/dashboard/reportes-inventario";
 import { cargarInventario } from "@/lib/reports/inventario";
 import {
@@ -268,6 +269,18 @@ export default async function ReportesPage({
       ])
     : [null, null, null, null, null];
 
+  // «ABONOS A APARTADOS» (CT-186, stage 5): the period and the client filter apply, like every
+  // Facturación block but the two closes. A failed read costs the block, never the tab.
+  const abonosAApartados =
+    apartado === "facturacion"
+      ? await cargarAbonosAApartados({ supabase, ownerId: user!.id, rango, clientId: selected?.id ?? null })
+          .then((r) => (r.hayApartados ? r.porLibro : null))
+          .catch((e: unknown) => {
+            console.error("[reportes] abonos a apartados:", e instanceof Error ? e.message : e);
+            return null;
+          })
+      : null;
+
   const productoElegido =
     (productosParaBuscar ?? []).find((p) => p.id === producto)?.name ?? null;
 
@@ -425,6 +438,7 @@ export default async function ReportesPage({
           cierreDelMes={cierreDelMes}
           desgloseDelMes={desgloseDelMes}
           country={ownerCountry}
+          abonosAApartados={abonosAApartados}
         />
       ) : null}
 

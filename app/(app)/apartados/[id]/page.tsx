@@ -24,10 +24,19 @@ export const metadata = { title: "Detalle del apartado — Sevenz" };
 // EVERY FIGURE IS DERIVED FROM THE ROWS by the same functions the server actions use
 // (`layawayBook`, `layawayStatus`, `installmentStatuses`), so what the screen offers is what the
 // database will accept.
-export default async function ApartadoDetallePage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ApartadoDetallePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  // `entregar=1`: «Entregar» was tapped on a card (profile or list, stage 5), open its sheet.
+  // `desde=lista`: the back arrow returns to `/apartados` instead of the client.
+  searchParams: Promise<{ entregar?: string; desde?: string }>;
+}) {
   if (!isSupabaseConfigured()) return <SetupNotice />;
 
   const { id } = await params;
+  const { entregar, desde } = await searchParams;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
   const supabase = await createClient();
   const {
@@ -231,5 +240,5 @@ export default async function ApartadoDetallePage({ params }: { params: Promise<
     paused: !escribe,
   };
 
-  return <ApartadoDetalle detalle={detalle} />;
+  return <ApartadoDetalle detalle={detalle} abrirEntregar={entregar === "1"} desdeLista={desde === "lista"} />;
 }

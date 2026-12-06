@@ -369,6 +369,14 @@ export type EventProps = {
     action: "payment" | "delivery" | "cancel" | "deadline" | "delete" | "restore";
     reason: LayawayRejectionReason;
   };
+  // Business question: which filter does the owner open the list for? If «Por entregar»
+  // dominates, the list exists to deliver, and Inicio's card could land there directly. A gesture,
+  // sent from the browser, so a floor. Filed under the owner.
+  "Layaway List Filtered": {
+    filter: "all" | "in_progress" | "to_deliver" | "overdue";
+    // How many layaways the chosen pill holds.
+    count: number;
+  };
 
   // ── The steps of the owner's funnels. Gestures, so they go through the browser
   // and are a floor; what was saved is counted by the server events above. ───────
@@ -562,7 +570,7 @@ export type EventProps = {
   "History Filtered": { filter: "type" | "status" | "date" | "clear_date" | "currency"; value?: string };
   "Report Filter Applied": { filter: "client" | "product" | "supplier" };
 
-  "Home Card Tapped": { card: "balance" | "sales" | "orders"; destination: string };
+  "Home Card Tapped": { card: "balance" | "sales" | "layaways" | "orders"; destination: string };
   "Balance Visibility Toggled": { card: "balance" | "sales"; visible: boolean };
   "Calculator Used": { action: "opened" | "shared" };
   "Notifications Opened": { items_count: number };
