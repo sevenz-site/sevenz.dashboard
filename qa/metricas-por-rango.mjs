@@ -184,6 +184,82 @@ try {
   check("2z. limpieza: no queda nada de la prueba en dev", (count ?? 0) === 0, String(count));
 }
 
+// ── 2-CO. THE SAME, FOR A COLOMBIAN BUSINESS: ONE LEDGER, `currency` NULL ──
+// Added by the v0.16.0 checklist (2026-12-08): everything above runs on a Venezuelan owner,
+// and the Colombian ledger is the one whose rows carry no currency at all. A range metric
+// that keyed on 'USD'/'EUR' would read zero there and nothing would look wrong.
+//   Luis: an 80.000 fiado 40 days ago (7-day term), a 30.000 fiado 3 days ago (15-day term),
+//   and a 20.000 abono 2 days ago. He owes 90.000.
+let ownerCo = null;
+const clientesCo = [];
+try {
+  const correo = `zz-metricas-rango-co-${tag}@example.com`;
+  const { data: u, error: eU } = await admin.auth.admin.createUser({
+    email: correo, email_confirm: true,
+    user_metadata: { business_name: "ZZ QA rango CO", first_name: "Luz", last_name: "QA", country: "CO", whatsapp: "573000000003" },
+  });
+  if (eU) throw new Error(`createUser: ${eU.message}`);
+  ownerCo = u.user.id;
+  await admin.from("owners").update({ country: "CO" }).eq("id", ownerCo);
+  const { data: c, error: eC } = await admin.from("clients").insert({ owner_id: ownerCo, name: "ZZ Luis rango" }).select("id").single();
+  if (eC) throw new Error(`clients: ${eC.message}`);
+  const luis = c.id;
+  clientesCo.push(luis);
+  const movCo = async (type, amount, diasAtras, plazo = null) => {
+    const { error } = await admin.from("movements").insert({
+      client_id: luis, created_by: ownerCo, type, amount, currency: null, source: "manual",
+      created_at: new Date(Date.now() - diasAtras * DIA).toISOString(), plazo_dias: plazo,
+    });
+    if (error) throw new Error(`movements: ${error.message}`);
+  };
+  await movCo("charge", 80000, 40, 7);
+  await movCo("charge", 30000, 3, 15);
+  await movCo("payment", 20000, 2);
+  const { error: eR } = await admin.rpc("recalc_client_running_balance", { p_client_id: luis });
+  if (eR) throw new Error(`recalc: ${eR.message}`);
+
+  const { db: dueno } = await comoDueno(correo);
+  const leer = (rango, estadoEnRango) =>
+    cargarFacturacion({ supabase: dueno, ownerId: ownerCo, rango, dosLibros: false, effectiveRate: null, estadoEnRango });
+  const fila = (f, clave) => f.clientesPorPlazo[clave].find((x) => x.clientId === luis);
+
+  const sinFecha = await leer({ ...entre(45, 0), total: true }, false);
+  check("2-CO a. SIN FECHA: Por cobrar 90.000 en pesos, y ningún libro de dólares ni euros",
+    sinFecha.porCobrar.COP === 90000 && !sinFecha.porCobrar.USD && !sinFecha.porCobrar.EUR, JSON.stringify(sinFecha.porCobrar));
+  check("2-CO b. SIN FECHA: Luis en «Plazo vencido» por 90.000", fila(sinFecha, "vencido")?.monto === 90000,
+    JSON.stringify(sinFecha.plazos) + " " + JSON.stringify(fila(sinFecha, "vencido")));
+
+  const viejo = await leer(entre(50, 20), true);
+  check("2-CO c. DE HACE 50 A HACE 20 DÍAS: Por cobrar al final del rango = 80.000 (el abono y el fiado nuevo vinieron después)",
+    viejo.porCobrar.COP === 80000 && !viejo.porCobrar.USD && !viejo.porCobrar.EUR, JSON.stringify(viejo.porCobrar));
+  check("2-CO d. DE HACE 50 A HACE 20 DÍAS: Luis «Plazo vencido» por 60.000, lo que todavía debe de ese fiado",
+    fila(viejo, "vencido")?.monto === 60000, JSON.stringify(viejo.plazos) + " " + JSON.stringify(fila(viejo, "vencido")));
+
+  const diez = await leer(entre(10, 0), true);
+  check("2-CO e. ÚLTIMOS 10 DÍAS: Luis «Por vencer» por 30.000; ya no «vencido»",
+    fila(diez, "porVencer")?.monto === 30000 && diez.plazos.vencido === 0,
+    JSON.stringify(diez.plazos) + " " + JSON.stringify(fila(diez, "porVencer")));
+  check("2-CO f. ÚLTIMOS 10 DÍAS: Por cobrar termina hoy, así que es el saldo de hoy (90.000)",
+    diez.porCobrar.COP === 90000, JSON.stringify(diez.porCobrar));
+
+  const vacio = await leer(entre(20, 15), true);
+  check("2-CO g. UN RANGO SIN FIADOS: ningún cliente en Plazos, y Por cobrar sigue siendo lo que se debía ese día (80.000)",
+    Object.values(vacio.plazos).every((n) => n === 0) && vacio.porCobrar.COP === 80000,
+    JSON.stringify(vacio.plazos) + " " + JSON.stringify(vacio.porCobrar));
+} catch (e) {
+  check("2-CO. la prueba colombiana corrió entera", false, e instanceof Error ? e.message : String(e));
+} finally {
+  if (clientesCo.length) {
+    await admin.from("movements").delete().in("client_id", clientesCo);
+    await admin.from("clients").delete().in("id", clientesCo);
+  }
+  if (ownerCo) await admin.auth.admin.deleteUser(ownerCo);
+  const { count } = clientesCo.length
+    ? await admin.from("clients").select("id", { count: "exact", head: true }).in("id", clientesCo)
+    : { count: 0 };
+  check("2-CO z. limpieza: no queda nada de la prueba colombiana en dev", (count ?? 0) === 0, String(count));
+}
+
 // ── 3. A WHOLE-HISTORY RANGE RANKS LIKE NO DATE, ON REAL DEV DATA ─────────
 try {
   const email = env.QA_OWNER_EMAIL;
