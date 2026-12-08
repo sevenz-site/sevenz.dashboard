@@ -1,18 +1,13 @@
-import Image from "next/image";
 import { notFound, redirect } from "next/navigation";
-import { ImageOff } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
-import { ChipConTono } from "@/components/dashboard/chip-de-estado";
-import { alDiaDelPago, formatBs } from "@/lib/exchange-rate/format";
-import { formatDateTime, zonaDelNegocio } from "@/lib/format";
+import { zonaDelNegocio } from "@/lib/format";
+import { LayawayPaymentCard } from "@/components/layaways/layaway-payment-card";
 import { layawayWords } from "@/lib/layaways/naming";
-import { percentLabel } from "@/lib/layaways/percent";
-import { methodLabel } from "@/lib/payments/methods";
-import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
+import type { PriceCurrency } from "@/lib/products/price";
 
 export const metadata = { title: "Abono del apartado — Sevenz" };
 
@@ -23,6 +18,9 @@ export const metadata = { title: "Abono del apartado — Sevenz" };
 // apartado, todo monto va con su porcentaje»), the bolívares exactly as typed when it was paid in
 // bolívares (CLAUDE.md, «SIEMPRE MANDA EL MONTO QUE TECLEÓ EL TENDERO»), the method, the photo and
 // the description. «Compartir» is not here until stage 6 gives the customer a link to land on.
+//
+// THE CARD AND THE PHOTO live in `components/layaways/layaway-payment-card.tsx` since 2026-12-08,
+// shared with the customer's copy of this screen (stage 6). Moved unchanged.
 //
 // NOT IN ANY FRAME: this screen was built without a design and is listed for a Figma frame before
 // the release goes out.
@@ -88,9 +86,6 @@ export default async function AbonoDelApartadoPage({
     photoUrl = firmada?.signedUrl ?? null;
   }
 
-  const metodo = methodLabel(pago.payment_method, currency);
-  const tecleadoEnBs = pago.entry_currency === "VES" && pago.entry_amount != null;
-
   return (
     <div className="flex flex-1 flex-col">
       <ScreenBackRow href={`/apartados/${apartado.id}`} label={`Volver al ${words.lower}`} soloEnTelefono={false} />
@@ -100,60 +95,22 @@ export default async function AbonoDelApartadoPage({
           <p className="text-xs text-muted-foreground">{cliente}</p>
         </div>
 
-        <div className="flex flex-col gap-3 rounded-[14px] border p-4">
-          <Fila rotulo="Fecha">{formatDateTime(pago.created_at, zona)}</Fila>
-          {pago.is_initial ? (
-            <Fila rotulo="Tipo">
-              <ChipConTono tono="azul">{country === "CO" ? "Al separar" : "Al apartar"}</ChipConTono>
-            </Fila>
-          ) : null}
-          <Fila rotulo="Abonó">
-            <span className="flex flex-col items-end">
-              <span className="font-semibold tabular-nums">
-                {tecleadoEnBs ? formatBs(Number(pago.entry_amount)) : formatPriceAmount(amount, currency)}
-              </span>
-              {tecleadoEnBs ? (
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  {alDiaDelPago(formatPriceAmount(amount, currency))}
-                </span>
-              ) : null}
-            </span>
-          </Fila>
-          <Fila rotulo="Del total">{total > 0 ? `${percentLabel(amount, total)} de ${formatPriceAmount(total, currency)}` : "—"}</Fila>
-          <Fila rotulo="Método de pago">{metodo ?? "Sin registrar"}</Fila>
-          {pago.description ? <Fila rotulo="Descripción">{pago.description}</Fila> : null}
-        </div>
-
-        <div className="flex flex-col gap-2">
-          <span className="text-xs text-muted-foreground">Foto</span>
-          {photoUrl ? (
-            <a href={photoUrl} target="_blank" rel="noopener noreferrer">
-              <Image
-                src={photoUrl}
-                alt="Foto del abono"
-                width={640}
-                height={360}
-                unoptimized
-                className="h-[137px] w-full rounded-xl border object-cover"
-              />
-            </a>
-          ) : (
-            <div className="flex h-24 w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed bg-muted/40 text-muted-foreground">
-              <ImageOff className="size-5" aria-hidden />
-              <span className="text-xs">Sin foto adjunta</span>
-            </div>
-          )}
-        </div>
+        <LayawayPaymentCard
+          createdAt={pago.created_at}
+          zona={zona}
+          country={country}
+          isInitial={pago.is_initial === true}
+          currency={currency}
+          amount={amount}
+          entryCurrency={pago.entry_currency}
+          entryAmount={pago.entry_amount == null ? null : Number(pago.entry_amount)}
+          paymentMethod={pago.payment_method}
+          description={pago.description}
+          total={total}
+          photoUrl={photoUrl}
+        />
       </div>
     </div>
   );
 }
 
-function Fila({ rotulo, children }: { rotulo: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-start justify-between gap-3">
-      <span className="shrink-0 text-xs leading-5 text-muted-foreground">{rotulo}</span>
-      <span className="text-right text-sm break-words">{children}</span>
-    </div>
-  );
-}

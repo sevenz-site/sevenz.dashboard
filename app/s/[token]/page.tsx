@@ -828,7 +828,17 @@ export default async function SharedBalancePage({
             in sight without scrolling past the catalogue (risk W5 of APARTADO-PLAN.md). Frame 13
             draws the section alone and does not say where it goes; this place is ours. */}
         {apartados && apartados.length > 0 ? (
-          <TusApartados token={token} layaways={apartados} country={shared.owner_country} />
+          <TusApartados
+            token={token}
+            // The payments' photo paths and notes stay on the server: TusApartados is a client
+            // component, so everything passed here is readable in the page's payload, and the
+            // cards draw neither. Only the payment's own screen shows them.
+            layaways={apartados.map((l) => ({
+              ...l,
+              payments: l.payments.map((p) => ({ ...p, photoPath: null, description: null })),
+            }))}
+            country={shared.owner_country}
+          />
         ) : null}
 
         <FeedbackBanner token={token} />

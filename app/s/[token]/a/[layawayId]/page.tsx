@@ -14,8 +14,9 @@
 //     (decision B of 2026-12-03, the base is the total).
 //   · «Abonado» and «Falta para retirar» carry their percentage, and each payment its «% del total»
 //     (owner's rule of 2026-12-03).
-//   · The payments are plain rows, without the frame's chevron: there is no customer screen for a
-//     single layaway payment, and a chevron that opens nothing is a tap that does nothing.
+//   · Each payment opens its own screen (`abonos/[paymentId]`), the owner's without actions.
+//     Owner's decision of 2026-12-08, «Hacer la pantalla», asked because frame 26 draws the chevron
+//     and no frame draws where it goes.
 //   · Only frame 26's state («En curso») is drawn. Paid, overdue, partly delivered, delivered and
 //     cancelled reuse the owner's blocks in the customer's voice: a notice on top for paid, overdue
 //     and cancelled, and «Qué pasó con lo abonado» instead of «Pagos» once cancelled. The owner's
@@ -175,6 +176,7 @@ export default async function ApartadoDelCliente({
                 return (
                   <FilaMovimiento
                     key={p.id}
+                    href={`/s/${token}/a/${l.id}/abonos/${p.id}`}
                     fecha={dia(p.createdAt)}
                     chip={p.isInitial ? (country === "CO" ? "Al separar" : "Al apartar") : null}
                     arriba={

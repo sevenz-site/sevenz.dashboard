@@ -34,6 +34,10 @@ export type SharedLayawayPayment = {
   entryCurrency: string | null;
   entryAmount: number | null;
   paymentMethod: string | null;
+  // From migration 242; `null` before it runs. The storage path, never signed here: the page that
+  // shows the photo signs it on the server.
+  photoPath: string | null;
+  description: string | null;
   isInitial: boolean;
   createdAt: string;
 };
@@ -87,6 +91,8 @@ export function parseSharedLayaways(data: unknown, today: string): SharedLayaway
       entryCurrency: sOrNull(p.entry_currency),
       entryAmount: nOrNull(p.entry_amount),
       paymentMethod: sOrNull(p.payment_method),
+      photoPath: sOrNull(p.photo_path),
+      description: sOrNull(p.description),
       isInitial: p.is_initial === true,
       createdAt: String(p.created_at),
     }));
