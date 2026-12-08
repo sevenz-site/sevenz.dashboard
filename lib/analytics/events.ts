@@ -613,6 +613,14 @@ export type EventProps = {
   "AI Report Rated": Loose;
   // Owner's request of 2026-11-17: a link per recommendation. See reportes-asistente.tsx.
   "Assistant Link Clicked": { enlace: string; posicion: number };
+  // v0.16.0 (2026-12-07): going into a past close. A month picked in the month card's selector,
+  // a week opened from a month's sheet, a day opened from a week's sheet. `current`: the span
+  // holds today. Business question next to its calls in `reportes-cierres-sheet.tsx`.
+  "Report Close Level Opened": {
+    level: "month" | "week" | "day";
+    source: "month_selector" | "month_sheet" | "week_sheet";
+    current: boolean;
+  };
   // Two buttons, one event. `shared_balance`: the balance link, sent by
   // `app/api/share-contact/route.ts`, where its business question is written.
   // `catalog`: the catalogue's header since v0.14.0, sent through `/api/public-event`;

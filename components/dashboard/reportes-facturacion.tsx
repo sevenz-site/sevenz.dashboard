@@ -27,12 +27,14 @@ import { MetodosDePago } from "@/components/dashboard/reportes-metodos-de-pago";
 import {
   BotonDelOjo,
   ReportesCierreDelDia,
+  ReportesCierreDeLaSemana,
   ReportesCierreDelMes,
   type DesgloseDelCierre,
 } from "@/components/dashboard/reportes-cierre-del-mes";
 import type { CierreDelDia, CierreDelMes, FilaDelDia } from "@/lib/reports/cierre-del-mes";
 import type { PorLibro } from "@/lib/reports/abonos-a-apartados";
 import { layawayWords } from "@/lib/layaways/naming";
+import type { MesDelSelector, Tramo } from "@/lib/reports/cierres-por-tramo";
 import type {
   ClavePlazo,
   ClienteDePlazo,
@@ -270,6 +272,12 @@ export function ReportesFacturacion({
   ventasDelDia,
   cierreDelMes,
   desgloseDelMes,
+  mesInicial,
+  meses,
+  mesDelWhatsapp,
+  semana,
+  cierreDeLaSemana,
+  desgloseDeLaSemana,
   country,
   abonosAApartados,
 }: {
@@ -285,8 +293,15 @@ export function ReportesFacturacion({
   desgloseDelDia: DesgloseDelCierre | null;
   desgloseDelMes: DesgloseDelCierre | null;
   ventasDelDia: FilaDelDia[];
-  /** The last closed month. Null: not drawn. */
+  /** The month the card opens on (current, or the last closed from the WhatsApp). Null: not drawn. */
   cierreDelMes: CierreDelMes | null;
+  mesInicial: MesDelSelector;
+  meses: MesDelSelector[];
+  mesDelWhatsapp: { year: number; month: number };
+  /** This week, Monday to today (2026-12-07). Null: not drawn. */
+  semana: Tramo;
+  cierreDeLaSemana: Omit<CierreDelMes, "mes"> | null;
+  desgloseDeLaSemana: DesgloseDelCierre | null;
   country: string | null;
   /**
    * Bs por dólar y por euro, para la segunda línea de cada tarjeta.
@@ -397,11 +412,27 @@ export function ReportesFacturacion({
           />
         </section>
       ) : null}
+      {/* The week, between the day and the month (frame 1 of section 2510:1206, 2026-12-07). */}
+      {cierreDeLaSemana ? (
+        <section id="cierre-de-la-semana" className="flex scroll-mt-28 flex-col pt-3">
+          <ReportesCierreDeLaSemana
+            cierre={cierreDeLaSemana}
+            desglose={desgloseDeLaSemana}
+            semana={semana}
+            country={country}
+            oculto={oculto}
+            onAlternarOculto={alternarOculto}
+          />
+        </section>
+      ) : null}
       {cierreDelMes ? (
         <section id="cierre-del-mes" className="flex scroll-mt-28 flex-col pt-3">
           <ReportesCierreDelMes
             cierre={cierreDelMes}
             desglose={desgloseDelMes}
+            mesInicial={mesInicial}
+            meses={meses}
+            mesDelWhatsapp={mesDelWhatsapp}
             country={country}
             oculto={oculto}
             onAlternarOculto={alternarOculto}

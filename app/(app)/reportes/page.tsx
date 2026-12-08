@@ -28,6 +28,13 @@ import {
   hoyDelNegocio,
   ultimoMesCerrado,
 } from "@/lib/reports/cierre-del-mes";
+import {
+  mesDelNegocio,
+  mesDelSelector,
+  mesesDelSelector,
+  primerInstanteConMovimientos,
+  semanaEnCurso,
+} from "@/lib/reports/cierres-por-tramo";
 import { redirect } from "next/navigation";
 import { ALIAS_DE_SECCION, SECCIONES, type Seccion } from "@/lib/reports/secciones";
 import { cargarProveedores } from "@/lib/reports/proveedores";
@@ -234,9 +241,10 @@ export default async function ReportesPage({
       : null;
 
   // «Cierre del día» and «Cierre de …», at the top of Facturación since the owner's request of
-  // 2026-11-17 (the month was in Inventario until then). The month is the last CLOSED one and
-  // the same computation the `cierre_mensual` WhatsApp sends; the day is today so far at the
-  // business. Both ignore the range picked above. A failure costs the card, never the tab.
+  // 2026-11-17 (the month was in Inventario until then), and the week between them since
+  // 2026-12-07. The month is the same computation the `cierre_mensual` WhatsApp sends (which
+  // month the card opens on is decided below); the day is today so far at the business. All
+  // ignore the range picked above. A failure costs the card, never the tab.
   //
   // NOT WITH A CLIENT PICKED: both are the whole business, and under «Mostrando solo Ana» a
   // business-wide figure reads as hers.
@@ -259,15 +267,47 @@ export default async function ReportesPage({
       dosLibros: ownerRate !== null,
       soloTransacciones: true,
     });
-  const [cierreDelMes, cierreDelDia, ventasDelDia, desgloseDelMes, desgloseDelDia] = conCierres
+  // THE WEEK AND THE MONTH OF THE CARDS (owner's request of 2026-12-07, section 2510:1206).
+  // The week is Monday to today. The month is the CURRENT one («Con el mes corriente por
+  // defecto»), except when the `cierre_mensual` WhatsApp sent him here (`seccion=cierre-del-mes`,
+  // what its `margen` alias becomes above): then the last closed month, the one the message
+  // states, so the card and the message show the same figure.
+  const semana = semanaEnCurso(ahora, ownerCountry);
+  const mesInicial =
+    seccion === "cierre-del-mes"
+      ? mesDelSelector(mesCerrado.year, mesCerrado.month, ahora, ownerCountry)
+      : mesDelSelector(hoy.year, hoy.month, ahora, ownerCountry);
+  const mesDelCierre = mesDelNegocio(mesInicial.year, mesInicial.month, ownerCountry);
+  const [
+    cierreDelMes,
+    cierreDelDia,
+    ventasDelDia,
+    desgloseDelMes,
+    desgloseDelDia,
+    cierreDeLaSemana,
+    desgloseDeLaSemana,
+    primerMovimiento,
+  ] = conCierres
     ? await Promise.all([
-        cargarCierreDelMes(supabase, user!.id, ownerCountry, mesCerrado).catch(fallaDelCierre("cierre del mes")),
+        cargarCierreDelMes(supabase, user!.id, ownerCountry, mesDelCierre).catch(fallaDelCierre("cierre del mes")),
         cargarCierreDelDia(supabase, user!.id, ownerCountry, hoy).catch(fallaDelCierre("cierre del día")),
         cargarVentasDelDia(supabase, user!.id, ownerCountry, hoy).catch(fallaDelCierre("ventas del día")),
-        desgloseDe(mesCerrado.desdeUtc, mesCerrado.hastaExclusivoUtc).catch(fallaDelCierre("desglose del mes")),
+        desgloseDe(mesDelCierre.desdeUtc, mesDelCierre.hastaExclusivoUtc).catch(fallaDelCierre("desglose del mes")),
         desgloseDe(hoy.desdeUtc, hoy.hastaExclusivoUtc).catch(fallaDelCierre("desglose del día")),
+        // The loader only reads the span's bounds; the month fields are filled so the type holds.
+        cargarCierreDelMes(supabase, user!.id, ownerCountry, {
+          year: hoy.year,
+          month: hoy.month,
+          monthName: "",
+          desdeUtc: semana.desdeUtc,
+          hastaExclusivoUtc: semana.hastaExclusivoUtc,
+        }).catch(fallaDelCierre("cierre de la semana")),
+        desgloseDe(semana.desdeUtc, semana.hastaExclusivoUtc).catch(fallaDelCierre("desglose de la semana")),
+        // A failure only shortens the selector to the current month.
+        primerInstanteConMovimientos(supabase, user!.id).catch(fallaDelCierre("primer movimiento")),
       ])
-    : [null, null, null, null, null];
+    : [null, null, null, null, null, null, null, null];
+  const mesesDelCierre = mesesDelSelector(primerMovimiento, ahora, ownerCountry);
 
   // «ABONOS A APARTADOS» (CT-186, stage 5): the period and the client filter apply, like every
   // Facturación block but the two closes. A failed read costs the block, never the tab.
@@ -437,6 +477,12 @@ export default async function ReportesPage({
           ventasDelDia={ventasDelDia ?? []}
           cierreDelMes={cierreDelMes}
           desgloseDelMes={desgloseDelMes}
+          mesInicial={mesInicial}
+          meses={mesesDelCierre}
+          mesDelWhatsapp={{ year: mesCerrado.year, month: mesCerrado.month }}
+          semana={semana}
+          cierreDeLaSemana={cierreDeLaSemana}
+          desgloseDeLaSemana={desgloseDeLaSemana}
           country={ownerCountry}
           abonosAApartados={abonosAApartados}
         />
