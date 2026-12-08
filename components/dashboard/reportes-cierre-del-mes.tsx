@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, CircleDollarSign, Eye, EyeOff, TriangleAlert, Undo2 } from "lucide-react";
 import { IconoDeAbono, IconoDeFiado } from "@/components/dashboard/iconos-de-movimiento";
 import type { Facturacion } from "@/lib/reports/facturacion";
@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { track } from "@/lib/mixpanel";
 import {
   ledgersOfCountry,
+  MONTHS,
   type CierreDelDia,
   type CierreDelMes,
   type FilaDelDia,
@@ -70,9 +71,11 @@ export function ReportesCierreDelMes({
   country,
   oculto,
   onAlternarOculto,
+  abiertaAlInicio,
 }: {
   cierre: CierreDelMes;
   desglose: DesgloseDelCierre | null;
+  abiertaAlInicio: boolean;
   /** The month the card opens on: the current one, or the last closed one from the WhatsApp. */
   mesInicial: MesDelSelector;
   /** Frame 2: from this month back to the first one with movements, newest first. */
@@ -109,13 +112,18 @@ export function ReportesCierreDelMes({
   }
 
   const { cierre, desglose } = datos;
+  // THE TITLE AND THE EMPTY LINE NAME THE SELECTED MONTH, not the loaded one: while November
+  // loads, the data is still December's, and the card said «Cierre de noviembre» over «En
+  // diciembre no registraste nada» (seen by the owner on 2026-12-08).
+  const nombreDelMes = MONTHS[mes.month - 1];
   const esElDelWhatsapp = mes.year === mesDelWhatsapp.year && mes.month === mesDelWhatsapp.month;
 
   return (
     <TarjetaDeCierre
-      titulo={`Cierre de ${cierre.mes.monthName}`}
+      titulo={`Cierre de ${nombreDelMes}`}
       subtitulo={`${mes.texto}. Ya descuenta las devoluciones.`}
-      vacio={mes.enCurso ? `En ${cierre.mes.monthName} todavía no registraste nada.` : `En ${cierre.mes.monthName} no registraste nada.`}
+      vacio={mes.enCurso ? `En ${nombreDelMes} todavía no registraste nada.` : `En ${nombreDelMes} no registraste nada.`}
+      abiertaAlInicio={abiertaAlInicio}
       libros={cierre.libros}
       desglose={desglose}
       lineasSinCosto={cierre.lineasSinCosto}
@@ -149,7 +157,7 @@ export function ReportesCierreDelMes({
             tipo: "semanas",
             year: mes.year,
             month: mes.month,
-            titulo: `Cierre de ${cierre.mes.monthName}`,
+            titulo: `Cierre de ${nombreDelMes}`,
             subtitulo: mes.texto,
           }}
           country={country}
@@ -169,9 +177,11 @@ export function ReportesCierreDeLaSemana({
   country,
   oculto,
   onAlternarOculto,
+  abiertaAlInicio,
 }: {
   cierre: Omit<CierreDelMes, "mes">;
   desglose: DesgloseDelCierre | null;
+  abiertaAlInicio: boolean;
   /** This week, Monday to today (`semanaEnCurso`). */
   semana: Tramo;
   country: string | null;
@@ -183,6 +193,7 @@ export function ReportesCierreDeLaSemana({
       titulo={semana.titulo}
       subtitulo={semana.subtitulo}
       vacio="Esta semana todavía no registraste nada."
+      abiertaAlInicio={abiertaAlInicio}
       libros={cierre.libros}
       desglose={desglose}
       lineasSinCosto={cierre.lineasSinCosto}
@@ -221,7 +232,9 @@ export function ReportesCierreDelDia({
   country,
   oculto,
   onAlternarOculto,
+  abiertaAlInicio,
 }: {
+  abiertaAlInicio: boolean;
   cierre: CierreDelDia;
   desglose: DesgloseDelCierre | null;
   ventas: FilaDelDia[];
@@ -235,6 +248,7 @@ export function ReportesCierreDelDia({
       // «Lunes 7 dic. · hasta ahora», frame 1 of 2026-12-07 (it said «7 dic. 2026» before).
       subtitulo={`${cierre.dia.nombre} · hasta ahora`}
       vacio="Hoy no registraste nada."
+      abiertaAlInicio={abiertaAlInicio}
       libros={cierre.libros}
       desglose={desglose}
       lineasSinCosto={cierre.lineasSinCosto}
@@ -316,6 +330,19 @@ function SelectorDeMes({
   );
 }
 
+/**
+ * EVERY CLOSE IS AN ACCORDION — owner's request of 2026-12-08: *«Todos los cierres deben ser
+ * accordiones»*. His answers the same day: only the day's opens by itself (*«Solo el del día
+ * abierto»*), and a closed one shows its title, its dates and «Total vendido» (*«Título, fecha
+ * y total vendido»*), so a closed card still answers «how much did I sell».
+ *
+ * THE EYE STAYS OUTSIDE THE TOGGLE: a button inside a button is invalid HTML, and tapping the
+ * eye must hide the amounts, not fold the card. The chevron is a second hit area for the same
+ * toggle, kept out of the tab order so a keyboard meets one control, not two.
+ *
+ * OPEN OR CLOSED IS NOT REMEMBERED between visits, like the eye: each visit starts with the
+ * day open, which is what he asked for.
+ */
 function TarjetaDeCierre({
   titulo,
   subtitulo,
@@ -328,6 +355,7 @@ function TarjetaDeCierre({
   oculto,
   onAlternarOculto,
   avisoDeWhatsapp,
+  abiertaAlInicio,
   selector = null,
   cargando = false,
   error = null,
@@ -344,61 +372,136 @@ function TarjetaDeCierre({
   oculto: boolean;
   onAlternarOculto: () => void;
   avisoDeWhatsapp: boolean;
+  abiertaAlInicio: boolean;
   /** The month selector, between the title and the figures (frame 1). */
   selector?: React.ReactNode;
-  /** A new month is loading: the figures dim instead of jumping. */
+  /**
+   * A new month is loading. THE OLD FIGURES ARE NOT SHOWN WHILE IT LOADS: dimmed, they still
+   * read as the new month's, and on 2026-12-08 the owner saw «Cierre de noviembre» above «En
+   * diciembre no registraste nada» for a second.
+   */
   cargando?: boolean;
   error?: string | null;
   pie: React.ReactNode;
 }) {
+  const [abierta, setAbierta] = useState(abiertaAlInicio);
+  const cuerpo = useId();
   const conLibros = ledgersOfCountry(country).some((l) => conActividad(l, libros, desglose));
+  const alternar = () => setAbierta((v) => !v);
 
   return (
     <div className="flex flex-col gap-3 rounded-[10px] border p-3">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <p className="text-sm font-medium">{titulo}</p>
-          <p className="text-xs text-muted-foreground">{subtitulo}</p>
-        </div>
+      <div className="flex items-start gap-2">
+        <button
+          type="button"
+          onClick={alternar}
+          aria-expanded={abierta}
+          aria-controls={cuerpo}
+          className="flex min-w-0 flex-1 flex-col gap-0.5 text-left"
+        >
+          <span className="text-sm font-medium">{titulo}</span>
+          <span className="text-xs text-muted-foreground">{subtitulo}</span>
+          {!abierta ? (
+            <TotalCerrado libros={libros} desglose={desglose} country={country} oculto={oculto} cargando={cargando} />
+          ) : null}
+        </button>
         <BotonDelOjo oculto={oculto} onClick={onAlternarOculto} />
+        <button
+          type="button"
+          onClick={alternar}
+          tabIndex={-1}
+          aria-hidden
+          className="flex size-8 shrink-0 items-center justify-center text-muted-foreground"
+        >
+          <ChevronDown className={cn("size-5 transition-transform", abierta && "rotate-180")} />
+        </button>
       </div>
 
-      {selector}
+      {abierta ? (
+        <div id={cuerpo} className="flex flex-col gap-3">
+          {selector}
 
-      {error ? (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      ) : (
-        <div className={cn("transition-opacity", cargando && "pointer-events-none opacity-40")} aria-busy={cargando}>
-          <ResumenDelCierre
-            libros={libros}
-            desglose={desglose}
-            lineasSinCosto={lineasSinCosto}
-            country={country}
-            oculto={oculto}
-            vacio={vacio}
-          />
-        </div>
-      )}
-
-      {avisoDeWhatsapp && conLibros && !completo && !cargando && !error ? (
-        <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-500">
-          <TriangleAlert className="mt-px size-4 shrink-0" aria-hidden />
-          <div className="flex min-w-0 flex-col gap-0.5">
-            <p className="font-semibold">Menos del 80 % de lo vendido tiene costo.</p>
-            <p>
-              Esta ganancia está incompleta y no te llegará por WhatsApp. Escribe el costo en la ficha de
-              cada producto.
+          {error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
             </p>
-          </div>
+          ) : cargando ? (
+            <div className="flex flex-col gap-2" aria-busy>
+              <span className="sr-only">Cargando…</span>
+              <div className="h-4 w-2/3 animate-pulse rounded bg-muted" />
+              <div className="h-16 animate-pulse rounded-lg bg-muted" />
+              <div className="h-4 w-1/2 animate-pulse rounded bg-muted" />
+            </div>
+          ) : (
+            <ResumenDelCierre
+              libros={libros}
+              desglose={desglose}
+              lineasSinCosto={lineasSinCosto}
+              country={country}
+              oculto={oculto}
+              vacio={vacio}
+            />
+          )}
+
+          {avisoDeWhatsapp && conLibros && !completo && !cargando && !error ? (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-500">
+              <TriangleAlert className="mt-px size-4 shrink-0" aria-hidden />
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <p className="font-semibold">Menos del 80 % de lo vendido tiene costo.</p>
+                <p>
+                  Esta ganancia está incompleta y no te llegará por WhatsApp. Escribe el costo en la ficha
+                  de cada producto.
+                </p>
+              </div>
+            </div>
+          ) : null}
+
+          {/* The frame puts the action at the right of the card's last line. It stays even with
+              nothing registered: its sheet then says so. */}
+          {pie ? <div className="flex justify-end">{pie}</div> : null}
         </div>
       ) : null}
-
-      {/* The frame puts the action at the right of the card's last line. It stays even with
-          nothing registered: its sheet then says so. */}
-      {pie ? <div className="flex justify-end">{pie}</div> : null}
     </div>
+  );
+}
+
+/**
+ * The line a CLOSED close shows under its dates: «Total vendido» of each book that sold, with its
+ * flag and how many sales. The same figure as the first line of the open card, from the same data.
+ */
+function TotalCerrado({
+  libros: porLibro,
+  desglose,
+  country,
+  oculto,
+  cargando,
+}: {
+  libros: Partial<Record<CierreLedger, LibroDelCierre>>;
+  desglose: DesgloseDelCierre | null;
+  country: string | null;
+  oculto: boolean;
+  cargando: boolean;
+}) {
+  if (cargando) return <span className="mt-1 h-4 w-24 animate-pulse rounded bg-muted" aria-hidden />;
+  const conVentas = ledgersOfCountry(country).filter((l) => Number(porLibro[l]?.ventas ?? 0) > 0);
+  if (conVentas.length === 0) {
+    const algo = ledgersOfCountry(country).some((l) => conActividad(l, porLibro, desglose));
+    return <span className="mt-1 text-xs text-muted-foreground">{algo ? "Sin ventas" : "Sin movimientos"}</span>;
+  }
+  return (
+    <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+      {conVentas.map((l) => (
+        <span key={l} className="flex items-center gap-1.5">
+          <CurrencyFlagIcon currency={l} className="size-4 shrink-0" />
+          <span className="text-sm font-medium tabular-nums">
+            {oculto ? "•••••" : formatPriceAmount(Number(porLibro[l]?.vendido ?? 0), l)}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            · {porLibro[l]?.ventas} {porLibro[l]?.ventas === 1 ? "venta" : "ventas"}
+          </span>
+        </span>
+      ))}
+    </span>
   );
 }
 

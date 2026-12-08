@@ -263,6 +263,7 @@ function TituloDeBloque({
 export function ReportesFacturacion({
   datos,
   periodoTexto,
+  rangoTotal,
   tasas,
   cierreDelDia,
   desgloseDelDia,
@@ -275,9 +276,15 @@ export function ReportesFacturacion({
   semana,
   cierreDeLaSemana,
   desgloseDeLaSemana,
+  cierreAbierto,
   country,
 }: {
   datos: Facturacion;
+  /**
+   * Which close starts open (they are accordions since 2026-12-08): the day's, unless the page
+   * was reached through a close's own anchor, e.g. the `cierre_mensual` WhatsApp.
+   */
+  cierreAbierto: "dia" | "semana" | "mes";
   /** Today so far, and its sales (`lib/reports/cierre-del-mes.ts`). Null: not drawn. */
   cierreDelDia: CierreDelDia | null;
   /** The four types of each close (Facturación's own arithmetic over its span). */
@@ -305,6 +312,10 @@ export function ReportesFacturacion({
   // así que las frases lo pegan tal cual. Escribir «en {periodoTexto}» daba
   // «en del 28 sep al 27 oct», que se vio en pantalla el 2026-10-27.
   periodoTexto: string;
+  // No date chosen in the filter: the four «state» metrics read today's state,
+  // as before 2026-12-08, and their copy says so. A legacy `?periodo=7d` counts
+  // as no date here (see `estadoEnRango` in the page).
+  rangoTotal: boolean;
 }) {
   // ── EL OJO TACHADO DEL FRAME (nodo `1502:10315`) ──────────────────
   //
@@ -397,6 +408,7 @@ export function ReportesFacturacion({
             cierre={cierreDelDia}
             desglose={desgloseDelDia}
             ventas={ventasDelDia}
+            abiertaAlInicio={cierreAbierto === "dia"}
             country={country}
             oculto={oculto}
             onAlternarOculto={alternarOculto}
@@ -410,6 +422,7 @@ export function ReportesFacturacion({
             cierre={cierreDeLaSemana}
             desglose={desgloseDeLaSemana}
             semana={semana}
+            abiertaAlInicio={cierreAbierto === "semana"}
             country={country}
             oculto={oculto}
             onAlternarOculto={alternarOculto}
@@ -424,6 +437,7 @@ export function ReportesFacturacion({
             mesInicial={mesInicial}
             meses={meses}
             mesDelWhatsapp={mesDelWhatsapp}
+            abiertaAlInicio={cierreAbierto === "mes"}
             country={country}
             oculto={oculto}
             onAlternarOculto={alternarOculto}
@@ -479,8 +493,15 @@ export function ReportesFacturacion({
                 antes. El peor caso es un tendero que abre Reportes y cree
                 que casi nadie le debe. Lo del periodo lo contestan «Fiados»
                 y «Abonos», más abajo. */}
+            {/* SINCE 2026-12-08 IT FOLLOWS THE RANGE, but as «what was owed
+                when the range ended», not «debt born in the range». That is
+                what keeps the worst case above away: the debt from before is
+                still in the figure, and a range that ends today shows exactly
+                today's balance. */}
             <p className="text-xs leading-4 text-muted-foreground">
-              Total de lo que te deben. No cambia con el periodo que elijas.
+              {rangoTotal
+                ? "Total de lo que te deben."
+                : "Lo que te debían al final del periodo, incluida la deuda de antes."}
             </p>
           </div>
         )}
@@ -562,29 +583,10 @@ export function ReportesFacturacion({
               { nombre: "Devolución", clase: "bg-warning" },
             ]}
           />
-          {/* «DE CONTADO Y FIADOS POR CATÁLOGO» — frame 2189:31547, owner's answer of
-              2026-11-17. The figure did not change: everything that went through catalogue
-              orders, credit and cash (his decision of 2026-10-29). Under «Ventas de contado»
-              it could read larger than the cash total beside it; the label now says what it
-              counts and the card lives with the counts. */}
-          <div className="flex gap-3">
-            {libros.map((l) => (
-              <TarjetaDeMonto
-                key={l}
-                rotulo="De contado y fiados por catálogo"
-                valor={datos.ventasPorCatalogo[l] ?? 0}
-                libro={l}
-                oculto={oculto}
-                tasas={tasas}
-                color="text-brand-sales"
-                // THE ICON IS «CATÁLOGO»'S IN THE BOTTOM BAR, owner's request of 2026-10-29:
-                // the frame specifies `package_2`, and `Package` is the one `mobile-nav.tsx`
-                // uses for the catalogue tab. Two drawings for the same thing on one screen ask
-                // him to learn two. The green stays.
-                icono={<Package className="size-4 text-brand-sales" aria-hidden />}
-              />
-            ))}
-          </div>
+          {/* NO «DE CONTADO Y FIADOS POR CATÁLOGO» CARDS SINCE v0.16.0. They lived here from
+              2026-11-17 (frame 2189:31547) until the owner removed them on 2026-12-08:
+              *«Cards "De contado y fiados por catálogo, elimínalas»*. The figure itself
+              (`ventasPorCatalogo`) is still computed: the assistant's facts read it. */}
         </div>
       </section>
 
@@ -673,7 +675,12 @@ export function ReportesFacturacion({
           24px with its label and the box icon on the first line; the money waiting, muted at
           16px with its flag, and the chevron on the second. */}
       <section id="pedidos" className="flex scroll-mt-28 flex-col">
-        <TituloDeBloque texto="Pedidos" />
+        <TituloDeBloque
+          texto="Pedidos"
+          // With a date chosen the card counts only the orders that arrived in it, so it can
+          // read less than the bell (2026-12-08). The line says which ones it counts.
+          subtitulo={rangoTotal ? undefined : `Los que llegaron ${periodoTexto} y aún no atiendes.`}
+        />
         <Link
           href="/productos/ordenes"
           className="flex flex-col gap-1 rounded-[10px] border px-3 py-3 transition-colors active:bg-accent"
@@ -719,7 +726,11 @@ export function ReportesFacturacion({
           DEBAJO de la cabecera pegada, que mide 112px colapsada. Ver
           `lib/reports/secciones.ts`. */}
       <section id="plazos" className="flex scroll-mt-28 flex-col">
-        <TituloDeBloque texto="Plazos de pago" />
+        <TituloDeBloque
+          texto="Plazos de pago"
+          // With a date chosen, only the open fiados made in it (2026-12-08, migration 240).
+          subtitulo={rangoTotal ? undefined : `Solo los fiados que hiciste ${periodoTexto}.`}
+        />
         <div className="grid grid-cols-2 gap-3">
           {/* LOS CUATRO ICONOS Y SUS DOS COLORES salen del frame `1618:12530`,
               leído el 2026-10-27. No son decorativos: separan «hay que
@@ -757,7 +768,14 @@ export function ReportesFacturacion({
           // YA NO LLEVA EL PERIODO, porque la lista ya no depende de él: el
           // puntaje mide toda la historia del cliente. Prometer un rango que
           // no se aplica es la clase de rótulo que hace dudar de la cifra.
-          subtitulo="Tus clientes con mejor puntaje de crédito, de toda su historia contigo."
+          //
+          // WITH A DATE CHOSEN IT FOLLOWS IT (2026-12-08): only the fiados closed in the range
+          // are judged, and the line says so instead of promising the whole history.
+          subtitulo={
+            rangoTotal
+              ? "Tus clientes con mejor puntaje de crédito, de toda su historia contigo."
+              : `Tus clientes con mejor puntaje de crédito, contando los fiados que cerraron ${periodoTexto}.`
+          }
         />
         {datos.mejoresPagadores.length === 0 ? (
           <EmptyState
@@ -770,7 +788,11 @@ export function ReportesFacturacion({
             // arriba. Y dice la razón de verdad: el puntaje necesita fiados
             // CERRADOS para existir, así que un negocio joven --o uno que
             // solo vende de contado-- no tiene a nadie que calificar.
-            subtitle="Un cliente califica cuando ha cerrado algún fiado. Todavía no hay ninguno con historial suficiente."
+            subtitle={
+              rangoTotal
+                ? "Un cliente califica cuando ha cerrado algún fiado. Todavía no hay ninguno con historial suficiente."
+                : `Ningún cliente cerró un fiado ${periodoTexto}.`
+            }
           >
             {/* EL ESTADO VACÍO OFRECE LA ACCIÓN, no solo informa. Encargo del
                 dueño el 2026-10-27: *«al seleccionar el botón "Registrar

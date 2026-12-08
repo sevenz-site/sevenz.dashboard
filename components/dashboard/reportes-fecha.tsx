@@ -82,12 +82,29 @@ export function ReportesFechaFiltro({
     aplicar(desde, hasta);
   }
 
+  // «QUITAR FECHA» GOES BACK TO THE TOTAL, the default since 2026-12-08
+  // (`lib/reports/rango.ts`). It drops the legacy `?periodo=` too: left behind,
+  // a WhatsApp link's `periodo=7d` would come back the moment the dates go.
+  function quitar() {
+    registrarRango("quitar");
+    const next = new URLSearchParams(params.toString());
+    next.delete("desde");
+    next.delete("hasta");
+    next.delete("periodo");
+    startTransition(() => {
+      router.replace(`/reportes?${next.toString()}`);
+      setAbierta(false);
+    });
+  }
+
   return (
     <FechaSheet
       abierta={abierta}
       onAbiertaChange={setAbierta}
-      inicial={{ from: rango.desde, to: rango.hasta }}
+      // The total range opens an empty calendar: nothing was chosen.
+      inicial={rango.total ? undefined : { from: rango.desde, to: rango.hasta }}
       onElegir={elegir}
+      onQuitar={rango.total ? undefined : quitar}
       trigger={
         <button
           type="button"

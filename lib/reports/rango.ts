@@ -13,10 +13,17 @@
 // enlace de ayer abriría el informe con otro periodo y sin decir nada.
 //
 // ───────────────────────────────────────────────────────────────────────
-// POR DEFECTO, LOS ÚLTIMOS 30 DÍAS
+// POR DEFECTO, TODO: SIN FECHA PUESTA (desde 2026-12-08)
 //
-// Es lo que el subtítulo del frame promete --«durante los últimos 30 días»--
-// y lo que el tendero ve antes de tocar nada.
+// Owner's decision of 2026-12-08: *«En filtros por defecto pon el filtro
+// vacío, sin fecha para que el rango sea un total»*. It displaces the default
+// of 30 days set on 2026-10-27 (the frame's «durante los últimos 30 días»).
+// With no `?desde=`/`?hasta=` the range runs from the business's first
+// movement or sale to the end of today and carries `total: true`, so a reader
+// can tell «everything» apart from a range that happens to be long.
+//
+// THE OLD `?periodo=7d|30d` STILL MEANS 7 OR 30 DAYS. WhatsApp buttons approved
+// by Meta carry `periodo=7d` and cannot be edited (lib/whatsapp/destinos.ts).
 //
 // ───────────────────────────────────────────────────────────────────────
 // LAS FECHAS SE INTERPRETAN EN LA ZONA DEL NAVEGADOR, no en UTC
@@ -30,7 +37,11 @@
 const DIA_MS = 24 * 60 * 60 * 1000;
 export const DIAS_POR_DEFECTO = 30;
 
-export type Rango = { desde: Date; hasta: Date };
+// `total`: no date was chosen, so the range is the whole history. The metrics
+// that are «today's state» (Por cobrar, Plazos, Pedidos, Mejores pagadores)
+// skip every range filter when it is set, and read exactly what they read
+// before 2026-12-08: the WhatsApp templates quote those figures.
+export type Rango = { desde: Date; hasta: Date; total?: boolean };
 
 /** `2026-10-27` -> ese día a las 00:00 LOCALES. `null` si no es una fecha. */
 export function deISO(valor: string | undefined | null): Date | null {
@@ -82,21 +93,31 @@ function finDelDia(d: Date): Date {
 export function rangoDe(
   params: { desde?: string; hasta?: string; periodo?: string },
   ahora: Date = new Date(),
+  // The business's first movement or sale (`primerInstanteConMovimientos`).
+  // Only read for the total range; `null` (an empty business) starts it today.
+  primerInstante: string | null = null,
 ): Rango {
   const porDefecto = (dias: number): Rango => ({
     desde: inicioDelDia(new Date(ahora.getTime() - (dias - 1) * DIA_MS)),
     hasta: finDelDia(ahora),
   });
+  const total = (): Rango => {
+    const primero = primerInstante ? new Date(primerInstante) : null;
+    const desde = primero && !Number.isNaN(primero.getTime()) && primero < ahora ? primero : ahora;
+    return { desde: inicioDelDia(desde), hasta: finDelDia(ahora), total: true };
+  };
 
   // EL `?periodo=` VIEJO SIGUE VALIENDO, para no romper un enlace guardado.
   if (!params.desde && !params.hasta) {
     if (params.periodo === "7d") return porDefecto(7);
-    return porDefecto(DIAS_POR_DEFECTO);
+    if (params.periodo === "30d") return porDefecto(DIAS_POR_DEFECTO);
+    return total();
   }
 
   const a = deISO(params.desde);
   const b = deISO(params.hasta);
-  if (!a && !b) return porDefecto(DIAS_POR_DEFECTO);
+  // An unreadable date falls back to the default, which is now the total.
+  if (!a && !b) return total();
 
   // UNA SOLA PUNTA ES UN SOLO DÍA, que es lo que un calendario de rango
   // devuelve en cuanto se toca la primera fecha. Enseñar el informe de ese día
@@ -155,6 +176,7 @@ const corto = (d: Date) => `${d.getDate()} ${MES_CORTO[d.getMonth()]}`;
  * que se acaba de pulsar, no obligar a comprobar la fecha mentalmente.
  */
 export function textoDelRango(r: Rango, ahora: Date = new Date()): string {
+  if (r.total) return "desde que empezaste";
   if (aISO(r.desde) === aISO(r.hasta)) {
     return aISO(r.desde) === aISO(ahora) ? "hoy" : `el ${corto(r.desde)}`;
   }
@@ -173,6 +195,9 @@ export function textoDelRango(r: Rango, ahora: Date = new Date()): string {
  * SALEN DE LA MISMA COMPARACIÓN, así que no pueden decir días distintos.
  */
 export function etiquetaDelRango(r: Rango, ahora: Date = new Date()): string {
+  // The chip with no date says «Fecha», like every other date filter in the
+  // app (movement-type-filter.tsx): it invites a choice instead of naming one.
+  if (r.total) return "Fecha";
   if (aISO(r.desde) === aISO(r.hasta)) {
     return aISO(r.desde) === aISO(ahora) ? "Hoy" : corto(r.desde);
   }
