@@ -34,6 +34,8 @@ export const SECCIONES = {
   // ── Facturación ──────────────────────────────────────────────────────
   // The order of the screen since the owner's frame of 2026-11-17 (2189:28237).
   "cierre-del-dia": { tab: "facturacion", titulo: "Cierre del día" },
+  // Between the two since 2026-12-07 (frame 1 of section 2510:1206).
+  "cierre-de-la-semana": { tab: "facturacion", titulo: "Cierre de la semana" },
   "cierre-del-mes": { tab: "facturacion", titulo: "Cierre del mes" },
   // `cartera` KEEPS ITS ADDRESS though the block now reads «Por cobrar» (owner's request of
   // 2026-11-17): the `negocio_resumen` WhatsApp button lands on `seccion=cartera`, an address
