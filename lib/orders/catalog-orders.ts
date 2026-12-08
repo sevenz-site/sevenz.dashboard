@@ -129,15 +129,23 @@ export function estaDescartado(order: Pick<CatalogOrderRow, "status">): boolean 
 // pendientes» sin que nada falle.
 const ESTADOS_YA_ATENDIDOS = "(registered,discarded)";
 
+// `llegadosEntre`: only the orders that ARRIVED in that window (Reportes with a
+// date chosen, owner's request of 2026-12-08). Left out -- the bell, the
+// Pedidos link, Reportes with no date -- it counts every unattended order.
+export type VentanaDePedidos = { desdeIso: string; hastaIso: string };
+
 export async function countUnregisteredOrders(
   supabase: SupabaseClient,
   ownerId: string,
+  llegadosEntre: VentanaDePedidos | null = null,
 ): Promise<number> {
-  const { count, error } = await supabase
+  let q = supabase
     .from("catalog_orders")
     .select("id", { count: "exact", head: true })
     .eq("owner_id", ownerId)
     .not("status", "in", ESTADOS_YA_ATENDIDOS);
+  if (llegadosEntre) q = q.gte("created_at", llegadosEntre.desdeIso).lte("created_at", llegadosEntre.hastaIso);
+  const { count, error } = await q;
 
   // A failure counts as zero rather than throwing: this number decorates a
   // link and a bell, and neither is worth taking a screen down for. The real
@@ -167,12 +175,17 @@ export async function countUnregisteredOrders(
 export async function pendingOrdersMoney(
   supabase: SupabaseClient,
   ownerId: string,
+  // The same window as `countUnregisteredOrders`, so the count and the money
+  // of the card always speak of the same orders.
+  llegadosEntre: VentanaDePedidos | null = null,
 ): Promise<{ currency: string; amount: number } | null> {
-  const { data: ordenes, error } = await supabase
+  let q = supabase
     .from("catalog_orders")
     .select("id")
     .eq("owner_id", ownerId)
     .not("status", "in", ESTADOS_YA_ATENDIDOS);
+  if (llegadosEntre) q = q.gte("created_at", llegadosEntre.desdeIso).lte("created_at", llegadosEntre.hastaIso);
+  const { data: ordenes, error } = await q;
   if (error || !ordenes?.length) {
     if (error) console.error("[orders] dinero sin atender:", error.message);
     return null;

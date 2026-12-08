@@ -44,8 +44,10 @@ import { cn } from "@/lib/utils";
 // client across the counter does not see the business's money. Both eyes read the same
 // `useHiddenBalances` store. Counts (layaways, orders) are not money and are never hidden.
 //
-// ── «VENTAS»: THE LAST 30 DAYS ─────────────────────────────────────────────
-// Owner's decision of 2026-10-28: the same period Reportes opens with, so the figure does not
+// ── «VENTAS»: EVERYTHING SINCE THE FIRST SALE ───────────────────────────────
+// Owner's decision of 2026-12-08: *«En el home todo muestra totales, sin rango de fechas»*. It
+// displaces his decision of 2026-10-28 (the last 30 days) and keeps its reason: this is the
+// period Reportes opens with -- since the same day, no date at all -- so the figure does not
 // change under the shopkeeper's finger when he taps it.
 // ═══════════════════════════════════════════════════════════════════════
 
@@ -194,7 +196,7 @@ export function InicioResumenCards({
           <span className="min-w-0 truncate text-sm text-muted-foreground">
             {/* WITHOUT A RATE NO EQUIVALENCE IS INVENTED: none in Colombia, and in Venezuela
                 bolívares from an old rate would be worse than nothing. */}
-            {oculto ? "Ventas ocultas" : tasa != null ? formatBsHoy(ventas * tasa) : "Últimos 30 días"}
+            {oculto ? "Ventas ocultas" : tasa != null ? formatBsHoy(ventas * tasa) : "Desde que empezaste"}
           </span>
         }
       >

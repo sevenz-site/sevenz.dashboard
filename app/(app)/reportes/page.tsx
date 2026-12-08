@@ -125,12 +125,28 @@ export default async function ReportesPage({
   // Cualquier valor desconocido cae en el de por defecto en vez de reventar:
   // estos parámetros van en una URL que el dueño puede compartir o teclear
   // mal, y un informe no vale una pantalla caída.
-  const rango = rangoDe({ desde, hasta, periodo });
-  const apartado = apartadoDe(tab);
-  const periodoTexto = textoDelRango(rango);
-
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
+
+  // THE FIRST MOVEMENT OR SALE, read before the range: with no date chosen the
+  // range runs from it (owner's decision of 2026-12-08, `lib/reports/rango.ts`).
+  // The month selector of the closes reads the same answer further down. A
+  // failure starts the total range today, which reads as an empty period and
+  // not as a broken screen.
+  const primerInstante = await primerInstanteConMovimientos(supabase, user!.id).catch((e: Error) => {
+    console.error("[reportes] primer movimiento:", e.message);
+    return null;
+  });
+  const rango = rangoDe({ desde, hasta, periodo }, new Date(), primerInstante);
+  // POR COBRAR, PEDIDOS, PLAZOS AND MEJORES PAGADORES FOLLOW A DATE THE OWNER
+  // CHOSE (2026-12-08), and only that. The legacy `?periodo=7d` comes from
+  // WhatsApp buttons Meta approved: `negocio_resumen` states «Plazos vencidos»
+  // over every fiado and opens this screen with `periodo=7d`, so cutting Plazos
+  // to those seven days would contradict the message on the screen it opens
+  // (CLAUDE.md, «Cada cambio en Reportes se evalúa contra las plantillas»).
+  const estadoEnRango = Boolean(desde || hasta) && !rango.total;
+  const apartado = apartadoDe(tab);
+  const periodoTexto = textoDelRango(rango);
 
   const [clients, { data: owner }, ownerRate] = await Promise.all([
     // PL-34: every row, not the first 1,000 (lib/supabase/read-all.ts).
@@ -182,6 +198,7 @@ export default async function ReportesPage({
           // combinado de un negocio con dos libros. `null` en Colombia.
           effectiveRate: ownerRate?.effectiveRate ?? null,
           clientId: selected?.id ?? null,
+          estadoEnRango,
         })
       : null;
 
@@ -303,8 +320,8 @@ export default async function ReportesPage({
           hastaExclusivoUtc: semana.hastaExclusivoUtc,
         }).catch(fallaDelCierre("cierre de la semana")),
         desgloseDe(semana.desdeUtc, semana.hastaExclusivoUtc).catch(fallaDelCierre("desglose de la semana")),
-        // A failure only shortens the selector to the current month.
-        primerInstanteConMovimientos(supabase, user!.id).catch(fallaDelCierre("primer movimiento")),
+        // Read once at the top, for the range. A failure (null) only shortens the selector.
+        Promise.resolve(primerInstante),
       ])
     : [null, null, null, null, null, null, null, null];
   const mesesDelCierre = mesesDelSelector(primerMovimiento, ahora, ownerCountry);
@@ -359,7 +376,7 @@ export default async function ReportesPage({
       <ScreenHeader
         title="Reportes"
         subtitle={`Comportamiento de clientes y productos ${periodoTexto}.`}
-        action={<ReportesDescargar mesDelCierre={mesCerrado.monthName} />}
+        action={<ReportesDescargar mesDelCierre={mesCerrado.monthName} primerInstante={primerInstante} />}
         search={
           // ── EL BUSCADOR SOLO EN FACTURACION ─────────────────────────
           //
@@ -471,6 +488,7 @@ export default async function ReportesPage({
         <ReportesFacturacion
           datos={facturacion}
           periodoTexto={periodoTexto}
+          rangoTotal={!estadoEnRango}
           tasas={tasas}
           cierreDelDia={cierreDelDia}
           desgloseDelDia={desgloseDelDia}
@@ -483,6 +501,11 @@ export default async function ReportesPage({
           semana={semana}
           cierreDeLaSemana={cierreDeLaSemana}
           desgloseDeLaSemana={desgloseDeLaSemana}
+          // The closes are accordions (2026-12-08): the day's starts open, unless a link
+          // landed on another close (the `cierre_mensual` WhatsApp lands on the month).
+          cierreAbierto={
+            seccion === "cierre-del-mes" ? "mes" : seccion === "cierre-de-la-semana" ? "semana" : "dia"
+          }
           country={ownerCountry}
           abonosAApartados={abonosAApartados}
         />
