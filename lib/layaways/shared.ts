@@ -143,3 +143,19 @@ export function parseSharedLayaways(data: unknown, today: string): SharedLayaway
     };
   });
 }
+
+/**
+ * The total of a currency, the base of every percentage on the customer's screens: the lines not
+ * released, or every line once cancelled (all of them are released then). The owner's detail
+ * computes the same in `apartado-detalle.tsx`.
+ */
+export function totalDelApartado(l: SharedLayaway, c: string): number {
+  const cancelado = l.status === "cancelled";
+  return (
+    Math.round(
+      l.lines
+        .filter((x) => x.currency === c && (cancelado || !x.releasedAt))
+        .reduce((s, x) => s + Math.round(x.quantity * x.unitPrice * 100) / 100, 0) * 100,
+    ) / 100
+  );
+}

@@ -19,16 +19,19 @@
 //     and retention.
 //   · A delivered layaway's «Eliminar» explains why it cannot go (no frame draws that case).
 //
+// THE PRODUCTS, «PAGOS», «QUÉ PASÓ CON LO ABONADO» AND «PRÓXIMAS CUOTAS» BLOCKS live in
+// `components/layaways/layaway-blocks.tsx` since 2026-12-08, shared with the customer's detail
+// (stage 6). Moved unchanged: this screen draws exactly what it drew before.
+//
 // WHAT THE FRAMES DRAW THAT IS NOT HERE YET
 //
 //   · «Compartir», in every state: it opens the customer's link, which is stage 6. A button
 //     that leads nowhere is worse than none (CT-92). Owner's decision of 2026-12-04.
 // ===========================================================================
 
-import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronRight, Info, MoreVertical } from "lucide-react";
+import { Info, MoreVertical } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -48,11 +51,16 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { ChipConTono } from "@/components/dashboard/chip-de-estado";
-import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
-import { NOMBRE } from "@/components/dashboard/pago-campos";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
-import { PromoChip, PromoPrice } from "@/components/public/promo-price";
+import {
+  FilaMovimiento,
+  ProductosDeLaMoneda,
+  QuePasoConLoAbonado,
+  TablaDeCuotas,
+  TarjetaDePagos,
+  FilaDato,
+} from "@/components/layaways/layaway-blocks";
 import { AbonarApartadoSheet } from "@/components/dashboard/apartado-abonar-sheet";
 import { EntregarApartadoSheet } from "@/components/dashboard/apartado-entregar-sheet";
 import { CancelarApartadoSheet } from "@/components/dashboard/apartado-cancelar-sheet";
@@ -61,17 +69,11 @@ import { PreguntaDeInventario, lineasConSumado, type DecisionDeInventario } from
 import { eliminarApartado } from "@/app/(app)/apartados/actions";
 import { alDiaDelPago, formatBs } from "@/lib/exchange-rate/format";
 import { dayInZone, zonaDelNegocio } from "@/lib/format";
-import {
-  LAYAWAY_STATUS_LABEL,
-  LAYAWAY_STATUS_TONE,
-  type LayawayBookRow,
-  type LayawayStatus,
-} from "@/lib/layaways/book";
+import { LAYAWAY_STATUS_LABEL, LAYAWAY_STATUS_TONE, type LayawayBookRow, type LayawayStatus } from "@/lib/layaways/book";
 import type { InstallmentRowStatus } from "@/lib/layaways/installment-status";
 import { layawayWords } from "@/lib/layaways/naming";
 import { percentLabel } from "@/lib/layaways/percent";
 import { joinWithY, retentionPhrase } from "@/lib/layaways/retention-phrase";
-import { formatCantidad } from "@/lib/products/cantidad";
 import { formatPriceAmount, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
 import { dayLabel } from "@/lib/promotions/rules";
 
@@ -145,7 +147,6 @@ export type DetalleDeApartado = {
 
 const ORDEN: PriceCurrency[] = ["USD", "EUR", "COP"];
 const r2 = (n: number) => Math.round(n * 100) / 100;
-const nombre = (c: PriceCurrency) => NOMBRE[c] ?? c;
 const MESES_LARGOS = [
   "enero", "febrero", "marzo", "abril", "mayo", "junio",
   "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
@@ -271,43 +272,16 @@ export function ApartadoDetalle({
         <div className="h-px w-full bg-border" />
 
         {monedas.map((c) => (
-          <section key={c} className="flex flex-col gap-3">
-            <h2 className="text-base font-semibold">Productos en {nombre(c)}</h2>
-            {detalle.lines
-              .filter((l) => l.currency === c)
-              .map((l) => (
-                <div key={l.id} className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 flex-1 flex-col gap-1">
-                    <span className="text-sm font-medium">{l.name}</span>
-                    <span className="text-xs text-muted-foreground tabular-nums">
-                      {formatCantidad(l.quantity)} × {formatPriceAmount(l.unitPrice, c)}
-                      {l.tier === "wholesale" ? " · al mayor" : l.tier === "retail" ? " · al detal" : ""}
-                    </span>
-                  </div>
-                  <div className="flex shrink-0 flex-col items-end gap-1">
-                    {/* THE DISCOUNT IS SEEN (CLAUDE.md, «Todo descuento se ve»), with the prices
-                        sealed in the line, never today's. */}
-                    <span className="flex flex-wrap items-center justify-end gap-1">
-                      {l.promoPercent ? <PromoChip percent={l.promoPercent} /> : null}
-                      <PromoPrice before={l.listPrice != null ? formatPriceAmount(r2(l.quantity * l.listPrice), c) : null}>
-                        <span className="text-sm font-semibold tabular-nums">{formatPriceAmount(valorDeLinea(l), c)}</span>
-                      </PromoPrice>
-                    </span>
-                    {l.deliveredAt ? (
-                      <ChipConTono tono="verde">Entregado</ChipConTono>
-                    ) : l.releasedAt ? (
-                      <ChipConTono tono="gris">Liberado</ChipConTono>
-                    ) : (
-                      <ChipConTono tono="azul">{detalle.country === "CO" ? "Separado" : "Apartado"}</ChipConTono>
-                    )}
-                  </div>
-                </div>
-              ))}
-          </section>
+          <ProductosDeLaMoneda
+            key={c}
+            currency={c}
+            lines={detalle.lines.filter((l) => l.currency === c)}
+            country={detalle.country}
+          />
         ))}
 
         {cancelado ? (
-          <QuePasoConLoAbonado detalle={detalle} totalDe={totalDe} />
+          <QuePasoConLoAbonado cancellations={detalle.cancellations} totalDe={totalDe} voz="dueno" />
         ) : (
           <section className="flex flex-col gap-3">
             <h2 className="text-base font-semibold">Pagos</h2>
@@ -451,178 +425,6 @@ function Aviso({ tono, children }: { tono: "verde" | "ambar" | "gris"; children:
       {tono === "verde" ? <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" /> : null}
       <p className="flex-1 text-sm">{children}</p>
     </div>
-  );
-}
-
-export function FilaDato({
-  rotulo,
-  children,
-  alinearArriba = false,
-}: {
-  rotulo: string;
-  children: React.ReactNode;
-  alinearArriba?: boolean;
-}) {
-  return (
-    <div className={`flex justify-between gap-3 ${alinearArriba ? "items-start" : "items-center"}`}>
-      <span className="shrink-0 text-xs text-muted-foreground">{rotulo}</span>
-      <span className="text-right text-sm">{children}</span>
-    </div>
-  );
-}
-
-function FilaConPorcentaje({
-  rotulo,
-  cifra,
-  pct,
-  verde = false,
-  total = false,
-}: {
-  rotulo: string;
-  cifra: string;
-  pct?: string | null;
-  verde?: boolean;
-  total?: boolean;
-}) {
-  return (
-    <div className="flex items-start justify-between gap-2">
-      <span className={total ? "text-sm font-medium" : "text-xs text-muted-foreground"}>{rotulo}</span>
-      <span className="flex flex-col items-end gap-0.5">
-        <span
-          className={`tabular-nums ${total ? "text-base font-semibold" : "text-sm"} ${verde ? "text-money-in" : ""}`}
-        >
-          {cifra}
-        </span>
-        {pct ? <span className="text-xs tabular-nums text-muted-foreground">{pct}</span> : null}
-      </span>
-    </div>
-  );
-}
-
-function TituloDeTarjeta({ currency }: { currency: PriceCurrency }) {
-  return (
-    <span className="flex items-center gap-1.5 text-sm font-medium">
-      En {nombre(currency)}
-      <CurrencyFlagIcon currency={currency} className="size-4 shrink-0" />
-    </span>
-  );
-}
-
-function TarjetaDePagos({ fila }: { fila: LayawayBookRow }) {
-  const c = fila.currency as PriceCurrency;
-  const f = (n: number) => formatPriceAmount(n, c);
-  return (
-    <div className="flex flex-col gap-2.5 rounded-[14px] border p-4">
-      <TituloDeTarjeta currency={c} />
-      <FilaConPorcentaje rotulo="Total" cifra={f(fila.total)} />
-      <FilaConPorcentaje rotulo="Abonado" cifra={f(fila.paid)} pct={percentLabel(fila.paid, fila.total)} verde />
-      {fila.charged > 0.005 ? (
-        <FilaConPorcentaje rotulo="Quedó como fiado" cifra={f(fila.charged)} pct={percentLabel(fila.charged, fila.total)} />
-      ) : null}
-      <div className="h-px w-full bg-border" />
-      <FilaConPorcentaje
-        rotulo="Falta para retirar"
-        cifra={f(Math.max(fila.remaining, 0))}
-        pct={percentLabel(Math.max(fila.remaining, 0), fila.total)}
-        total
-      />
-    </div>
-  );
-}
-
-// Frame 21: «Qué pasó con lo abonado», one card per currency that held money when cancelled.
-function QuePasoConLoAbonado({
-  detalle,
-  totalDe,
-}: {
-  detalle: DetalleDeApartado;
-  totalDe: (c: PriceCurrency) => number;
-}) {
-  const filas = ORDEN.flatMap((c) => detalle.cancellations.filter((x) => x.currency === c));
-  if (filas.length === 0) return null;
-  return (
-    <section className="flex flex-col gap-3">
-      <h2 className="text-base font-semibold">Qué pasó con lo abonado</h2>
-      {filas.map((x) => {
-        const f = (n: number) => formatPriceAmount(n, x.currency);
-        const t = totalDe(x.currency);
-        return (
-          <div key={x.currency} className="flex flex-col gap-2.5 rounded-[14px] border p-4">
-            <TituloDeTarjeta currency={x.currency} />
-            <FilaConPorcentaje rotulo="Abonado" cifra={f(x.held)} pct={percentLabel(x.held, t)} verde />
-            <FilaConPorcentaje rotulo="Devuelto" cifra={f(x.refunded)} pct={x.refunded > 0 ? percentLabel(x.refunded, t) : null} />
-            {x.toFiados > 0.005 ? <FilaConPorcentaje rotulo="A sus fiados" cifra={f(x.toFiados)} pct={percentLabel(x.toFiados, t)} /> : null}
-            {x.toCredit > 0.005 ? <FilaConPorcentaje rotulo="A su favor" cifra={f(x.toCredit)} pct={percentLabel(x.toCredit, t)} /> : null}
-            <div className="h-px w-full bg-border" />
-            <FilaConPorcentaje rotulo="Retenido" cifra={f(x.retained)} pct={x.retained > 0 ? percentLabel(x.retained, t) : null} total />
-          </div>
-        );
-      })}
-    </section>
-  );
-}
-
-function FilaMovimiento({
-  href,
-  fecha,
-  chip,
-  arriba,
-  abajo,
-}: {
-  href: string;
-  fecha: string;
-  chip: string | null;
-  arriba: React.ReactNode;
-  abajo: string;
-}) {
-  return (
-    <Link href={href} className="-mx-2 flex items-center gap-2 rounded-lg px-2 py-1 transition-colors hover:bg-muted/60">
-      <span className={`flex min-w-0 flex-1 flex-col ${chip ? "items-start gap-1" : ""}`}>
-        <span className="text-sm">{fecha}</span>
-        {chip ? <ChipConTono tono="gris">{chip}</ChipConTono> : null}
-      </span>
-      <span className="flex shrink-0 flex-col items-end gap-0.5 text-right">
-        {arriba}
-        <span className="text-xs tabular-nums text-muted-foreground">{abajo}</span>
-      </span>
-      <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-    </Link>
-  );
-}
-
-function TablaDeCuotas({ filas }: { filas: InstallmentRowStatus[] }) {
-  return (
-    <section className="flex flex-col gap-3">
-      <h2 className="text-base font-semibold">Próximas cuotas</h2>
-      <div className="flex items-start gap-2 text-xs text-muted-foreground">
-        <span className="w-7 shrink-0">N°</span>
-        <span className="w-16 shrink-0">Vence</span>
-        <span className="min-w-0 flex-1">Monto</span>
-        <span className="min-w-0 flex-1 text-right">Estado</span>
-      </div>
-      {filas.map((f) => {
-        const monto = joinWithY(f.parts.map((p) => formatPriceAmount(p.amount, p.currency as PriceCurrency)));
-        const falta = joinWithY(
-          f.parts.filter((p) => p.missing > 0.005).map((p) => formatPriceAmount(p.missing, p.currency as PriceCurrency)),
-        );
-        return (
-          <div key={f.dueDate} className="flex items-center gap-2 text-xs">
-            <span className="w-7 shrink-0 tabular-nums">{f.position}</span>
-            <span className="w-16 shrink-0">{dayLabel(f.dueDate)}</span>
-            <span className="min-w-0 flex-1 tabular-nums">{monto}</span>
-            <span className="flex min-w-0 flex-1 justify-end">
-              {f.status === "paid" ? (
-                <ChipConTono tono="verde">Pagado</ChipConTono>
-              ) : f.status === "overdue" ? (
-                <ChipConTono tono="ambar">Falta {falta}</ChipConTono>
-              ) : (
-                <ChipConTono tono="azul">Dentro del plazo</ChipConTono>
-              )}
-            </span>
-          </div>
-        );
-      })}
-    </section>
   );
 }
 

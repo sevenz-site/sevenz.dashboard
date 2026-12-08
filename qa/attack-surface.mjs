@@ -454,6 +454,10 @@ export const MANIFEST = {
     get_shared_days_since_payment: "public",
     // the client's link, by token
     get_shared_open_charges: "public",
+    // 241 (CT-186, stage 6): the client's layaways, by token. Resolves the client through
+    // share_links and returns only his layaways; an unknown token returns null. The detail page
+    // looks the layaway up inside this answer, never by the id in the URL alone.
+    get_shared_layaways: "public",
     // public catalogue, by token
     get_shared_product: "public",
     // 226: the logo for the balance link's preview card, by token. Read-only: it returns

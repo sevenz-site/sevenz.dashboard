@@ -20,18 +20,39 @@ export function joinWithY(parts: string[]): string {
   return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} y ${parts.at(-1)}` : (parts[0] ?? "");
 }
 
-export function retentionPhrase(
+/** «$6,00 (10 %) y €1,50 (10 %)», or `null` when nothing is kept. */
+function keptFigures(
   retentions: { currency: PriceCurrency; amount: number; entryCurrency: string | null; entryAmount: number | null }[],
   totalOf: (c: PriceCurrency) => number,
-): string {
+): string | null {
   const kept = retentions.filter((r) => r.amount > 0);
-  if (kept.length === 0) return "Devuelves todo lo abonado";
-  return `Retienes ${joinWithY(
+  if (kept.length === 0) return null;
+  return joinWithY(
     ORDEN.flatMap((c) => {
       const r = kept.find((x) => x.currency === c);
       if (!r) return [];
       const figure = r.entryCurrency === "VES" && r.entryAmount != null ? formatBs(r.entryAmount) : formatPriceAmount(r.amount, c);
       return [`${figure} (${percentLabel(r.amount, totalOf(c))})`];
     }),
-  )}`;
+  );
+}
+
+export function retentionPhrase(
+  retentions: { currency: PriceCurrency; amount: number; entryCurrency: string | null; entryAmount: number | null }[],
+  totalOf: (c: PriceCurrency) => number,
+): string {
+  const figures = keptFigures(retentions, totalOf);
+  return figures ? `Retienes ${figures}` : "Devuelves todo lo abonado";
+}
+
+// THE SAME AGREEMENT IN THE CUSTOMER'S VOICE (stage 6): frames 13 and 26 write «el negocio se
+// queda con el 10 % de lo abonado», and decision B makes the base the total, so the figures are the
+// owner's ones above: «El negocio se queda con $6,00 (10 %)». Same function, so the two faces
+// cannot quote different amounts for the same layaway.
+export function retentionPhraseForClient(
+  retentions: { currency: PriceCurrency; amount: number; entryCurrency: string | null; entryAmount: number | null }[],
+  totalOf: (c: PriceCurrency) => number,
+): string {
+  const figures = keptFigures(retentions, totalOf);
+  return figures ? `El negocio se queda con ${figures}` : "El negocio te devuelve todo lo abonado";
 }

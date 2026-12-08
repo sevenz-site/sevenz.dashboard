@@ -7,7 +7,7 @@ import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { matchesFilter, sortForList, type LayawayCard, type LayawayFilter } from "@/lib/layaways/cards";
 import { layawayWords } from "@/lib/layaways/naming";
 import { track } from "@/lib/mixpanel";
-import { cn } from "@/lib/utils";
+import { FilterPill } from "@/components/layaways/filter-pill";
 
 // THE LIST OF EVERY LIVE LAYAWAY (CT-186, stage 5) -- frame 22b (`2424:26807`) and its web
 // 22bw (`2429:32321`). Opened from the «Apartados» card of Inicio.
@@ -41,10 +41,9 @@ export function ApartadosLista({ cards, country }: { cards: LayawayCard[]; count
             const n = cards.filter((c) => matchesFilter(c, f.clave)).length;
             const activo = filtro === f.clave;
             return (
-              <button
+              <FilterPill
                 key={f.clave}
-                type="button"
-                aria-pressed={activo}
+                activo={activo}
                 onClick={() => {
                   if (activo) return;
                   // WHICH FILTER DO THEY OPEN THE LIST FOR? If «Por entregar» dominates, the list
@@ -53,13 +52,9 @@ export function ApartadosLista({ cards, country }: { cards: LayawayCard[]; count
                   track("Layaway List Filtered", { filter: f.clave, count: n });
                   setFiltro(f.clave);
                 }}
-                className={cn(
-                  "rounded-full border px-3 py-1.5 text-xs font-medium leading-4 outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  activo ? "border-brand-primary bg-brand-primary text-white" : "bg-background",
-                )}
               >
                 {f.rotulo} ({n})
-              </button>
+              </FilterPill>
             );
           })}
         </div>

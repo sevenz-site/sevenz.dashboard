@@ -48,6 +48,9 @@ import {
   type LedgerDisplay,
 } from "@/lib/exchange-rate/movement-display";
 import { FeedbackBanner } from "@/components/public/feedback-banner";
+import { TusApartados } from "@/components/public/tus-apartados";
+import { parseSharedLayaways, type SharedLayaway } from "@/lib/layaways/shared";
+import { dayInZone, zonaDelNegocio } from "@/lib/format";
 import { ShareDialogs } from "@/components/public/share-dialogs";
 import { ShareSettings } from "@/components/public/share-settings";
 import { PublicHeader } from "@/components/public/public-header";
@@ -415,6 +418,21 @@ export default async function SharedBalancePage({
       return null;
     }
     return typeof data === "number" ? data : null;
+  })();
+
+  // HIS LAYAWAYS (CT-186, stage 6), every state, from migration `241`. A separate function, like
+  // the two reads above, so a failure here cannot take the balance down with it.
+  //
+  // FAILS TOWARD NO SECTION: `null` (the read failed, or `241` is not run in this environment)
+  // draws nothing, which is yesterday's page. An empty list is a real answer -- he never set
+  // anything aside -- and draws nothing too.
+  const apartados: SharedLayaway[] | null = await (async () => {
+    const { data, error: apartadosError } = await supabase.rpc("get_shared_layaways", { p_token: token });
+    if (apartadosError) {
+      console.error("[sharedBalance] layaways failed:", apartadosError.message);
+      return null;
+    }
+    return parseSharedLayaways(data, dayInZone(new Date().toISOString(), zonaDelNegocio(shared.owner_country)));
   })();
 
   const ownerWhatsappDigits = shared.owner_whatsapp?.replace(/\D/g, "");
@@ -804,6 +822,14 @@ export default async function SharedBalancePage({
         {/* EL BOTON DE WHATSAPP SUBIO A LA BANDA OSCURA el 2026-10-17, que es
           donde lo dibuja el frame `1378:7916`. Antes estaba aqui, debajo del
           saldo. */}
+
+        {/* «TUS APARTADOS» UNDER WHAT HE OWES, before the feedback banner and the catalogue: the
+            WhatsApp button «Ver mi apartado» (stage 7) lands on this page, so the section has to be
+            in sight without scrolling past the catalogue (risk W5 of APARTADO-PLAN.md). Frame 13
+            draws the section alone and does not say where it goes; this place is ours. */}
+        {apartados && apartados.length > 0 ? (
+          <TusApartados token={token} layaways={apartados} country={shared.owner_country} />
+        ) : null}
 
         <FeedbackBanner token={token} />
 
