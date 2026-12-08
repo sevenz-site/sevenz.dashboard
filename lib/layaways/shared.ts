@@ -6,10 +6,10 @@
 // returns rows only, so the two faces cannot disagree (CLAUDE.md, «Un valor visual que sale en
 // más de una pantalla NACE en un componente»; the `CT-124` trap of computing it twice).
 //
-// No imports beyond the layaway functions, so `qa/` can load it.
+// Imports through `@/` only, which `analytics/alias-hooks.mjs` resolves, so `qa/` can load it.
 
-import { layawayBook, layawayStatus, type LayawayBookRow, type LayawayStatus } from "./book";
-import { installmentStatuses, type InstallmentRowStatus } from "./installment-status";
+import { layawayBook, layawayStatus, type LayawayBookRow, type LayawayStatus } from "@/lib/layaways/book";
+import { installmentStatuses, type InstallmentRowStatus } from "@/lib/layaways/installment-status";
 
 type Currency = "USD" | "EUR" | "COP";
 
