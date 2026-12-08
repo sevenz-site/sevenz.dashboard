@@ -154,6 +154,9 @@ const COLOR_DEL_TIPO: Record<FilaDelDia["tipo"], string> = {
   Abono: "text-sky-600",
   Fiado: "text-destructive",
   Devolución: "text-warning",
+  // A layaway's delivery (CT-186, 2026-12-08). No Facturación card of its own: its money is in
+  // «Abonos». Not in any frame; said in the report.
+  Apartado: "text-foreground",
 };
 
 /** «9:11 a. m.», in the phone's own clock: the owner's phone is where the business is. */

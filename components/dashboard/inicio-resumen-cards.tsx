@@ -37,7 +37,8 @@ import { cn } from "@/lib/utils";
 // Frames 22 and 22w draw the card hidden only («••••» in grey). The visible figure keeps the
 // orange it always had, and that has a cost: `--money-due` gives 3.36:1 on white, legal only
 // for large text (≥ 24px, DESIGN-SYSTEM.md). At the frame's 18px bold it is below the 4.5:1
-// floor. Put to the owner in the stage 5 report; until he answers it stays orange.
+// floor. Put to the owner in the stage 5 report, with black as the alternative, and he chose
+// on 2026-12-08: «Dejar el naranja como está». It stays orange knowing the contrast cost.
 //
 // ── THE EYE HIDES THE MONEY OF THE WHOLE SCREEN ────────────────────────────
 // Owner's correction of 2026-10-28: either eye hides every figure, because it exists so the

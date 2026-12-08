@@ -571,8 +571,9 @@ export function ReportesFacturacion({
           delivered; the definition and its worst case are in `lib/reports/abonos-a-apartados.ts`.
           IT CHANGES WITH THE PERIOD, owner's answer of 2026-12-06.
 
-          AFTER «VENTAS DE CONTADO»: the frame is a fragment and does not place it. It goes next to
-          the block its money moves to on delivery, which is what its grey note talks about.
+          AFTER «VENTAS DE CONTADO»: the frame is a fragment and does not place it. Placed on
+          2026-12-06, when its money moved to «Ventas» on delivery; since 2026-12-08 that money is in
+          «Abonos» the day it comes in, and the block stays where the owner has already seen it.
 
           The cards are the frame's own (12px label, flag and 16px semibold amount, bolívares of
           today), not `TarjetaDeMonto`; the title uses `TituloDeBloque`, the style the owner set
@@ -600,9 +601,14 @@ export function ReportesFacturacion({
                 </div>
               ))}
             </div>
+            {/* THE NOTE CHANGED ON 2026-12-08, AND IT IS NOT THE FRAME'S. Frame 23 said «Pasan a
+                "Ventas" el día que se entregan», true until the owner decided that day that each
+                layaway payment is income in «Abonos» the day it comes in («En "Abonos"»). This
+                block now answers a different question: how much of that money is still for goods
+                not handed over. Said in the report; the frame is owed. */}
             <p className="rounded-lg bg-neutral-100 p-3 text-xs leading-4 text-brand-primary">
-              Pasan a «Ventas» el día que se entregan. Si el {layawayWords(country).lower} se cancela, lo
-              devuelto sale de aquí y lo retenido queda.
+              Ya cuentan en «Abonos» el día que se pagan. Aquí queda lo que todavía no se entrega. Si el{" "}
+              {layawayWords(country).lower} se cancela, lo devuelto sale de aquí y lo retenido queda.
             </p>
           </div>
         </section>
@@ -664,9 +670,16 @@ export function ReportesFacturacion({
           </div>
           {/* WHAT WAS PAID WHEN LENDING COUNTS HERE TOO: a fiado with a first payment writes
               no abono movement, so without this that money was on no card of the screen. */}
+          {/* AND THE LAYAWAY PAYMENTS, since the owner's decision of 2026-12-08 («En "Abonos"»),
+              minus what went back when one was cancelled («Sí, se restan ese día»). Only said where
+              there are layaways, so a business that never set anything aside reads what it read. */}
           <p className="text-xs leading-4 text-muted-foreground">
             Lo que tus clientes pagaron de sus deudas, incluido lo que abonaron al momento de
-            fiar.
+            fiar
+            {abonosAApartados
+              ? `, y lo que abonaron a sus ${layawayWords(country).plural.toLowerCase()}, menos lo que devolviste al cancelarlos`
+              : ""}
+            .
           </p>
         </div>
       </section>
