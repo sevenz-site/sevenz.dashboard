@@ -637,7 +637,11 @@ export function ReportesFacturacion({
             ))}
           </div>
           <p className="text-xs leading-4 text-muted-foreground">
-            Lo que fiaste {periodoTexto}. «Por cobrar», arriba, es lo que te deben en total.
+            {/* With a date chosen «Por cobrar» is the balance at the end of the range
+                (2026-12-08), so «lo que te deben en total» would be false there. */}
+            {rangoTotal
+              ? `Lo que fiaste ${periodoTexto}. «Por cobrar», arriba, es lo que te deben en total.`
+              : `Lo que fiaste ${periodoTexto}. «Por cobrar», arriba, es lo que te debían al final del periodo.`}
           </p>
         </div>
       </section>

@@ -69,7 +69,10 @@ const clientes = [];
 async function comoDueno(email) {
   const { data: link, error: eL } = await admin.auth.admin.generateLink({ type: "magiclink", email });
   if (eL) throw new Error(`generateLink: ${eL.message}`);
-  const { data: s, error: eV } = await anon.auth.verifyOtp({ type: "magiclink", token_hash: link.properties.hashed_token });
+  // A throwaway client for the sign-in: verifyOtp keeps the session in the client that makes
+  // the call, and doing it on `anon` turned check 2l into a test of the owner's own session.
+  const signIn = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.NEXT_PUBLIC_SUPABASE_ANON_KEY, { auth: { persistSession: false } });
+  const { data: s, error: eV } = await signIn.auth.verifyOtp({ type: "magiclink", token_hash: link.properties.hashed_token });
   if (eV) throw new Error(`verifyOtp: ${eV.message}`);
   const db = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.NEXT_PUBLIC_SUPABASE_ANON_KEY, {
     auth: { persistSession: false },
@@ -158,6 +161,15 @@ try {
     p_owner_id: owner, p_from: null, p_to: null,
   });
   check("2l. sin sesión, la función no devuelve nada del negocio", Boolean(eA) || (ajeno ?? []).length === 0, eA?.message ?? `${(ajeno ?? []).length} filas`);
+
+  // Another owner's session asking for this business by its id: RLS on `clients` leaves nothing.
+  if (env.QA_OWNER_EMAIL) {
+    const { db: otro } = await comoDueno(env.QA_OWNER_EMAIL);
+    const { data: deOtro, error: eO } = await otro.rpc("get_open_charge_states_between", {
+      p_owner_id: owner, p_from: null, p_to: null,
+    });
+    check("2m. la sesión de OTRO dueño, con este id, no ve nada del negocio", !eO && (deOtro ?? []).length === 0, eO?.message ?? `${(deOtro ?? []).length} filas`);
+  }
 } catch (e) {
   check("la prueba corrió entera", false, e instanceof Error ? e.message : String(e));
 } finally {
