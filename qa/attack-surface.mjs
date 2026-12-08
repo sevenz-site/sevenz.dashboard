@@ -458,6 +458,13 @@ export const MANIFEST = {
     // share_links and returns only his layaways; an unknown token returns null. The detail page
     // looks the layaway up inside this answer, never by the id in the URL alone.
     get_shared_layaways: "public",
+    // 243 (CT-186, stage 7): the layaway's WhatsApp notices. Called only by the server with the
+    // service key (lib/whatsapp/layaway-notices.ts) or from inside other definer functions.
+    // Revoked from public, anon and authenticated.
+    layaway_as_json: "service",
+    layaway_notices_blocked_reason: "service",
+    layaway_notice_target: "service",
+    whatsapp_layaway_cuotas_candidatas: "service",
     // public catalogue, by token
     get_shared_product: "public",
     // 226: the logo for the balance link's preview card, by token. Read-only: it returns

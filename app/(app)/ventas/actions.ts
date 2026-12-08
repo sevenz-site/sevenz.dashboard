@@ -4,6 +4,8 @@ import { trackServer } from "@/lib/mixpanel-server";
 import { flowContext, moneyProps, paymentForm, type FlowInput } from "@/lib/analytics/amounts";
 import type { DeleteRejectionReason, LayawayRejectionReason, SaleRejectionReason } from "@/lib/analytics/events";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
+import { sendLayawayCreated } from "@/lib/whatsapp/layaway-notices";
 import { createClient } from "@/lib/supabase/server";
 import { recalcularSelloDelPedido } from "@/lib/orders/monedas-pendientes";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
@@ -2473,6 +2475,15 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
     },
     user.email,
   );
+
+  // T1, THE CLIENT'S PROOF OF THE AGREEMENT (CT-186, stage 7): after the response, like the
+  // receipt of an abono, so the shopkeeper never waits on WhatsApp and a failed send never costs
+  // the layaway. Whether it goes out at all -- consent, plan, the shopkeeper's switch -- is the
+  // database's answer (`layaway_notice_target`, migration 243), not this action's.
+  after(async () => {
+    const r = await sendLayawayCreated(creado.layaway_id);
+    if (r.estado === "fallido") console.error("[crearApartado] layaway_created:", r.error);
+  });
 
   revalidatePath("/dashboard");
   revalidatePath(`/clients/${cliente.id}`);

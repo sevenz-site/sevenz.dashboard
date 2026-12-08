@@ -11,6 +11,8 @@
 // before anything is sent. The functions check it again; RLS is the third line.
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
+import { sendLayawayReady } from "@/lib/whatsapp/layaway-notices";
 import { createClient } from "@/lib/supabase/server";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
 import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
@@ -296,7 +298,7 @@ async function abonar(entrada: AbonoAlApartado): Promise<ResultadoDeApartado> {
     return { ok: false, error: ERRORES.abono_excede_lo_que_falta };
   }
 
-  const { error } = await supabase.rpc("add_layaway_payment", {
+  const { data: pagoGuardado, error } = await supabase.rpc("add_layaway_payment", {
     p_layaway_id: entrada.layawayId,
     p_currency: entrada.currency,
     p_amount: amount,
@@ -327,6 +329,17 @@ async function abonar(entrada: AbonoAlApartado): Promise<ResultadoDeApartado> {
     },
     c.email,
   );
+
+  // T3, «completaste el pago» (CT-186, stage 7): only when THIS payment left every currency
+  // covered -- `fully_paid` is the database's answer from the same book. After the response, so
+  // a slow or failed WhatsApp never costs the payment.
+  const guardado = (pagoGuardado as { payment_id: string; fully_paid: boolean }[] | null)?.[0];
+  if (guardado?.fully_paid) {
+    after(async () => {
+      const r = await sendLayawayReady(entrada.layawayId, guardado.payment_id ?? null);
+      if (r.estado === "fallido") console.error("[abonarApartado] layaway_ready_for_pickup:", r.error);
+    });
+  }
 
   revalidar(entrada.layawayId, c.clientId);
   return { ok: true };
