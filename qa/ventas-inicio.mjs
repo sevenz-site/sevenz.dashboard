@@ -37,6 +37,7 @@ import { readFileSync } from "node:fs";
 import { ventasDelPeriodo } from "../lib/reports/ventas-del-periodo.ts";
 import { cargarFacturacion } from "../lib/reports/facturacion.ts";
 import { rangoDe } from "../lib/reports/rango.ts";
+import { primerInstanteConMovimientos } from "../lib/reports/cierres-por-tramo.ts";
 
 const env = Object.fromEntries(
   readFileSync(".env.local", "utf8")
@@ -68,10 +69,11 @@ function check(nombre, pasa, detalle) {
 // EL MISMO RANGO QUE LAS DOS PANTALLAS usan por defecto. Si alguien lo cambia
 // en `rangoDe`, esta prueba lo sigue solo -- escribir «30 días» a mano aquí
 // sería un tercer sitio del que separarse.
-const rango = rangoDe({});
-console.log(
-  `Rango: ${rango.desde.toISOString().slice(0, 10)} … ${rango.hasta.toISOString().slice(0, 10)}\n`,
-);
+//
+// Since 2026-12-08 that default is the whole history, from each business's first movement or
+// sale, so the range is built per owner, the way both pages build it.
+const rangoDelDueno = async (ownerId) => rangoDe({}, new Date(), await primerInstanteConMovimientos(db, ownerId));
+console.log("Rango: el total de cada negocio, desde su primera venta o movimiento.");
 
 const { data: duenos } = await db.from("owners").select("id, business_name, country");
 
@@ -87,6 +89,7 @@ for (const o of duenos ?? []) {
     .single();
   const dosLibros = rate?.country === "VE";
 
+  const rango = await rangoDelDueno(o.id);
   let deReportes;
   try {
     deReportes = await cargarFacturacion({

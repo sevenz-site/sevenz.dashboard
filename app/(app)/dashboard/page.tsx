@@ -23,6 +23,7 @@ import { getOwnerRateContext } from "@/lib/exchange-rate/owner-rate";
 import { InicioResumenCards } from "@/components/dashboard/inicio-resumen-cards";
 import { ventasDelPeriodo } from "@/lib/reports/ventas-del-periodo";
 import { rangoDe } from "@/lib/reports/rango";
+import { primerInstanteConMovimientos } from "@/lib/reports/cierres-por-tramo";
 import { CuentaPausada } from "@/components/dashboard/cuenta-pausada";
 import { TrialEndingNotice } from "@/components/dashboard/trial-ending-notice";
 import { DeletionPendingCard } from "@/components/dashboard/delete-account-card";
@@ -165,7 +166,18 @@ export default async function DashboardPage({
   // `rangoDe({})` SIN PARAMETROS da exactamente ese rango por defecto, asi que
   // el dia que Reportes cambie el suyo esta tarjeta lo sigue sola. Escribir
   // aqui «hace 30 dias» a mano seria la forma de que se separen.
-  const rangoDeVentas = rangoDe({});
+  //
+  // SINCE 2026-12-08 THAT DEFAULT IS THE WHOLE HISTORY, and the card follows it
+  // by the mechanism above. Owner's decision that day: *«En el home todo
+  // muestra totales, sin rango de fechas»*. It displaces the 30 days of
+  // 2026-10-28; the reason that decision gave -- the card and the Reportes it
+  // opens must show the same figure -- still holds, which is why both moved.
+  // The total range starts at the first movement or sale, so it is read here.
+  const primerInstante = await primerInstanteConMovimientos(supabase, user!.id).catch((e: Error) => {
+    console.error("[inicio] primer movimiento:", e.message);
+    return null;
+  });
+  const rangoDeVentas = rangoDe({}, new Date(), primerInstante);
   const ventasPorLibro = await ventasDelPeriodo({
     supabase,
     ownerId: user!.id,

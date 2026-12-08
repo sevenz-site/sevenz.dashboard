@@ -85,26 +85,51 @@ import { aISO, rangoDe } from "@/lib/reports/rango";
  * entera de nada. Medir en la ruta contaría también cualquier reintento del
  * navegador, que en una descarga no es raro.
  */
-export function ReportesDescargar({ mesDelCierre }: { mesDelCierre: string }) {
+export function ReportesDescargar({
+  mesDelCierre,
+  primerInstante,
+}: {
+  mesDelCierre: string;
+  /** The business's first movement or sale: where the total range starts (2026-12-08). */
+  primerInstante: string | null;
+}) {
   const params = useSearchParams();
 
   // EL RANGO QUE SE DESCARGA ES EL QUE ESTÁ PUESTO, siempre, y por eso se
   // resuelve aquí en vez de mandar los parámetros tal cual: la pantalla
-  // interpreta un `?desde=` ausente como «los últimos 30 días», y un fichero
+  // interpreta un `?desde=` ausente como «todo desde que empezaste», y un fichero
   // que trajera otro rango que el de la pantalla sería la clase de diferencia
   // que nadie detecta mirando.
   //
   // La ruta NO acepta un rango ausente -- ver su propio archivo: una pantalla
   // no puede quedarse en blanco, pero un fichero es una prueba, y uno con el
   // rango adivinado es peor que ninguno. Así que las dos fechas van explícitas.
-  const rango = rangoDe({
-    desde: params.get("desde") ?? undefined,
-    hasta: params.get("hasta") ?? undefined,
-    periodo: params.get("periodo") ?? undefined,
-  });
+  //
+  // Resolved here, in the browser, and not passed down from the page: the page
+  // resolves in the server's zone (UTC on Vercel), and the first sale of an
+  // evening in Caracas is already the next day there, so the file would lose it.
+  const rango = rangoDe(
+    {
+      desde: params.get("desde") ?? undefined,
+      hasta: params.get("hasta") ?? undefined,
+      periodo: params.get("periodo") ?? undefined,
+    },
+    new Date(),
+    primerInstante,
+  );
+
+  // THE TOTAL RANGE IS CUT TO THE ROUTE'S CEILING (`ventanaDelNegocio`, 400
+  // days). No business reaches it today, but an imported notebook can date its
+  // movements years back, and the route refuses a longer range outright. The
+  // file states its own range in its header, so the cut is visible there.
+  const TOPE_DIAS = 399;
+  const desdeDelFichero =
+    rango.total && rango.hasta.getTime() - rango.desde.getTime() > TOPE_DIAS * 24 * 60 * 60 * 1000
+      ? new Date(rango.hasta.getFullYear(), rango.hasta.getMonth(), rango.hasta.getDate() - TOPE_DIAS)
+      : rango.desde;
 
   const query = new URLSearchParams({
-    desde: aISO(rango.desde),
+    desde: aISO(desdeDelFichero),
     hasta: aISO(rango.hasta),
   });
   // EL FILTRO DE CLIENTE TAMBIÉN VIAJA. El encargo del dueño dice «la descarga

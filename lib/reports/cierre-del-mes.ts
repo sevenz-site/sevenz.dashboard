@@ -29,7 +29,7 @@ export type CierreLedger = "USD" | "EUR" | "COP";
 /** Below this share of lines with a frozen cost, the profit is too partial to send. */
 export const MIN_COBERTURA = 0.8;
 
-const MONTHS = [
+export const MONTHS = [
   "enero", "febrero", "marzo", "abril", "mayo", "junio",
   "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
 ];
@@ -38,7 +38,7 @@ const MONTHS = [
 // `lib/reports/zona-del-negocio.ts` writes down.
 const OFFSET_HOURS: Record<"VE" | "CO", number> = { VE: -4, CO: -5 };
 
-function offsetOf(country: string | null): number {
+export function offsetOf(country: string | null): number {
   return country === "CO" ? OFFSET_HOURS.CO : OFFSET_HOURS.VE;
 }
 
@@ -312,7 +312,7 @@ export async function cargarCierreDelMesServidor(
 
 // One reader per row shape, shared by both loaders above, so the two cannot map a column
 // differently.
-function lineaDesdeFila(l: Record<string, unknown>): LineaDelCierre {
+export function lineaDesdeFila(l: Record<string, unknown>): LineaDelCierre {
   return {
     saleId: l.sale_id as string,
     currency: l.currency as string,
@@ -322,7 +322,7 @@ function lineaDesdeFila(l: Record<string, unknown>): LineaDelCierre {
   };
 }
 
-function devolucionDesdeFila(
+export function devolucionDesdeFila(
   d: Record<string, unknown>,
   costoDeSuLinea: number | string | null,
 ): DevolucionDelCierre {
@@ -345,34 +345,53 @@ function devolucionDesdeFila(
 // loader), so the two cards cannot count a sale or a return differently.
 // ═══════════════════════════════════════════════════════════════════════
 
-const MONTHS_SHORT = ["ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "sept.", "oct.", "nov.", "dic."];
+export const MONTHS_SHORT = ["ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "sept.", "oct.", "nov.", "dic."];
 
 export type DiaDelNegocio = {
   year: number;
   /** 1 to 12. */
   month: number;
   day: number;
-  /** «17 nov. 2026», the frame's shape («00 sept. 0000»). */
+  /** «17 nov. 2026», the frame's shape («00 sept. 0000»). The CSV and «Ventas de hoy» use it. */
   etiqueta: string;
+  /**
+   * «Lunes 7 dic.», the shape of the week and month frames (section 2510:1206, approved on
+   * 2026-12-07): the day card's subtitle and every day row of the close sheets.
+   */
+  nombre: string;
   /** First instant of the day at the business, UTC. */
   desdeUtc: string;
   /** First instant of the NEXT day at the business, UTC. Never included. */
   hastaExclusivoUtc: string;
 };
 
-/** Today at the business, with its bounds in UTC. */
-export function hoyDelNegocio(now: Date, country: string | null): DiaDelNegocio {
-  const f = fechaLocal(now, country);
-  const desde = new Date(Date.UTC(f.year, f.month - 1, f.day) - offsetOf(country) * 3_600_000);
+const WEEKDAYS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+
+/** «lunes», for a calendar date (`month` 1 to 12). */
+export function weekdayName(year: number, month: number, day: number): string {
+  return WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()];
+}
+
+/** Any calendar day at the business, with its bounds in UTC. */
+export function diaDelNegocio(year: number, month: number, day: number, country: string | null): DiaDelNegocio {
+  const desde = new Date(Date.UTC(year, month - 1, day) - offsetOf(country) * 3_600_000);
   const hasta = new Date(desde.getTime() + 86_400_000);
+  const semana = weekdayName(year, month, day);
   return {
-    year: f.year,
-    month: f.month,
-    day: f.day,
-    etiqueta: `${f.day} ${MONTHS_SHORT[f.month - 1]} ${f.year}`,
+    year,
+    month,
+    day,
+    etiqueta: `${day} ${MONTHS_SHORT[month - 1]} ${year}`,
+    nombre: `${semana.charAt(0).toUpperCase()}${semana.slice(1)} ${day} ${MONTHS_SHORT[month - 1]}`,
     desdeUtc: desde.toISOString(),
     hastaExclusivoUtc: hasta.toISOString(),
   };
+}
+
+/** Today at the business, with its bounds in UTC. */
+export function hoyDelNegocio(now: Date, country: string | null): DiaDelNegocio {
+  const f = fechaLocal(now, country);
+  return diaDelNegocio(f.year, f.month, f.day, country);
 }
 
 export type CierreDelDia = Omit<CierreDelMes, "mes"> & { dia: DiaDelNegocio };

@@ -31,6 +31,11 @@ import { cn } from "@/lib/utils";
 // ───────────────────────────────────────────────────────────────────────
 // QUÉ PERIODO CUENTA «VENTAS», porque un importe sin periodo no dice nada
 //
+// SINCE 2026-12-08, EVERYTHING SINCE THE FIRST SALE: *«En el home todo muestra
+// totales, sin rango de fechas»*. What follows is the 30-day decision it
+// displaces; its reason -- same figure here and in the Reportes it opens -- is
+// why the two moved together.
+//
 // **Los últimos 30 días**, decidido por el dueño ese mismo día preguntándole
 // con el caso delante. Es el periodo con el que Reportes abre, o sea el mismo
 // al que lleva esta tarjeta: cualquier otro habría hecho que la cifra CAMBIARA
@@ -184,7 +189,7 @@ export function InicioResumenCards({
             ? "Ventas ocultas"
             : tasa != null
               ? `${formatBsHoy(ventas * tasa)}`
-              : "Últimos 30 días"
+              : "Desde que empezaste"
         }
       >
         <span className="flex items-center gap-1">

@@ -20,6 +20,12 @@ import { SECCIONES, type Seccion } from "@/lib/reports/secciones";
 //
 // `periodo=7d` because the message says «últimos 7 días» and Reportes opens on 30 by default:
 // otherwise the owner taps a figure and reads a different one.
+//
+// SINCE 2026-12-08 REPORTES OPENS ON THE WHOLE HISTORY, and Por cobrar, Pedidos, Plazos and
+// Mejores pagadores follow a date chosen in the filter. `periodo=7d` still cuts only the
+// sales and transactions: the state metrics ignore it, so «Plazos vencidos» in
+// `negocio_resumen` and the Plazos block it scrolls past stay the same count.
+// `qa:metricas-por-rango` 1g and the page's `estadoEnRango` hold it.
 
 export const APP_URL = "https://app.sevenz.site";
 
