@@ -66,6 +66,8 @@ globalThis.fetch = async (url, init) => {
 
 const N = await import("../lib/whatsapp/layaway-notices.ts");
 const { parseSharedLayaways } = await import("../lib/layaways/shared.ts");
+const S = await import("../lib/layaways/notices-setting.ts");
+const { layawayDeliveredLabel } = await import("../lib/layaways/naming.ts");
 
 const filas = [];
 function check(nombre, pasa, detalle) {
@@ -240,6 +242,20 @@ console.log("\n── A. El texto y la decisión, sin base de datos ──\n");
   check("A18. un apartado pagado entero o cancelado no recibe aviso de cuota", pagado.notices.length === 0 && cancelado.notices.length === 0);
 }
 
+// ── A'. The owner's switch and box (frames 1d-1g, 28-28c) and the delivery's title ────────────
+{
+  const st = (over = {}) => ({ plan: "max", switchedOn: true, trialEndsLabel: null, paused: false, ...over });
+  check("A19. Max y encendidas: el pago dice «Ya tienes activas…» (1d)", S.layawayNoticesBox(st()) === "active");
+  check("A20. prueba y encendidas: «…durante tu prueba gratis» (1e)", S.layawayNoticesBox(st({ plan: "trial" })) === "trial");
+  check("A21. con el plan pero apagadas: la casilla sin marcar (1g)", S.layawayNoticesBox(st({ switchedOn: false })) === "off" && S.layawayNoticesBox(st({ plan: "trial", switchedOn: false })) === "off");
+  check("A22. sin el plan: la casilla abre el aviso de Max (1f), aunque la columna diga true", S.layawayNoticesBox(st({ plan: "none" })) === "upsell" && S.layawayNoticesEffectiveOn(st({ plan: "none" })) === false);
+  check("A23. cuenta pausada o sin leer: el pago no dibuja nada", S.layawayNoticesBox(st({ paused: true })) === null && S.layawayNoticesBox(null) === null);
+  check("A24. el interruptor de Mi negocio: encendido solo con el plan y la columna", S.layawayNoticesEffectiveOn(st()) && !S.layawayNoticesEffectiveOn(st({ switchedOn: false })));
+  // 23:59:59 of 31 Dec in Caracas is 03:59:59 UTC on 1 Jan: a UTC date would say «1 de enero».
+  check("A25. la fecha de fin de la prueba se escribe en el día del negocio", S.trialEndsLabel("2027-01-01T03:59:59Z", "VE") === "31 de diciembre", S.trialEndsLabel("2027-01-01T03:59:59Z", "VE"));
+  check("A26. la entrega se titula «Apartado entregado» / «Plan separe entregado»", layawayDeliveredLabel("VE") === "Apartado entregado" && layawayDeliveredLabel("CO") === "Plan separe entregado");
+}
+
 // ── B. The whole path in dev ────────────────────────────────────────────────
 console.log("\n── B. El camino entero en dev, con Kapso interceptado ──\n");
 
@@ -266,6 +282,7 @@ const productIds = [];
 const layawayIds = [];
 const phones = [];
 const sendIds = [];
+const saleIds = [];
 let dueñoConInterruptor = null;
 
 const dayIn = (tz, d = new Date()) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
@@ -477,6 +494,37 @@ try {
   const { data: enlace } = await anon.rpc("get_shared_layaways", { p_token: link?.token });
   const mio = (enlace ?? []).find((l) => l.id === ap1);
   check("B29. el enlace del cliente sigue contestando lo mismo (líneas, abonos, cuotas, retenciones)", !!mio && mio.lines.length === 1 && mio.payments.length === 3 && mio.retentions.length === 1 && Array.isArray(mio.installments));
+
+  // ── 244: the notices' plan, and the delivery's sale on the client's link ──
+  const { data: planDe, error: ePlan } = await admin.rpc("layaway_notices_plan", { p_owner: dueño.id });
+  if (ePlan) {
+    check("B30. la migración 244 está en dev", false, `falta: ${ePlan.message}`);
+  } else {
+    check("B30. el dueño que puede mandar tiene plan «max» o «trial»", planDe === "max" || planDe === "trial", planDe);
+    const { data: sinNada } = await admin.rpc("layaway_notices_plan", { p_owner: "00000000-0000-0000-0000-000000000000" });
+    check("B31. un dueño sin suscripción contesta «none»", sinNada === "none", sinNada);
+    // Every owner the blocked reason calls `no_plan` reads `none`, and the reverse.
+    let desacuerdos = 0;
+    for (const o of (candidatos ?? []).slice(0, 25)) {
+      const [{ data: r }, { data: p }] = await Promise.all([
+        admin.rpc("layaway_notices_blocked_reason", { p_owner: o.id }),
+        admin.rpc("layaway_notices_plan", { p_owner: o.id }),
+      ]);
+      if (r !== "paused" && r !== "switched_off" && (r === "no_plan") !== (p === "none")) desacuerdos++;
+    }
+    check("B32. la casilla y el envío leen la misma decisión del plan (25 dueños de dev)", desacuerdos === 0, `${desacuerdos} desacuerdos`);
+    const { error: eOwnerPlan } = await db.rpc("layaway_notices_plan", { p_owner: dueño.id });
+    check("B33. el dueño no puede preguntar el plan con su sesión (solo el servidor)", !!eOwnerPlan);
+    const { data: lineasAp1 } = await admin.from("layaway_lines").select("id").eq("layaway_id", ap1);
+    const { data: entrega, error: eEnt } = await db.rpc("deliver_layaway", { p_layaway_id: ap1, p_line_ids: (lineasAp1 ?? []).map((l) => l.id), p_charges: [] });
+    const ventaEntrega = entrega?.[0]?.sale_id ?? null;
+    if (ventaEntrega) saleIds.push(ventaEntrega);
+    const { data: enlace2 } = await anon.rpc("get_shared_layaways", { p_token: link?.token });
+    const entregado = (enlace2 ?? []).find((l) => l.id === ap1);
+    check("B34. el enlace del cliente trae la venta de la entrega (sale_ids)", !eEnt && !!ventaEntrega && Array.isArray(entregado?.sale_ids) && entregado.sale_ids.includes(ventaEntrega), eEnt?.message ?? JSON.stringify(entregado?.sale_ids));
+    const parsed = parseSharedLayaways(enlace2 ?? [], dayIn("America/Caracas")).find((l) => l.id === ap1);
+    check("B35. el parser lo pasa a saleIds para el historial", !!parsed && parsed.saleIds.includes(ventaEntrega));
+  }
 } catch (e) {
   if (e.message !== "sin_243") check("B. el camino entero corrió sin romperse", false, e.message);
 } finally {
@@ -489,6 +537,12 @@ try {
     .gte("sent_at", inicio)
     .in("template", ["layaway_created", "layaway_ready_for_pickup", "layaway_installment_due"]);
   for (const s of [...(escritos ?? []), ...sendIds.map((id) => ({ id }))]) await admin.from("whatsapp_sends").delete().eq("id", s.id);
+  // A delivery's sale first: it points at its layaway (`sales.layaway_id`).
+  for (const id of saleIds) {
+    await admin.from("sale_payments").delete().eq("sale_id", id);
+    await admin.from("sale_lines").delete().eq("sale_id", id);
+    await admin.from("sales").delete().eq("id", id);
+  }
   for (const id of layawayIds) await admin.from("layaways").delete().eq("id", id);
   for (const id of productIds) await admin.from("products").delete().eq("id", id);
   for (const id of clientIds) {

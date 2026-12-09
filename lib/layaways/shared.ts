@@ -55,6 +55,9 @@ export type SharedLayaway = {
   book: LayawayBookRow[];
   installmentRows: InstallmentRowStatus[];
   retentions: { currency: Currency; amount: number; entryCurrency: string | null; entryAmount: number | null }[];
+  // The sales its deliveries wrote (migration 244). Empty before 244: the history then reads
+  // «De contado» for a delivery, which is yesterday's page, not an error.
+  saleIds: string[];
   cancellations: { currency: Currency; held: number; refunded: number; retained: number; toFiados: number; toCredit: number }[];
 };
 
@@ -132,6 +135,7 @@ export function parseSharedLayaways(data: unknown, today: string): SharedLayaway
         coveredByCurrency: covered,
         today,
       }),
+      saleIds: Array.isArray(l.sale_ids) ? (l.sale_ids as unknown[]).map(String) : [],
       retentions: list(l.retentions).map((r) => ({
         currency: r.currency as Currency,
         amount: n(r.amount),

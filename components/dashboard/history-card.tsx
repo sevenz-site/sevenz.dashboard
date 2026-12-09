@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { layawayDeliveredLabel } from "@/lib/layaways/naming";
 import { ChevronRight } from "lucide-react";
 import { ChipDeEstado, type EstadoDelChip } from "@/components/dashboard/chip-de-estado";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
@@ -49,9 +50,11 @@ import type { LedgerCurrency } from "@/lib/types";
 // amount at 16px («+$12.345,67» plus flag and chevron) is wider than 120 and
 // would be clipped. A clipped amount is the one thing this card cannot do, so
 // the column keeps its natural width and the TITLE is what truncates.
-export type HistoryCardKind = "fiado" | "abono" | "contado" | "devolucion";
+// «apartado» is a layaway's delivery (CT-186): a paid sale with its own title, drawn like a cash
+// sale because that is what it is in money.
+export type HistoryCardKind = "fiado" | "abono" | "contado" | "devolucion" | "apartado";
 
-const LABEL: Record<HistoryCardKind, string> = {
+const LABEL: Record<Exclude<HistoryCardKind, "apartado">, string> = {
   fiado: "Fiado",
   abono: "Abono",
   contado: "De contado",
@@ -68,6 +71,7 @@ export function HistoryCard({
   href,
   porCobrar = null,
   chip = null,
+  country = null,
 }: {
   kind: HistoryCardKind;
   // The products in the title, «Fiado • Lapicero • Boxer». Ignored for an
@@ -85,9 +89,12 @@ export function HistoryCard({
   // second tier, which is every cash sale.
   porCobrar?: number | null;
   chip?: EstadoDelChip | null;
+  // Only for «apartado»: Venezuela says «Apartado», Colombia «Plan separe».
+  country?: string | null;
 }) {
   const nombres = kind === "abono" ? [] : productos.filter(Boolean);
-  const titulo = [LABEL[kind], ...nombres].join(" • ");
+  const rotulo = kind === "apartado" ? layawayDeliveredLabel(country) : LABEL[kind];
+  const titulo = [rotulo, ...nombres].join(" • ");
 
   const monto = formatLedgerAmount(amount, currency, ledger).primary;
   // THE SIGN FOLLOWS THE TILL, NOT THE DEBT -- owner's correction of

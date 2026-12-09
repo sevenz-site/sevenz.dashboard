@@ -463,6 +463,7 @@ export const MANIFEST = {
     // Revoked from public, anon and authenticated.
     layaway_as_json: "service",
     layaway_notices_blocked_reason: "service",
+    layaway_notices_plan: "service",
     layaway_notice_target: "service",
     whatsapp_layaway_cuotas_candidatas: "service",
     // public catalogue, by token

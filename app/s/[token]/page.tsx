@@ -892,6 +892,8 @@ export default async function SharedBalancePage({
             }
             movements={movements}
             ventasDeContado={ventasDeContado}
+            ventasDeApartado={(apartados ?? []).flatMap((a) => a.saleIds)}
+            country={shared.owner_country}
             token={token}
             ledger={ledger}
           />

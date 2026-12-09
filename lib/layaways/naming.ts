@@ -18,3 +18,12 @@ export function layawayWords(country: string | null | undefined): LayawayWords {
     ? { noun: "Plan separe", lower: "plan separe", verb: "Separar", gerund: "separando", plural: "Planes separe" }
     : { noun: "Apartado", lower: "apartado", verb: "Apartar", gerund: "apartando", plural: "Apartados" };
 }
+
+// THE TITLE OF A LAYAWAY'S DELIVERY in the history and in its detail, both views: «Apartado
+// entregado» / «Plan separe entregado». Owner's decision of 2026-12-08 («Su propio título en el
+// historial»): until then the delivery read «De contado», like any paid sale, and the client
+// could not tell the shoes he set aside in October from a sale of today. A delivery that left
+// part unpaid as a fiado (frame 9) is still a «Fiado» row: that row is a debt.
+export function layawayDeliveredLabel(country: string | null | undefined): string {
+  return `${layawayWords(country).noun} entregado`;
+}

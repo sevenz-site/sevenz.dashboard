@@ -415,6 +415,7 @@ export default async function ClientDetailPage({
           // —cuántos días lleva sin abonar nada—, así que no cabe en una
           // consulta de movimientos: baja de aquí, donde ya está leído.
           diasSinPagar={clientSummary?.days_since_payment ?? 0}
+          country={ownerCountry}
         />
       </Suspense>
 
@@ -648,10 +649,12 @@ async function MovementHistory({
   clientId,
   ledger,
   diasSinPagar,
+  country,
 }: {
   clientId: string;
   ledger: LedgerDisplay | null;
   diasSinPagar: number;
+  country: OwnerCountry;
 }) {
   const supabase = await getRequestClient();
 
@@ -685,7 +688,7 @@ async function MovementHistory({
   // directas no están apareciendo en el historial de movimiento del cliente».
   const { data: ventasCrudas } = await supabase
     .from("sales")
-    .select("id, created_at, transaction_code")
+    .select("id, created_at, transaction_code, layaway_id")
     .eq("client_id", clientId)
     .is("deleted_at", null)
     .order("created_at", { ascending: false });
@@ -736,7 +739,11 @@ async function MovementHistory({
       (productosPorVenta[clave] ??= []).push(l.name as string);
     }
     ventasDeContado = filasDeContado(
-      (ventasCrudas ?? []).map((v) => ({ id: v.id as string, created_at: v.created_at as string })),
+      (ventasCrudas ?? []).map((v) => ({
+        id: v.id as string,
+        created_at: v.created_at as string,
+        layaway_id: (v.layaway_id as string | null) ?? null,
+      })),
       pagos ?? [],
       lineasDeVenta ?? [],
       clavesConCargo,
@@ -790,6 +797,7 @@ async function MovementHistory({
         pendientePorFiado={pendientePorFiadoMapa}
         diasSinPagar={diasSinPagar}
         productosPorVenta={productosPorVenta}
+        country={country}
       />
     </div>
   );

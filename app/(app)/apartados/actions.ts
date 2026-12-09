@@ -14,6 +14,8 @@ import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { sendLayawayReady } from "@/lib/whatsapp/layaway-notices";
 import { createClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/supabase/service";
+import { trialEndsLabel, type LayawayNoticesSetting } from "@/lib/layaways/notices-setting";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
 import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
 import { getOwnerRateContextResult } from "@/lib/exchange-rate/owner-rate";
@@ -812,4 +814,67 @@ async function restaurar(entrada: { layawayId: string }): Promise<ResultadoDeRes
     ok: true,
     sumados: (fila?.added ?? []).map((x) => ({ name: String(x.name), added: Number(x.added) })),
   };
+}
+
+// ── THE LAYAWAY NOTICES' SWITCH (frames 1d-1g, 28-28c) ──────────────────────────────────────
+// Read and written for the session's own owner only: no id comes from the browser. The plan is
+// read through the service role because `layaway_notices_plan` (244) is not granted to
+// `authenticated` -- it takes an owner id, and an owner must not be able to ask about another.
+export async function leerAvisosDeApartado(): Promise<LayawayNoticesSetting | null> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return null;
+  const service = createServiceClient();
+  const [{ data: plan, error: planError }, { data: owner }, { data: sub }, escribe] = await Promise.all([
+    service.rpc("layaway_notices_plan", { p_owner: user.id }),
+    service.from("owners").select("layaway_whatsapp_notices, country").eq("id", user.id).maybeSingle(),
+    service.from("subscriptions").select("demo_termina_el").eq("owner_id", user.id).maybeSingle(),
+    puedeEscribir(supabase, user.id),
+  ]);
+  // Fails toward drawing nothing: before 244 runs the function does not exist.
+  if (planError || !owner || (plan !== "max" && plan !== "trial" && plan !== "none")) {
+    if (planError) console.error("[leerAvisosDeApartado]", planError.message);
+    return null;
+  }
+  return {
+    plan,
+    switchedOn: owner.layaway_whatsapp_notices !== false,
+    trialEndsLabel:
+      plan === "trial" ? trialEndsLabel(sub?.demo_termina_el as string | null, owner.country as string | null) : null,
+    paused: !escribe,
+  };
+}
+
+export async function cambiarAvisosDeApartado(
+  activar: boolean,
+  source: "settings" | "payment_box",
+): Promise<{ error: string | null }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Sesión expirada, vuelve a entrar." };
+  // PAUSED: off yes, on no -- the rule of every switch in Notificaciones (owner, 2026-12-03).
+  if (activar && !(await puedeEscribir(supabase, user.id))) return { error: MENSAJE_CUENTA_PAUSADA };
+
+  const { error } = await supabase
+    .from("owners")
+    .update({ layaway_whatsapp_notices: activar })
+    // Explicit, as CLAUDE.md asks, though RLS already limits it to his own row.
+    .eq("id", user.id);
+  if (error) {
+    console.error("cambiarAvisosDeApartado:", error);
+    return { error: "No pudimos guardar tu preferencia. Intenta de nuevo." };
+  }
+
+  // «¿Los dueños con el plan apagan los avisos de apartado?» -- the owner's fear of 2026-11-06,
+  // «mi temor es que seamos muy invasivos y caigamos en spam», now about messages his clients
+  // get. If owners switch them off soon after their first layaways, the three messages or their
+  // timing are wrong and get reopened. `source` says whether it was the Mi negocio switch or the
+  // box in the payment (1g). Filed under the owner; sent after the write, so it is a count.
+  trackServer("Layaway Notices Changed", user.id, { enabled: activar, source }, user.email);
+  revalidatePath("/profile");
+  return { error: null };
 }

@@ -544,6 +544,9 @@ export type EventProps = {
   "Product Tips Changed": { enabled: boolean; source: "settings" | "email_link" };
   // CT-182, 2026-11-23. The switch in Mi negocio; sent by the server after it saved.
   "Barcodes Setting Changed": { enabled: boolean };
+  // CT-186, 2026-12-08. The layaway notices' own switch (Mi negocio) or the box in the layaway
+  // payment (frame 1g); sent by the server after it saved.
+  "Layaway Notices Changed": { enabled: boolean; source: "settings" | "payment_box" };
   // CT-182, 2026-11-23. One per code read (camera or gun), where it was read, and what it
   // turned out to be. A browser event: a floor, not a count.
   "Barcode Scanned": {

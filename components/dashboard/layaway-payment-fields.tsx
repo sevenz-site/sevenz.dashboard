@@ -44,6 +44,7 @@ import { MetodoDePagoField } from "@/components/dashboard/metodo-de-pago-field";
 import { ChipDePago } from "@/components/dashboard/chip-de-pago";
 import { MovementDescriptionField } from "@/components/dashboard/movement-description-field";
 import { StickyActions } from "@/components/dashboard/sticky-actions";
+import { LayawayNoticesBox } from "@/components/dashboard/layaway-notices-box";
 import { NOMBRE } from "@/components/dashboard/pago-campos";
 import { PromoPrice } from "@/components/public/promo-price";
 import { useGroupedAmount } from "@/hooks/use-grouped-amount";
@@ -690,6 +691,10 @@ export function LayawayPaymentFields({
             WhatsApp» only when the notices box is ticked, since without the Max plan, the switch
             or a phone number no message is sent and the half about WhatsApp would be false. */}
       </div>
+
+      {/* The layaway notices: the frame's box (1g, 1f) or the notice that they are on (1d, 1e),
+          under «Si el cliente cancela». Owner's decision of 2026-12-08. */}
+      <LayawayNoticesBox words={words} />
 
       <div className="flex flex-col gap-2">
         <Label>Foto (opcional)</Label>
