@@ -286,14 +286,12 @@ export default async function ReportesPage({
     });
   // THE WEEK AND THE MONTH OF THE CARDS (owner's request of 2026-12-07, section 2510:1206).
   // The week is Monday to today. The month is the CURRENT one («Con el mes corriente por
-  // defecto»), except when the `cierre_mensual` WhatsApp sent him here (`seccion=cierre-del-mes`,
-  // what its `margen` alias becomes above): then the last closed month, the one the message
-  // states, so the card and the message show the same figure.
+  // defecto»), ALWAYS since 2026-12-09. When the `cierre_mensual` WhatsApp sent him here
+  // (`seccion=cierre-del-mes`, what its `margen` alias becomes above) the month's sheet opens by
+  // itself and loads the last closed month, the one the message states (`ReportesCierreDelMes`):
+  // the card stays on the current month, next to today's and this week's.
   const semana = semanaEnCurso(ahora, ownerCountry);
-  const mesInicial =
-    seccion === "cierre-del-mes"
-      ? mesDelSelector(mesCerrado.year, mesCerrado.month, ahora, ownerCountry)
-      : mesDelSelector(hoy.year, hoy.month, ahora, ownerCountry);
+  const mesInicial = mesDelSelector(hoy.year, hoy.month, ahora, ownerCountry);
   const mesDelCierre = mesDelNegocio(mesInicial.year, mesInicial.month, ownerCountry);
   const [
     cierreDelMes,
@@ -501,10 +499,16 @@ export default async function ReportesPage({
           semana={semana}
           cierreDeLaSemana={cierreDeLaSemana}
           desgloseDeLaSemana={desgloseDeLaSemana}
-          // The closes are accordions (2026-12-08): the day's starts open, unless a link
-          // landed on another close (the `cierre_mensual` WhatsApp lands on the month).
+          // The closes are cards that open a sheet (2026-12-09): none opens by itself, unless a
+          // link landed on a close (the `cierre_mensual` WhatsApp lands on the month).
           cierreAbierto={
-            seccion === "cierre-del-mes" ? "mes" : seccion === "cierre-de-la-semana" ? "semana" : "dia"
+            seccion === "cierre-del-mes"
+              ? "mes"
+              : seccion === "cierre-de-la-semana"
+                ? "semana"
+                : seccion === "cierre-del-dia"
+                  ? "dia"
+                  : null
           }
           country={ownerCountry}
           abonosAApartados={abonosAApartados}

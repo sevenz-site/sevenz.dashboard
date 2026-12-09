@@ -290,17 +290,18 @@ export function ReportesFacturacion({
    */
   abonosAApartados: PorLibro | null;
   /**
-   * Which close starts open (they are accordions since 2026-12-08): the day's, unless the page
-   * was reached through a close's own anchor, e.g. the `cierre_mensual` WhatsApp.
+   * Which close's sheet starts open: none, unless the page was reached through a close's own
+   * anchor, e.g. the `cierre_mensual` WhatsApp (cards with a sheet since 2026-12-09; until then
+   * accordions, and the day's started open).
    */
-  cierreAbierto: "dia" | "semana" | "mes";
+  cierreAbierto: "dia" | "semana" | "mes" | null;
   /** Today so far, and its sales (`lib/reports/cierre-del-mes.ts`). Null: not drawn. */
   cierreDelDia: CierreDelDia | null;
   /** The four types of each close (Facturación's own arithmetic over its span). */
   desgloseDelDia: DesgloseDelCierre | null;
   desgloseDelMes: DesgloseDelCierre | null;
   ventasDelDia: FilaDelDia[];
-  /** The month the card opens on (current, or the last closed from the WhatsApp). Null: not drawn. */
+  /** The current month's close, the month card's. Null: not drawn. */
   cierreDelMes: CierreDelMes | null;
   mesInicial: MesDelSelector;
   meses: MesDelSelector[];
@@ -410,9 +411,16 @@ export function ReportesFacturacion({
       {/* ══ LOS CIERRES — owner's request of 2026-11-17 (frame 2189:28187) ══════════════
           At the top, under the assistant: «Cierre del día» (today so far) and «Cierre de …»
           (the last closed month, moved here from Inventario). Each is null when it could not
-          be read or a client is picked; see `app/(app)/reportes/page.tsx`. */}
+          be read or a client is picked; see `app/(app)/reportes/page.tsx`.
+          SINCE 2026-12-09 (frame 2560:21828) they are three cards under a «Cierres» title that
+          carries the eye, and each opens its sheet. ON THE WEB, THE THREE IN A ROW (owner's
+          answer that day, «Tres en una fila»): they fit side by side and read at one glance. */}
+      {cierreDelDia || cierreDeLaSemana || cierreDelMes ? (
+        <TituloDeBloque texto="Cierres" accion={<BotonDelOjo oculto={oculto} onClick={alternarOculto} />} />
+      ) : null}
+      <div className="grid gap-3 md:grid-cols-3">
       {cierreDelDia ? (
-        <section id="cierre-del-dia" className="flex scroll-mt-28 flex-col pt-3">
+        <section id="cierre-del-dia" className="flex scroll-mt-28 flex-col">
           <ReportesCierreDelDia
             cierre={cierreDelDia}
             desglose={desgloseDelDia}
@@ -420,13 +428,12 @@ export function ReportesFacturacion({
             abiertaAlInicio={cierreAbierto === "dia"}
             country={country}
             oculto={oculto}
-            onAlternarOculto={alternarOculto}
           />
         </section>
       ) : null}
       {/* The week, between the day and the month (frame 1 of section 2510:1206, 2026-12-07). */}
       {cierreDeLaSemana ? (
-        <section id="cierre-de-la-semana" className="flex scroll-mt-28 flex-col pt-3">
+        <section id="cierre-de-la-semana" className="flex scroll-mt-28 flex-col">
           <ReportesCierreDeLaSemana
             cierre={cierreDeLaSemana}
             desglose={desgloseDeLaSemana}
@@ -434,12 +441,11 @@ export function ReportesFacturacion({
             abiertaAlInicio={cierreAbierto === "semana"}
             country={country}
             oculto={oculto}
-            onAlternarOculto={alternarOculto}
           />
         </section>
       ) : null}
       {cierreDelMes ? (
-        <section id="cierre-del-mes" className="flex scroll-mt-28 flex-col pt-3">
+        <section id="cierre-del-mes" className="flex scroll-mt-28 flex-col">
           <ReportesCierreDelMes
             cierre={cierreDelMes}
             desglose={desgloseDelMes}
@@ -449,10 +455,10 @@ export function ReportesFacturacion({
             abiertaAlInicio={cierreAbierto === "mes"}
             country={country}
             oculto={oculto}
-            onAlternarOculto={alternarOculto}
           />
         </section>
       ) : null}
+      </div>
 
       {/* ══ POR COBRAR ═══════════════════════════════════════════════════
           «Cartera» until 2026-11-17, renamed by the owner. THE ANCHOR STAYS `cartera`: the
