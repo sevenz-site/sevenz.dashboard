@@ -87,6 +87,13 @@ export async function updateSession(request: NextRequest) {
     // this line it answers 307 and the USDT tab never appears, silently. The route
     // guards itself: a balance-link token in, a price or null out, behind a limiter.
     request.nextUrl.pathname === "/api/share-usdt" ||
+    // The USDT price for the login screen's calculator (2026-12-09), asked with no session
+    // and no link by definition. Without this line it answers 307 and the tab never
+    // appears. Nothing in, the same public price out for everyone, cached at the edge.
+    request.nextUrl.pathname === "/api/public-usdt" ||
+    // That calculator's analytics (2026-12-09). Without this line the event answers 307
+    // and is lost, silently. Guards itself: a code from a closed list in, 204 out.
+    request.nextUrl.pathname === "/api/login-calculator-event" ||
     // «No fui yo» (C2 of PL-22): the owner taps it on a phone with no session, and when the
     // thief is the one signed in, that is the session it ends. The page guards itself: a
     // one-use token in, three fixed sentences out, and nothing closes on a GET.

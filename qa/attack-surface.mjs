@@ -729,6 +729,12 @@ export const MANIFEST = {
     // token in, `{ usdt }` out; an unknown token gets the same null as «no price». Reads the
     // 60-second cache shared with /api/usdt, behind 120 calls per link per hour.
     "/api/share-usdt": "public",
+    // The login screen's calculator (2026-12-09), used by people with no account at all.
+    // public-usdt: nothing in, the same public price out, cached at the edge for 60 s.
+    // login-calculator-event: an action from a closed list in, 204 out whatever happens,
+    // same-origin only, capped per address; it can inflate a Mixpanel count, nothing else.
+    "/api/public-usdt": "public",
+    "/api/login-calculator-event": "public",
   },
 
   buckets: {

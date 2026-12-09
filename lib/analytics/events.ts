@@ -475,7 +475,15 @@ export type EventProps = {
   "Import Batch Finished": { batch_id?: string; clients_uploaded: number; clients_left: number };
   "Import Draft Answered": { choice: "resume" | "discard" };
 
-  "Signup Completed": { country: string; referral_source: string; email_confirmation_required: boolean };
+  // The two optional fields since 2026-12-09: whether this browser used the login screen's
+  // calculator before signing up, and that use's anonymous id (lib/analytics/login-calculator.ts).
+  "Signup Completed": {
+    country: string;
+    referral_source: string;
+    email_confirmation_required: boolean;
+    used_login_calculator?: boolean;
+    login_calculator_id?: string;
+  };
   "Signup Rejected": { reason: string };
   "Login Completed": { new_device?: boolean; second_factor?: boolean };
   // C1 of PL-22: the optional code by WhatsApp (email as fallback). `purpose` is which door
@@ -580,6 +588,9 @@ export type EventProps = {
   "Home Card Tapped": { card: "balance" | "sales" | "layaways" | "orders"; destination: string };
   "Balance Visibility Toggled": { card: "balance" | "sales"; visible: boolean };
   "Calculator Used": { action: "opened" | "shared" };
+  // The login screen's calculator, used with no account (2026-12-09). Filed under
+  // `anonymous-calc-<id>`; why, and how it joins the signup: lib/analytics/login-calculator.ts.
+  "Login Calculator Used": { action: "opened" | "shared"; known_device: boolean };
   "Notifications Opened": { items_count: number };
   "Notification Tapped": { notification_type: string; action: "view" | "view_product" | "view_order" | "restore" };
   "Install Banner Shown": { mode: "prompt" | "steps" };
