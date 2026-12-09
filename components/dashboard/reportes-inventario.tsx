@@ -2,7 +2,7 @@
 
 import { forwardRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronRight, Package, PackageMinus, PackageX, TriangleAlert } from "lucide-react";
+import { ChevronRight, Package, PackageMinus, PackageX, TriangleAlert, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -212,39 +212,119 @@ const Tarjeta = forwardRef<
   );
 });
 
+// THE «PRODUCTOS DISPONIBLES» SHEET HAS NO MONEY CARDS SINCE 2026-12-09, in two
+// steps, both the owner's:
+//   - «Capital en inventario» (its cards and the grey band «Capital en
+//     inventario / Calculado en función del costo de cada producto») repeated,
+//     figure for figure, the «Dinero en inventario» card that now opens
+//     «Métricas del inventario». Asked with «$34.386,70 twice» in front of
+//     him: «Quitarlas de esa hoja».
+//   - «Ventas proyectadas» (price × units left, per currency, with the note
+//     «Precio de venta × unidades que te quedan.») went the same day, asked
+//     with his own screenshot: «elimina las cards de "Ventas proyectadas"».
+// What is NOT gone: `ventasProyectadas` is still computed and still goes into
+// the «Descargar» spreadsheet (`exportar-inventario.ts`), which he did not ask
+// to change; and the capital is still read by the «Dinero en inventario» card
+// and by the «$X en mercancía» chip of «Productos disponibles».
+
 /**
- * Las tarjetas de dinero de la hoja de «Productos disponibles».
+ * The header cards of the «Dinero en inventario» sheet.
  *
- * UNA POR MONEDA DE COSTO, que es como el frame las dibuja --€ a la
- * izquierda, $ a la derecha-- y lo que permite no sumarlas. La proyección se
- * busca por la misma moneda; si ese libro no tiene ningún precio de detal
- * escrito, la segunda línea sale «—» en vez de cero.
- *
- * SE CORTA EN DOS porque es lo que cabe a 375px sin que las cifras se partan.
- * Un negocio con mercancía en tres monedas ve las dos mayores -- lo dice la
- * nota «Tienes mercancía en N monedas» que ya vive bajo las tarjetas.
+ * EVERY CURRENCY, IN ROWS OF TWO. `filasDeCapital` cuts at two because its
+ * notes say so; here the owner asked for each currency that has stock
+ * (2026-12-09, «Solo las que tienen mercancía»), so a shop with dollars, euros
+ * and pesos sees three, the third on its own row. Two is what fits at 375px.
  */
-function filasDeCapital(datos: Inventario): FilaDeDinero[] {
-  const fila = (
+function filasDeDineroEnInventario(datos: Inventario): FilaDeDinero[] {
+  const enPares = (
     rotulo: string,
     ds: { currency: string; amount: number }[],
-    nota?: string,
-  ): FilaDeDinero => ({
-    rotulo,
-    tarjetas: ds.slice(0, 2).map((d) => ({ rotulo, dinero: d, nota })),
-  });
+    nota: (currency: string) => string | undefined = () => undefined,
+  ) =>
+    Array.from({ length: Math.ceil(ds.length / 2) }, (_, i) => ({
+      rotulo: `${rotulo}-${i}`,
+      tarjetas: ds.slice(i * 2, i * 2 + 2).map((d) => ({ rotulo, dinero: d, nota: nota(d.currency) })),
+    }));
+  // Only under the currency those products are costed in. A currency where NO
+  // product has a margin has no card at all; its rows each say «sin margen
+  // anotado», which is where the owner fixes it.
+  const sinMargen = (currency: string) => {
+    const n = datos.sinMargenPorMoneda[currency] ?? 0;
+    if (n === 0) return undefined;
+    return n === 1
+      ? "1 producto sin margen anotado no suma aquí."
+      : `${n} productos sin margen anotado no suman aquí.`;
+  };
   return [
-    // LA DEL CAPITAL YA LA DA LA BANDA GRIS de encima --«Calculado en función
-    // del costo de cada producto»-- así que repetirla dentro de la tarjeta
-    // sería decir lo mismo dos veces en cuatro centímetros.
-    fila("Capital en inventario", datos.capitalPorMoneda),
-    fila(
-      "Ventas proyectadas",
-      datos.ventasProyectadas,
-      "Precio de venta × unidades que te quedan.",
-    ),
+    ...enPares("Dinero en inventario", datos.dineroEnInventario),
+    ...enPares("Ganancia estimada", datos.gananciaEstimadaPorMoneda, sinMargen),
   ];
 }
+
+// ═══════════════════════════════════════════════════════════════════════
+// «DINERO EN INVENTARIO» — owner's request of 2026-12-09, no frame
+//
+// Where it goes is his, and it moved once. First under the title of «Margen
+// por producto» (*«debe estar debajo del título y subtítulo de "Margen por
+// producto"»*); later that same day, asked to move it up, he chose the first
+// card of «Métricas del inventario», above «Productos disponibles» -- where the
+// red line of his first screenshot was. Its figures and the decisions behind
+// them are in `DineroDeProducto`, in `lib/reports/inventario.ts`.
+//
+// EVERY CURRENCY WITH STOCK, as large figures, never added together. It is the
+// same sum as the «$X en mercancía» chip of «Productos disponibles», which
+// shows only the biggest currency; that chip stays as it is (CLAUDE.md: an
+// existing function is never removed unasked).
+//
+// «HOY» IN THE FOOTNOTE because the date selector at the top of the page does
+// not move this figure, and without the word it reads as belonging to the
+// selected period.
+//
+// FORWARDS THE REF AND SPREADS THE PROPS, for the reason written on `Tarjeta`.
+const TarjetaDineroEnInventario = forwardRef<
+  HTMLButtonElement,
+  React.ComponentPropsWithoutRef<"button"> & { montos: { currency: string; amount: number }[] }
+>(function TarjetaDineroEnInventario({ montos, className, ...props }, ref) {
+  return (
+    <button
+      {...props}
+      ref={ref}
+      type="button"
+      className={cn(
+        "flex w-full flex-col gap-1 rounded-[10px] border px-3 py-3 text-left transition-colors active:bg-accent",
+        className,
+      )}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <span className="min-w-0 text-xs text-muted-foreground">Dinero en inventario</span>
+        <Wallet className="size-5 shrink-0 text-brand-sales" aria-hidden />
+      </div>
+      {montos.length ? (
+        <span className="flex flex-col gap-0.5">
+          {montos.map((d) => (
+            <span key={d.currency} className="flex items-center gap-1.5 text-2xl tabular-nums">
+              {esMonedaConocida(d.currency) ? (
+                <CurrencyFlagIcon currency={d.currency} className="size-5 shrink-0" />
+              ) : null}
+              {/* `break-all`: a long free-text currency («pesos argentinos»)
+                  or a seven-figure amount must wrap, not overflow the card. */}
+              <span className="min-w-0 break-all">{formatDinero(d)}</span>
+            </span>
+          ))}
+        </span>
+      ) : (
+        <span className="text-sm">Todavía no tienes mercancía con costo anotado.</span>
+      )}
+      <span className="text-xs text-muted-foreground">
+        Lo que te costó la mercancía que tienes hoy.
+      </span>
+      <span className="flex items-center justify-end gap-0.5 pt-1 text-xs">
+        Ver todo
+        <ChevronRight className="size-3.5" aria-hidden />
+      </span>
+    </button>
+  );
+});
 
 /** «Total vendido» de las hojas de «Por agotarse» y «Referencias agotadas». */
 function filasDeVendido(ds: { currency: string; amount: number }[]): FilaDeDinero[] {
@@ -480,12 +560,29 @@ export function ReportesInventario({
         subtitulo="La cantidad baja sola con cada venta. Cuando repongas mercancía, actualízala en la ficha del producto."
       />
       <div className="flex flex-col gap-3">
+        <ReportesProductosSheet
+          umbral={datos.umbral}
+          titulo="Dinero en inventario"
+          explicacion="Costo × unidades que te quedan hoy. La ganancia estimada le aplica a ese monto el margen que escribiste en la ficha de cada producto."
+          filas={filasDeDineroEnInventario(datos)}
+          productos={datos.dineroEnInventarioLista}
+          vacio={{
+            titulo: "No tienes nada en existencias",
+            sub: "Aquí aparecerán tus productos en cuanto les anotes cuántas unidades te quedan.",
+          }}
+          tasas={tasas}
+        >
+          <TarjetaDineroEnInventario montos={datos.dineroEnInventario} />
+        </ReportesProductosSheet>
+
         <div className="flex gap-3">
-          {/* ── LA HOJA DE «DISPONIBLES» ES LA ÚNICA CON BANDA Y SEGUNDA
-                 LÍNEA — frame `1673:22429` ────────────────────────────
-              Su banda dice «Capital en inventario / Calculado en función del
-              costo de cada producto», y sus tarjetas llevan además «Ventas
-              proyectadas».
+          {/* ── LA HOJA DE «DISPONIBLES» — frame `1673:22429` ───────────
+              The frame draws a grey band «Capital en inventario / Calculado
+              en función del costo de cada producto» over capital cards and
+              «Ventas proyectadas». Since 2026-12-09 neither is here: the
+              capital moved to the card above and the projection left, both
+              by the owner's decision. See the note above
+              `filasDeDineroEnInventario`.
 
               OJO CON UNA COSA, Y SE DICE EN VEZ DE DISIMULARLA: el capital
               es el de TODA la mercancía en estantería --disponibles Y por
@@ -498,11 +595,10 @@ export function ReportesInventario({
           <ReportesProductosSheet
             umbral={datos.umbral}
             titulo="Productos disponibles"
-            encabezado={{
-              titulo: "Capital en inventario",
-              sub: "Calculado en función del costo de cada producto.",
-            }}
-            filas={filasDeCapital(datos)}
+            // NO `encabezado` AND NO MONEY CARDS SINCE 2026-12-09: the band,
+            // the capital and «Ventas proyectadas» all left, by the owner's
+            // decision. See the note above `filasDeDineroEnInventario`.
+            filas={[]}
             productos={datos.disponiblesLista}
             conChip
             // AHORA SOLO SALE SI NO HAY NADA EN ESTANTERÍA, porque
@@ -737,6 +833,9 @@ export function ReportesInventario({
           ) : null
         }
       />
+      {/* «Dinero en inventario» sat here, under this title, for a few hours on
+          2026-12-09 before the owner moved it to the top of «Métricas del
+          inventario». */}
       {/* «Cierre de …» lived here until 2026-11-17, when the owner moved it to the top of
           Facturación. The `cierre_mensual` button still says `?seccion=margen`; the page sends
           it on (`ALIAS_DE_SECCION`). */}
