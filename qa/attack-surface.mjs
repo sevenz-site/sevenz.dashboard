@@ -491,6 +491,9 @@ export const MANIFEST = {
   actions: {
     "app/(app)/abonos/actions.ts#registrarAbonoDirigido": "cubierta: qa:abono-accion, abono dirigido a un fiado de OTRO dueño",
     "app/(app)/abonos/actions.ts#registrarAbonoRepartido": "atacada",
+    // CT-186: restores a layaway from the bin. It reads the row with `.eq("owner_id", user.id)`
+    // before calling `restore_layaway`, and that function refuses another owner's layaway.
+    "app/(app)/apartados/actions.ts#restaurarApartado": "cubierta: qa:apartados, fila 19h («otro dueño no puede restaurarlo»)",
     // C2 of PL-22: unauthenticated by design, one-use token in, three fixed sentences out.
     // qa:new-device drives the function it calls with an invented, a used and an expired
     // token, and proves anon cannot call it; the action adds no decision of its own.
@@ -611,6 +614,10 @@ export const MANIFEST = {
     "app/(app)/reportes/actions.ts#cargarSemanasDelMes": "atacada",
     "app/(app)/reportes/actions.ts#cargarDiasDeLaSemana": "atacada",
     "app/(app)/reportes/actions.ts#cargarDiaDelCierre": "atacada",
+    // CT-186: sets a layaway aside from the sale's payment step. The client is read with
+    // `.eq("owner_id", user.id)` before `create_layaway`, which refuses a client that is not
+    // the caller's.
+    "app/(app)/ventas/actions.ts#crearApartado": "cubierta: qa:apartados, fila 6c («ni crear uno con un cliente que no es suyo»)",
     "app/(app)/ventas/actions.ts#buscarProductosParaVenta": "atacada",
     // v0.13.0: the currencies and rates of the caller's own business. No argument.
     "app/(app)/ventas/actions.ts#contextoParaMonto": "atacada",

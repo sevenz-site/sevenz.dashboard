@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -64,9 +64,10 @@ export function MaxPlanNotice({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
-  // Optional: the photos notice has none (owner, 2026-12-03: «Tu frase como título»), the
-  // layaway one has its paragraph.
-  description?: string;
+  // Optional: the photos notice has none (owner, 2026-12-03: «Tu frase como título»). The
+  // layaway one (1f) has two paragraphs, so it may be nodes; a plain string keeps the single
+  // paragraph it always rendered.
+  description?: ReactNode;
   feature: MaxUpsellFeature;
 }) {
   const { correo } = useCuentaPausada();
@@ -98,7 +99,20 @@ export function MaxPlanNotice({
       <AlertDialogContent className="gap-4 p-6 data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-[440px]">
         <AlertDialogHeader className="place-items-start text-left">
           <AlertDialogTitle className="text-lg font-semibold">{title}</AlertDialogTitle>
-          {description ? <AlertDialogDescription>{description}</AlertDialogDescription> : null}
+          {typeof description === "string" ? (
+            <AlertDialogDescription>{description}</AlertDialogDescription>
+          ) : description ? (
+            // 1f draws both paragraphs across the card's full width, in the body's dark grey.
+            // The base description balances its lines (`text-balance`), which on the phone
+            // broke «Están incluidas en el plan / Max…» halfway across; measured 2026-12-09.
+            // The colour is marked important for the same reason as BOTON: through `asChild`
+            // the base's muted colour is joined to this one instead of replaced, and won.
+            <AlertDialogDescription asChild>
+              <div className="flex w-full flex-col gap-4 text-pretty text-foreground/80!">
+                {description}
+              </div>
+            </AlertDialogDescription>
+          ) : null}
           {inPlayStoreApp ? (
             <p className="text-sm font-medium text-foreground">{EN_LA_TIENDA}</p>
           ) : null}
