@@ -24,8 +24,9 @@ export const MAX_PLAN_PRODUCT_PHOTOS = 5;
 
 // WHAT A PRODUCT MAY STILL HOLD, whatever its plan today. Lowering a cap deletes nobody's
 // photos: a product saved with three, four or five keeps them (from the cap of five before
-// 2026-11-15, or from Max before going down to Pro), shows them in both galleries and can be
-// edited without losing them. It just cannot get a new one until it is under its cap.
+// 2026-11-15, or from Max before going down to Pro) and can be edited without losing them.
+// It just cannot get a new one until it is under its cap, and since 2026-12-09 the ones over
+// the cap are hidden from the customer and blurred for the owner (`isPhotoHiddenFromCustomer`).
 // Removing them is the owner's decision, and he has decided against it twice («dejárselas»,
 // 2026-11-15; «las conservan», 2026-12-02).
 //
@@ -74,6 +75,20 @@ export function photosWithinCap(next: string[], saved: (string | null | undefine
     if (path && path === next[matched]) matched += 1;
   }
   return matched === next.length;
+}
+
+// DOES THE CUSTOMER SEE THIS PHOTO? `index` is its place in `photosInOrder` (the cover is 0).
+// Owner's decision of 2026-12-09: «si subió más de una foto por producto, el resto de fotos
+// se ven blurred y el cliente solo puede ver 1 foto», for every product, including those that
+// kept two photos from before the plans («También borrosa»). So: without Max only the cover,
+// with Max all five.
+//
+// THE SAME RULE AS THE DATABASE'S, which is the one that counts: `get_shared_product_photos`
+// (migration 245) returns the extras whose order number is below `product_photo_cap`, and
+// this is what the owner's form blurs. Both count by order, not by the stored position, so a
+// removed cover's gap cannot make them disagree. `qa:fotos` checks that they match.
+export function isPhotoHiddenFromCustomer(index: number, cap: number): boolean {
+  return index >= cap;
 }
 
 // What `product_photo_cap` answered, made safe to use: a whole number from 1 to 5. Anything

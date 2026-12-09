@@ -39,7 +39,8 @@ import { useGroupedAmount } from "@/hooks/use-grouped-amount";
 import { MARGIN_PRESETS } from "@/lib/products/options";
 import { estaDesvinculada, precioDelMargen } from "@/lib/products/margin-price";
 import { ProductPhotosInput } from "@/components/dashboard/product-photos-input";
-import { photosInOrder } from "@/lib/products/photos";
+import { isPhotoHiddenFromCustomer, photosInOrder } from "@/lib/products/photos";
+import { HiddenProductPhoto } from "@/components/dashboard/hidden-product-photo";
 import { Checkbox } from "@/components/ui/checkbox";
 import { TarjetaDePublicacion } from "@/components/dashboard/product-detail-rows";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
@@ -1183,6 +1184,7 @@ export function ProductoFlujo({
           categoria={categorias.find((c) => c.id === categoryId)?.name ?? null}
           description={description}
           photos={photos}
+          photoCap={photoCap}
           pubRetail={pubRetail}
           pubWholesale={pubWholesale}
           ventaRetail={ventaRetail}
@@ -2282,6 +2284,7 @@ function Verifica({
   categoria,
   description,
   photos,
+  photoCap,
   pubRetail,
   pubWholesale,
   ventaRetail,
@@ -2304,6 +2307,8 @@ function Verifica({
   categoria: string | null;
   description: string;
   photos: string[];
+  // The plan's cap: the photos over it are drawn blurred, as in the photos step.
+  photoCap: number;
   pubRetail: boolean;
   pubWholesale: boolean;
   ventaRetail: boolean;
@@ -2378,16 +2383,24 @@ function Verifica({
             </div>
             {photos.length > 1 ? (
               <div className="flex gap-1.5">
-                {photos.slice(1).map((path, i) => (
-                  <ProductPhoto
-                    key={path}
-                    path={path}
-                    alt={`Foto ${i + 2} del producto`}
-                    width={64}
-                    height={64}
-                    className="size-16 rounded-lg border"
-                  />
-                ))}
+                {/* Since 2026-12-09 the ones the customer does not see are blurred, with
+                    a lock, as in the photos step (`HiddenProductPhoto`). */}
+                {photos.slice(1).map((path, i) =>
+                  isPhotoHiddenFromCustomer(i + 1, photoCap) ? (
+                    <HiddenProductPhoto key={path} label={`Foto ${i + 2}: tu cliente no la ve. Ver el plan Max`}>
+                      <ProductPhoto path={path} alt="" width={64} height={64} className="size-16" />
+                    </HiddenProductPhoto>
+                  ) : (
+                    <ProductPhoto
+                      key={path}
+                      path={path}
+                      alt={`Foto ${i + 2} del producto`}
+                      width={64}
+                      height={64}
+                      className="size-16 rounded-lg border"
+                    />
+                  ),
+                )}
               </div>
             ) : null}
           </div>

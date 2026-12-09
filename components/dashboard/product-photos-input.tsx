@@ -6,9 +6,10 @@ import { toast } from "sonner";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { createClient } from "@/lib/supabase/client";
 import { ProductThumbnail } from "@/components/product-thumbnail";
-import { MAX_PLAN_PRODUCT_PHOTOS } from "@/lib/products/photos";
+import { MAX_PLAN_PRODUCT_PHOTOS, isPhotoHiddenFromCustomer } from "@/lib/products/photos";
 import { uploadProductPhoto } from "@/lib/products/upload-photo";
-import { MAX_PLAN_PRICE, MaxPlanNotice } from "@/components/dashboard/max-plan-notice";
+import { MaxPlanNotice } from "@/components/dashboard/max-plan-notice";
+import { HiddenProductPhoto, PHOTOS_MAX_NOTICE_TITLE } from "@/components/dashboard/hidden-product-photo";
 
 // THE PRODUCT'S PHOTOS, THE FIRST ONE IS THE COVER, UP TO THE PLAN'S CAP (`cap`): 5 with
 // Max, 1 with Pro, Free or the trial. Owner's decision of 2026-12-02, built 2026-12-03
@@ -32,6 +33,11 @@ import { MAX_PLAN_PRICE, MaxPlanNotice } from "@/components/dashboard/max-plan-n
 // drawn, all removable, and nothing is cut on the way in or out. Owner's decisions of
 // 2026-11-15 («dejárselas») and 2026-12-02 («las conservan»). See
 // `LEGACY_MAX_PRODUCT_PHOTOS` in `lib/products/photos.ts` for why nothing is trimmed.
+// Since 2026-12-09 the ones over the cap are drawn BLURRED, with a lock, because the
+// customer no longer sees them (migration 245); tapping one opens the Max notice. The
+// sentence under them used to say «Este producto conserva sus N fotos.», true but silent
+// about the customer; it now says what the customer sees (owner, 2026-12-09: «cliente solo
+// ve la portada y el dueño ve blurred las otras»).
 //
 // NO REORDERING. The frame does not draw it; to change the cover the shopkeeper removes
 // the first photo. Said here so it reads as a decision and not as something forgotten.
@@ -141,13 +147,19 @@ export function ProductPhotosInput({
       <div className="flex flex-wrap gap-1">
         {value.map((path, i) => (
           <div key={path} className="relative size-16 shrink-0">
-            <ProductThumbnail
-              path={path}
-              alt={i === 0 ? "Portada del producto" : `Foto ${i + 1} del producto`}
-              width={64}
-              height={64}
-              className="size-16 rounded-lg border"
-            />
+            {isPhotoHiddenFromCustomer(i, cap) ? (
+              <HiddenProductPhoto label={`Foto ${i + 1}: tu cliente no la ve. Ver el plan Max`}>
+                <ProductThumbnail path={path} alt="" width={64} height={64} className="size-16" />
+              </HiddenProductPhoto>
+            ) : (
+              <ProductThumbnail
+                path={path}
+                alt={i === 0 ? "Portada del producto" : `Foto ${i + 1} del producto`}
+                width={64}
+                height={64}
+                className="size-16 rounded-lg border"
+              />
+            )}
             {i === 0 ? (
               <span className="absolute bottom-1 left-1 rounded bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground">
                 Portada
@@ -158,7 +170,7 @@ export function ProductPhotosInput({
               aria-label={i === 0 ? "Quitar la portada" : `Quitar la foto ${i + 1}`}
               disabled={disabled || uploading}
               onClick={() => onChange(value.filter((p) => p !== path))}
-              className="absolute right-1 top-1 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-50"
+              className="absolute right-1 top-1 z-10 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-50"
             >
               <X className="size-3" />
             </button>
@@ -249,7 +261,7 @@ export function ProductPhotosInput({
           already the cap. Max: the sentences of before, with its 5. */}
       <p className="text-xs text-muted-foreground">
         {sobreElTope
-          ? `Este producto conserva sus ${value.length} fotos.`
+          ? `Tu cliente solo ve la portada. Con el plan Max vuelve a ver las ${value.length}.`
           : bajoMax
             ? `Es la portada de tu catálogo. Con el plan Max puedes subir hasta ${MAX_PLAN_PRODUCT_PHOTOS}.`
             : lleno
@@ -260,7 +272,7 @@ export function ProductPhotosInput({
       <MaxPlanNotice
         open={avisoMax}
         onOpenChange={setAvisoMax}
-        title={`Hasta ${MAX_PLAN_PRODUCT_PHOTOS} fotos con el plan Max, de ${MAX_PLAN_PRICE} al mes`}
+        title={PHOTOS_MAX_NOTICE_TITLE}
         feature="photos"
       />
     </div>

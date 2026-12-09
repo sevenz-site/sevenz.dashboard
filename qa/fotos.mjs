@@ -17,8 +17,11 @@
 //   3. The customer gets the photos of a product only when the public page would show it.
 //   4. The nightly cleanup does NOT treat an extra photo as an orphan.
 //   D. GOING DOWN FROM MAX TO PRO KEEPS THE PHOTOS (owner, 2026-12-02: «las conservan»): the
-//      rows stay, the customer still gets them, the owner can remove them, and cannot add one
-//      back. Not even the service key can.
+//      rows stay, the owner can remove them, and cannot add one back. Not even the service
+//      key can. And since 2026-12-09 (migration 245) the CUSTOMER NO LONGER GETS THEM: only
+//      the cover, until the business is back on Max, when they come back by themselves.
+//      What the customer gets is compared with `isPhotoHiddenFromCustomer`, the rule the
+//      owner's form blurs by, so the two sides cannot drift apart.
 //   5. PRO, IN THE DATABASE: a second photo is refused, by the owner and by the server.
 //   6. THE CAP, IN THE RULE THE SERVER USES (`lib/products/photos.ts`), on the pure functions.
 //   7. THE CAP, THROUGH THE REAL ACTION, over HTTP: needs `npm run dev`. Pro refuses a 2nd
@@ -38,6 +41,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   BASE_PRODUCT_PHOTOS,
+  isPhotoHiddenFromCustomer,
   LEGACY_MAX_PRODUCT_PHOTOS,
   MAX_PLAN_PRODUCT_PHOTOS,
   photoRowsToRemove,
@@ -327,8 +331,15 @@ try {
     .select("path", { count: "exact", head: true })
     .eq("product_id", p);
   check("Da. al bajar de Max a Pro el producto conserva sus 5 fotos", trasBajar === 4, `${trasBajar} filas extra`);
+  // What the customer should get under a cap, by the owner's rule: the extras whose place
+  // (the cover is 0) is not hidden.
+  const visiblesCon = (lista, tope) => lista.filter((_, i) => !isPhotoHiddenFromCustomer(i + 1, tope));
   const { data: publicasPro } = await anon.rpc("get_shared_product_photos", { p_token: enlace.token, p_product_id: p });
-  check("Db. y el cliente las sigue viendo", JSON.stringify(publicasPro) === JSON.stringify(rutas), JSON.stringify(publicasPro));
+  check(
+    "Db. pero el cliente ya no las ve: sin Max, solo la portada (245)",
+    JSON.stringify(publicasPro) === "[]" && JSON.stringify(publicasPro) === JSON.stringify(visiblesCon(rutas, 1)),
+    JSON.stringify(publicasPro),
+  );
   const { error: eQuita } = await yo.from("product_photos").delete().eq("product_id", p).eq("position", 4);
   const { count: trasQuitar } = await admin
     .from("product_photos")
@@ -355,6 +366,18 @@ try {
     eMueve ? eMueve.code : "SE MOVIÓ",
   );
 
+  // Back on Max: nothing was deleted, so the three that are left come back to the customer.
+  await ponPlan("max", "activa");
+  const quedan = rutas.slice(0, 3);
+  const { data: publicasDeVuelta } = await anon.rpc("get_shared_product_photos", { p_token: enlace.token, p_product_id: p });
+  check(
+    "Dh. de vuelta en Max, el cliente las vuelve a ver, sin que nadie las suba otra vez",
+    JSON.stringify(publicasDeVuelta) === JSON.stringify(quedan) &&
+      JSON.stringify(publicasDeVuelta) === JSON.stringify(visiblesCon(quedan, 5)),
+    JSON.stringify(publicasDeVuelta),
+  );
+  await ponPlan("pro", "activa");
+
   // ── 5. Pro, on a product with no extra photos ─────────────────────────────
   const { error: eProDueno } = await yo
     .from("product_photos")
@@ -369,6 +392,8 @@ try {
     .from("product_photos")
     .insert({ product_id: p2, position: 1, path: `${dueno.id}/zz-qa-demo-2.jpg` });
   check("5c. en la prueba gratis, igual", eDemo?.code === "23514", eDemo ? eDemo.code : "ENTRÓ");
+  const { data: publicasDemo } = await anon.rpc("get_shared_product_photos", { p_token: enlace.token, p_product_id: p });
+  check("5e. y en la prueba gratis el cliente tampoco ve las de más (245)", JSON.stringify(publicasDemo) === "[]", JSON.stringify(publicasDemo));
 
   // Deleting the product takes its rows with it.
   await admin.from("products").delete().eq("id", p);
@@ -409,6 +434,12 @@ try {
   check(
     "6p. una respuesta rara de la base se lee como tope 1, y nunca más de 5",
     sanePhotoCap(null) === 1 && sanePhotoCap("5") === 1 && sanePhotoCap(0) === 1 && sanePhotoCap(9) === 5 && sanePhotoCap(5) === 5,
+  );
+  const ocultasCon = (tope) => [0, 1, 2, 3, 4].filter((i) => isPhotoHiddenFromCustomer(i, tope));
+  check(
+    "6q. qué fotos ve el cliente: sin Max solo la portada; con Max las 5 (2026-12-09)",
+    JSON.stringify(ocultasCon(1)) === "[1,2,3,4]" && JSON.stringify(ocultasCon(5)) === "[]",
+    `tope 1 oculta ${JSON.stringify(ocultasCon(1))}, tope 5 oculta ${JSON.stringify(ocultasCon(5))}`,
   );
 
   // ── 8. No screen asks Supabase to resize a photo ─────────────────────────
