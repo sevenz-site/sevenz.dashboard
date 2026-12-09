@@ -224,7 +224,16 @@ const Tarjeta = forwardRef<
  * Un negocio con mercancía en tres monedas ve las dos mayores -- lo dice la
  * nota «Tienes mercancía en N monedas» que ya vive bajo las tarjetas.
  */
-function filasDeCapital(datos: Inventario): FilaDeDinero[] {
+//
+// «CAPITAL EN INVENTARIO» LEFT THIS SHEET ON 2026-12-09, owner's decision: its
+// cards (and the grey band that titled them, «Capital en inventario /
+// Calculado en función del costo de cada producto») repeated, figure for
+// figure, the «Dinero en inventario» card that now opens «Métricas del
+// inventario». Asked with the case in front of him («$34.386,70 twice»), he
+// chose «Quitarlas de esa hoja». The capital is still computed
+// (`capitalPorMoneda`) and still read: by that card and by the «$X en
+// mercancía» chip of this one. Only «Ventas proyectadas» stays here.
+function filasDeProyeccion(datos: Inventario): FilaDeDinero[] {
   const fila = (
     rotulo: string,
     ds: { currency: string; amount: number }[],
@@ -234,10 +243,6 @@ function filasDeCapital(datos: Inventario): FilaDeDinero[] {
     tarjetas: ds.slice(0, 2).map((d) => ({ rotulo, dinero: d, nota })),
   });
   return [
-    // LA DEL CAPITAL YA LA DA LA BANDA GRIS de encima --«Calculado en función
-    // del costo de cada producto»-- así que repetirla dentro de la tarjeta
-    // sería decir lo mismo dos veces en cuatro centímetros.
-    fila("Capital en inventario", datos.capitalPorMoneda),
     fila(
       "Ventas proyectadas",
       datos.ventasProyectadas,
@@ -283,9 +288,12 @@ function filasDeDineroEnInventario(datos: Inventario): FilaDeDinero[] {
 // ═══════════════════════════════════════════════════════════════════════
 // «DINERO EN INVENTARIO» — owner's request of 2026-12-09, no frame
 //
-// Where it goes is his: *«debe estar debajo del título y subtítulo de "Margen
-// por producto"»*. Its figures and the decisions behind them are in
-// `DineroDeProducto`, in `lib/reports/inventario.ts`.
+// Where it goes is his, and it moved once. First under the title of «Margen
+// por producto» (*«debe estar debajo del título y subtítulo de "Margen por
+// producto"»*); later that same day, asked to move it up, he chose the first
+// card of «Métricas del inventario», above «Productos disponibles» -- where the
+// red line of his first screenshot was. Its figures and the decisions behind
+// them are in `DineroDeProducto`, in `lib/reports/inventario.ts`.
 //
 // EVERY CURRENCY WITH STOCK, as large figures, never added together. It is the
 // same sum as the «$X en mercancía» chip of «Productos disponibles», which
@@ -576,12 +584,28 @@ export function ReportesInventario({
         subtitulo="La cantidad baja sola con cada venta. Cuando repongas mercancía, actualízala en la ficha del producto."
       />
       <div className="flex flex-col gap-3">
+        <ReportesProductosSheet
+          umbral={datos.umbral}
+          titulo="Dinero en inventario"
+          explicacion="Costo × unidades que te quedan hoy. La ganancia estimada le aplica a ese monto el margen que escribiste en la ficha de cada producto."
+          filas={filasDeDineroEnInventario(datos)}
+          productos={datos.dineroEnInventarioLista}
+          vacio={{
+            titulo: "No tienes nada en existencias",
+            sub: "Aquí aparecerán tus productos en cuanto les anotes cuántas unidades te quedan.",
+          }}
+          tasas={tasas}
+        >
+          <TarjetaDineroEnInventario montos={datos.dineroEnInventario} />
+        </ReportesProductosSheet>
+
         <div className="flex gap-3">
-          {/* ── LA HOJA DE «DISPONIBLES» ES LA ÚNICA CON BANDA Y SEGUNDA
-                 LÍNEA — frame `1673:22429` ────────────────────────────
-              Su banda dice «Capital en inventario / Calculado en función del
-              costo de cada producto», y sus tarjetas llevan además «Ventas
-              proyectadas».
+          {/* ── LA HOJA DE «DISPONIBLES» — frame `1673:22429` ───────────
+              The frame draws a grey band «Capital en inventario / Calculado
+              en función del costo de cada producto» over capital cards and
+              «Ventas proyectadas». Since 2026-12-09 only the projection is
+              here: the capital moved to the card above. See
+              `filasDeProyeccion`.
 
               OJO CON UNA COSA, Y SE DICE EN VEZ DE DISIMULARLA: el capital
               es el de TODA la mercancía en estantería --disponibles Y por
@@ -594,11 +618,9 @@ export function ReportesInventario({
           <ReportesProductosSheet
             umbral={datos.umbral}
             titulo="Productos disponibles"
-            encabezado={{
-              titulo: "Capital en inventario",
-              sub: "Calculado en función del costo de cada producto.",
-            }}
-            filas={filasDeCapital(datos)}
+            // NO `encabezado` SINCE 2026-12-09: the band titled the capital
+            // cards, which left with it. See `filasDeProyeccion`.
+            filas={filasDeProyeccion(datos)}
             productos={datos.disponiblesLista}
             conChip
             // AHORA SOLO SALE SI NO HAY NADA EN ESTANTERÍA, porque
@@ -833,22 +855,9 @@ export function ReportesInventario({
           ) : null
         }
       />
-      <div className="pb-3">
-        <ReportesProductosSheet
-          umbral={datos.umbral}
-          titulo="Dinero en inventario"
-          explicacion="Costo × unidades que te quedan hoy. La ganancia estimada le aplica a ese monto el margen que escribiste en la ficha de cada producto."
-          filas={filasDeDineroEnInventario(datos)}
-          productos={datos.dineroEnInventarioLista}
-          vacio={{
-            titulo: "No tienes nada en existencias",
-            sub: "Aquí aparecerán tus productos en cuanto les anotes cuántas unidades te quedan.",
-          }}
-          tasas={tasas}
-        >
-          <TarjetaDineroEnInventario montos={datos.dineroEnInventario} />
-        </ReportesProductosSheet>
-      </div>
+      {/* «Dinero en inventario» sat here, under this title, for a few hours on
+          2026-12-09 before the owner moved it to the top of «Métricas del
+          inventario». */}
       {/* «Cierre de …» lived here until 2026-11-17, when the owner moved it to the top of
           Facturación. The `cierre_mensual` button still says `?seccion=margen`; the page sends
           it on (`ALIAS_DE_SECCION`). */}
