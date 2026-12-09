@@ -211,6 +211,17 @@ export const MANIFEST = {
     account_feedback: { via: "none" },
     account_commercial_events: { via: "none" },
     plans: { via: "none" },
+    // 236-238 (CT-186): the layaway. Read-only to the owner (select grant, no write grant); every
+    // write goes through its definer functions. `layaways` carries `owner_id`; the six children
+    // reach the owner through it, so qa:attack plants one layaway of B's with a row in each and
+    // reads them by `layaway_id`.
+    layaways: { via: "owner" },
+    layaway_lines: { via: "layaway" },
+    layaway_installments: { via: "layaway" },
+    layaway_payments: { via: "layaway" },
+    layaway_deadline_changes: { via: "layaway" },
+    layaway_cancellations: { via: "layaway" },
+    layaway_retentions: { via: "layaway" },
     product_currencies: { via: "product" },
     product_hides: { via: "owner" },
     // 184: one per product; the composite key keeps a product off another owner's
@@ -458,6 +469,22 @@ export const MANIFEST = {
     // share_links and returns only his layaways; an unknown token returns null. The detail page
     // looks the layaway up inside this answer, never by the id in the URL alone.
     get_shared_layaways: "public",
+    // 236-239 (CT-186): the owner's layaway writes. Each one finds the layaway by id AND
+    // `owner_id = auth.uid()` and refuses another owner's with `apartado_no_encontrado`; qa:attack
+    // runs all six against B's layaway with real arguments and reads B's rows afterwards.
+    // `layaway_book` is internal: revoked from every session (237).
+    create_layaway: "owner",
+    add_layaway_payment: "owner",
+    deliver_layaway: "owner",
+    cancel_layaway: "owner",
+    change_layaway_deadline: "owner",
+    trash_layaway: "owner",
+    restore_layaway: "owner",
+    layaway_book: "service",
+    // 235 (the Max plan): the photo cap. `product_photo_cap` takes any owner's id and is for the
+    // server; `my_product_photo_cap` answers only about auth.uid(). qa:fotos covers both.
+    product_photo_cap: "service",
+    my_product_photo_cap: "owner",
     // 243 (CT-186, stage 7): the layaway's WhatsApp notices. Called only by the server with the
     // service key (lib/whatsapp/layaway-notices.ts) or from inside other definer functions.
     // Revoked from public, anon and authenticated.
@@ -493,6 +520,19 @@ export const MANIFEST = {
     "app/(app)/abonos/actions.ts#registrarAbonoRepartido": "atacada",
     // CT-186: restores a layaway from the bin. It reads the row with `.eq("owner_id", user.id)`
     // before calling `restore_layaway`, and that function refuses another owner's layaway.
+    // CT-186: the layaway's writes. All of them go through `abrir()`, which reads the layaway with
+    // `.eq("owner_id", user.id)` before any function runs, and the function behind each one refuses
+    // another owner's layaway again. Not attacked over HTTP: a successful control sends a Mixpanel
+    // event, and `abonarApartado`'s can send the client a WhatsApp. Their functions are attacked
+    // with B's real layaway in qa:attack, section 3b, and the rows of qa:apartados named here.
+    "app/(app)/apartados/actions.ts#abonarApartado": "cubierta: qa:apartados, fila 6b («ni puede abonarle»), y qa:attack, «A → B · apartado»",
+    "app/(app)/apartados/actions.ts#entregarApartado": "cubierta: qa:apartados, fila 14g («ni entregarlo»), y qa:attack, «A → B · apartado»",
+    "app/(app)/apartados/actions.ts#cancelarApartado": "cubierta: qa:apartados, fila 14h («ni cancelarlo»), y qa:attack, «A → B · apartado»",
+    "app/(app)/apartados/actions.ts#cambiarFechaLimite": "cubierta: qa:attack, «A → B · apartado» (cambiarle la fecha límite al apartado de B)",
+    "app/(app)/apartados/actions.ts#eliminarApartado": "cubierta: qa:apartados, fila 14f («otro dueño no puede mandarlo a la papelera»), y qa:attack, «A → B · apartado»",
+    // The owner's own switch: no id from the browser, it writes `owners` with `.eq("id", user.id)`.
+    "app/(app)/apartados/actions.ts#cambiarAvisosDeApartado": "atacada",
+    "app/(app)/apartados/actions.ts#leerAvisosDeApartado": "atacada",
     "app/(app)/apartados/actions.ts#restaurarApartado": "cubierta: qa:apartados, fila 19h («otro dueño no puede restaurarlo»)",
     // C2 of PL-22: unauthenticated by design, one-use token in, three fixed sentences out.
     // qa:new-device drives the function it calls with an invented, a used and an expired
