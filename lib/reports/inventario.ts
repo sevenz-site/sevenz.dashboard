@@ -99,7 +99,7 @@ import {
 //     dejaba la tarjeta de dólares diciendo «—» con €17,52 sin enseñar.
 //     En filas separadas cada cifra sale en su moneda y ninguna se pierde.
 //
-//   Dinero en inventario (card under «Margen por producto», added 2026-12-09)
+//   Dinero en inventario (first card of «Métricas del inventario», 2026-12-09)
 //     Per product with stock: cost × units, in the cost's currency -- the
 //     same sum as «Capital en inventario», shown for every currency that has
 //     any. Estimated profit: that amount × the margin written on the sheet.
@@ -215,8 +215,10 @@ export type ProductoDeHoja = {
 // The decisions he took that day, asked with a named case:
 //
 //   · Monto = cost × units left, in the COST's currency. It is the same sum as
-//     `capitalPorMoneda` («Capital en inventario» in the Disponibles sheet),
-//     computed in the same loop, so the two can never disagree.
+//     `capitalPorMoneda` (the «$X en mercancía» chip and the «Capital en
+//     inventario» line of «Descargar»), computed in the same loop, so they can
+//     never disagree. The Disponibles sheet showed it too until the owner took
+//     it out the same day, as a duplicate of this card.
 //   · Ganancia estimada = monto × `margin_retail_pct` / 100, «igual que margen
 //     por producto». The margin is on cost (`suggestedPrice` in
 //     `lib/products/price.ts`), so this is exactly (price − cost) × units when
