@@ -213,7 +213,11 @@ export type ImportRejectionReason =
   | "db_error"
   | "refused";
 
-export type ConsentFlow = "sale" | "payment" | "new_client" | "import";
+// Which limit raised the Max plan notice. "layaway" is for the layaway notice (1f), when
+// that session builds it.
+export type MaxUpsellFeature = "photos" | "layaway";
+
+export type ConsentFlow ="sale" | "payment" | "new_client" | "import";
 
 type Loose = Record<string, unknown>;
 
@@ -589,6 +593,19 @@ export type EventProps = {
   "AI Report Viewed": { degraded: boolean };
   "Unsaved Changes Answered": { choice: "stay" | "leave" | "save_and_leave"; screen: string };
   "Account Paused Screen Viewed": { screen: string };
+  // THE MAX PLAN NOTICE (2026-12-03). BUSINESS QUESTION, the owner's, approved that day:
+  // «¿cuántos tenderos de Pro quieren más de una foto, y cuántos de ellos escriben para
+  // activar Max?». Many views and few taps: the price or the offer is not convincing, and
+  // that decides what goes into Max next. Few views: the cap is not what holds the catalogue
+  // back. `feature` says which limit raised it, so the layaway notice (1f) can send the same
+  // pair. `store_app` because inside the Play Store app there is no button to tap, so those
+  // views cannot turn into taps and must be left out of the ratio.
+  //
+  // Browser-side gestures (`track`), filed under the owner: a FLOOR, not a count -- a tab
+  // closed at the wrong moment loses the event. The real conversion is the plan change
+  // recorded in /admin (`subscription_events`).
+  "Max Upsell Viewed": { feature: MaxUpsellFeature; store_app: boolean };
+  "Max Upsell Contact Tapped": { feature: MaxUpsellFeature };
 
   // ── The client's side: filed under the owner. `viewer_signed_in` marks a visit
   // from someone with a session, usually the shopkeeper opening their own link. ──
