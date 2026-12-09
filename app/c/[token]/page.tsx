@@ -608,6 +608,7 @@ export default async function CatalogoPublicoPage({
                             path={p.photo_path}
                             alt=""
                             fill
+                            fit="card"
                             sizes="(min-width: 640px) 33vw, 50vw"
                           />
                         ) : (

@@ -623,7 +623,12 @@ function TarjetaDeProducto({
         disabled={sinPrecio}
         aria-label={`Ver ${producto.name}`}
         onClick={() => !sinPrecio && onAbrir(producto)}
-        className="relative flex w-full flex-col gap-2.5 rounded-[10px] border p-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+        // THE PHOTO REACHES THE CARD'S EDGES: owner's decision of 2026-12-09, «Sí, borde a borde»,
+        // right after the photo was made to fill its box. Until then the card had `p-2.5` all
+        // round, so the photo sat inside a white margin while the customer's catalogue card
+        // (`app/c/[token]/page.tsx`) ran it edge to edge. Now the padding is on the text only and
+        // `overflow-hidden` lets the card's rounded corners clip the photo.
+        className="relative flex w-full flex-col gap-2.5 overflow-hidden rounded-[10px] border text-left outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
       >
         {/* EL RECUADRO DE LA FOTO, 127px de alto en el frame. Es un `div` con
             la imagen dentro y no la imagen a secas: sin foto tiene que quedar
@@ -635,6 +640,7 @@ function TarjetaDeProducto({
               path={foto}
               alt=""
               fill
+              fit="card"
               sizes="(max-width: 448px) 50vw, 161px"
             />
           ) : (
@@ -650,7 +656,7 @@ function TarjetaDeProducto({
 
         {/* DOS LÍNEAS COMO MUCHO. El frame enseña «Nombre del producto»
             partido en dos; con tres, el precio se saldría de la tarjeta. */}
-        <span className="line-clamp-2 text-base font-semibold">{producto.name}</span>
+        <span className="line-clamp-2 px-2.5 text-base font-semibold">{producto.name}</span>
 
         {/* LA BANDERA SE QUEDA aunque el frame dibuje el precio pelado.
             Decisión del dueño el 2026-10-18: un negocio venezolano vende en
@@ -679,7 +685,7 @@ function TarjetaDeProducto({
             EL PESO NO SE TOCA. El dueño habló del tamaño, y con 14 frente a 16
             la jerarquía ya se lee; quitarle también el `font-semibold` sería
             una decisión que no pidió. */}
-        <span className="flex items-center gap-1 pr-10 text-sm font-semibold text-muted-foreground">
+        <span className="flex items-center gap-1 pr-10 pb-2.5 pl-2.5 text-sm font-semibold text-muted-foreground">
           {moneda ? <CurrencyFlagIcon currency={moneda} className="size-4" /> : null}
           <PromoPrice before={conPromo?.listPrice != null && moneda ? formatPriceAmount(conPromo.listPrice, moneda) : null}>
             {precio != null && moneda ? formatPriceAmount(precio, moneda) : "Sin precio"}

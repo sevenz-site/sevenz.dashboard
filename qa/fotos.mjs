@@ -502,13 +502,34 @@ try {
       codigo(f).includes("getPublicProductPhotoUrl("),
   );
   const ajuste = codigo("components/product-photo.tsx").match(/PRODUCT_PHOTO_FIT = "([^"]*)"/)?.[1] ?? "";
-  const alFinal = ["components/product-photo.tsx", "components/product-thumbnail.tsx"].every((f) =>
-    codigo(f).replace(/\s+/g, "").includes("className={cn(className,PRODUCT_PHOTO_FIT)}"),
-  );
+  // The large photo always whole; the thumbnail whole unless a grid card asks for `fit="card"`
+  // (2026-12-09). Both put their fit last, so no caller's `className` can override it.
+  const miniatura = codigo("components/product-thumbnail.tsx").replace(/\s+/g, "");
+  const alFinal =
+    codigo("components/product-photo.tsx").replace(/\s+/g, "").includes("className={cn(className,PRODUCT_PHOTO_FIT)}") &&
+    miniatura.includes("className={cn(className,fitClass)}") &&
+    miniatura.includes('fitClass=fit==="card"?PRODUCT_CARD_FIT:PRODUCT_PHOTO_FIT') &&
+    miniatura.includes('fit="whole"');
   check(
-    "8d. toda foto de producto se ve entera: pasa por ProductPhoto o ProductThumbnail, con object-contain al final",
+    "8d. toda foto de producto se ve entera fuera de las tarjetas: pasa por ProductPhoto o ProductThumbnail, con object-contain al final",
     conUrlDeFoto.length === 0 && /\bobject-contain\b/.test(ajuste) && !/\bobject-cover\b/.test(ajuste) && alFinal,
     conUrlDeFoto.length ? `la dibujan a mano: ${conUrlDeFoto.join(", ")}` : `ajuste «${ajuste}», al final: ${alFinal}`,
+  );
+  // The owner's 2026-12-09 decision, «Llena solo en tarjetas» and «Igual en las dos caras»: the
+  // photo fills only the cards of these four grids. A fifth screen passing `fit="card"` would
+  // crop a photo the owner chose to keep whole, so the list is exact, not a minimum.
+  const tarjetas = [
+    "app/c/[token]/page.tsx",
+    "components/dashboard/catalog-table.tsx",
+    "components/dashboard/paso-producto.tsx",
+    "components/public/catalog-strip.tsx",
+  ];
+  const conTarjeta = fuentes.filter((f) => codigo(f).includes('fit="card"')).sort();
+  const ajusteTarjeta = codigo("components/product-photo.tsx").match(/PRODUCT_CARD_FIT = "([^"]*)"/)?.[1] ?? "";
+  check(
+    "8e. la foto llena el cuadro solo en las tarjetas de las cuatro cuadrículas, en las dos caras",
+    JSON.stringify(conTarjeta) === JSON.stringify(tarjetas) && /\bobject-cover\b/.test(ajusteTarjeta),
+    `con fit="card": ${conTarjeta.join(", ") || "ninguna"} · ajuste «${ajusteTarjeta}»`,
   );
 
   // ── 7. The cap, through the real server action ───────────────────────────
