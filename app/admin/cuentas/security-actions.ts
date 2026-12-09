@@ -2,8 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
-import { createClient as createBareClient } from "@supabase/supabase-js";
 import { requireSuperadmin } from "@/lib/admin/guard";
+import { sendRecoveryEmail } from "@/lib/auth/recovery-email";
 import { trackServer } from "@/lib/mixpanel-server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getCuentaSeguridad } from "@/lib/admin/security";
@@ -40,8 +40,8 @@ export async function accionReenviarRecuperacion(_prev: AdminSecurityState, form
   if (!url || !anon) return { ...idle, error: "Falta la configuración de Supabase." };
   const h = await headers();
   const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host")}`;
-  const bare = createBareClient(url, anon, { auth: { persistSession: false, autoRefreshToken: false } });
-  const { error } = await bare.auth.resetPasswordForEmail(cuenta.email, { redirectTo: `${origin}/reset-password` });
+  // The same door as the shopkeeper's own «¿Olvidaste tu contraseña?»: lib/auth/recovery-email.ts.
+  const { error } = await sendRecoveryEmail(cuenta.email, origin);
   if (error) {
     console.error("[admin] resetPasswordForEmail:", error.message);
     return { ...idle, error: "Supabase no pudo enviar el correo. Mira el tope de correos por hora." };

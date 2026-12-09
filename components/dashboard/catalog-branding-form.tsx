@@ -10,7 +10,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { StickyActions } from "@/components/dashboard/sticky-actions";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { CatalogBrandHeader } from "@/components/public/catalog-brand-header";
-import { createClient } from "@/lib/supabase/client";
+import { discardUploads, uploadFile } from "@/lib/storage/upload";
 import { getPublicLogoUrl } from "@/lib/supabase/storage";
 import { fileToResizedBlob } from "@/lib/image";
 import { BRAND_DEFAULT, normalizeHex } from "@/lib/catalog/brand-color";
@@ -132,7 +132,7 @@ export function CatalogBrandingForm(props: Props) {
   // Best effort -- failing to remove it costs a few KB, and the nightly cleanup takes it.
   function discardPendingUpload() {
     if (coverPath && coverPath !== props.coverPath) {
-      void createClient().storage.from("logos").remove([coverPath]);
+      discardUploads("logos", [coverPath]);
     }
   }
 
@@ -142,10 +142,7 @@ export function CatalogBrandingForm(props: Props) {
     try {
       const blob = await fileToResizedBlob(file);
       const path = `${props.ownerId}/cover-${Date.now()}.jpg`;
-      const { error } = await createClient()
-        .storage.from("logos")
-        .upload(path, blob, { contentType: "image/jpeg" });
-      if (error) throw error;
+      await uploadFile("logos", path, blob, { contentType: "image/jpeg" });
       discardPendingUpload();
       setCoverPath(path);
       setCoverPreview(URL.createObjectURL(blob));

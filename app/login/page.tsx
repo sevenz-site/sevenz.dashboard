@@ -14,6 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AuthBackLink } from "@/components/auth-back-link";
 import { useFieldErrors, useFormRef } from "@/hooks/use-field-errors";
 import { email as emailRule, required } from "@/lib/form-validation";
+import { SESSION_CLOSED_PARAM, SESSION_CLOSED_VALUE } from "@/lib/auth/session-closed-notice";
 
 const initialState: AuthState = { error: null };
 
@@ -22,6 +23,20 @@ function LinkExpiredNotice() {
   const error = searchParams.get("error");
   if (!error) return null;
   return <p className="text-sm text-destructive">{error}</p>;
+}
+
+// The session closed on its own: 72 h without use, or ended from another device. Owner's
+// decision of 2026-12-08, copy approved that day. Not red: nothing failed, and an error
+// colour here would read as «something is wrong with my account». How the proxy knows to
+// send `?sesion=cerrada`: lib/auth/session-closed-notice.ts.
+function SessionClosedNotice() {
+  const searchParams = useSearchParams();
+  if (searchParams.get(SESSION_CLOSED_PARAM) !== SESSION_CLOSED_VALUE) return null;
+  return (
+    <p role="status" className="rounded-lg border bg-muted/30 px-3 py-2 text-sm">
+      Por seguridad, tu sesión se cerró. Entra de nuevo.
+    </p>
+  );
 }
 
 export default function LoginPage() {
@@ -49,6 +64,7 @@ export default function LoginPage() {
         </CardHeader>
         <CardContent>
           <Suspense fallback={null}>
+            <SessionClosedNotice />
             <LinkExpiredNotice />
           </Suspense>
           <form

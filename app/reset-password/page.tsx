@@ -1,9 +1,9 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import Image from "next/image";
-import { createClient } from "@/lib/supabase/client";
-import { resetPassword, type ResetPasswordState } from "./actions";
+import { useRouter } from "next/navigation";
+import { beginRecoverySession, resetPassword, type ResetPasswordState } from "./actions";
 import { Button } from "@/components/ui/button";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
@@ -17,6 +17,7 @@ const initialState: ResetPasswordState = { error: null };
 type SessionStatus = "checking" | "ready" | "invalid";
 
 export default function ResetPasswordPage() {
+  const router = useRouter();
   const [status, setStatus] = useState<SessionStatus>("checking");
   const [state, formAction, pending] = useActionState(resetPassword, initialState);
   const [password, setPassword] = useState("");
@@ -26,39 +27,42 @@ export default function ResetPasswordPage() {
     confirm_password: confirmPassword("new_password"),
   });
 
-  // Supabase's recovery link lands here with a code/token in the URL. The
-  // browser client auto-detects it, exchanges it for a real session, and
-  // writes it to cookies (so the server action below can read it too) —
-  // that's what we're waiting on before showing the form.
+  // Supabase's recovery link lands here with the tokens in the URL. Since 2026-12-08 the
+  // SERVER turns them into the session (`beginRecoverySession`), because the session cookie
+  // is HttpOnly and JavaScript may no longer write it. This page only reads the URL, hands
+  // the tokens over and wipes them from the address bar, so they do not sit in the
+  // history or get shared with a screenshot (once the server has answered: see below).
+  //
+  // Once only, even under React's double effect in development: the second call would be
+  // harmless, but there is no reason to spend it.
+  const started = useRef(false);
   useEffect(() => {
-    const supabase = createClient();
-    let settled = false;
+    if (started.current) return;
+    started.current = true;
 
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session && !settled) {
-        settled = true;
-        setStatus("ready");
-      }
-    });
-
-    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
-      if ((event === "PASSWORD_RECOVERY" || session) && !settled) {
-        settled = true;
-        setStatus("ready");
-      }
-    });
-
-    const timeout = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        setStatus("invalid");
-      }
-    }, 4000);
-
-    return () => {
-      listener.subscription.unsubscribe();
-      clearTimeout(timeout);
-    };
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const query = new URLSearchParams(window.location.search);
+    const accessToken = hash.get("access_token") ?? undefined;
+    const refreshToken = hash.get("refresh_token") ?? undefined;
+    const code = query.get("code") ?? undefined;
+    // Supabase reports a used or expired link as `#error=…` (or `?error=`): nothing to hand over.
+    const linkError = hash.get("error") ?? query.get("error");
+    const outcome = linkError
+      ? Promise.resolve({ ok: false })
+      : beginRecoverySession({ accessToken, refreshToken, code });
+    outcome
+      .then(({ ok }) => setStatus(ok ? "ready" : "invalid"))
+      .catch(() => setStatus("invalid"))
+      // The wipe goes through the router, after the round trip. Measured on 2026-12-08, a
+      // bare `history.replaceState` left the tokens in the address bar seconds later, done
+      // early or late: the app router keeps its own canonical URL (hash included) and writes
+      // it back on its next commit, and the server action that set the cookie triggers one.
+      // `router.replace` changes that canonical URL itself, queued after the action.
+      .finally(() => {
+        if (window.location.hash || code) router.replace("/reset-password", { scroll: false });
+      });
+    // `router` is stable; this runs once on purpose (see `started`).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (

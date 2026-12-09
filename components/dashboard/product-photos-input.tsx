@@ -4,7 +4,6 @@ import { useRef, useState } from "react";
 import { Camera, Loader2, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { createClient } from "@/lib/supabase/client";
 import { ProductThumbnail } from "@/components/product-thumbnail";
 import { MAX_PRODUCT_PHOTOS } from "@/lib/products/photos";
 import { uploadProductPhoto } from "@/lib/products/upload-photo";
@@ -73,11 +72,10 @@ export function ProductPhotosInput({
     setUploading(true);
     const subidas: string[] = [];
     try {
-      const supabase = createClient();
       for (const file of files.slice(0, caben)) {
         // The photo and its 400px thumbnail; see `uploadProductPhoto` for why a
         // thumbnail that fails does not fail the photo.
-        subidas.push(await uploadProductPhoto(supabase, ownerId, file));
+        subidas.push(await uploadProductPhoto(ownerId, file));
       }
     } catch (error) {
       console.error("[ProductPhotosInput] upload:", error);

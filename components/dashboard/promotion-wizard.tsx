@@ -14,7 +14,7 @@ import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { StepProgress } from "@/components/dashboard/step-progress";
 import { ProductThumbnail } from "@/components/product-thumbnail";
-import { createClient } from "@/lib/supabase/client";
+import { discardUploads, uploadFile } from "@/lib/storage/upload";
 import { getPublicLogoUrl } from "@/lib/supabase/storage";
 import { fileToResizedBlob } from "@/lib/image";
 import { formatPriceAmount } from "@/lib/products/price";
@@ -234,9 +234,8 @@ export function PromotionWizard({ ownerId, today, country, initial, products, ca
     try {
       const blob = await fileToResizedBlob(file);
       const path = `${ownerId}/promo-${Date.now()}.jpg`;
-      const { error: upError } = await createClient().storage.from("logos").upload(path, blob, { contentType: "image/jpeg" });
-      if (upError) throw upError;
-      if (bannerPath && bannerPath !== initial?.bannerPath) void createClient().storage.from("logos").remove([bannerPath]);
+      await uploadFile("logos", path, blob, { contentType: "image/jpeg" });
+      if (bannerPath && bannerPath !== initial?.bannerPath) discardUploads("logos", [bannerPath]);
       setBannerPath(path);
       setBannerPreview(URL.createObjectURL(blob));
     } catch (e) {

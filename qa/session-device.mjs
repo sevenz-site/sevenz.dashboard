@@ -108,7 +108,9 @@ try {
   const v1 = await visita("/dashboard", { cookie: A.cookie, extra: { "sec-fetch-dest": "document", "sec-fetch-mode": "navigate" } });
   const d1 = await aparatos(A.id);
   check("2a. la página responde, con la sesión abierta", v1.status === 200, String(v1.status));
-  check("2b. deja la cookie de aparato: httpOnly, 400 días, toda la app", /^[A-Za-z0-9_-]{32,}$/.test(v1.aparato ?? "") && /httponly/i.test(v1.cabecera) && /max-age=34560000/i.test(v1.cabecera) && /path=\//i.test(v1.cabecera), v1.cabecera);
+  // 72 h without use and SameSite=Strict since the owner's decisions of 2026-12-08 (it was
+  // 400 days and Lax): see `deviceCookieOptions` in lib/security/session-device.ts.
+  check("2b. deja la cookie de aparato: httpOnly, Strict, 72 horas, toda la app", /^[A-Za-z0-9_-]{32,}$/.test(v1.aparato ?? "") && /httponly/i.test(v1.cabecera) && /samesite=strict/i.test(v1.cabecera) && /max-age=259200/i.test(v1.cabecera) && /path=\//i.test(v1.cabecera), v1.cabecera);
   check("2c. y la cuenta, que no tenía ninguno, tiene su primer aparato: el de esa cookie", d1.length === 1 && d1[0].device_hash === sha256(v1.aparato ?? ""), JSON.stringify(d1));
   check("2d. con el navegador y el lugar de esa visita", d1[0]?.browser === "Safari" && d1[0]?.country === "VE" && d1[0]?.city === "Barquisimeto", JSON.stringify(d1[0]));
   const l1 = await lugares(A.id);
@@ -116,7 +118,9 @@ try {
   check("2f. en silencio: no se reservó ningún WhatsApp", (await enviados(A.id)) === 0, String(await enviados(A.id)));
 
   const v2 = await visita("/dashboard", { cookie: `${A.cookie}; sz_device=${v1.aparato}`, city: "Caracas" });
-  check("2g. ese navegador vuelve con su cookie: no se le da otra ni se registra nada", v2.status === 200 && v2.aparato === null && (await aparatos(A.id)).length === 1, `${v2.status} · ${v2.cabecera}`);
+  // Since 2026-12-08 the cookie is renewed on every page (72 h WITHOUT USE), so it comes back
+  // in the response: the SAME value, never another one.
+  check("2g. ese navegador vuelve con su cookie: se le renueva la MISMA y no se registra nada", v2.status === 200 && v2.aparato === v1.aparato && /max-age=259200/i.test(v2.cabecera) && (await aparatos(A.id)).length === 1, `${v2.status} · ${v2.cabecera}`);
 
   // ── 3. A second browser with the same session is NOT made known ─────────
   const v3 = await visita("/clients", { cookie: A.cookie, ua: WINDOWS, city: "Maracaibo" });

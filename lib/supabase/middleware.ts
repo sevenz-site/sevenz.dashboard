@@ -11,8 +11,23 @@ import {
   stockAlertsDayCookieOptions,
   stockAlertsDayValue,
 } from "@/lib/stock-alerts-day";
+import { needsSameSiteReload, sameSiteReloadResponse } from "@/lib/auth/cross-site-bounce";
+import {
+  SESSION_CLOSED_PARAM,
+  SESSION_CLOSED_VALUE,
+  SIGNED_IN_COOKIE,
+  signedInCookieOptions,
+} from "@/lib/auth/session-closed-notice";
+import { AUTH_COOKIE_OPTIONS, sessionCookieWriteOptions } from "@/lib/supabase/cookie-options";
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+
+/** The session cookie, whole or in chunks; never its PKCE `-code-verifier` sibling. */
+function hasSessionCookie(request: NextRequest): boolean {
+  return request.cookies
+    .getAll()
+    .some(({ name }) => /^sb-[a-z0-9]+-auth-token(\.\d+)?$/.test(name));
+}
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
@@ -96,10 +111,20 @@ export async function updateSession(request: NextRequest) {
     return supabaseResponse;
   }
 
+  // A page opened from another site arrives without the Strict session cookie: reload it
+  // once from our own origin before deciding anything. Why, and its limits, in
+  // lib/auth/cross-site-bounce.ts. Before getUser on purpose: without the cookie, that
+  // round trip to Supabase could only ever answer «nobody».
+  if (needsSameSiteReload(request, hasSessionCookie(request))) {
+    return sameSiteReloadResponse();
+  }
+
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
+      // HttpOnly, Secure, SameSite=Strict, 72 h without use: see lib/supabase/cookie-options.ts.
+      cookieOptions: AUTH_COOKIE_OPTIONS,
       cookies: {
         getAll() {
           return request.cookies.getAll();
@@ -110,7 +135,7 @@ export async function updateSession(request: NextRequest) {
           }
           supabaseResponse = NextResponse.next({ request });
           for (const { name, value, options } of cookiesToSet) {
-            supabaseResponse.cookies.set(name, value, options);
+            supabaseResponse.cookies.set(name, value, sessionCookieWriteOptions(options));
           }
         },
       },
@@ -125,7 +150,12 @@ export async function updateSession(request: NextRequest) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.search = "";
+    // This browser had a session and now has none, and nobody pressed «Cerrar sesión»: the
+    // sign-in screen says why, once. See lib/auth/session-closed-notice.ts.
+    const sessionClosed = request.cookies.get(SIGNED_IN_COOKIE)?.value === "1";
+    if (sessionClosed) url.searchParams.set(SESSION_CLOSED_PARAM, SESSION_CLOSED_VALUE);
     const response = NextResponse.redirect(url);
+    if (sessionClosed) response.cookies.delete(SIGNED_IN_COOKIE);
     // A button in a WhatsApp template opens Reportes: see lib/auth/return-after-login.ts.
     const destino = safeReturnPath(`${request.nextUrl.pathname}${request.nextUrl.search}`);
     if (destino && request.method === "GET") {
@@ -177,11 +207,23 @@ export async function updateSession(request: NextRequest) {
   // sign-in that records its device (PL-40, owner's decision of 2026-11-09). The reasons, and
   // what this deliberately does not do, are in lib/security/session-device.ts. It costs one
   // or two database calls ONCE per browser: the cookie it leaves is what skips this branch.
-  if (user && isPageVisit(request) && !DEVICE_COOKIE_PATTERN.test(request.cookies.get(DEVICE_COOKIE)?.value ?? "")) {
+  const deviceCookie = request.cookies.get(DEVICE_COOKIE)?.value ?? "";
+  if (user && isPageVisit(request) && !DEVICE_COOKIE_PATTERN.test(deviceCookie)) {
     const device = await rememberSessionDevice(user.id, request.headers);
     if (device) {
       supabaseResponse.cookies.set(DEVICE_COOKIE, device, deviceCookieOptions(request.nextUrl.protocol === "https:"));
     }
+  } else if (user && isPageVisit(request)) {
+    // `sz_device` lives 72 h WITHOUT USE, like the session (owner's decision of 2026-12-08):
+    // the same value, written again on every page, so it only expires on a phone left alone.
+    // See `deviceCookieOptions`.
+    supabaseResponse.cookies.set(DEVICE_COOKIE, deviceCookie, deviceCookieOptions(request.nextUrl.protocol === "https:"));
+  }
+
+  // The marker behind «Por seguridad, tu sesión se cerró» (lib/auth/session-closed-notice.ts).
+  // Written only when missing: it says «had a session», not when.
+  if (user && isPageVisit(request) && request.cookies.get(SIGNED_IN_COOKIE)?.value !== "1") {
+    supabaseResponse.cookies.set(SIGNED_IN_COOKIE, "1", signedInCookieOptions(request.nextUrl.protocol === "https:"));
   }
 
   return supabaseResponse;

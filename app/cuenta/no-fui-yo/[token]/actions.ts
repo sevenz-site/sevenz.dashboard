@@ -1,11 +1,11 @@
 "use server";
 
 import { headers } from "next/headers";
-import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { trackServer } from "@/lib/mixpanel-server";
 import { hashNotMeToken } from "@/lib/security/new-device";
 import { logSecurityAudit } from "@/lib/security/second-factor";
+import { sendRecoveryEmail } from "@/lib/auth/recovery-email";
 
 export type NotMeState = { done: boolean; error: string | null };
 
@@ -44,8 +44,8 @@ export async function confirmNotMe(_prev: NotMeState, formData: FormData): Promi
     try {
       const h = await headers();
       const origin = `${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}`;
-      const supabase = await createClient();
-      const { error: mailError } = await supabase.auth.resetPasswordForEmail(r.email, { redirectTo: `${origin}/reset-password` });
+      // Implicit flow: the owner opens this email wherever he can. See lib/auth/recovery-email.ts.
+      const { error: mailError } = await sendRecoveryEmail(r.email, origin);
       if (mailError) console.error("[no fui yo] reset email:", mailError.message);
     } catch (e) {
       console.error("[no fui yo] reset email:", e instanceof Error ? e.message : e);

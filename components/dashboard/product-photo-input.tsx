@@ -4,7 +4,6 @@ import { useRef, useState } from "react";
 import { Camera, ImagePlus, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { createClient } from "@/lib/supabase/client";
 import { ProductThumbnail } from "@/components/product-thumbnail";
 import { uploadProductPhoto } from "@/lib/products/upload-photo";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -55,7 +54,7 @@ export function ProductPhotoInput({
     try {
       // The photo and its 400px thumbnail, into the owner's own folder: the same
       // function the wizard's input uses, so neither door can skip the thumbnail.
-      onChange(await uploadProductPhoto(createClient(), ownerId, file));
+      onChange(await uploadProductPhoto(ownerId, file));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "No pudimos subir la foto.");
     } finally {
