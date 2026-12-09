@@ -1,0 +1,179 @@
+// WHAT THE SESSION COOKIES LOOK LIKE ON THE WIRE, AND WHAT THE PROXY DOES WITHOUT THEM.
+//
+// Owner's decisions of 2026-12-08: the session cookie HttpOnly, Secure (on https),
+// SameSite=Strict and 72 hours without use; `sz_device` the same 72 hours, renewed with use,
+// and Strict; a page opened from another site gets one same-site reload instead of the
+// sign-in screen; and a session that closed on its own says so on /login.
+//
+// Measured on the `Set-Cookie` headers the dev server actually sends, not on our own
+// constants: `@supabase/ssr` 0.12.4 overwrote `maxAge` with 400 days whatever we passed
+// (lib/supabase/cookie-options.ts), and only reading the header shows that.
+//
+// What this cannot see: whether a real browser honours Strict on a link from another site
+// (`Sec-Fetch-Site` is set by hand here), and `Secure`, which a production build adds and
+// `next dev` on http does not. Both are rows of the browser check, not of this suite.
+//
+// Dev only (vzqppwrwnmlbrxizskdh), against `npm run dev` on localhost. Creates one
+// throw-away owner and deletes it at the end.
+import { readFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { createClient } from "@supabase/supabase-js";
+
+const REF = "vzqppwrwnmlbrxizskdh";
+const env = Object.fromEntries(
+  readFileSync(new URL("../.env.local", import.meta.url), "utf8")
+    .split(/\r?\n/)
+    .filter((l) => l.includes("=") && !l.trimStart().startsWith("#"))
+    .map((l) => { const i = l.indexOf("="); return [l.slice(0, i).trim(), l.slice(i + 1).trim().replace(/^["']|["']$/g, "")]; }),
+);
+if (!env.NEXT_PUBLIC_SUPABASE_URL?.includes(REF)) {
+  console.error(`Esta suite solo corre contra la rama dev (${REF}).`);
+  process.exit(1);
+}
+const BASE = process.env.QA_BASE_URL ?? "http://localhost:3000";
+if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(BASE)) {
+  console.error("Esta suite solo corre contra un servidor local (npm run dev).");
+  process.exit(1);
+}
+
+const svc = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+const anon = () => createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.NEXT_PUBLIC_SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
+const COOKIE = `sb-${REF}-auth-token`;
+const IDLE = 72 * 3600;
+
+const filas = [];
+const check = (n, ok, d = "") => { filas.push(ok); console.log(`${ok ? "PASS" : "FAIL"}  ${n}${d ? `  — ${d}` : ""}`); };
+
+// A page visit, the way a browser makes one: these two headers are what `isPageVisit` reads.
+const PAGE = { Accept: "text/html", "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate" };
+
+// Node's `fetch` (undici) overwrites `Sec-Fetch-Mode` with `cors` whatever is passed, so a
+// request that must look like a navigation goes through `node:http`, which sends the headers
+// as given. Only what the bounce rows read: status, headers, body.
+function rawFetch(url, { method = "GET", headers = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(url, { method, headers }, (res) => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (c) => (body += c));
+      res.on("end", () => {
+        resolve({
+          status: res.statusCode,
+          headers: { get: (n) => { const v = res.headers[n.toLowerCase()]; return Array.isArray(v) ? v.join(", ") : (v ?? null); } },
+          text: async () => body,
+        });
+      });
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+function cookieHeader(session) {
+  const value = "base64-" + Buffer.from(JSON.stringify(session), "utf8").toString("base64url");
+  const MAX = 3180;
+  return value.length <= MAX
+    ? `${COOKIE}=${value}`
+    : Array.from({ length: Math.ceil(value.length / MAX) }, (_, i) => `${COOKIE}.${i}=${value.slice(i * MAX, (i + 1) * MAX)}`).join("; ");
+}
+
+function parseSetCookies(res) {
+  return res.headers.getSetCookie().map((raw) => {
+    const [pair, ...attrs] = raw.split(";").map((s) => s.trim());
+    const i = pair.indexOf("=");
+    const a = Object.fromEntries(attrs.map((x) => { const j = x.indexOf("="); return j < 0 ? [x.toLowerCase(), true] : [x.slice(0, j).toLowerCase(), x.slice(j + 1)]; }));
+    return { name: pair.slice(0, i), value: pair.slice(i + 1), a };
+  });
+}
+
+const stamp = Date.now().toString().slice(-6);
+const email = `zz-cookies-${stamp}@sevenz-qa.test`;
+let ownerId = null;
+
+try {
+  const { data: u, error } = await svc.auth.admin.createUser({ email, email_confirm: true, user_metadata: { business_name: "ZZ Cookies", country: "VE" } });
+  if (error) throw error;
+  ownerId = u.user.id;
+  const { data: link } = await svc.auth.admin.generateLink({ type: "magiclink", email });
+  const { data: v, error: eOtp } = await anon().auth.verifyOtp({ type: "magiclink", token_hash: link.properties.hashed_token });
+  if (eOtp) throw eOtp;
+
+  // 1. A session whose access token reads as expired makes the proxy refresh it, which is
+  //    the moment @supabase/ssr writes the cookie. That write is what is measured.
+  const stale = { ...v.session, expires_at: Math.floor(Date.now() / 1000) - 60 };
+  const r1 = await fetch(`${BASE}/dashboard`, { redirect: "manual", headers: { ...PAGE, Cookie: cookieHeader(stale) } });
+  const set1 = parseSetCookies(r1);
+  const auth = set1.filter((c) => c.name.startsWith(COOKIE) && c.value);
+  check("El proxy renueva la sesión y escribe la cookie", auth.length > 0, `HTTP ${r1.status}, ${auth.length} trozo(s)`);
+  for (const c of auth) {
+    check(`${c.name}: HttpOnly`, c.a.httponly === true);
+    check(`${c.name}: SameSite=Strict`, String(c.a.samesite).toLowerCase() === "strict", `SameSite=${c.a.samesite}`);
+    check(`${c.name}: 72 h (Max-Age ${IDLE})`, Number(c.a["max-age"]) === IDLE, `Max-Age=${c.a["max-age"]}`);
+    check(`${c.name}: Path=/`, c.a.path === "/");
+  }
+
+  // 2. `sz_device` and the «had a session» marker, on that same page visit.
+  const device = set1.find((c) => c.name === "sz_device");
+  check("sz_device se escribe en la primera página con sesión", Boolean(device?.value));
+  if (device) {
+    check("sz_device: HttpOnly", device.a.httponly === true);
+    check("sz_device: SameSite=Strict", String(device.a.samesite).toLowerCase() === "strict", `SameSite=${device.a.samesite}`);
+    check(`sz_device: 72 h (Max-Age ${IDLE})`, Number(device.a["max-age"]) === IDLE, `Max-Age=${device.a["max-age"]}`);
+  }
+  const marker = set1.find((c) => c.name === "sz_signed_in");
+  check("sz_signed_in=1 se escribe con sesión", marker?.value === "1");
+  if (marker) check("sz_signed_in: HttpOnly y Strict", marker.a.httponly === true && String(marker.a.samesite).toLowerCase() === "strict");
+
+  // 3. Sliding: a later page with the device cookie renews it with the SAME value.
+  const fresh = auth.length ? auth.map((c) => `${c.name}=${c.value}`).join("; ") : cookieHeader(v.session);
+  const r3 = await fetch(`${BASE}/dashboard`, { redirect: "manual", headers: { ...PAGE, Cookie: `${fresh}; sz_device=${device?.value}; sz_signed_in=1` } });
+  const set3 = parseSetCookies(r3);
+  const renewed = set3.find((c) => c.name === "sz_device");
+  check("sz_device se renueva con el mismo valor en cada página", renewed?.value === device?.value && Number(renewed?.a["max-age"]) === IDLE, `HTTP ${r3.status}`);
+  check("sz_signed_in no se reescribe si ya está", !set3.some((c) => c.name === "sz_signed_in"));
+  // A background fetch (not a page) does not renew anything.
+  const r3b = await fetch(`${BASE}/dashboard`, { redirect: "manual", headers: { Accept: "*/*", "Sec-Fetch-Dest": "empty", Cookie: `${fresh}; sz_device=${device?.value}` } });
+  check("Una petición que no es página no toca sz_device", !parseSetCookies(r3b).some((c) => c.name === "sz_device"));
+
+  // 4. The cross-site bounce.
+  const r4 = await rawFetch(`${BASE}/dashboard`, { headers: { ...PAGE, "Sec-Fetch-Site": "cross-site" } });
+  const body4 = await r4.text();
+  check("Desde otro sitio y sin cookie: una recarga, no el login", r4.status === 200 && /http-equiv="refresh" content="0"/.test(body4), `HTTP ${r4.status}`);
+  check("La recarga no se guarda en caché", (r4.headers.get("cache-control") ?? "").includes("no-store"));
+  const r4b = await rawFetch(`${BASE}/dashboard`, { headers: { ...PAGE, "Sec-Fetch-Site": "same-origin" } });
+  check("La recarga (same-origin) sin sesión va al login: no hay bucle", r4b.status === 307 && (r4b.headers.get("location") ?? "").includes("/login"), `HTTP ${r4b.status} → ${r4b.headers.get("location")}`);
+  const r4c = await rawFetch(`${BASE}/dashboard`, { headers: { ...PAGE, "Sec-Fetch-Site": "cross-site", Cookie: fresh } });
+  check("Desde otro sitio CON cookie (navegador con Lax antiguo): pasa normal", r4c.status === 200 && !/http-equiv="refresh"/.test(await r4c.text()), `HTTP ${r4c.status}`);
+  const r4d = await rawFetch(`${BASE}/dashboard`, { method: "POST", headers: { "Sec-Fetch-Site": "cross-site" } });
+  check("Un POST desde otro sitio no recibe la recarga", r4d.status !== 200 || !/http-equiv="refresh"/.test(await r4d.text()), `HTTP ${r4d.status}`);
+  // The browser pane of the Claude desktop app navigates with `dest=empty` and `mode=navigate`;
+  // a check on `dest` let it through to /login on 2026-12-08.
+  const r4f = await rawFetch(`${BASE}/dashboard`, { headers: { Accept: "text/html", "Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "cross-site" } });
+  check("Una navegación con dest=empty (panel de Claude) también rebota", r4f.status === 200 && /http-equiv="refresh"/.test(await r4f.text()), `HTTP ${r4f.status}`);
+  const r4g = await rawFetch(`${BASE}/dashboard`, { headers: { Accept: "text/html", "Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "cross-site" } });
+  check("Un fetch() desde otro sitio no recibe la recarga", r4g.status !== 200 || !/http-equiv="refresh"/.test(await r4g.text()), `HTTP ${r4g.status}`);
+  const r4e = await rawFetch(`${BASE}/s/no-existe-zz`, { headers: { ...PAGE, "Sec-Fetch-Site": "cross-site" } });
+  check("El enlace del cliente /s/ no rebota (no usa sesión)", !/http-equiv="refresh"/.test(await r4e.text()), `HTTP ${r4e.status}`);
+
+  // 5. «Por seguridad, tu sesión se cerró».
+  const r5 = await fetch(`${BASE}/dashboard`, { redirect: "manual", headers: { ...PAGE, Cookie: "sz_signed_in=1" } });
+  const loc5 = r5.headers.get("location") ?? "";
+  check("Sin sesión y con la marca: /login?sesion=cerrada", r5.status === 307 && loc5.includes("/login?sesion=cerrada"), `→ ${loc5}`);
+  const del5 = parseSetCookies(r5).find((c) => c.name === "sz_signed_in");
+  check("…y la marca se borra (el aviso sale una vez)", Boolean(del5) && (del5.value === "" || del5.a.expires?.includes("1970") || Number(del5.a["max-age"]) === 0));
+  const r5b = await fetch(`${BASE}/dashboard`, { redirect: "manual", headers: PAGE });
+  check("Sin sesión y sin la marca: /login a secas", r5b.status === 307 && !(r5b.headers.get("location") ?? "").includes("sesion="), `→ ${r5b.headers.get("location")}`);
+  const r5c = await fetch(`${BASE}/login?sesion=cerrada`, { headers: PAGE });
+  check("La pantalla de entrar lleva el aviso", (await r5c.text()).includes("Por seguridad, tu sesión se cerró."));
+} catch (e) {
+  check("La suite terminó sin errores", false, e instanceof Error ? e.message : String(e));
+} finally {
+  if (ownerId) {
+    const { error } = await svc.auth.admin.deleteUser(ownerId);
+    console.log(error ? `No se pudo borrar el dueño de prueba ${ownerId}: ${error.message}` : "Dueño de prueba borrado.");
+  }
+}
+
+const malas = filas.filter((ok) => !ok).length;
+console.log(`\n${filas.length - malas}/${filas.length} pasan`);
+process.exit(malas ? 1 : 0);

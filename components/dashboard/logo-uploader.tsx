@@ -15,7 +15,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
-import { createClient } from "@/lib/supabase/client";
+import { discardUploads, uploadFile } from "@/lib/storage/upload";
 import { fileToResizedBlob } from "@/lib/image";
 // THE LOGO IS SAVED WITH "GUARDAR CAMBIOS", LIKE EVERY OTHER FIELD.
 //
@@ -59,7 +59,7 @@ export function LogoUploader({
   // ever point at it. Best effort — failing to remove it costs a few KB.
   function discardPendingUpload() {
     if (value && value !== savedPath) {
-      void createClient().storage.from("logos").remove([value]);
+      discardUploads("logos", [value]);
     }
   }
 
@@ -69,11 +69,7 @@ export function LogoUploader({
     try {
       const blob = await fileToResizedBlob(file);
       const path = `${ownerId}/logo-${Date.now()}.jpg`;
-      const supabase = createClient();
-      const { error } = await supabase.storage.from("logos").upload(path, blob, {
-        contentType: "image/jpeg",
-      });
-      if (error) throw error;
+      await uploadFile("logos", path, blob, { contentType: "image/jpeg" });
 
       discardPendingUpload();
       onChange(path);
