@@ -59,7 +59,10 @@ function rawFetch(url, { method = "GET", headers = {} } = {}) {
       res.on("end", () => {
         resolve({
           status: res.statusCode,
-          headers: { get: (n) => { const v = res.headers[n.toLowerCase()]; return Array.isArray(v) ? v.join(", ") : (v ?? null); } },
+          headers: {
+            get: (n) => { const v = res.headers[n.toLowerCase()]; return Array.isArray(v) ? v.join(", ") : (v ?? null); },
+            getSetCookie: () => res.headers["set-cookie"] ?? [],
+          },
           text: async () => body,
         });
       });
@@ -158,6 +161,23 @@ try {
   check("Una navegación con dest=empty (panel de Claude) también rebota", r4f.status === 200 && /http-equiv="refresh"/.test(await r4f.text()), `HTTP ${r4f.status}`);
   const r4g = await rawFetch(`${BASE}/dashboard`, { headers: { Accept: "text/html", "Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "cross-site" } });
   check("Un fetch() desde otro sitio no recibe la recarga", r4g.status !== 200 || !/http-equiv="refresh"/.test(await r4g.text()), `HTTP ${r4g.status}`);
+  // 4b. At most one reload. A browser that called the reload `cross-site` too would loop
+  // without this; here that second request is made by hand, with the mark the first one left.
+  const mark4 = parseSetCookies(r4).find((c) => c.name === "sz_reloaded");
+  check("La recarga deja su marca: sz_reloaded=1, HttpOnly, Lax, 10 segundos", mark4?.value === "1" && mark4.a.httponly === true && String(mark4.a.samesite).toLowerCase() === "lax" && Number(mark4.a["max-age"]) === 10, JSON.stringify(mark4?.a ?? null));
+  const isGone = (c) => Boolean(c) && (c.value === "" || String(c.a.expires ?? "").includes("1970") || Number(c.a["max-age"]) === 0);
+  const r4h = await rawFetch(`${BASE}/dashboard`, { headers: { ...PAGE, "Sec-Fetch-Site": "cross-site", Cookie: "sz_reloaded=1" } });
+  const body4h = await r4h.text();
+  check("Con la marca, otra llegada «cross-site» NO recarga: va al login (no hay bucle)", r4h.status === 307 && (r4h.headers.get("location") ?? "").includes("/login") && !/http-equiv="refresh"/.test(body4h), `HTTP ${r4h.status} → ${r4h.headers.get("location")}`);
+  check("…y ahí la marca se queda, para que el salto al login tampoco recargue", !parseSetCookies(r4h).some((c) => c.name === "sz_reloaded"));
+  const r4i = await rawFetch(`${BASE}/login`, { headers: { ...PAGE, "Sec-Fetch-Site": "cross-site", Cookie: "sz_reloaded=1" } });
+  check("El login, con la marca y «cross-site», se dibuja sin recargar", r4i.status === 200 && !/http-equiv="refresh"/.test(await r4i.text()), `HTTP ${r4i.status}`);
+  const r4j = await rawFetch(`${BASE}/dashboard`, { headers: { ...PAGE, "Sec-Fetch-Site": "same-origin", Cookie: `${fresh}; sz_reloaded=1` } });
+  check("La recarga que llega bien (same-origin, con sesión) entra y borra la marca", r4j.status === 200 && isGone(parseSetCookies(r4j).find((c) => c.name === "sz_reloaded")), `HTTP ${r4j.status}`);
+  const r4k = await rawFetch(`${BASE}/dashboard`, { headers: { ...PAGE, "Sec-Fetch-Site": "same-origin", Cookie: "sz_reloaded=1" } });
+  check("La recarga que llega bien y sin sesión va al login y borra la marca", r4k.status === 307 && isGone(parseSetCookies(r4k).find((c) => c.name === "sz_reloaded")), `HTTP ${r4k.status}`);
+  const r4m = await rawFetch(`${BASE}/dashboard`, { headers: { ...PAGE, "Sec-Fetch-Site": "cross-site", Cookie: `${fresh}; sz_reloaded=1` } });
+  check("«cross-site» con sesión y con la marca: entra, y la marca no se toca", r4m.status === 200 && !parseSetCookies(r4m).some((c) => c.name === "sz_reloaded"), `HTTP ${r4m.status}`);
   const r4e = await rawFetch(`${BASE}/s/no-existe-zz`, { headers: { ...PAGE, "Sec-Fetch-Site": "cross-site" } });
   check("El enlace del cliente /s/ no rebota (no usa sesión)", !/http-equiv="refresh"/.test(await r4e.text()), `HTTP ${r4e.status}`);
 
