@@ -222,7 +222,15 @@ export async function updateSession(request: NextRequest) {
 
   // The marker behind «Por seguridad, tu sesión se cerró» (lib/auth/session-closed-notice.ts).
   // Written only when missing: it says «had a session», not when.
-  if (user && isPageVisit(request) && request.cookies.get(SIGNED_IN_COOKIE)?.value !== "1") {
+  //
+  // ON ANY REQUEST WITH A SESSION, NOT ONLY A PAGE VISIT. It was `isPageVisit` until the
+  // v0.16.1 checklist (2026-12-08), and that missed the commonest case: signing in lands on
+  // Inicio through the router, with no document request, so a shopkeeper who signed in and
+  // did not reopen the app before the 72 h ran out met the sign-in screen with no notice.
+  // And since showing the notice deletes the marker, it would have shown every other time.
+  // Measured in the browser: sign in, end the session from another device, next page ->
+  // /login with nothing said. The router's own requests carry the session, so they set it.
+  if (user && request.cookies.get(SIGNED_IN_COOKIE)?.value !== "1") {
     supabaseResponse.cookies.set(SIGNED_IN_COOKIE, "1", signedInCookieOptions(request.nextUrl.protocol === "https:"));
   }
 

@@ -8,9 +8,10 @@
 // THE PROBLEM: by the time it matters, the session cookie is gone, and a missing cookie
 // looks the same as a person who never signed in. So a second cookie, `sz_signed_in`, says
 // only «this browser had a session». It holds the value "1": no token, no id, nothing that
-// opens anything, which is why it may outlive the session. The proxy sets it on a page visit
-// with a live session, and on the redirect to /login it turns into `?sesion=cerrada` and is
-// deleted, so the notice shows once.
+// opens anything, which is why it may outlive the session. The proxy sets it on the first
+// request that carries a live session (any request, not only a page: signing in lands on
+// Inicio through the router, without a document request), and on the redirect to /login it
+// turns into `?sesion=cerrada` and is deleted, so the notice shows once.
 //
 // WHEN IT DOES NOT SHOW, on purpose:
 //   - «Cerrar sesión» deletes the marker (`app/(app)/actions.ts`): he closed it himself.

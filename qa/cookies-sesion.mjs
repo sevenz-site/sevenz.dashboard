@@ -134,6 +134,12 @@ try {
   // A background fetch (not a page) does not renew anything.
   const r3b = await fetch(`${BASE}/dashboard`, { redirect: "manual", headers: { Accept: "*/*", "Sec-Fetch-Dest": "empty", Cookie: `${fresh}; sz_device=${device?.value}` } });
   check("Una petición que no es página no toca sz_device", !parseSetCookies(r3b).some((c) => c.name === "sz_device"));
+  // ...but it does leave the «had a session» marker when it is missing: after signing in,
+  // the app moves through the router and may not load a document again for days (found by
+  // the v0.16.1 checklist: the notice did not show after a sign-in with no page reload).
+  const r3c = await fetch(`${BASE}/dashboard`, { redirect: "manual", headers: { Accept: "text/x-component", RSC: "1", "Sec-Fetch-Dest": "empty", Cookie: `${fresh}; sz_device=${device?.value}` } });
+  const marker3c = parseSetCookies(r3c).find((c) => c.name === "sz_signed_in");
+  check("sz_signed_in=1 también se escribe en una petición del router (sin recargar la página)", marker3c?.value === "1" && marker3c.a.httponly === true && String(marker3c.a.samesite).toLowerCase() === "strict", `HTTP ${r3c.status}`);
 
   // 4. The cross-site bounce.
   const r4 = await rawFetch(`${BASE}/dashboard`, { headers: { ...PAGE, "Sec-Fetch-Site": "cross-site" } });
