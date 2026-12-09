@@ -46,9 +46,9 @@ import type {
 // LA PESTAÑA «FACTURACIÓN» — frame `1502:10283`
 //
 // Since the owner's frame of 2026-11-17 (2189:28237), in this order: the day's and the month's
-// close, Por cobrar, Ventas de contado, Abonos a apartados (CT-186, 2026-12-06), Transacciones,
-// Abonos, Fiados, Devoluciones, Pedidos,
-// Métodos de pago, Plazos de pago and Mejores pagadores. Where each figure comes from, and the
+// close, Por cobrar, Ventas de contado, Métodos de pago (moved up on 2026-12-09), Abonos a
+// apartados (CT-186, 2026-12-06), Transacciones, Abonos, Fiados, Devoluciones, Pedidos, Plazos
+// de pago and Mejores pagadores. Where each figure comes from, and the
 // decisions the mock does not take, is in `lib/reports/facturacion.ts`.
 // ═══════════════════════════════════════════════════════════════════════
 
@@ -566,6 +566,21 @@ export function ReportesFacturacion({
         </section>
       ) : null}
 
+      {/* ══ MÉTODOS DE PAGO ═══════════════════════════════════════════ */}
+      {/* Owner's request of 2026-11-17: «¿Cuáles son los métodos de pago que generan mayor
+          ingreso?». See `MetodosDePago`.
+          RIGHT AFTER «VENTAS DE CONTADO» since 2026-12-09, owner's request: «sube "Métodos de
+          pago" arriba de la sección de "Abonos a apartados"». It sat after «Pedidos» until then.
+          In a shop with no layaways that block is not drawn, so this one follows «Ventas de
+          contado» and precedes «Transacciones». */}
+      <section id="metodos-de-pago" className="flex scroll-mt-28 flex-col">
+        <TituloDeBloque
+          texto="Métodos de pago"
+          subtitulo={`Lo que cobraste ${periodoTexto} con cada método, de mayor a menor. Ya descuenta lo que devolviste por cada uno.`}
+        />
+        <MetodosDePago libros={libros} porMetodo={datos.porMetodo} oculto={oculto} />
+      </section>
+
       {/* ══ ABONOS A APARTADOS — frames 23 (`2424:26862`) and 23w (`2429:32376`), CT-186 ══════
           Money received in the period that the business still holds for layaways not yet
           delivered; the definition and its worst case are in `lib/reports/abonos-a-apartados.ts`.
@@ -778,16 +793,8 @@ export function ReportesFacturacion({
         </Link>
       </section>
 
-      {/* ══ MÉTODOS DE PAGO ═══════════════════════════════════════════ */}
-      {/* Owner's request of 2026-11-17: «¿Cuáles son los métodos de pago que generan mayor
-          ingreso?». After the money cards it splits, before the clients. See `MetodosDePago`. */}
-      <section id="metodos-de-pago" className="flex scroll-mt-28 flex-col">
-        <TituloDeBloque
-          texto="Métodos de pago"
-          subtitulo={`Lo que cobraste ${periodoTexto} con cada método, de mayor a menor. Ya descuenta lo que devolviste por cada uno.`}
-        />
-        <MetodosDePago libros={libros} porMetodo={datos.porMetodo} oculto={oculto} />
-      </section>
+      {/* «Métodos de pago» lived here, after «Pedidos», until 2026-12-09: see its block,
+          now under «Ventas de contado». */}
 
       {/* ══ PLAZOS DE PAGO ═══════════════════════════════════════════ */}
       {/* `id` + `scroll-mt-28`: el ancla sirve de poco si el titulo queda

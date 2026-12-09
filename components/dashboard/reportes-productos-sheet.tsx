@@ -295,10 +295,30 @@ function TarjetaDinero({
   );
 }
 
+// ── A BIG AMOUNT SHRINKS TO FIT; IT NEVER SPLITS ─────────────────────────
+//
+// It was `break-all` at a fixed 24px. In a half-width card at 375px (about 117px
+// for the figure, after the flag), «$34.386,70» does not fit, and the owner's
+// screenshot of 2026-12-09 showed «$34.386,7» with the «0» alone on the next
+// line -- an amount read as $34.386,7 and a stray zero.
+//
+// Now the line is a size container and the figure takes
+// `min(24px, (width − flag) / (characters × 0.6))`: 24px whenever it fits, as
+// the frame draws it, and only as small as it has to be otherwise. 0.6em is a
+// safe width for a tabular digit; dots and commas are narrower. Floor of 12px;
+// below that `overflow-wrap: anywhere` is the last resort, for amounts in the
+// billions.
+//
+// A FREE-TEXT CURRENCY («230,00 pesos argentinos») keeps 24px and wraps between
+// words instead: shrinking 25 characters into 117px would leave it unreadable.
 function Importe({ d, grande = false }: { d: Dinero; grande?: boolean }) {
+  const texto = formatDinero(d);
+  const conocida = esMonedaConocida(d.currency);
+  const ajusta = grande && conocida;
   return (
     <span
       className={`flex items-center gap-1.5 ${grande ? "text-2xl leading-8" : "text-sm"} tabular-nums`}
+      style={ajusta ? { containerType: "inline-size" } : undefined}
     >
       {/* LA BANDERA SOLO SI EXISTE. Con una moneda libre --«pesos
           argentinos»-- `FLAG_SRC` da `undefined` y `next/image` pinta un
@@ -307,7 +327,16 @@ function Importe({ d, grande = false }: { d: Dinero; grande?: boolean }) {
       {esMonedaConocida(d.currency) ? (
         <CurrencyFlagIcon currency={d.currency} className="size-4 shrink-0" />
       ) : null}
-      <span className="min-w-0 break-all">{formatDinero(d)}</span>
+      <span
+        className={`min-w-0 ${ajusta ? "[overflow-wrap:anywhere]" : "break-words"}`}
+        style={
+          ajusta
+            ? { fontSize: `max(0.75rem, min(1.5rem, calc((100cqw - 22px) / ${(texto.length * 0.6).toFixed(2)})))` }
+            : undefined
+        }
+      >
+        {texto}
+      </span>
     </span>
   );
 }
