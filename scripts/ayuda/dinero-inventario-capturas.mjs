@@ -41,7 +41,8 @@ const abrir = (texto) =>
   ev(`(async()=>{const b=[...document.querySelectorAll('button')].find(b=>b.innerText.trim().startsWith(${JSON.stringify(texto)})); if(!b) throw new Error('NO ${texto}'); b.click(); await new Promise(r=>setTimeout(r,1800)); return 1})()`);
 const metricas = `[...document.querySelectorAll('h2,h3')].find(h=>/Métricas del inventario/.test(h.textContent))`;
 
-const BASE = "http://localhost:3000";
+// AYUDA_BASE is the same variable daemon.mjs reads: the release server (:3100) on 2026-12-09.
+const BASE = process.env.AYUDA_BASE ?? "http://localhost:3000";
 await go(`${BASE}/reportes?tab=inventario`, 12000);
 
 if (BORDES) {
@@ -67,6 +68,18 @@ if (BORDES) {
   await go(`${BASE}/reportes?tab=facturacion`, 12000);
   await bajoCabecera(`document.getElementById('metodos-de-pago')`);
   await shot("metodos-de-pago");
-  await bajoCabecera(`document.getElementById('abonos-a-apartados')`);
-  await shot("abonos-a-apartados");
+  // release/v0.17.0 shipped without layaways (CT-186 went to v0.18.0), so that block is not
+  // there and «Transacciones» follows. Two pictures then show the order instead: the end of
+  // «Ventas de contado» over the title, and the end of the block over «Transacciones».
+  if (await ev(`!!document.getElementById('abonos-a-apartados')`)) {
+    await bajoCabecera(`document.getElementById('abonos-a-apartados')`);
+    await shot("abonos-a-apartados");
+  } else {
+    const aMedias = (id) =>
+      ev(`(async()=>{const e=document.getElementById(${JSON.stringify(id)}); scrollBy(0, e.getBoundingClientRect().top - innerHeight*0.55); await new Promise(r=>setTimeout(r,600)); return 1})()`);
+    await aMedias("metodos-de-pago");
+    await shot("contado-y-metodos");
+    await aMedias("transacciones");
+    await shot("metodos-y-transacciones");
+  }
 }
