@@ -212,44 +212,20 @@ const Tarjeta = forwardRef<
   );
 });
 
-/**
- * Las tarjetas de dinero de la hoja de «Productos disponibles».
- *
- * UNA POR MONEDA DE COSTO, que es como el frame las dibuja --€ a la
- * izquierda, $ a la derecha-- y lo que permite no sumarlas. La proyección se
- * busca por la misma moneda; si ese libro no tiene ningún precio de detal
- * escrito, la segunda línea sale «—» en vez de cero.
- *
- * SE CORTA EN DOS porque es lo que cabe a 375px sin que las cifras se partan.
- * Un negocio con mercancía en tres monedas ve las dos mayores -- lo dice la
- * nota «Tienes mercancía en N monedas» que ya vive bajo las tarjetas.
- */
-//
-// «CAPITAL EN INVENTARIO» LEFT THIS SHEET ON 2026-12-09, owner's decision: its
-// cards (and the grey band that titled them, «Capital en inventario /
-// Calculado en función del costo de cada producto») repeated, figure for
-// figure, the «Dinero en inventario» card that now opens «Métricas del
-// inventario». Asked with the case in front of him («$34.386,70 twice»), he
-// chose «Quitarlas de esa hoja». The capital is still computed
-// (`capitalPorMoneda`) and still read: by that card and by the «$X en
-// mercancía» chip of this one. Only «Ventas proyectadas» stays here.
-function filasDeProyeccion(datos: Inventario): FilaDeDinero[] {
-  const fila = (
-    rotulo: string,
-    ds: { currency: string; amount: number }[],
-    nota?: string,
-  ): FilaDeDinero => ({
-    rotulo,
-    tarjetas: ds.slice(0, 2).map((d) => ({ rotulo, dinero: d, nota })),
-  });
-  return [
-    fila(
-      "Ventas proyectadas",
-      datos.ventasProyectadas,
-      "Precio de venta × unidades que te quedan.",
-    ),
-  ];
-}
+// THE «PRODUCTOS DISPONIBLES» SHEET HAS NO MONEY CARDS SINCE 2026-12-09, in two
+// steps, both the owner's:
+//   - «Capital en inventario» (its cards and the grey band «Capital en
+//     inventario / Calculado en función del costo de cada producto») repeated,
+//     figure for figure, the «Dinero en inventario» card that now opens
+//     «Métricas del inventario». Asked with «$34.386,70 twice» in front of
+//     him: «Quitarlas de esa hoja».
+//   - «Ventas proyectadas» (price × units left, per currency, with the note
+//     «Precio de venta × unidades que te quedan.») went the same day, asked
+//     with his own screenshot: «elimina las cards de "Ventas proyectadas"».
+// What is NOT gone: `ventasProyectadas` is still computed and still goes into
+// the «Descargar» spreadsheet (`exportar-inventario.ts`), which he did not ask
+// to change; and the capital is still read by the «Dinero en inventario» card
+// and by the «$X en mercancía» chip of «Productos disponibles».
 
 /**
  * The header cards of the «Dinero en inventario» sheet.
@@ -603,9 +579,10 @@ export function ReportesInventario({
           {/* ── LA HOJA DE «DISPONIBLES» — frame `1673:22429` ───────────
               The frame draws a grey band «Capital en inventario / Calculado
               en función del costo de cada producto» over capital cards and
-              «Ventas proyectadas». Since 2026-12-09 only the projection is
-              here: the capital moved to the card above. See
-              `filasDeProyeccion`.
+              «Ventas proyectadas». Since 2026-12-09 neither is here: the
+              capital moved to the card above and the projection left, both
+              by the owner's decision. See the note above
+              `filasDeDineroEnInventario`.
 
               OJO CON UNA COSA, Y SE DICE EN VEZ DE DISIMULARLA: el capital
               es el de TODA la mercancía en estantería --disponibles Y por
@@ -618,9 +595,10 @@ export function ReportesInventario({
           <ReportesProductosSheet
             umbral={datos.umbral}
             titulo="Productos disponibles"
-            // NO `encabezado` SINCE 2026-12-09: the band titled the capital
-            // cards, which left with it. See `filasDeProyeccion`.
-            filas={filasDeProyeccion(datos)}
+            // NO `encabezado` AND NO MONEY CARDS SINCE 2026-12-09: the band,
+            // the capital and «Ventas proyectadas» all left, by the owner's
+            // decision. See the note above `filasDeDineroEnInventario`.
+            filas={[]}
             productos={datos.disponiblesLista}
             conChip
             // AHORA SOLO SALE SI NO HAY NADA EN ESTANTERÍA, porque

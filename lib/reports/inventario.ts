@@ -86,7 +86,8 @@ import {
 //     SIN cifra de dinero, a propósito: con cantidad cero, cualquier valor
 //     de ese inventario es cero.
 //
-//   Ventas proyectadas (hoja de Disponibles)
+//   Ventas proyectadas (only in the «Descargar» spreadsheet since 2026-12-09,
+//   when the owner removed its cards from the «Productos disponibles» sheet)
 //     Σ price_retail × cantidad, por la moneda BASE del precio. Es decir, lo
 //     que entraría si se vendiera todo lo que hay -- la definición que el
 //     dueño dio por su cuenta el 2026-10-29: *«número de productos en
