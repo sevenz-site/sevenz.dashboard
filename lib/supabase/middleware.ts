@@ -11,7 +11,12 @@ import {
   stockAlertsDayCookieOptions,
   stockAlertsDayValue,
 } from "@/lib/stock-alerts-day";
-import { needsSameSiteReload, sameSiteReloadResponse } from "@/lib/auth/cross-site-bounce";
+import {
+  RELOADED_COOKIE,
+  arrivedCrossSite,
+  needsSameSiteReload,
+  sameSiteReloadResponse,
+} from "@/lib/auth/cross-site-bounce";
 import {
   SESSION_CLOSED_PARAM,
   SESSION_CLOSED_VALUE,
@@ -115,9 +120,19 @@ export async function updateSession(request: NextRequest) {
   // once from our own origin before deciding anything. Why, and its limits, in
   // lib/auth/cross-site-bounce.ts. Before getUser on purpose: without the cookie, that
   // round trip to Supabase could only ever answer «nobody».
-  if (needsSameSiteReload(request, hasSessionCookie(request))) {
-    return sameSiteReloadResponse();
+  // At most once: a request that carries the reload's own mark is never reloaded again.
+  const alreadyReloaded = request.cookies.has(RELOADED_COOKIE);
+  if (needsSameSiteReload(request, hasSessionCookie(request), alreadyReloaded)) {
+    return sameSiteReloadResponse(request.nextUrl.protocol === "https:");
   }
+  // The mark did its job when the reload arrives from our own origin: clear it, so the next
+  // link opened from another site gets its own reload. Left alone when the guard tripped
+  // (still `cross-site`): the redirect to /login that follows must not be reloaded either.
+  const clearReloadMark = alreadyReloaded && !arrivedCrossSite(request);
+  const done = (response: NextResponse) => {
+    if (clearReloadMark) response.cookies.delete(RELOADED_COOKIE);
+    return response;
+  };
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -167,13 +182,13 @@ export async function updateSession(request: NextRequest) {
         path: "/",
       });
     }
-    return response;
+    return done(response);
   }
 
   if (user && isAuthRoute) {
     const url = request.nextUrl.clone();
     url.pathname = "/dashboard";
-    return NextResponse.redirect(url);
+    return done(NextResponse.redirect(url));
   }
 
   // Today's inventory notices, once per Venezuelan day instead of on every layout render.
@@ -234,5 +249,5 @@ export async function updateSession(request: NextRequest) {
     supabaseResponse.cookies.set(SIGNED_IN_COOKIE, "1", signedInCookieOptions(request.nextUrl.protocol === "https:"));
   }
 
-  return supabaseResponse;
+  return done(supabaseResponse);
 }
