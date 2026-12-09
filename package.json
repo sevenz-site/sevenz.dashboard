@@ -126,6 +126,7 @@
     "qa:sesiones": "node qa/sesiones.mjs",
     "qa:cookies-sesion": "node qa/cookies-sesion.mjs",
     "qa:subidas-firmadas": "node qa/subidas-firmadas.mjs",
+    "qa:sesion-72h": "node qa/sesion-72h.mjs",
     "qa:storage-cleanup": "node qa/storage-cleanup.mjs",
     "qa:sale-rollback": "node qa/sale-rollback.mjs",
     "qa:eventos-montos": "node --experimental-strip-types --no-warnings qa/eventos-montos.mjs",
