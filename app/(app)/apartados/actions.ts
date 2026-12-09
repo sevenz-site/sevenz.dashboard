@@ -421,7 +421,11 @@ async function entregar(entrada: EntregaDelApartado): Promise<ResultadoDeEntrega
     cargos.push({
       currency,
       plazo_dias: plazo,
-      cuotas,
+      // ONE INSTALMENT IS STORED AS NULL. `movements_cuotas_check` (migration 118) only takes null
+      // or 2..36, because «no cuotas» and «1 cuota» are the same fiado. Until 2026-12-09 this sent
+      // the sheet's «Pago único» as 1, and every delivery that left a single-payment fiado was
+      // refused by the database -- found walking the flow at 375px, not by any suite.
+      cuotas: cuotas > 1 ? cuotas : null,
       description: null,
       photo_path: null,
       rate_mode_used: s.rateModeUsed,

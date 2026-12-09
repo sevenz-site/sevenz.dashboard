@@ -414,6 +414,29 @@ try {
       } else {
         check("6g. el segundo apartado se guarda", false, r8.error);
       }
+
+      // A third one, delivered before it is paid: what is left becomes a single-payment fiado.
+      // The sheet's «Pago único» arrives as `cuotas: 1` and has to be stored as null, because
+      // `movements_cuotas_check` (118) takes null or 2..36. Until 2026-12-09 the action sent the 1
+      // and the database refused every such delivery. It was found by walking the flow at 375px:
+      // `qa:apartados` calls `deliver_layaway` directly with null, so it never saw the door.
+      const r9 = await crear(soloZapatos());
+      if (r9.ok) {
+        const id9 = r9.layawayId;
+        await call("abonarApartado", { layawayId: id9, currency: "USD", amount: 10, paymentMethod: "cash" });
+        const lines9 = (await linesOf(id9)).map((l) => l.id);
+        const e9 = await call("entregarApartado", { layawayId: id9, lineIds: lines9, fiados: [{ currency: "USD", plazoDias: 15, cuotas: 1 }] });
+        if (e9.ok && e9.saleId) ids.sales.push(e9.saleId);
+        const { data: f9 } = e9.ok ? await admin.from("movements").select("type,amount,cuotas,plazo_dias").eq("sale_id", e9.saleId) : { data: null };
+        const fiado = (f9 ?? []).find((m) => m.type === "charge");
+        check(
+          `6i. entregar sin completar el pago deja un fiado de $${r2(total - 10)} en pago único`,
+          e9.ok === true && fiado != null && Number(fiado.amount) === r2(total - 10) && fiado.cuotas == null && fiado.plazo_dias === 15,
+          e9.ok ? JSON.stringify(fiado) : e9.error,
+        );
+      } else {
+        check("6i. el tercer apartado se guarda", false, r9.error);
+      }
     }
   }
 } catch (e) {
