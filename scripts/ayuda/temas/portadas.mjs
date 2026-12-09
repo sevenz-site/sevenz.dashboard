@@ -104,3 +104,14 @@ if (want("eliminar-tu-cuenta")) {
   await top("[...document.querySelectorAll('h2,h3,p')].find(e=>e.textContent.trim()==='Verificación en dos pasos')", 110);
   await snap("eliminar-tu-cuenta");
 }
+// v0.16.0 (CT-186). Read only: the list, and the detail of its first layaway.
+if (want("abonar-entregar-o-cancelar-un-apartado")) {
+  await go("/apartados", 6000);
+  await snap("abonar-entregar-o-cancelar-un-apartado");
+}
+if (want("apartar-un-producto")) {
+  await go("/apartados", 6000);
+  await js("(()=>{const a=document.querySelector('main a[href^=\"/apartados/\"]'); if(a) location.href=a.getAttribute('href'); return 1})()");
+  await sleep(6000);
+  await snap("apartar-un-producto");
+}
