@@ -5,6 +5,7 @@ import type { Rango } from "@/lib/reports/rango";
 import type { BolivarRates } from "@/lib/products/price";
 import {
   cuentasPorProducto,
+  esMonedaConocida,
   monedaPrincipal,
   type CostoDeProducto,
   type Dinero,
@@ -98,6 +99,12 @@ import {
 //     dejaba la tarjeta de dólares diciendo «—» con €17,52 sin enseñar.
 //     En filas separadas cada cifra sale en su moneda y ninguna se pierde.
 //
+//   Dinero en inventario (card under «Margen por producto», added 2026-12-09)
+//     Per product with stock: cost × units, in the cost's currency -- the
+//     same sum as «Capital en inventario», shown for every currency that has
+//     any. Estimated profit: that amount × the margin written on the sheet.
+//     Not the period's: today's stock at today's cost. See `DineroDeProducto`.
+//
 //   Margen por producto
 //     `products.margin_retail_pct` -- EL PORCENTAJE QUE EL TENDERO ESCRIBIÓ,
 //     no uno calculado de las ventas. Es el único que existe para un producto
@@ -168,6 +175,12 @@ export type ProductoDeHoja = {
   /** In the bin: its page would answer 404, so the row does not link there. */
   sinFicha?: boolean;
   /**
+   * The «Dinero en inventario» sheet: what the stock on the shelf cost, and the
+   * profit its written margin would leave. With it the row says that instead of
+   * the period's profit. See `DineroDeProducto`.
+   */
+  enInventario?: DineroDeProducto;
+  /**
    * Existencias vivas, o `null` si el tendero no las ha anotado.
    *
    * NO SE APLANA A CERO, y es la misma regla que la migración `163` dejó
@@ -188,6 +201,47 @@ export type ProductoDeHoja = {
    * «Otra», o sin tasa para cruzarlas--. Se dibuja «—», nunca 0: ver la
    * cabecera de `ganancia.ts`.
    */
+  ganancia: Dinero | null;
+};
+
+// ═══════════════════════════════════════════════════════════════════════
+// «DINERO EN INVENTARIO» — owner's request of 2026-12-09, no frame
+//
+// *«El tab de inventario en reportes debe mostrar el monto total de dinero en
+// inventario (dólares y eur), al abrir el card debe mostrar en componente sheet
+// el monto por producto sumando la cantidad por producto, ejemplo: 5 zapatos
+// costo 10USD = 50 USD, ganancia estimada XX»*.
+//
+// The decisions he took that day, asked with a named case:
+//
+//   · Monto = cost × units left, in the COST's currency. It is the same sum as
+//     `capitalPorMoneda` («Capital en inventario» in the Disponibles sheet),
+//     computed in the same loop, so the two can never disagree.
+//   · Ganancia estimada = monto × `margin_retail_pct` / 100, «igual que margen
+//     por producto». The margin is on cost (`suggestedPrice` in
+//     `lib/products/price.ts`), so this is exactly (price − cost) × units when
+//     the price was typed in the cost's currency, and it stays in that currency
+//     (his rule of 2026-11-16). No margin written -> `null`, drawn «—», never 0.
+//   · Only the currencies that hold stock: «Solo las que tienen mercancía».
+//   · A product with stock and no cost goes at the END of the sheet, marked as
+//     not adding to the total. Hiding it would leave a total that does not match
+//     the shelf with nothing saying why.
+//
+// IT IS TODAY'S FIGURE, NOT THE PERIOD'S. Stock and cost are what the product
+// sheet says now; the date filter at the top does not move it, and the card
+// says so. That is correct by the «UNA CIFRA DEL PASADO» table in CLAUDE.md:
+// this speaks of what there is today.
+export type DineroDeProducto = {
+  /** Units left. Never `null` here: products nobody counted are not in this list. */
+  cantidad: number;
+  unidad: string | null;
+  /** Cost of one unit, in its own currency. `null` = no cost written. */
+  costoUnitario: Dinero | null;
+  /** `costoUnitario × cantidad`. `null` with no cost. */
+  monto: Dinero | null;
+  /** The margin written on the product sheet, in %. */
+  margenPct: number | null;
+  /** `monto × margenPct / 100`, same currency. `null` with no cost or no margin. */
   ganancia: Dinero | null;
 };
 
@@ -291,6 +345,30 @@ export type Inventario = {
   capitalPorMoneda: Dinero[];
   /** Lo que daría vender al detal lo que hay en la estantería, por moneda. */
   ventasProyectadas: Dinero[];
+  /**
+   * «Dinero en inventario» card and sheet header: `capitalPorMoneda`, the same
+   * figures, with the currencies the app knows first. See
+   * `monedasConocidasPrimero`.
+   */
+  dineroEnInventario: Dinero[];
+  /**
+   * «Dinero en inventario»: every product with stock, with what it cost and its
+   * estimated profit. Costed ones first (biggest currency, then biggest amount),
+   * uncosted ones last by name. See `DineroDeProducto`.
+   */
+  dineroEnInventarioLista: ProductoDeHoja[];
+  /**
+   * Estimated profit of the whole shelf, per cost currency. Only products with
+   * both cost and margin add to it.
+   */
+  gananciaEstimadaPorMoneda: Dinero[];
+  /**
+   * Products with stock and a cost but no margin written, per cost currency:
+   * their profit is «—» and they are missing from that currency's estimate.
+   * PER CURRENCY because the note goes on that currency's card only; a single
+   * count put «1 producto sin margen» under the euros for a dollar product.
+   */
+  sinMargenPorMoneda: Record<string, number>;
   /** «Total vendido» en el periodo de los de cada tarjeta, por moneda. */
   vendidoPorAgotarse: Dinero[];
   vendidoAgotadas: Dinero[];
@@ -419,6 +497,11 @@ export async function cargarInventario({
   // BASE de cada precio -- que no tiene por qué ser la del costo, y por eso
   // se cuenta en su propio montón en vez de mezclarse con el capital.
   const proyectadasPorMoneda: Record<string, number> = {};
+  // «Dinero en inventario». Filled in the same branch that fills
+  // `capitalPorMoneda`, so the card and «Capital en inventario» are one sum.
+  const enInventario: { p: Bruto; d: DineroDeProducto }[] = [];
+  const gananciaEstimada: Record<string, number> = {};
+  const sinMargenPorMoneda: Record<string, number> = {};
 
   for (const p of productos) {
     // SOBRE TODOS LOS VIVOS y fuera del `if` de las existencias: ver la nota
@@ -479,19 +562,56 @@ export async function cargarInventario({
 
     if (cantidad > 0) {
       const costo = p.cost == null ? null : Number(p.cost);
-      if (costo != null) {
-        // `cost_currency_other` es texto libre para una moneda que no está en
-        // la lista. Se respeta tal cual en vez de aplanarla a la de la casa:
-        // mezclarla sería inventar una conversión que nadie pidió.
-        const moneda = (p.cost_currency as string | null) ?? "USD";
-        const clave = moneda === "OTHER" ? (p.cost_currency_other as string) || "OTRA" : moneda;
-        capitalPorMoneda[clave] = (capitalPorMoneda[clave] ?? 0) + costo * cantidad;
+      // `cost_currency_other` es texto libre para una moneda que no está en
+      // la lista. Se respeta tal cual en vez de aplanarla a la de la casa:
+      // mezclarla sería inventar una conversión que nadie pidió.
+      const moneda = (p.cost_currency as string | null) ?? "USD";
+      const clave = moneda === "OTHER" ? (p.cost_currency_other as string) || "OTRA" : moneda;
+      // EACH PRODUCT IS ROUNDED TO THE CENT BEFORE IT IS ADDED. Since
+      // 2026-12-09 the «Dinero en inventario» sheet lists every product's
+      // amount next to the total, and the owner can add them up. Unrounded,
+      // they did not match: three euro rows read €21,87 + €6,30 + €3,53 =
+      // €31,70 under a card that said €31,69 (measured in dev that day). A
+      // kilo-priced product (1,25 kg × $1,15) does the same to the capital.
+      const monto = costo != null ? { currency: clave, amount: centavos(costo * cantidad) } : null;
+      if (monto) {
+        capitalPorMoneda[clave] = (capitalPorMoneda[clave] ?? 0) + monto.amount;
         if (cantidad <= umbral) {
-          porAgotarsePorMoneda[clave] = (porAgotarsePorMoneda[clave] ?? 0) + costo * cantidad;
+          porAgotarsePorMoneda[clave] = (porAgotarsePorMoneda[clave] ?? 0) + monto.amount;
         }
       }
+
+      const margenPct = p.margin_retail_pct == null ? null : Number(p.margin_retail_pct);
+      const ganancia =
+        monto != null && margenPct != null
+          ? { currency: monto.currency, amount: centavos((monto.amount * margenPct) / 100) }
+          : null;
+      if (ganancia) gananciaEstimada[ganancia.currency] = (gananciaEstimada[ganancia.currency] ?? 0) + ganancia.amount;
+      if (monto && margenPct == null) sinMargenPorMoneda[clave] = (sinMargenPorMoneda[clave] ?? 0) + 1;
+      enInventario.push({
+        p,
+        d: {
+          cantidad,
+          unidad: (p.unit as string | null) ?? null,
+          costoUnitario: costo != null ? { currency: clave, amount: costo } : null,
+          monto,
+          margenPct,
+          ganancia,
+        },
+      });
     }
   }
+
+  // Costed first, grouped by currency in the order of its total (the same order
+  // the header cards use), then by amount; the uncosted ones last, by name --
+  // `productos` already comes ordered by name and `sort` is stable.
+  const dineroEnInventario = monedasConocidasPrimero(enFilas(capitalPorMoneda));
+  const ordenDeMoneda = new Map(dineroEnInventario.map((d, i) => [d.currency, i]));
+  enInventario.sort((a, b) => {
+    if (!a.d.monto || !b.d.monto) return (a.d.monto ? 0 : 1) - (b.d.monto ? 0 : 1);
+    const m = (ordenDeMoneda.get(a.d.monto.currency) ?? 99) - (ordenDeMoneda.get(b.d.monto.currency) ?? 99);
+    return m !== 0 ? m : b.d.monto.amount - a.d.monto.amount;
+  });
 
   const mayor = (m: Record<string, number>) => {
     const filas = Object.entries(m).filter(([, v]) => v > 0);
@@ -747,6 +867,10 @@ export async function cargarInventario({
     agotadasLista: brutos.cero.map(comoFila),
     capitalPorMoneda: enFilas(capitalPorMoneda),
     ventasProyectadas: enFilas(proyectadasPorMoneda),
+    dineroEnInventario,
+    dineroEnInventarioLista: enInventario.map(({ p, d }) => ({ ...comoFila(p), enInventario: d })),
+    gananciaEstimadaPorMoneda: monedasConocidasPrimero(enFilas(gananciaEstimada)),
+    sinMargenPorMoneda,
     vendidoPorAgotarse: vendidoDe(brutos.pocos),
     vendidoAgotadas: vendidoDe(brutos.cero),
     // ── LAS DOS LISTAS DE LAS HOJAS DE ABAJO ──────────────────────────
@@ -777,6 +901,25 @@ export async function cargarInventario({
       };
     }),
   };
+}
+
+/**
+ * Known currencies (dollar, euro, bolívar, peso) before free-text ones, each
+ * group keeping `enFilas`'s order.
+ *
+ * `enFilas` compares raw amounts across currencies, so «3.000 pesos
+ * argentinos» outranked «$156,23» and opened the «Dinero en inventario» card,
+ * above the dollars the owner asked to see (measured in dev on 2026-12-09).
+ * Only that card and its sheet use this; the «$X en mercancía» chip keeps its
+ * own rule.
+ */
+function monedasConocidasPrimero(ds: Dinero[]): Dinero[] {
+  return [...ds.filter((d) => esMonedaConocida(d.currency)), ...ds.filter((d) => !esMonedaConocida(d.currency))];
+}
+
+/** Rounded to the cent, the precision every amount in these sheets is drawn with. */
+function centavos(n: number): number {
+  return Math.round(n * 100) / 100;
 }
 
 /**
