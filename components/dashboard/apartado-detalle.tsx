@@ -23,10 +23,9 @@
 // `components/layaways/layaway-blocks.tsx` since 2026-12-08, shared with the customer's detail
 // (stage 6). Moved unchanged: this screen draws exactly what it drew before.
 //
-// WHAT THE FRAMES DRAW THAT IS NOT HERE YET
-//
-//   · «Compartir», in every state: it opens the customer's link, which is stage 6. A button
-//     that leads nowhere is worse than none (CT-92). Owner's decision of 2026-12-04.
+// «COMPARTIR», in every state, arrived on 2026-12-08 with stage 6 (the customer's link). It
+// waited on the owner's decision of 2026-12-04: a button that leads nowhere is worse than none
+// (CT-92). It is `CompartirApartado`, the same button as the success screen's.
 // ===========================================================================
 
 import { useEffect, useState, useTransition } from "react";
@@ -72,6 +71,7 @@ import { dayInZone, zonaDelNegocio } from "@/lib/format";
 import { LAYAWAY_STATUS_LABEL, LAYAWAY_STATUS_TONE, type LayawayBookRow, type LayawayStatus } from "@/lib/layaways/book";
 import type { InstallmentRowStatus } from "@/lib/layaways/installment-status";
 import { layawayWords } from "@/lib/layaways/naming";
+import { CompartirApartado } from "@/components/dashboard/apartado-compartir";
 import { percentLabel } from "@/lib/layaways/percent";
 import { joinWithY, retentionPhrase } from "@/lib/layaways/retention-phrase";
 import { formatPriceAmount, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
@@ -219,7 +219,7 @@ export function ApartadoDetalle({
     aviso = { tono: "gris", texto: textoDeCancelacion(detalle, dia) };
   }
 
-  // ── ACTIONS PER STATE (frames 3, 4, 18, 19; 20 and 21 have none until «Compartir») ──
+  // ── ACTIONS PER STATE (frames 3, 4, 18, 19; 20 and 21 have only «Compartir») ──
   const quedanPorEntregar = detalle.lines.some((l) => !l.deliveredAt && !l.releasedAt);
   const faltaPagar = detalle.book.some((b) => b.remaining > 0.005);
 
@@ -376,6 +376,15 @@ export function ApartadoDetalle({
             ) : null}
           </div>
         ) : null}
+
+        {/* «Compartir», last, in every state (frames 3, 4 and 18 to 21). */}
+        <CompartirApartado
+          layawayId={detalle.id}
+          code={detalle.code}
+          clientId={detalle.clientId}
+          clientName={detalle.clientName}
+          country={detalle.country}
+        />
       </div>
 
       {/* The sheets mount only while open (Radix), so each opens from the layaway as it is now. */}

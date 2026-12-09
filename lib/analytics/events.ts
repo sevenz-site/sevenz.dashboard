@@ -565,7 +565,7 @@ export type EventProps = {
   "Transaction Detail Opened": { kind: "movement" | "cash_sale" };
   // `kind` since 2026-11-09, when a cash sale got its own «Compartir»: the same
   // values as «Transaction Detail Opened», so shares compare to opens.
-  "Transaction Shared": { method: "native" | "clipboard"; kind: "movement" | "cash_sale" };
+  "Transaction Shared": { method: "native" | "clipboard"; kind: "movement" | "cash_sale" | "layaway" };
 
   "Search Performed": { screen: string; query_type: "text" | "transaction_code"; query_length: number; results_count: number };
   "Search Result Selected": { screen: string; result_type: "client" | "transaction" };

@@ -256,6 +256,15 @@ console.log("\n── A. El texto y la decisión, sin base de datos ──\n");
   check("A26. la entrega se titula «Apartado entregado» / «Plan separe entregado»", layawayDeliveredLabel("VE") === "Apartado entregado" && layawayDeliveredLabel("CO") === "Plan separe entregado");
 }
 
+// ── A''. «Le enviamos a María el resumen por WhatsApp» (frame 2): only when it is true ─────────
+{
+  const sale = (row, justCreated, eligible) => N.createdNoticeShows({ row, justCreated, eligible });
+  check("A27. T1 enviado (ok true) o en camino (ok null): la pantalla de éxito lo dice", sale({ ok: true }, false, false) && sale({ ok: null }, true, false));
+  check("A28. T1 rechazado por Kapso (ok false): no lo dice, aunque el apartado sea nuevo", !sale({ ok: false }, true, true));
+  check("A29. sin envío todavía y recién creado: lo dice solo si la base dice que va a salir", sale(null, true, true) && !sale(null, true, false));
+  check("A30. sin envío y con más de dos minutos (apartado viejo, cliente sin aceptar): no lo dice", !sale(null, false, true));
+}
+
 // ── B. The whole path in dev ────────────────────────────────────────────────
 console.log("\n── B. El camino entero en dev, con Kapso interceptado ──\n");
 
@@ -400,6 +409,22 @@ try {
   const apSin = await crear(sinPermiso, { deadline: addDays(hoy, 30), cuotas: [{ number: 1, due_date: addDays(hoy, 30), currency: "USD", amount: 40 }] });
   const rSin = await N.sendLayawayCreated(apSin);
   check("B9. un cliente sin permiso de WhatsApp no recibe nada", rSin.estado === "omitido" && rSin.motivo === "no_consent", JSON.stringify(rSin));
+
+  // Frame 2's sentence, read against the real send log and the real target.
+  const ahora = new Date().toISOString();
+  const haceUnaHora = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  check(
+    "B9b. la pantalla de éxito dice «Le enviamos…» con T1 enviado, también días después",
+    (await N.layawayCreatedNoticeShown(ap1, dueño.id, ahora)) && (await N.layawayCreatedNoticeShown(ap1, dueño.id, haceUnaHora)),
+  );
+  check(
+    "B9c. y no lo dice con un cliente sin permiso, ni recién creado",
+    !(await N.layawayCreatedNoticeShown(apSin, dueño.id, ahora)),
+  );
+  check(
+    "B9d. ni con el envío de otro dueño: lo busca por el dueño de la sesión",
+    !(await N.layawayCreatedNoticeShown(ap1, "00000000-0000-4000-8000-000000000999", haceUnaHora)),
+  );
 
   dueñoConInterruptor = dueño.id;
   await admin.from("owners").update({ layaway_whatsapp_notices: false }).eq("id", dueño.id);

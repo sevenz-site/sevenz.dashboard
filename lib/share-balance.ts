@@ -34,6 +34,9 @@ export type DatosParaCompartir = {
   // códigos: el mensaje sale igual, sin esa mención.
   transactionCode: string | null;
   enlace: OrigenDelEnlace;
+  // What is shared, as the message names it: «apartado» or «plan separe» for a layaway (CT-186,
+  // 2026-12-08). Absent means «transacción», which is every other screen.
+  noun?: string;
 };
 
 // EL MENSAJE CON EL QUE SE COMPARTE UNA TRANSACCIÓN, y no el saldo.
@@ -52,7 +55,10 @@ export function mensajeDeTransaccion(
   clientName: string,
   transactionCode: string | null,
   url: string,
+  // «apartado» for a layaway: the page that opens says «Detalle del apartado», so the message
+  // calls it the same. One function for both, so the wording cannot drift between them.
+  noun = "transacción",
 ): string {
-  const de = transactionCode ? `tu transacción ${transactionCode}` : "tu transacción";
+  const de = transactionCode ? `tu ${noun} ${transactionCode}` : `tu ${noun}`;
   return `Hola ${clientName}, aquí está el detalle de ${de}: ${url}`;
 }

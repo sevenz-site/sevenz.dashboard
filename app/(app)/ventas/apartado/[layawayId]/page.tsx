@@ -4,6 +4,7 @@ import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
 import { ApartadoRegistrado, type ApartadoResumen } from "@/components/dashboard/apartado-registrado";
 import type { PriceCurrency } from "@/lib/products/price";
+import { layawayCreatedNoticeShown } from "@/lib/whatsapp/layaway-notices";
 
 export const metadata = { title: "Apartado registrado — Sevenz" };
 
@@ -40,7 +41,7 @@ export default async function ApartadoRegistradoPage({
 
   const { data: apartado, error } = await supabase
     .from("layaways")
-    .select("id, deadline, installments, client_id, clients(name), owners(country)")
+    .select("id, transaction_code, created_at, deadline, installments, client_id, clients(name), owners(country)")
     .eq("id", layawayId)
     .eq("owner_id", user.id)
     .is("deleted_at", null)
@@ -48,7 +49,10 @@ export default async function ApartadoRegistradoPage({
   if (error) console.error("[ApartadoRegistrado] layaway:", error.message);
   if (!apartado) notFound();
 
-  const [lineas, pagos, retenciones] = await Promise.all([
+  // The WhatsApp sentence reads the send log with the service client: `whatsapp_sends` is reached
+  // only through `security definer` functions and the service role. Asked only for a layaway that
+  // just passed the ownership check above, and for this owner's id.
+  const [lineas, pagos, retenciones, avisoWhatsapp] = await Promise.all([
     supabase
       .from("layaway_lines")
       .select("id, name, quantity, unit_price, currency, tier, list_price, promo_percent, created_at")
@@ -62,6 +66,7 @@ export default async function ApartadoRegistradoPage({
       .from("layaway_retentions")
       .select("currency, percent, amount, entry_currency, entry_amount")
       .eq("layaway_id", apartado.id),
+    layawayCreatedNoticeShown(apartado.id, user.id, apartado.created_at),
   ]);
   for (const r of [lineas, pagos, retenciones]) {
     if (r.error) console.error("[ApartadoRegistrado] read:", r.error.message);
@@ -87,6 +92,8 @@ export default async function ApartadoRegistradoPage({
   const uno = <T,>(x: T | T[] | null | undefined): T | null => (Array.isArray(x) ? (x[0] ?? null) : (x ?? null));
   const resumen: ApartadoResumen = {
     id: apartado.id,
+    code: (apartado.transaction_code as string | null) ?? null,
+    clientId: apartado.client_id,
     clientName: uno(apartado.clients as { name: string } | { name: string }[] | null)?.name ?? "",
     country: uno(apartado.owners as { country: string | null } | { country: string | null }[] | null)?.country ?? null,
     deadline: apartado.deadline,
@@ -116,5 +123,5 @@ export default async function ApartadoRegistradoPage({
     })),
   };
 
-  return <ApartadoRegistrado resumen={resumen} ventaId={ventaId} />;
+  return <ApartadoRegistrado resumen={resumen} ventaId={ventaId} avisoWhatsapp={avisoWhatsapp} />;
 }

@@ -291,6 +291,66 @@ export async function sendLayawayCreated(layawayId: string): Promise<LayawayNoti
   });
 }
 
+// ── «Le enviamos a María el resumen por WhatsApp» (frame 2) ─────────────────
+//
+// The success screen may only say it when it is true. T1 leaves in `after()`, so when the screen
+// renders the send may be done, half-way, or not started yet. Owner's go-ahead of 2026-12-08
+// («Sí, complétalo»). The answer, in order:
+//
+//   1. The send log has T1 for this layaway: shown unless it failed (`ok === false`). `null` is a
+//      reservation still waiting on Kapso, which is a message on its way. A reload days later
+//      reads the same row, so the sentence stays true.
+//   2. No row yet: only in the first two minutes after the layaway was created -- the send has not
+//      reserved its turn yet -- and only if the database says it is going (`layaway_notice_target`,
+//      the very check the send makes: consent, phone, plan, the switch, a paused account).
+//   3. Anything else: nothing. A layaway from before stage 7, one whose client never accepted, or
+//      one whose send failed draws no sentence at all.
+//
+// THE GAP THAT REMAINS, said so nobody rediscovers it: in cases 1 (`null`) and 2 the screen speaks
+// before Kapso answers. If Kapso then refuses, the sentence was false for that one view; a reload
+// takes it away. Waiting for Kapso instead would hold the shopkeeper's screen on WhatsApp, which
+// is what `after()` exists to avoid.
+export const JUST_CREATED_MS = 2 * 60 * 1000;
+
+export function createdNoticeShows(input: {
+  row: { ok: boolean | null } | null;
+  justCreated: boolean;
+  eligible: boolean;
+}): boolean {
+  if (input.row) return input.row.ok !== false;
+  return input.justCreated && input.eligible;
+}
+
+export async function layawayCreatedNoticeShown(
+  layawayId: string,
+  ownerId: string,
+  createdAt: string,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const supabase = createServiceClient();
+  const { data: row, error } = await supabase
+    .from("whatsapp_sends")
+    .select("ok")
+    .eq("owner_id", ownerId)
+    .eq("template", TEMPLATE_LAYAWAY_CREATED)
+    .eq("period_key", `apartado:${layawayId}:creado`)
+    .maybeSingle();
+  if (error) {
+    console.error("[aviso de apartado] leer el envío de T1:", error.message);
+    return false;
+  }
+  const justCreated = now.getTime() - new Date(createdAt).getTime() < JUST_CREATED_MS;
+  if (row || !justCreated || !clientNoticesEnabled()) {
+    return createdNoticeShows({ row: row ?? null, justCreated, eligible: false });
+  }
+  const { data, error: targetError } = await supabase.rpc("layaway_notice_target", { p_layaway_id: layawayId });
+  if (targetError) {
+    console.error("[aviso de apartado] layaway_notice_target:", targetError.message);
+    return false;
+  }
+  return createdNoticeShows({ row: null, justCreated, eligible: (data as Target | null)?.ok === true });
+}
+
 // T3. Once per layaway. The action calls it only when `add_layaway_payment` answered
 // `fully_paid`, which is every currency at once: a payment that completes the dollars and
 // leaves euros does not fire it. Asked again here from the layaway itself, so a call from

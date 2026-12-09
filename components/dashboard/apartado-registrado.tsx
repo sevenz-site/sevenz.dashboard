@@ -7,12 +7,12 @@
 // screen with Colombia's words (frame 24's «Plan separe»).
 //
 // ===========================================================================
-// WHAT FRAME 2 DRAWS THAT IS NOT HERE YET, said so it is not assumed
+// «COMPARTIR» AND «LE ENVIAMOS A MARÍA…» ARRIVED ON 2026-12-08
 //
-//   · «Compartir»: the share link is stage 6. A button that leads nowhere is worse than none (the
-//     lesson of CT-92), so it waits. «Ver apartado» arrived with stage 4 (2026-12-04): it opens
-//     the layaway's detail, `/apartados/<id>`.
-//   · The note «Le enviamos a María el resumen por WhatsApp…»: stage 7, it needs the T1 template.
+// They waited for stages 6 (the client's link) and 7 (the T1 template); both landed that day and
+// the owner asked for them («Sí, complétalo»). «Compartir» is `CompartirApartado`, the same button
+// as the detail's. The WhatsApp sentence shows only when the message really goes: the rule is
+// `layawayCreatedNoticeShown` in `lib/whatsapp/layaway-notices.ts`, decided on the server.
 //
 // WHAT IS HERE AND NOT IN THE FRAME
 //
@@ -24,7 +24,10 @@
 // ===========================================================================
 
 import Link from "next/link";
+import { Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { CompartirApartado } from "@/components/dashboard/apartado-compartir";
+import { primerNombre } from "@/components/dashboard/apartado-detalle";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
@@ -40,6 +43,8 @@ import { dayLabel } from "@/lib/promotions/rules";
 
 export type ApartadoResumen = {
   id: string;
+  code: string | null;
+  clientId: string;
   clientName: string;
   country: string | null;
   deadline: string;
@@ -71,8 +76,11 @@ const ORDEN: PriceCurrency[] = ["USD", "EUR", "COP"];
 export function ApartadoRegistrado({
   resumen,
   ventaId = null,
+  avisoWhatsapp = false,
 }: {
   resumen: ApartadoResumen;
+  // Whether T1 went (or is going) to the client: decided on the server, never assumed here.
+  avisoWhatsapp?: boolean;
   // The sale written in the same wizard run, when some currencies were sold and the rest set
   // aside (owner's decision of 2026-12-04: this screen at the end, with «Ver venta»). No frame
   // draws that button yet.
@@ -190,9 +198,26 @@ export function ApartadoRegistrado({
         </div>
       </div>
 
-      {/* Frame 2 (`2424:23920`) draws it as the dark, primary button under an outlined «Compartir».
-          With «Compartir» still waiting for stage 6, it is the screen's only action. */}
+      {/* Frame 2's grey note with the info icon, under the dates and above the buttons. */}
+      {avisoWhatsapp ? (
+        <div className="flex items-start gap-2 rounded-lg bg-muted p-3 text-xs text-foreground/85">
+          <Info className="mt-px size-4 shrink-0" aria-hidden />
+          <p>
+            Le enviamos a {primerNombre(resumen.clientName)} el resumen por WhatsApp, con lo que pasa si cancela.
+          </p>
+        </div>
+      ) : null}
+
+      {/* Frame 2 (`2424:23920`): an outlined «Compartir» over the dark «Ver apartado». «Ver venta»
+          (frame 2b) goes first when a sale was saved in the same run. */}
       <div className="flex flex-col gap-3">
+        <CompartirApartado
+          layawayId={resumen.id}
+          code={resumen.code}
+          clientId={resumen.clientId}
+          clientName={resumen.clientName}
+          country={resumen.country}
+        />
         {ventaId ? (
           <Button asChild variant="outline" className="h-10 w-full text-base">
             <Link href={`/ventas/${ventaId}`}>Ver venta</Link>
