@@ -8,6 +8,47 @@ import { logSecurityAudit } from "@/lib/security/second-factor";
 
 export type ResetPasswordState = { error: string | null };
 
+/**
+ * Turns the recovery link into a session, on the server, so the cookie can be HttpOnly
+ * (owner's decision of 2026-12-08). Until that day the browser's Supabase client did this
+ * itself and wrote the cookie with JavaScript, which an HttpOnly cookie forbids.
+ *
+ * Three shapes reach it, all from /reset-password's own page:
+ *   - `#access_token` + `#refresh_token`: every link sent since 2026-12-08
+ *     (lib/auth/recovery-email.ts). `setSession` checks the token with Supabase Auth before
+ *     writing anything, so a made-up pair is refused there.
+ *   - `?code=`: a PKCE link sent before that day and still inside its hour. It works only if
+ *     this browser still holds the verifier cookie the old code wrote; otherwise it is the
+ *     «link expired» screen, the same answer as an old link opened on another device.
+ *   - nothing: a reload of the page after the exchange, or an owner already signed in.
+ *
+ * A cross-site POST cannot plant a session here: server actions reject a foreign Origin.
+ */
+export async function beginRecoverySession(link: {
+  accessToken?: string;
+  refreshToken?: string;
+  code?: string;
+}): Promise<{ ok: boolean }> {
+  const supabase = await createClient();
+  if (link.accessToken && link.refreshToken) {
+    const { data, error } = await supabase.auth.setSession({
+      access_token: link.accessToken,
+      refresh_token: link.refreshToken,
+    });
+    if (error) console.error("[reset] setSession:", error.message);
+    return { ok: !error && Boolean(data.user) };
+  }
+  if (link.code) {
+    const { error } = await supabase.auth.exchangeCodeForSession(link.code);
+    if (error) console.error("[reset] exchangeCodeForSession:", error.message);
+    return { ok: !error };
+  }
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  return { ok: Boolean(user) };
+}
+
 export async function resetPassword(
   _prevState: ResetPasswordState,
   formData: FormData,

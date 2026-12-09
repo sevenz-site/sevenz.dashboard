@@ -2,7 +2,8 @@ import "server-only";
 
 import { createHash, randomBytes } from "node:crypto";
 import { createServiceClient } from "@/lib/supabase/service";
-import { DEVICE_COOKIE, DEVICE_COOKIE_DAYS, identityFromHeaders } from "@/lib/security/device-text";
+import { DEVICE_COOKIE, identityFromHeaders } from "@/lib/security/device-text";
+import { SESSION_IDLE_HOURS } from "@/lib/supabase/cookie-options";
 
 // THE FIRST DEVICE OF AN ACCOUNT, LEARNT FROM A SESSION THAT WAS ALREADY OPEN (PL-40).
 // Owner's decision of 2026-11-09: «Sí, regístralo».
@@ -45,13 +46,30 @@ import { DEVICE_COOKIE, DEVICE_COOKIE_DAYS, identityFromHeaders } from "@/lib/se
 
 export const DEVICE_COOKIE_PATTERN = /^[A-Za-z0-9_-]{32,}$/;
 
+// THE ATTRIBUTES OF `sz_device`, for both writers: the proxy (here) and the sign-in
+// (`recordLoginDevice`). Two hand-written copies is how they drifted before.
+//
+// Owner's decisions of 2026-12-08, against the recommendation to keep 400 days:
+//   - «72 horas igual que la sesión». Read as SLIDING, like the session: the proxy renews it
+//     on every page a signed-in owner opens (`lib/supabase/middleware.ts`). A fixed 72 h would
+//     expire mid-week on a phone used every day, and the next sign-in from it would count as
+//     an unknown device although it never stopped being used.
+//   - «Strict en las dos cookies». Both, never one: with the session Lax and this cookie
+//     Strict, a link from another site arrives signed in but without `sz_device`, the proxy
+//     takes it for a browser with no cookie, and overwrites the good one with a fresh value
+//     no device row knows.
+// What the owner accepted with the 72 h, by name: after three days without opening the app,
+// the next sign-in has no cookie, so a shopkeeper with the second factor on gets a code
+// (that gate looks at the cookie only). The new-device ALERT is softer than it sounds: its
+// 90-day «same city, same browser» fallback (`KNOWN_PLACE_DAYS`, migration 192) still
+// recognises the owner's own phone at home.
 export function deviceCookieOptions(secure: boolean) {
   return {
     httpOnly: true,
-    sameSite: "lax" as const,
+    sameSite: "strict" as const,
     secure,
     path: "/",
-    maxAge: DEVICE_COOKIE_DAYS * 24 * 3600,
+    maxAge: SESSION_IDLE_HOURS * 3600,
   };
 }
 

@@ -633,12 +633,18 @@ export const MANIFEST = {
     "app/forgot-password/actions.ts#requestPasswordReset": "excluida: manda correos reales a través de Supabase Auth, y su abuso lo frena el límite de Supabase",
     "app/login/actions.ts#login": "atacada",
     "app/reset-password/actions.ts#resetPassword": "atacada",
+    // 2026-12-08, HttpOnly cookie: the recovery link's tokens become the session on the server.
+    "app/reset-password/actions.ts#beginRecoverySession": "cubierta: qa:subidas-firmadas, filas 3a-3d (fichas o código inventados: sin sesión)",
     "app/s/[token]/actions.ts#acceptWhatsappConsent": "atacada",
     "app/s/[token]/actions.ts#revokeWhatsappConsent": "atacada",
     "app/s/[token]/actions.ts#submitDocumentId": "atacada",
     "app/s/[token]/actions.ts#submitFeedback": "atacada",
     "app/s/[token]/actions.ts#uploadProfilePicture": "atacada",
     "app/signup/actions.ts#signup": "excluida: crea cuentas y manda correos reales a través de Supabase Auth",
+    // 2026-12-08, HttpOnly cookie: the browser has no session, so the server signs each upload
+    // and removes the leftovers. Two layers: the own-folder check in code and Storage's policy.
+    "lib/storage/signed-upload-actions.ts#signUpload": "cubierta: qa:subidas-firmadas, filas 1b-1h (carpeta de otro dueño, «..», bucket ajeno, sin sesión)",
+    "lib/storage/signed-upload-actions.ts#removeUploads": "cubierta: qa:subidas-firmadas, filas 2a-2b (el archivo de otro dueño sigue ahí)",
   },
 
   // Routes under app/api and what stops a stranger.

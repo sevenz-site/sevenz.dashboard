@@ -1,7 +1,7 @@
 "use server";
 
 import { headers } from "next/headers";
-import { createClient } from "@/lib/supabase/server";
+import { sendRecoveryEmail } from "@/lib/auth/recovery-email";
 
 export type ForgotPasswordState = { error: string | null; success: boolean };
 
@@ -17,10 +17,9 @@ export async function requestPasswordReset(
   const h = await headers();
   const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host")}`;
 
-  const supabase = await createClient();
-  await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: `${origin}/reset-password`,
-  });
+  // Implicit flow, not the SSR client's PKCE: see lib/auth/recovery-email.ts.
+  const { error } = await sendRecoveryEmail(email, origin);
+  if (error) console.error("[forgot-password] reset email:", error.message);
 
   // Always report success, whether or not the email exists — otherwise this
   // form becomes a way to check which emails have a Sevenz account.

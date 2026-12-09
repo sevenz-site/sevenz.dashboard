@@ -9,16 +9,19 @@ import { landingAfterLogin } from "@/lib/auth/landing-after-login";
 import { currentDeviceHash, mustResetPassword, recordLoginDevice } from "@/lib/security/new-device";
 import { maskedTarget, sendCode, setLoginTicket, verifyPassword } from "@/lib/security/second-factor";
 import { rejectionText } from "@/lib/security/code-text";
+import { sendRecoveryEmail } from "@/lib/auth/recovery-email";
 
 export type AuthState = { error: string | null; email?: string };
 
 const WRONG = "Correo o contraseña incorrectos.";
 
-async function sendResetEmail(supabase: Awaited<ReturnType<typeof createClient>>, email: string): Promise<void> {
+async function sendResetEmail(email: string): Promise<void> {
   try {
     const h = await headers();
     const origin = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host")}`;
-    await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${origin}/reset-password` });
+    // Implicit flow, not this SSR client's PKCE: see lib/auth/recovery-email.ts.
+    const { error } = await sendRecoveryEmail(email, origin);
+    if (error) console.error("[login] reset email:", error.message);
   } catch (e) {
     console.error("[login] reset email:", e instanceof Error ? e.message : e);
   }
@@ -74,7 +77,7 @@ export async function login(_prevState: AuthState, formData: FormData): Promise<
     if (check === "error") return { error: "No pudimos comprobar tu contraseña. Inténtalo de nuevo.", email };
 
     if (gate.must_reset) {
-      await sendResetEmail(supabase, email);
+      await sendResetEmail(email);
       trackServer("Login Blocked Pending Reset", gate.owner_id, {}, email);
       return { error: "Por seguridad, elige una contraseña nueva: te enviamos un enlace a tu correo.", email };
     }
@@ -116,7 +119,7 @@ export async function login(_prevState: AuthState, formData: FormData): Promise<
   // is kept out, and the owner gets the email again right here in case the first was lost.
   if (data.user && (await mustResetPassword(supabase))) {
     await supabase.auth.signOut({ scope: "local" });
-    await sendResetEmail(supabase, email);
+    await sendResetEmail(email);
     trackServer("Login Blocked Pending Reset", data.user.id, {}, data.user.email);
     return {
       error: "Por seguridad, elige una contraseña nueva: te enviamos un enlace a tu correo.",
