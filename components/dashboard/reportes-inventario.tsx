@@ -2,7 +2,7 @@
 
 import { forwardRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronRight, Package, PackageMinus, PackageX, TriangleAlert } from "lucide-react";
+import { ChevronRight, Package, PackageMinus, PackageX, TriangleAlert, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -245,6 +245,102 @@ function filasDeCapital(datos: Inventario): FilaDeDinero[] {
     ),
   ];
 }
+
+/**
+ * The header cards of the «Dinero en inventario» sheet.
+ *
+ * EVERY CURRENCY, IN ROWS OF TWO. `filasDeCapital` cuts at two because its
+ * notes say so; here the owner asked for each currency that has stock
+ * (2026-12-09, «Solo las que tienen mercancía»), so a shop with dollars, euros
+ * and pesos sees three, the third on its own row. Two is what fits at 375px.
+ */
+function filasDeDineroEnInventario(datos: Inventario): FilaDeDinero[] {
+  const enPares = (
+    rotulo: string,
+    ds: { currency: string; amount: number }[],
+    nota: (currency: string) => string | undefined = () => undefined,
+  ) =>
+    Array.from({ length: Math.ceil(ds.length / 2) }, (_, i) => ({
+      rotulo: `${rotulo}-${i}`,
+      tarjetas: ds.slice(i * 2, i * 2 + 2).map((d) => ({ rotulo, dinero: d, nota: nota(d.currency) })),
+    }));
+  // Only under the currency those products are costed in. A currency where NO
+  // product has a margin has no card at all; its rows each say «sin margen
+  // anotado», which is where the owner fixes it.
+  const sinMargen = (currency: string) => {
+    const n = datos.sinMargenPorMoneda[currency] ?? 0;
+    if (n === 0) return undefined;
+    return n === 1
+      ? "1 producto sin margen anotado no suma aquí."
+      : `${n} productos sin margen anotado no suman aquí.`;
+  };
+  return [
+    ...enPares("Dinero en inventario", datos.dineroEnInventario),
+    ...enPares("Ganancia estimada", datos.gananciaEstimadaPorMoneda, sinMargen),
+  ];
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// «DINERO EN INVENTARIO» — owner's request of 2026-12-09, no frame
+//
+// Where it goes is his: *«debe estar debajo del título y subtítulo de "Margen
+// por producto"»*. Its figures and the decisions behind them are in
+// `DineroDeProducto`, in `lib/reports/inventario.ts`.
+//
+// EVERY CURRENCY WITH STOCK, as large figures, never added together. It is the
+// same sum as the «$X en mercancía» chip of «Productos disponibles», which
+// shows only the biggest currency; that chip stays as it is (CLAUDE.md: an
+// existing function is never removed unasked).
+//
+// «HOY» IN THE FOOTNOTE because the date selector at the top of the page does
+// not move this figure, and without the word it reads as belonging to the
+// selected period.
+//
+// FORWARDS THE REF AND SPREADS THE PROPS, for the reason written on `Tarjeta`.
+const TarjetaDineroEnInventario = forwardRef<
+  HTMLButtonElement,
+  React.ComponentPropsWithoutRef<"button"> & { montos: { currency: string; amount: number }[] }
+>(function TarjetaDineroEnInventario({ montos, className, ...props }, ref) {
+  return (
+    <button
+      {...props}
+      ref={ref}
+      type="button"
+      className={cn(
+        "flex w-full flex-col gap-1 rounded-[10px] border px-3 py-3 text-left transition-colors active:bg-accent",
+        className,
+      )}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <span className="min-w-0 text-xs text-muted-foreground">Dinero en inventario</span>
+        <Wallet className="size-5 shrink-0 text-brand-sales" aria-hidden />
+      </div>
+      {montos.length ? (
+        <span className="flex flex-col gap-0.5">
+          {montos.map((d) => (
+            <span key={d.currency} className="flex items-center gap-1.5 text-2xl tabular-nums">
+              {esMonedaConocida(d.currency) ? (
+                <CurrencyFlagIcon currency={d.currency} className="size-5 shrink-0" />
+              ) : null}
+              {/* `break-all`: a long free-text currency («pesos argentinos»)
+                  or a seven-figure amount must wrap, not overflow the card. */}
+              <span className="min-w-0 break-all">{formatDinero(d)}</span>
+            </span>
+          ))}
+        </span>
+      ) : (
+        <span className="text-sm">Todavía no tienes mercancía con costo anotado.</span>
+      )}
+      <span className="text-xs text-muted-foreground">
+        Lo que te costó la mercancía que tienes hoy.
+      </span>
+      <span className="flex items-center justify-end gap-0.5 pt-1 text-xs">
+        Ver todo
+        <ChevronRight className="size-3.5" aria-hidden />
+      </span>
+    </button>
+  );
+});
 
 /** «Total vendido» de las hojas de «Por agotarse» y «Referencias agotadas». */
 function filasDeVendido(ds: { currency: string; amount: number }[]): FilaDeDinero[] {
@@ -737,6 +833,22 @@ export function ReportesInventario({
           ) : null
         }
       />
+      <div className="pb-3">
+        <ReportesProductosSheet
+          umbral={datos.umbral}
+          titulo="Dinero en inventario"
+          explicacion="Costo × unidades que te quedan hoy. La ganancia estimada le aplica a ese monto el margen que escribiste en la ficha de cada producto."
+          filas={filasDeDineroEnInventario(datos)}
+          productos={datos.dineroEnInventarioLista}
+          vacio={{
+            titulo: "No tienes nada en existencias",
+            sub: "Aquí aparecerán tus productos en cuanto les anotes cuántas unidades te quedan.",
+          }}
+          tasas={tasas}
+        >
+          <TarjetaDineroEnInventario montos={datos.dineroEnInventario} />
+        </ReportesProductosSheet>
+      </div>
       {/* «Cierre de …» lived here until 2026-11-17, when the owner moved it to the top of
           Facturación. The `cierre_mensual` button still says `?seccion=margen`; the page sends
           it on (`ALIAS_DE_SECCION`). */}

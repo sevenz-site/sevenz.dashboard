@@ -20,7 +20,7 @@ import { ProductThumbnail } from "@/components/product-thumbnail";
 import { formatBsHoy } from "@/lib/exchange-rate/format";
 import { StockBadge } from "@/components/stock-badge";
 import { formatCantidad } from "@/lib/products/cantidad";
-import type { ProductoDeHoja } from "@/lib/reports/inventario";
+import type { DineroDeProducto, ProductoDeHoja } from "@/lib/reports/inventario";
 import { esMonedaConocida, formatDinero, type Dinero } from "@/lib/reports/ganancia";
 import { foldForSearch } from "@/lib/search/fold";
 
@@ -342,6 +342,47 @@ function LineaEnBs({
   );
 }
 
+// ── THE «DINERO EN INVENTARIO» LINES — owner's request of 2026-12-09 ──────
+//
+// His own example sets the shape: *«5 zapatos costo 10USD = 50 USD, ganancia
+// estimada XX»*. So the multiplication is written out, not just its result:
+// the owner checks it against his shelf by counting, and a bare «$50,00» cannot
+// be checked.
+//
+// WRAPS, DOES NOT TRUNCATE: at 375px «12,5 kg × $1.234,56 = $15.432,00» does not
+// fit on one line, and cutting it eats the total, which is the figure the row
+// is for. Same lesson as the «en mercancía» chip in `reportes-inventario.tsx`.
+//
+// No cost -> it says so and that it does not add up, instead of «$0,00», which
+// would claim the stock is worth nothing (owner's choice of the same day).
+function LineasDeInventario({ d }: { d: DineroDeProducto }) {
+  const unidades = `${formatCantidad(d.cantidad)}${d.unidad ? ` ${d.unidad}` : ""}`;
+  if (!d.monto || !d.costoUnitario) {
+    return (
+      <span className="text-xs text-muted-foreground tabular-nums">
+        {unidades} · Sin costo, no suma al total
+      </span>
+    );
+  }
+  return (
+    <>
+      <span className="flex items-start gap-1.5 text-xs tabular-nums">
+        {esMonedaConocida(d.monto.currency) ? (
+          <CurrencyFlagIcon currency={d.monto.currency} className="mt-px size-3.5 shrink-0" />
+        ) : null}
+        <span className="min-w-0">
+          {unidades} × {formatDinero(d.costoUnitario)} = {formatDinero(d.monto)}
+        </span>
+      </span>
+      <span className="text-xs text-muted-foreground tabular-nums">
+        {d.ganancia && d.margenPct != null
+          ? `Ganancia estimada: ${formatDinero(d.ganancia)} (${d.margenPct.toLocaleString("es-VE", { maximumFractionDigits: 1 })}%)`
+          : "Ganancia estimada: — · sin margen anotado"}
+      </span>
+    </>
+  );
+}
+
 function FilaDeProducto({
   p,
   conChip,
@@ -377,7 +418,9 @@ function FilaDeProducto({
 
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-sm font-semibold">{p.nombre}</span>
-        {p.devueltas != null ? (
+        {p.enInventario ? (
+          <LineasDeInventario d={p.enInventario} />
+        ) : p.devueltas != null ? (
           <span className="truncate text-xs text-muted-foreground tabular-nums">
             Devuelto: {formatCantidad(p.devueltas)}
             {p.unidad ? ` ${p.unidad}` : ""}
