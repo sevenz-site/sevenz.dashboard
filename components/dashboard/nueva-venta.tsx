@@ -43,7 +43,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SearchField } from "@/components/dashboard/client-search-sheet";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
-import { formatBs } from "@/lib/exchange-rate/format";
+import { conHoy, formatBs } from "@/lib/exchange-rate/format";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ClientResultList } from "@/components/dashboard/client-result-list";
 import { StickyActions } from "@/components/dashboard/sticky-actions";
@@ -1793,8 +1793,13 @@ function PasoPago({
           se anota lo que de verdad entregaron. Esta cifra es para que el
           tendero sepa qué pedir. */}
       {totalEnBolivares != null ? (
-        <div className="flex items-center justify-between gap-3 rounded-[10px] border px-4 py-2">
-          <span className="text-sm">Total en Bolívares</span>
+        // NEITHER SIDE BREAKS; THE FIGURE MOVES DOWN WHOLE. With four decimals and «hoy» the figure
+        // does not fit beside the label at 375px: measured 2026-12-09 with Bs. 756.732,8571 hoy, the
+        // label split into «Total en / Bolívares» and «hoy» fell alone onto a line of its own. Now,
+        // when they do not fit, the figure wraps to its own line, still right-aligned (`ml-auto`);
+        // when they fit, nothing changes.
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-[10px] border px-4 py-2">
+          <span className="whitespace-nowrap text-sm">Total en Bolívares</span>
           {/* LA BANDERA, DESPUÉS DEL IMPORTE. Esta fila es un
               `justify-between`: el rótulo queda pegado a la izquierda y la
               cifra a la derecha, así que la bandera va al borde derecho.
@@ -1804,9 +1809,9 @@ function PasoPago({
               rótulo y la cifra viven en una columna alineada a la IZQUIERDA,
               así que su bandera va delante. La regla mira hacia qué borde
               empuja el contenedor, no qué tipo de dato es. */}
-          <span className="flex items-center gap-1">
+          <span className="ml-auto flex items-center gap-1 whitespace-nowrap">
             <span className="text-base font-semibold tabular-nums">
-              {formatPriceAmount(totalEnBolivares, "VES")}
+              {conHoy(formatPriceAmount(totalEnBolivares, "VES"))}
             </span>
             <CurrencyFlagIcon currency="VES" className="size-4" />
           </span>
@@ -1866,9 +1871,12 @@ function PasoPago({
                     </span>
                   </PromoPrice>
                 </span>
+                {/* «hoy»: worked out with today's rate, so it reads different tomorrow. Missing
+                    until 2026-12-09, when the owner asked for it (CLAUDE.md, «"hoy" se escribe de
+                    una sola forma»); `qa:bs-hoy` row 3 now fails on a bare one. */}
                 {bs != null ? (
                   <span className="pl-5 text-xs tabular-nums text-muted-foreground">
-                    {formatPriceAmount(bs, "VES")}
+                    {conHoy(formatPriceAmount(bs, "VES"))}
                   </span>
                 ) : null}
               </div>
@@ -2784,7 +2792,7 @@ function TarjetaDeApartado({
             </PromoPrice>
           </span>
           {bs != null ? (
-            <span className="pl-5 text-xs tabular-nums text-muted-foreground">{formatPriceAmount(bs, "VES")}</span>
+            <span className="pl-5 text-xs tabular-nums text-muted-foreground">{conHoy(formatPriceAmount(bs, "VES"))}</span>
           ) : null}
         </div>
         <Button
