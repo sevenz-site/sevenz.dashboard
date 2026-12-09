@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { businessToday, lastDay, promotionStatus, type PromotionStatus } from "@/lib/promotions/rules";
 import type { PriceCurrency } from "@/lib/products/price";
-import { ALL_CHANNELS, type PromotionChannels } from "@/lib/promotions/channels";
+import { channelsFromRow, type PromotionChannels } from "@/lib/promotions/channels";
 import { readAllPages } from "@/lib/supabase/read-all";
 
 // THE OWNER'S PROMOTIONS, READ WITH HIS SESSION (CT-184, migration 228). RLS decides the rows;
@@ -98,15 +98,7 @@ export async function loadPromotions(supabase: SupabaseClient, ownerId: string):
       lastDay: lastDay(base),
       orders: counts.get(p.id as string) ?? 0,
       // `select("*")` so the page still loads where 232 has not run (no channel columns yet).
-      channels:
-        "channel_catalog_cash" in p
-          ? {
-              catalogCash: p.channel_catalog_cash !== false,
-              catalogCredit: p.channel_catalog_credit !== false,
-              saleCash: p.channel_sale_cash !== false,
-              saleCredit: p.channel_sale_credit !== false,
-            }
-          : ALL_CHANNELS,
+      channels: channelsFromRow(p),
     };
   });
   return { rows, today, country };

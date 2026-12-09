@@ -262,10 +262,12 @@ export function ClientHeaderActions({
               es lo que lo mantiene montado cuando su disparador ya no existe. */}
           {isTrashed ? null : (
             <DropdownMenuItem
-              onSelect={() => {
-                if (guardia()) return;
-                setAvisosAbierto(true);
-              }}
+              // NOT gated by the paused account, unlike the items around it. It was, from
+              // 2026-10-12 until the owner's decision of 2026-12-03: «puede apagarlos pero no
+              // activarlos desde mi negocio y a cada cliente individual». A paused shopkeeper
+              // must still be able to honour a client's «no me mandes más», so the dialog
+              // opens; it is the dialog's switch that refuses turning notices ON.
+              onSelect={() => setAvisosAbierto(true)}
             >
               <BellRing />
               Notificaciones

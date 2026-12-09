@@ -18,8 +18,9 @@
 // sheet, the other a full screen with its own «1/2 · 2/2» chrome.
 
 import { useState } from "react";
-import { Check, ChevronDown, X } from "lucide-react";
+import { CalendarClock, Check, ChevronDown, X } from "lucide-react";
 import { IconoDeFiado } from "@/components/dashboard/iconos-de-movimiento";
+import { ChipDePago } from "@/components/dashboard/chip-de-pago";
 import { Button } from "@/components/ui/button";
 import { StickyActions } from "@/components/dashboard/sticky-actions";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -193,7 +194,16 @@ export function PagoCampos({
   totalAFiado,
   avisoPromo = null,
   etiquetaBotonAFiado,
+  apartado,
+  tipoInicial,
 }: {
+  // The layaway chip (CT-186). Absent, the sheet is exactly what it was.
+  apartado?: { texto: string; onElegir: () => void };
+  // Coming back from the layaway fields through «Fiado o crédito» (CT-186): with no registered
+  // payment the amount would start at the total, which IS «De contado», so the chip that was
+  // touched would not be the one lit. «credito» starts the field empty, as `ponerTipo` does.
+  // Ignored when `inicial` is given: a registered payment says what it was.
+  tipoInicial?: "contado" | "credito";
   // The button's label when the payment makes it a fiado whose total differs (frame 29).
   etiquetaBotonAFiado?: string;
   // ── WHEN A PROMOTION HOLDS ONLY DE CONTADO OR ONLY A FIADO (CT-184, migration 232) ──
@@ -318,7 +328,9 @@ export function PagoCampos({
   const [monto, setMonto] = useState(() =>
     inicial?.entryAmount != null
       ? formatAmountForInput(inicial.entryAmount, COMO_SE_ESCRIBE)
-      : enEntrega(inicial?.amount ?? total),
+      : !inicial && tipoInicial === "credito"
+        ? ""
+        : enEntrega(inicial?.amount ?? total),
   );
   // ── EL CURSOR, QUE HAY QUE DEVOLVER A MANO ────────────────────────────
   //
@@ -609,6 +621,15 @@ export function PagoCampos({
                   </button>
                 );
               })}
+              {/* THE THIRD CHIP, «Apartado» / «Plan separe» (CT-186, frame 1). Only where the caller
+                  passes it: the direct sale with products. Never in a sale with no product, nor in
+                  the catalogue order's pay step (frame 14 is its own work). It is never active
+                  here: touching it swaps this sheet for `LayawayPaymentFields`, which draws it on. */}
+              {apartado ? (
+                <ChipDePago texto={apartado.texto} activo={false} onClick={apartado.onElegir}>
+                  <CalendarClock className="size-4 shrink-0" aria-hidden="true" />
+                </ChipDePago>
+              ) : null}
             </div>
           </div>
 

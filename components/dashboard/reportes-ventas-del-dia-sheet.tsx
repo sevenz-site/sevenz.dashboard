@@ -47,11 +47,6 @@ export function ReportesVentasDelDiaSheet({
   children: React.ReactNode;
 }) {
   const [abierta, setAbierta] = useState(false);
-  const [query, setQuery] = useState("");
-  const visibles = useMemo(() => {
-    const q = foldForSearch(query.trim());
-    return q ? filas.filter((f) => foldForSearch(f.cliente).includes(q)) : filas;
-  }, [filas, query]);
 
   return (
     <Sheet
@@ -70,48 +65,86 @@ export function ReportesVentasDelDiaSheet({
         </SheetHeader>
 
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 pb-6">
-          {filas.length > 0 ? (
-            <SearchField value={query} onChange={setQuery} placeholder="Buscar cliente" />
-          ) : null}
-          {filas.length === 0 ? (
-            <EmptyState title="Hoy no registraste nada" subtitle="Aquí aparecerá cada venta, abono, fiado y devolución del día." />
-          ) : visibles.length === 0 ? (
-            <EmptyState title={`No encontramos a «${query.trim()}»`} subtitle="Revisa el nombre." />
-          ) : (
-            visibles.map((f) => (
-              <Link
-                key={f.clave}
-                href={f.href}
-                onClick={() => setAbierta(false)}
-                className="flex items-center gap-3 rounded-[10px] border px-3 py-2.5 transition-colors active:bg-accent"
-              >
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className={cn("truncate text-sm font-medium", COLOR_DEL_TIPO[f.tipo])}>{f.tipo}</span>
-                    <span className="flex shrink-0 items-center gap-1">
-                      <CurrencyFlagIcon currency={f.libro} className="size-4" />
-                      <span
-                        className={cn(
-                          "text-sm tabular-nums",
-                          f.total < 0 ? "text-destructive" : "",
-                        )}
-                      >
-                        {oculto ? "•••••" : formatPriceAmount(f.total, f.libro)}
-                      </span>
-                    </span>
-                  </div>
-                  <span className="truncate text-xs text-muted-foreground">
-                    {hora(f.cuando)} · {f.cliente}
-                  </span>
-                  <span className="line-clamp-2 text-xs text-muted-foreground">{f.detalle}</span>
-                </div>
-                <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-              </Link>
-            ))
-          )}
+          <ListaDeTransacciones
+            filas={filas}
+            oculto={oculto}
+            onElegir={() => setAbierta(false)}
+            vacio={{
+              titulo: "Hoy no registraste nada",
+              subtitulo: "Aquí aparecerá cada venta, abono, fiado y devolución del día.",
+            }}
+          />
         </div>
       </SheetContent>
     </Sheet>
+  );
+}
+
+/**
+ * A day's transactions with «Buscar cliente» over them: «Ver todo» of today, and since
+ * 2026-12-07 the day level of the close sheet (frame 5 of section 2510:1206), which draws the
+ * same rows. ONE LIST FOR BOTH, so a past day and today cannot show a transaction differently.
+ */
+export function ListaDeTransacciones({
+  filas,
+  oculto,
+  onElegir,
+  vacio,
+}: {
+  filas: FilaDelDia[];
+  oculto: boolean;
+  /** Called when a row is tapped, before its detail opens: the sheet closes. */
+  onElegir: () => void;
+  vacio: { titulo: string; subtitulo: string };
+}) {
+  const [query, setQuery] = useState("");
+  const visibles = useMemo(() => {
+    const q = foldForSearch(query.trim());
+    return q ? filas.filter((f) => foldForSearch(f.cliente).includes(q)) : filas;
+  }, [filas, query]);
+
+  return (
+    <>
+      {filas.length > 0 ? (
+        <SearchField value={query} onChange={setQuery} placeholder="Buscar cliente" />
+      ) : null}
+      {filas.length === 0 ? (
+        <EmptyState title={vacio.titulo} subtitle={vacio.subtitulo} />
+      ) : visibles.length === 0 ? (
+        <EmptyState title={`No encontramos a «${query.trim()}»`} subtitle="Revisa el nombre." />
+      ) : (
+        visibles.map((f) => (
+          <Link
+            key={f.clave}
+            href={f.href}
+            onClick={onElegir}
+            className="flex items-center gap-3 rounded-[10px] border px-3 py-2.5 transition-colors active:bg-accent"
+          >
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className={cn("truncate text-sm font-medium", COLOR_DEL_TIPO[f.tipo])}>{f.tipo}</span>
+                <span className="flex shrink-0 items-center gap-1">
+                  <CurrencyFlagIcon currency={f.libro} className="size-4" />
+                  <span
+                    className={cn(
+                      "text-sm tabular-nums",
+                      f.total < 0 ? "text-destructive" : "",
+                    )}
+                  >
+                    {oculto ? "•••••" : formatPriceAmount(f.total, f.libro)}
+                  </span>
+                </span>
+              </div>
+              <span className="truncate text-xs text-muted-foreground">
+                {hora(f.cuando)} · {f.cliente}
+              </span>
+              <span className="line-clamp-2 text-xs text-muted-foreground">{f.detalle}</span>
+            </div>
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          </Link>
+        ))
+      )}
+    </>
   );
 }
 
@@ -121,6 +154,9 @@ const COLOR_DEL_TIPO: Record<FilaDelDia["tipo"], string> = {
   Abono: "text-sky-600",
   Fiado: "text-destructive",
   Devolución: "text-warning",
+  // A layaway's delivery (CT-186, 2026-12-08). No Facturación card of its own: its money is in
+  // «Abonos». Not in any frame; said in the report.
+  Apartado: "text-foreground",
 };
 
 /** «9:11 a. m.», in the phone's own clock: the owner's phone is where the business is. */

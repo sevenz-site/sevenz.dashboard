@@ -32,16 +32,32 @@ export type SharedPromotion = {
   // Absent before 232 runs: both. (Without the catalogue channel the function returns null.)
   catalog_cash?: boolean;
   catalog_credit?: boolean;
+  // Migration 238: an order registered as a layaway keeps it. Absent before 238: it does not.
+  catalog_layaway?: boolean;
 };
 
 // «Solo pagando de contado» / «Solo comprando a fiado» under the banner, or null when the
 // discount holds either way (frame 30, approved 2026-11-28; the fiado wording is ours,
 // confirmed by the owner on 2026-11-28 («Sí, las 4»)).
-export function catalogModeNote(promo: SharedPromotion): string | null {
+//
+// 238 (CT-186), owner's approval of 2026-12-03: with the layaway channel on, «Solo pagando de
+// contado o apartando» (cash + layaway) and «Solo apartando» (layaway only); «separando» in
+// Colombia. With all three on, nothing. Without the layaway channel, exactly as before.
+// Fiado + layaway: «Solo comprando a fiado o apartando», proposed by symmetry and approved by
+// the owner the same day («a fiado o apartando»).
+// `layawayGerund` comes from `layawayWords(country).gerund`: no import here, see the header.
+export function catalogModeNote(promo: SharedPromotion, layawayGerund = "apartando"): string | null {
   const cash = promo.catalog_cash !== false;
   const credit = promo.catalog_credit !== false;
-  if (cash === credit) return null;
-  return cash ? "Solo pagando de contado" : "Solo comprando a fiado";
+  const layaway = promo.catalog_layaway === true;
+  if (!layaway) {
+    if (cash === credit) return null;
+    return cash ? "Solo pagando de contado" : "Solo comprando a fiado";
+  }
+  if (cash && credit) return null;
+  if (cash) return `Solo pagando de contado o ${layawayGerund}`;
+  if (credit) return `Solo comprando a fiado o ${layawayGerund}`;
+  return `Solo ${layawayGerund}`;
 }
 
 function round(amount: number, currency: PromoCurrency): number {

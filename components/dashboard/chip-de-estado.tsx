@@ -104,11 +104,36 @@ export function ChipDeEstado({ estado }: { estado: EstadoDelChip }) {
   const texto = delPlazo
     ? ETIQUETA_DEL_ESTADO[estado as EstadoDelPlazo]
     : CLIENT_STATUS_LABEL[estado as ClientStatus];
+  return <Pastilla clase={clase}>{texto}</Pastilla>;
+}
+
+// THE SAME PILL, BY TONE, for states that are not a fiado's nor an account's: a layaway's
+// («En curso», «Vencido»…), its products' («Apartado», «Entregado», «Liberado») and the gray
+// labels of its rows («Al apartar», «Venta»). CT-186, stage 4.
+//
+// Added here and not in a new file for the reason written above: the pill's shape, border and
+// `whitespace-nowrap` are already settled in this component, and the four tones ARE this palette
+// -- blue «dentro del plazo», green «a favor», amber «plazo vencido», gray «sin deuda» -- imported,
+// not copied, so a layaway's «Vencido» can never drift from a fiado's.
+export type TonoDeChip = "azul" | "verde" | "ambar" | "gris";
+
+const TONO: Record<TonoDeChip, string> = {
+  azul: CLIENT_STATUS_BADGE_CLASS.dentro_del_plazo,
+  verde: CLIENT_STATUS_BADGE_CLASS.a_favor,
+  ambar: CLIENT_STATUS_BADGE_CLASS.plazo_vencido,
+  gris: CLIENT_STATUS_BADGE_CLASS.sin_deuda,
+};
+
+export function ChipConTono({ tono, children }: { tono: TonoDeChip; children: React.ReactNode }) {
+  return <Pastilla clase={TONO[tono]}>{children}</Pastilla>;
+}
+
+function Pastilla({ clase, children }: { clase: string; children: React.ReactNode }) {
   return (
     <span
       className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-1.5 py-px text-xs leading-4 ${clase}`}
     >
-      {texto}
+      {children}
     </span>
   );
 }

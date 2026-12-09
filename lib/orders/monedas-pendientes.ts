@@ -54,7 +54,7 @@ export async function monedasPendientes(
   // cuenta en la suya nueva. `quitarMonedaDelPedido` no ve el borrador y pasa
   // el objeto vacío, igual que agrupan su pantalla y su guardia.
   editadas: EdicionesDeLinea = {},
-): Promise<{ pendientes: string[]; hayVentas: boolean }> {
+): Promise<{ pendientes: string[]; hayVentas: boolean; hayApartados: boolean }> {
   const delPedido = new Set<string>();
   for (const linea of lineas) {
     if (!linea.product_id) continue;
@@ -74,9 +74,28 @@ export async function monedasPendientes(
     }
   }
 
+  // A CURRENCY SET ASIDE AS A LAYAWAY IS NOT PENDING EITHER (CT-186, frame 14; owner's decision
+  // of 2026-12-04, «cada moneda es una operación independiente»). Every layaway out of the trash
+  // counts, a cancelled one included, the same rule as the hard stop in `resolverLineasDeVenta`:
+  // if the two disagreed, the order would offer «Registrar» on a currency the server then
+  // refuses. The layaway's own delivery sales do NOT carry `catalog_order_id` (migration 237), so
+  // nothing is counted twice.
+  const { data: apartadosDelPedido } = await supabase
+    .from("layaways")
+    .select("id, layaway_lines(currency)")
+    .eq("catalog_order_id", pedidoId)
+    .is("deleted_at", null);
+  for (const a of (apartadosDelPedido ?? []) as { layaway_lines: { currency: string | null }[] }[]) {
+    for (const l of a.layaway_lines ?? []) {
+      if (l.currency != null) vendidas.add(String(l.currency));
+    }
+  }
+
   return {
     pendientes: [...delPedido].filter((m) => !vendidas.has(m)),
     hayVentas: (ventasDelPedido ?? []).length > 0,
+    // Callers that ask «did this order produce anything?» ask `hayVentas || hayApartados`.
+    hayApartados: (apartadosDelPedido ?? []).length > 0,
   };
 }
 
@@ -133,7 +152,7 @@ export async function recalcularSelloDelPedido(
     return;
   }
 
-  const { pendientes, hayVentas } = await monedasPendientes(supabase, pedidoId, lineas ?? []);
+  const { pendientes, hayVentas, hayApartados } = await monedasPendientes(supabase, pedidoId, lineas ?? []);
 
   // LAS VENTAS VIVAS, EN ORDEN. La PRIMERA es lo que `sale_id` significa; la
   // ÚLTIMA es cuándo se terminó de registrar el pedido.
@@ -144,13 +163,34 @@ export async function recalcularSelloDelPedido(
     .is("deleted_at", null)
     .order("created_at", { ascending: true });
   const primeraViva = vivas?.[0]?.id ?? null;
-  const ultimaVenta = vivas?.[vivas.length - 1]?.created_at ?? null;
+  // The order finished when its LAST operation was written, a layaway included (frame 14). An
+  // order set aside entirely has no sale, so `sale_id` stays null and its screen links the
+  // layaway instead.
+  const { data: ultimoApartado } = hayApartados
+    ? await supabase
+        .from("layaways")
+        .select("created_at")
+        .eq("catalog_order_id", pedidoId)
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle()
+    : { data: null };
+  const fechas = [vivas?.[vivas.length - 1]?.created_at, ultimoApartado?.created_at].filter(
+    (f): f is string => typeof f === "string",
+  );
+  // Compared as instants, not as text: Postgres trims trailing zeros from the fraction, so two
+  // ISO strings of different lengths do not always sort by time.
+  const ultimaVenta =
+    fechas.length > 0 ? fechas.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a)) : null;
 
   // SELLADO = no queda nada por cobrar Y existe al menos una venta. La segunda
   // mitad es la misma de `quitarMonedaDelPedido`: sin ninguna venta, «nada
   // pendiente» describe un pedido cuyas monedas están todas descatalogadas, y
   // sellarlo diría que produjo algo.
-  const sellado = hayVentas && pendientes.length === 0;
+  // Since frame 14 a layaway is an operation too: an order whose only currency was set aside
+  // produced something, and sealing it is right.
+  const sellado = (hayVentas || hayApartados) && pendientes.length === 0;
 
   // ── `registered_at` SE REPONE, Y NO ES UN DETALLE ────────────────────
   //

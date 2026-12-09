@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readAllByIds, readAllPages } from "@/lib/supabase/read-all";
 import { methodLabel } from "@/lib/payments/methods";
+import { cargarDineroDeApartados } from "@/lib/reports/dinero-de-apartados";
 
 // THE CLOSE OF A MONTH: WHAT WAS SOLD AND WHAT IT LEFT, IN ONE PLACE.
 //
@@ -29,7 +30,7 @@ export type CierreLedger = "USD" | "EUR" | "COP";
 /** Below this share of lines with a frozen cost, the profit is too partial to send. */
 export const MIN_COBERTURA = 0.8;
 
-const MONTHS = [
+export const MONTHS = [
   "enero", "febrero", "marzo", "abril", "mayo", "junio",
   "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
 ];
@@ -38,7 +39,7 @@ const MONTHS = [
 // `lib/reports/zona-del-negocio.ts` writes down.
 const OFFSET_HOURS: Record<"VE" | "CO", number> = { VE: -4, CO: -5 };
 
-function offsetOf(country: string | null): number {
+export function offsetOf(country: string | null): number {
   return country === "CO" ? OFFSET_HOURS.CO : OFFSET_HOURS.VE;
 }
 
@@ -312,7 +313,7 @@ export async function cargarCierreDelMesServidor(
 
 // One reader per row shape, shared by both loaders above, so the two cannot map a column
 // differently.
-function lineaDesdeFila(l: Record<string, unknown>): LineaDelCierre {
+export function lineaDesdeFila(l: Record<string, unknown>): LineaDelCierre {
   return {
     saleId: l.sale_id as string,
     currency: l.currency as string,
@@ -322,7 +323,7 @@ function lineaDesdeFila(l: Record<string, unknown>): LineaDelCierre {
   };
 }
 
-function devolucionDesdeFila(
+export function devolucionDesdeFila(
   d: Record<string, unknown>,
   costoDeSuLinea: number | string | null,
 ): DevolucionDelCierre {
@@ -345,34 +346,53 @@ function devolucionDesdeFila(
 // loader), so the two cards cannot count a sale or a return differently.
 // ═══════════════════════════════════════════════════════════════════════
 
-const MONTHS_SHORT = ["ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "sept.", "oct.", "nov.", "dic."];
+export const MONTHS_SHORT = ["ene.", "feb.", "mar.", "abr.", "may.", "jun.", "jul.", "ago.", "sept.", "oct.", "nov.", "dic."];
 
 export type DiaDelNegocio = {
   year: number;
   /** 1 to 12. */
   month: number;
   day: number;
-  /** «17 nov. 2026», the frame's shape («00 sept. 0000»). */
+  /** «17 nov. 2026», the frame's shape («00 sept. 0000»). The CSV and «Ventas de hoy» use it. */
   etiqueta: string;
+  /**
+   * «Lunes 7 dic.», the shape of the week and month frames (section 2510:1206, approved on
+   * 2026-12-07): the day card's subtitle and every day row of the close sheets.
+   */
+  nombre: string;
   /** First instant of the day at the business, UTC. */
   desdeUtc: string;
   /** First instant of the NEXT day at the business, UTC. Never included. */
   hastaExclusivoUtc: string;
 };
 
-/** Today at the business, with its bounds in UTC. */
-export function hoyDelNegocio(now: Date, country: string | null): DiaDelNegocio {
-  const f = fechaLocal(now, country);
-  const desde = new Date(Date.UTC(f.year, f.month - 1, f.day) - offsetOf(country) * 3_600_000);
+const WEEKDAYS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+
+/** «lunes», for a calendar date (`month` 1 to 12). */
+export function weekdayName(year: number, month: number, day: number): string {
+  return WEEKDAYS[new Date(Date.UTC(year, month - 1, day)).getUTCDay()];
+}
+
+/** Any calendar day at the business, with its bounds in UTC. */
+export function diaDelNegocio(year: number, month: number, day: number, country: string | null): DiaDelNegocio {
+  const desde = new Date(Date.UTC(year, month - 1, day) - offsetOf(country) * 3_600_000);
   const hasta = new Date(desde.getTime() + 86_400_000);
+  const semana = weekdayName(year, month, day);
   return {
-    year: f.year,
-    month: f.month,
-    day: f.day,
-    etiqueta: `${f.day} ${MONTHS_SHORT[f.month - 1]} ${f.year}`,
+    year,
+    month,
+    day,
+    etiqueta: `${day} ${MONTHS_SHORT[month - 1]} ${year}`,
+    nombre: `${semana.charAt(0).toUpperCase()}${semana.slice(1)} ${day} ${MONTHS_SHORT[month - 1]}`,
     desdeUtc: desde.toISOString(),
     hastaExclusivoUtc: hasta.toISOString(),
   };
+}
+
+/** Today at the business, with its bounds in UTC. */
+export function hoyDelNegocio(now: Date, country: string | null): DiaDelNegocio {
+  const f = fechaLocal(now, country);
+  return diaDelNegocio(f.year, f.month, f.day, country);
 }
 
 export type CierreDelDia = Omit<CierreDelMes, "mes"> & { dia: DiaDelNegocio };
@@ -411,7 +431,11 @@ export type FilaDelDia = {
   /** ISO instant, for the hour. */
   cuando: string;
   cliente: string;
-  tipo: "De contado" | "Fiado" | "Devolución" | "Abono";
+  /**
+   * «Apartado» (CT-186, 2026-12-08) is the delivery of a layaway: goods that left the shelf, whose
+   * money was already a row of type «Abono» on each day it came in.
+   */
+  tipo: "De contado" | "Fiado" | "Devolución" | "Abono" | "Apartado";
   /** «Aceite vegetal 1 L ×1, Arroz ×2». */
   detalle: string;
   libro: CierreLedger;
@@ -430,7 +454,7 @@ export async function cargarVentasDelDia(
   const ventas = await readAllPages<Record<string, unknown>>((from, to) =>
     supabase
       .from("sales")
-      .select("id, created_at, clients(name, is_walk_in)", { count: "exact" })
+      .select("id, created_at, layaway_id, clients(name, is_walk_in)", { count: "exact" })
       .eq("owner_id", ownerId)
       .is("deleted_at", null)
       .gte("created_at", dia.desdeUtc)
@@ -476,15 +500,24 @@ export async function cargarVentasDelDia(
       if (!delLibro.length) continue;
       // `movements` spells the Colombian book NULL; `sale_lines` spells it 'COP'.
       const cargo = cargos.find((c) => c.sale_id === v.id && ((c.currency as string | null) ?? "COP") === libro);
+      // THE DELIVERY OF A LAYAWAY is its own type, not «De contado»: its money was already an
+      // «Abono» row on each day it came in (owner's decision of 2026-12-08), and the card counts
+      // no «contado» for it. Its value is the goods handed over, like «Total vendido». If part of
+      // it became a fiado, that fiado is in the layaway's detail, where the row leads.
+      const layaway = v.layaway_id as string | null;
       filas.push({
         clave: `sale:${v.id}:${libro}`,
         cuando: v.created_at as string,
         cliente: nombre(v.clients),
-        tipo: cargo ? "Fiado" : "De contado",
+        tipo: layaway ? "Apartado" : cargo ? "Fiado" : "De contado",
         detalle: delLibro.map((l) => `${l.name} ×${cantidad(Number(l.quantity))}`).join(", "),
         libro,
         total: round2(delLibro.reduce((s, l) => s + Number(l.quantity) * Number(l.unit_price), 0)),
-        href: cargo ? `/transacciones/${cargo.id}` : `/transacciones/venta/${v.id}/${libro.toLowerCase()}`,
+        href: layaway
+          ? `/apartados/${layaway}`
+          : cargo
+            ? `/transacciones/${cargo.id}`
+            : `/transacciones/venta/${v.id}/${libro.toLowerCase()}`,
       });
     }
   }
@@ -590,6 +623,47 @@ export async function cargarVentasDelDia(
     }
   }
   filas.push(...abonos.values());
+
+  // ── THE LAYAWAY MONEY OF THE DAY (CT-186, owner's decisions of 2026-12-08) ───────────────
+  // Each payment is an «Abono» row in its book, like every other abono row of this list; each
+  // refund on cancelling is one too, negative, like a return. `dinero-de-apartados.ts` says why.
+  // The window's end is exclusive here and inclusive there, hence the millisecond.
+  const dineroApartados = await cargarDineroDeApartados(supabase, {
+    ownerId,
+    desdeIso: dia.desdeUtc,
+    hastaIso: new Date(new Date(dia.hastaExclusivoUtc).getTime() - 1).toISOString(),
+  });
+  if (dineroApartados.length) {
+    const clientIds = [...new Set(dineroApartados.map((d) => d.clientId))];
+    const clientes = await readAllByIds<Record<string, unknown>>(clientIds, (batch, from, to) =>
+      supabase
+        .from("clients")
+        .select("id, name, is_walk_in", { count: "exact" })
+        .eq("owner_id", ownerId)
+        .in("id", batch)
+        .order("id")
+        .range(from, to),
+    );
+    const nombreDe = new Map(clientes.map((c) => [c.id as string, nombre(c)]));
+    dineroApartados.forEach((d, n) => {
+      const libro = d.currency as CierreLedger;
+      if (!books.includes(libro)) return;
+      const metodo = methodLabel(d.method, libro);
+      filas.push({
+        clave: `layaway-${d.kind}:${d.layawayId}:${n}`,
+        cuando: d.createdAt,
+        cliente: nombreDe.get(d.clientId) ?? "Cliente",
+        tipo: "Abono",
+        detalle:
+          d.kind === "payment"
+            ? `Apartado${metodo ? ` · ${metodo}` : ""}`
+            : `Devuelto al cancelar el apartado${metodo ? ` · ${metodo}` : ""}`,
+        libro,
+        total: d.kind === "payment" ? round2(d.amount) : -round2(d.amount),
+        href: `/apartados/${d.layawayId}`,
+      });
+    });
+  }
 
   // Newest first, like every history in the app.
   return filas.sort((a, b) => (a.cuando < b.cuando ? 1 : a.cuando > b.cuando ? -1 : 0));

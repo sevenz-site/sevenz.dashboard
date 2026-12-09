@@ -37,8 +37,12 @@ import type { BorradorDeRegistro } from "@/lib/orders/borrador-de-registro";
 // deletes a charge the customer has already been told about, to tidy up a
 // screen.
 
+// `destino` IS WHERE THE SCREEN GOES NEXT, the first operation's own success screen: the sale's
+// summary, or the layaway's «¡Apartado registrado con éxito!» (frame 2) when the first currency
+// was set aside (frame 14, 2026-12-04). One field so both doors -- the payment form and the
+// client step -- push the same place without each learning the two kinds.
 export type ResultadoDeTodo =
-  | { ok: true; primeraVentaId: string; excluidas: string[] }
+  | { ok: true; destino: string; excluidas: string[] }
   | { ok: false; error: string; monedasHechas: string[] };
 
 export async function registrarTodoElPedido(
@@ -70,7 +74,7 @@ export async function registrarTodoElPedido(
   }
 
   let fichaId = cliente.fichaId;
-  let primeraVentaId: string | null = null;
+  let destino: string | null = null;
   const excluidas: string[] = [];
   const monedasHechas: string[] = [];
 
@@ -105,16 +109,18 @@ export async function registrarTodoElPedido(
       };
     }
     fichaId = r.clientId;
-    primeraVentaId = primeraVentaId ?? r.saleId;
+    destino =
+      destino ??
+      (r.saleId ? `/ventas/${r.saleId}` : r.layawayId ? `/ventas/apartado/${r.layawayId}` : null);
     excluidas.push(...r.excluidas);
     monedasHechas.push(moneda);
   }
 
-  // `primeraVentaId` is a string by now -- the loop ran at least once and
-  // every path out of a failed call returns -- but the compiler cannot see it,
-  // and an assertion would hide the day somebody adds a path that skips it.
-  if (primeraVentaId == null) {
+  // `destino` is a string by now -- the loop ran at least once and every path
+  // out of a failed call returns -- but the compiler cannot see it, and an
+  // assertion would hide the day somebody adds a path that skips it.
+  if (destino == null) {
     return { ok: false, error: "No se registró ninguna venta.", monedasHechas };
   }
-  return { ok: true, primeraVentaId, excluidas };
+  return { ok: true, destino, excluidas };
 }

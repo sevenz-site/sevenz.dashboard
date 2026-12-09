@@ -5,7 +5,7 @@ import { sesionPausada } from "@/lib/cuenta-pausada-server";
 import { OrderPromoProvider } from "@/components/dashboard/order-promo-context";
 import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
 import { loadOwnerPromotion } from "@/lib/promotions/owner";
-import { ALL_CHANNELS, type PromotionChannels } from "@/lib/promotions/channels";
+import { EVERY_CHANNEL, channelsFromRow, type PromotionChannels } from "@/lib/promotions/channels";
 import type { PromoDelPedido } from "@/lib/orders/promo-del-pedido";
 
 // A blocked account meets the paused-account screen at the door of this flow
@@ -45,7 +45,7 @@ async function promoDelPedido(orderId: string): Promise<PromoDelPedido | null> {
       loadOwnerPromotion(supabase),
     ]);
     if (!pedido) return null;
-    let canales: PromotionChannels = ALL_CHANNELS;
+    let canales: PromotionChannels = EVERY_CHANNEL;
     if (pedido.promotion_id) {
       // `select("*")` so this still loads where migration 232 has not run.
       const { data: pr } = await supabase
@@ -54,14 +54,7 @@ async function promoDelPedido(orderId: string): Promise<PromoDelPedido | null> {
         .eq("id", pedido.promotion_id)
         .eq("owner_id", user.id)
         .maybeSingle();
-      if (pr && "channel_catalog_cash" in pr) {
-        canales = {
-          catalogCash: pr.channel_catalog_cash !== false,
-          catalogCredit: pr.channel_catalog_credit !== false,
-          saleCash: pr.channel_sale_cash !== false,
-          saleCredit: pr.channel_sale_credit !== false,
-        };
-      }
+      if (pr && "channel_catalog_cash" in pr) canales = channelsFromRow(pr);
     }
     const selladas: PromoDelPedido["selladas"] = {};
     for (const i of (items ?? []) as { id: string; list_price?: number | null; promo_percent?: number | null }[]) {

@@ -75,6 +75,7 @@ function check(nombre, pasa, detalle) {
 
 const MARCA = "QA ACCION";
 const creados = { clientes: [], productos: [], ventas: [] };
+const original = {};
 
 // ── EL ID DE LA ACCIÓN SE LE PIDE AL SERVIDOR QUE SE VA A PROBAR ───────
 //
@@ -634,6 +635,66 @@ try {
     const r = await registrar(entrada);
     check(`${nombre}: rechazada`, r.ok === false, r.ok ? "SE GUARDÓ" : r.error);
   }
+
+  // ══════════════════════════════════════════════════════════════════════
+  // 12. THE WALK-IN IN THE BIN (reported by the owner, 2026-12-06)
+  // ══════════════════════════════════════════════════════════════════════
+  //
+  // Sending «Mostrador» to the Papelera made every later counter sale fail with
+  // «No encontramos ese cliente.»: `resolverMostrador` handed back the trashed
+  // row and `registrarVenta` refuses trashed clients. These rows call both
+  // actions the way the wizard does, for both hide states.
+  const accionMostrador = await idDeLaAccion(BASE, "resolverMostrador", cookie);
+  if (!accionMostrador) throw new Error("no se encontró el id de `resolverMostrador`");
+  async function pedirMostrador() {
+    const res = await fetch(`${BASE}/ventas/nueva`, {
+      method: "POST",
+      headers: { "Next-Action": accionMostrador, "Content-Type": "text/plain;charset=UTF-8", Cookie: cookie },
+      body: JSON.stringify([]),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status} llamando a resolverMostrador`);
+    const texto = await res.text();
+    const id = /\{"id":"([0-9a-f-]{36})","name":"[^"]*"\}/.exec(texto)?.[1];
+    const error = /"error":"([^"]*)"/.exec(texto)?.[1];
+    if (!id && !error) throw new Error(`resolverMostrador sin resultado legible: ${texto.slice(0, 160)}`);
+    return { id, error };
+  }
+  const estadoDelMostrador = async () =>
+    (await admin.from("clients").select("trashed_at, deleted_at, trashed_balance, trashed_balance_usd, trashed_balance_eur").eq("id", mostrador.id).single()).data;
+
+  original.mostrador = { id: mostrador.id, ...(await estadoDelMostrador()) };
+  const contadoMostrador = () => ({
+    clientId: mostrador.id,
+    lineas: [linea],
+    pagos: [{ currency: "USD", amount: 10 }],
+    credito: [],
+  });
+
+  const m0 = await pedirMostrador();
+  check("12a. mostrador sin tocar: devuelve el mismo, como siempre", m0.id === mostrador.id, m0.id ?? m0.error);
+
+  for (const [etiqueta, estado] of [
+    ["en la PAPELERA", { trashed_at: new Date().toISOString(), trashed_balance: 0 }],
+    ["OCULTO DEFINITIVAMENTE", { trashed_at: new Date().toISOString(), deleted_at: new Date().toISOString(), trashed_balance: 0 }],
+  ]) {
+    await admin.from("clients").update(estado).eq("id", mostrador.id);
+    const antes = await registrar(contadoMostrador());
+    check(`12b. mostrador ${etiqueta}: la venta directa sin pasar por él falla (el fallo reportado)`,
+      antes.ok === false && /No encontramos ese cliente/i.test(antes.error ?? ""), antes.ok ? "SE GUARDÓ" : antes.error);
+
+    const m = await pedirMostrador();
+    const tras = await estadoDelMostrador();
+    check(`12c. mostrador ${etiqueta}: resolverMostrador devuelve EL MISMO y lo saca de la papelera`,
+      m.id === mostrador.id && tras.trashed_at === null && tras.deleted_at === null && tras.trashed_balance === null,
+      `${m.id ?? m.error} · ${JSON.stringify(tras)}`);
+
+    const venta = await registrar({ ...contadoMostrador(), clientId: m.id });
+    check(`12d. mostrador ${etiqueta}: la siguiente venta de mostrador se guarda`, venta.ok === true, venta.ok ? venta.saleId : venta.error);
+  }
+
+  const { count: mostradores } = await admin
+    .from("clients").select("id", { count: "exact", head: true }).eq("owner_id", ve.id).eq("is_walk_in", true);
+  check("12e. y sigue habiendo UN solo mostrador en el negocio", mostradores === 1, `${mostradores}`);
 } catch (e) {
   // ── UNA EXCEPCIÓN ES UNA FILA ROJA, NO UN SILENCIO ──────────────────
   //
@@ -644,6 +705,12 @@ try {
   check("ERROR: la corrida se detuvo", false, e instanceof Error ? e.message : String(e));
 } finally {
   // ── LIMPIEZA ─────────────────────────────────────────────────────────
+  // The walk-in is the business's own row, so section 12 puts its hide state
+  // back exactly as it found it instead of deleting anything.
+  if (original.mostrador) {
+    const { id, ...estado } = original.mostrador;
+    await admin.from("clients").update(estado).eq("id", id);
+  }
   if (creados.ventas.length) await admin.from("sales").delete().in("id", creados.ventas);
   // Los movimientos cuelgan del cliente, no de la venta (`sale_id` es
   // `on delete set null`), así que se borran por sus clientes.

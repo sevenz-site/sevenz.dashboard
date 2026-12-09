@@ -513,6 +513,13 @@ try {
     { clave: P("profile/actions.ts#deletePaymentMethod"), fase: 2, orden: 40, ataques: [["borra el método de pago de B", A.cookie, () => [ctx.pmB]]], control: [A.cookie, () => [ctx.pmA]],
       exitoAsync: async (r) => funciono(r) && (await svc.from("owner_payment_methods").select("id").eq("id", ctx.pmA)).data?.length === 0 },
     { clave: P("reportes/actions.ts#guardarUmbralDeStock"), fase: 2, ataques: [["un anónimo la llama", null, () => [3]]], control: [A.cookie, () => [3]] },
+    // v0.16.0: the close drill-down. No id from the browser, only dates: the attack that
+    // exists is calling them without a session. The control reads A's own closes.
+    ...[["reportes/actions.ts#cargarCierreDeMes", [2026, 11]], ["reportes/actions.ts#cargarSemanasDelMes", [2026, 11]],
+        ["reportes/actions.ts#cargarDiasDeLaSemana", ["2026-11-02", "2026-11-08", true]], ["reportes/actions.ts#cargarDiaDelCierre", ["2026-11-03"]]].map(([k, args]) => ({
+      clave: P(k), fase: 2, ataques: [["un anónimo la llama", null, () => args]], control: [A.cookie, () => args],
+      exito: (r) => funciono(r) && r.valor?.ok === true,
+    })),
     { clave: P("reportes/actions.ts#calificarAsistente"), fase: 2, ataques: [["un anónimo la llama", null, () => ["useful"]]], control: null, sinControl: "manda un evento a Mixpanel; su ataque es solo anónimo" },
     { clave: P("clients/nuevo/actions.ts#validarCliente"), fase: 2, ataques: [["un anónimo la llama", null, () => [fd({ name: "ZZ anónimo", whatsapp: "", address: "", document_id: "45678901", document_type: "V" })]]], control: [A.cookie, () => [fd({ name: "ZZ nuevo", whatsapp: "", address: "", document_id: "45678901", document_type: "V" })]] },
     { clave: P("clients/nuevo/actions.ts#registrarCliente"), fase: 2, ataques: [["un anónimo la llama", null, () => [fd({ name: "ZZ anónimo", whatsapp: "", address: "", document_id: "", document_type: "V" })]]], control: null, hermana: P("clients/nuevo/actions.ts#validarCliente"), sinControl: "manda un evento a Mixpanel al salir bien; su control es validarCliente (mismo formulario)" },

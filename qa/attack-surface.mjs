@@ -454,6 +454,10 @@ export const MANIFEST = {
     get_shared_days_since_payment: "public",
     // the client's link, by token
     get_shared_open_charges: "public",
+    // 241 (CT-186, stage 6): the client's layaways, by token. Resolves the client through
+    // share_links and returns only his layaways; an unknown token returns null. The detail page
+    // looks the layaway up inside this answer, never by the id in the URL alone.
+    get_shared_layaways: "public",
     // public catalogue, by token
     get_shared_product: "public",
     // 226: the logo for the balance link's preview card, by token. Read-only: it returns
@@ -593,6 +597,12 @@ export const MANIFEST = {
     // v0.13.0: the red dot on «Reportes». No argument: it resolves the session itself.
     "app/(app)/reportes/actions.ts#getAssistantNoteUnread": "atacada",
     "app/(app)/reportes/actions.ts#guardarUmbralDeStock": "atacada",
+    // v0.16.0: the close drill-down (a month, its weeks, a week's days, one day). They take
+    // only dates; the owner comes from the session and every read filters by it.
+    "app/(app)/reportes/actions.ts#cargarCierreDeMes": "atacada",
+    "app/(app)/reportes/actions.ts#cargarSemanasDelMes": "atacada",
+    "app/(app)/reportes/actions.ts#cargarDiasDeLaSemana": "atacada",
+    "app/(app)/reportes/actions.ts#cargarDiaDelCierre": "atacada",
     "app/(app)/ventas/actions.ts#buscarProductosParaVenta": "atacada",
     // v0.13.0: the currencies and rates of the caller's own business. No argument.
     "app/(app)/ventas/actions.ts#contextoParaMonto": "atacada",

@@ -86,7 +86,7 @@ export async function ventasDelPeriodo({
     readAllPages<Record<string, unknown>>((from, to) =>
       supabase
         .from("sales")
-        .select("id", { count: "exact" })
+        .select("id, layaway_id", { count: "exact" })
         .eq("owner_id", ownerId)
         .is("deleted_at", null)
         .gte("created_at", rango.desde.toISOString())
@@ -96,7 +96,10 @@ export async function ventasDelPeriodo({
     ),
   );
 
-  const ids = ventas.map((v) => v.id as string);
+  // THE DELIVERY OF A LAYAWAY IS LEFT OUT (CT-186, owner's decision of 2026-12-08): its payments
+  // are money already counted under «Abonos» the day each one came in (`dinero-de-apartados.ts`).
+  // The same rule as «Ventas de contado» in `facturacion.ts`; `qa:ventas-inicio` holds them equal.
+  const ids = ventas.filter((v) => !v.layaway_id).map((v) => v.id as string);
 
   // THE MONEY THAT WENT BACK from cash sales, on the day it went back. Read
   // first and not after the early return below: a day with no sales can still

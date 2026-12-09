@@ -1437,12 +1437,240 @@ try {
     );
   }
 
+  // ═══ 20. UNA MONEDA DEL PEDIDO COMO APARTADO (CT-186, frame 14) ═══════
+  //
+  // Owner's decision of 2026-12-04: «cada moneda es una operación independiente». The dollars
+  // of an order can be set aside as a layaway and its euros sold, each through this same action
+  // with `pago.apartado`. What has to hold, and what each row checks:
+  //   · the layaway takes the order's SEALED price (5, not today's 9), and remembers the order
+  //     and the order line it came from;
+  //   · a currency set aside counts as registered: the order seals when nothing is left, and the
+  //     same currency cannot be registered twice, as a sale or as another layaway;
+  //   · sending the layaway to the trash gives the currency back to the order, restoring it
+  //     takes it again, and restoring is refused once that currency was registered again.
+  // Every call goes through the owner's session, like the rest of this suite.
+  function recortar(texto) {
+    const i = texto.indexOf('{"ok":');
+    if (i < 0) throw new Error(`la acción no devolvió un resultado. Primeros 200: ${texto.slice(0, 200)}`);
+    let prof = 0;
+    let enCadena = false;
+    let escapado = false;
+    for (let j = i; j < texto.length; j++) {
+      const c = texto[j];
+      if (escapado) {
+        escapado = false;
+        continue;
+      }
+      if (c === "\\") {
+        escapado = true;
+        continue;
+      }
+      if (c === '"') {
+        enCadena = !enCadena;
+        continue;
+      }
+      if (enCadena) continue;
+      if (c === "{") prof++;
+      else if (c === "}" && --prof === 0) return JSON.parse(texto.slice(i, j + 1));
+    }
+    throw new Error("no se pudo recortar el objeto de la respuesta");
+  }
+  async function llamar(accionId, ruta, args) {
+    const res = await fetch(`${BASE}${ruta}`, {
+      method: "POST",
+      headers: { "Next-Action": accionId, "Content-Type": "text/plain;charset=UTF-8", Cookie: cookie },
+      body: JSON.stringify(args),
+    });
+    return recortar(await res.text());
+  }
+  const apartadoDe = (abono = null) => ({
+    ...pagoDeMoneda(),
+    apartado: {
+      plazoDias: 30,
+      cuotas: 1,
+      retencion: { tipo: "ninguna" },
+      abono,
+      photoPath: null,
+      descripcion: "",
+    },
+  });
+
+  {
+    // ── 20a–20c. AN ORDER SET ASIDE ENTIRELY, WITH AN INITIAL PAYMENT ──
+    const pedidoAp1 = await nuevoPedido("apartado entero", [lineaViva]);
+    const r1 = await registrar(
+      entradaDe(
+        pedidoAp1.id,
+        "USD",
+        apartadoDe({ currency: "USD", amount: 4, entryCurrency: null, entryAmount: 4, paymentMethod: null, usarPrevista: false }),
+        clienteNuevo("20202020"),
+      ),
+      pedidoAp1.id,
+    );
+    if (r1.ok && r1.clientId) creados.clientes.push(r1.clientId);
+    check(
+      "20a. un pedido de una moneda se registra como apartado (sin venta)",
+      r1.ok === true && r1.layawayId != null && r1.saleId == null,
+      r1.ok ? `layaway ${r1.layawayId}` : r1.error,
+    );
+    const { data: ap1 } = await admin
+      .from("layaways")
+      .select("id, catalog_order_id, client_id, layaway_lines(unit_price, quantity, currency, catalog_order_item_id), layaway_payments(amount, currency)")
+      .eq("id", r1.layawayId ?? VACIO)
+      .maybeSingle();
+    const l1 = ap1?.layaway_lines?.[0];
+    check(
+      "20b. el apartado lleva el precio SELLADO (5, no 9), el pedido, su línea y el abono inicial (4)",
+      ap1?.catalog_order_id === pedidoAp1.id &&
+        Number(l1?.unit_price) === 5 &&
+        l1?.catalog_order_item_id === pedidoAp1.items[0].id &&
+        ap1?.layaway_payments?.length === 1 &&
+        Number(ap1.layaway_payments[0].amount) === 4,
+      `precio ${l1?.unit_price} · pedido ${ap1?.catalog_order_id === pedidoAp1.id} · línea ${l1?.catalog_order_item_id === pedidoAp1.items[0].id} · abonos ${JSON.stringify(ap1?.layaway_payments)}`,
+    );
+    const { data: sello1 } = await admin
+      .from("catalog_orders")
+      .select("status, registered_at, sale_id")
+      .eq("id", pedidoAp1.id)
+      .single();
+    check(
+      "20c. el pedido queda REGISTRADO aunque no tenga venta",
+      sello1?.status === "registered" && sello1?.registered_at != null && sello1?.sale_id == null,
+      JSON.stringify(sello1),
+    );
+
+    // ── 20d–20f. TWO CURRENCIES: DOLLARS SET ASIDE, EUROS SOLD ─────────
+    const pedidoAp2 = await nuevoPedido("apartado y venta", [lineaViva, lineaEuros]);
+    const r2 = await registrar(
+      entradaDe(pedidoAp2.id, "USD", apartadoDe(), clienteNuevo("21212121")),
+      pedidoAp2.id,
+    );
+    if (r2.ok && r2.clientId) creados.clientes.push(r2.clientId);
+    const { data: sello2a } = await admin
+      .from("catalog_orders")
+      .select("status, registered_at")
+      .eq("id", pedidoAp2.id)
+      .single();
+    check(
+      "20d. con los dólares apartados, el pedido sigue pendiente de los euros",
+      r2.ok === true && r2.layawayId != null && JSON.stringify(r2.pendientes) === '["EUR"]' && sello2a?.registered_at == null,
+      r2.ok ? `pendientes ${JSON.stringify(r2.pendientes)} · ${JSON.stringify(sello2a)}` : r2.error,
+    );
+
+    const clienteAp2 = r2.ok ? { ...clienteNuevo("21212121"), fichaId: r2.clientId } : clienteNuevo("21212121");
+    const rRepVenta = await registrar(
+      entradaDe(pedidoAp2.id, "USD", pagoDeMoneda({ amount: 10 }), clienteAp2),
+      pedidoAp2.id,
+    );
+    const rRepApartado = await registrar(
+      entradaDe(pedidoAp2.id, "USD", apartadoDe(), clienteAp2),
+      pedidoAp2.id,
+    );
+    const { count: apartadosUsd } = await admin
+      .from("layaways")
+      .select("id", { count: "exact", head: true })
+      .eq("catalog_order_id", pedidoAp2.id);
+    check(
+      "20e. los dólares ya apartados NO se registran otra vez, ni como venta ni como otro apartado",
+      rRepVenta.ok === false && rRepApartado.ok === false && apartadosUsd === 1,
+      `venta: ${rRepVenta.ok ? "LA REGISTRÓ" : rRepVenta.error} · apartado: ${rRepApartado.ok ? "LO REGISTRÓ" : rRepApartado.error} · apartados ${apartadosUsd}`,
+    );
+
+    const rEur = await registrar(
+      entradaDe(pedidoAp2.id, "EUR", pagoDeMoneda({ amount: 12 }), clienteAp2),
+      pedidoAp2.id,
+    );
+    const { data: sello2b } = await admin
+      .from("catalog_orders")
+      .select("status, registered_at, sale_id")
+      .eq("id", pedidoAp2.id)
+      .single();
+    check(
+      "20f. al vender los euros, el pedido se sella con su venta",
+      rEur.ok === true && sello2b?.status === "registered" && sello2b?.registered_at != null && sello2b?.sale_id === rEur.saleId,
+      rEur.ok ? JSON.stringify(sello2b) : rEur.error,
+    );
+
+    // ── 20g–20j. THE TRASH, AND RESTORING ──────────────────────────────
+    const layawayId = r2.ok ? r2.layawayId : null;
+    const accionEliminar = layawayId
+      ? await idDeLaAccion(BASE, "eliminarApartado", cookie, `/apartados/${layawayId}`)
+      : null;
+    const accionRestaurar = await idDeLaAccion(BASE, "restaurarApartado", cookie, "/papelera");
+    check(
+      "20g. los ids de `eliminarApartado` y `restaurarApartado` se descubren en los chunks",
+      accionEliminar != null && accionRestaurar != null,
+      `${accionEliminar ? "eliminar ok" : "eliminar NO"} · ${accionRestaurar ? "restaurar ok" : "restaurar NO"}`,
+    );
+    if (accionEliminar && accionRestaurar) {
+      const e1 = await llamar(accionEliminar, `/apartados/${layawayId}`, [{ layawayId }]);
+      const { data: sello2c } = await admin
+        .from("catalog_orders")
+        .select("status, registered_at")
+        .eq("id", pedidoAp2.id)
+        .single();
+      check(
+        "20h. el apartado a la papelera devuelve los dólares al pedido: pendiente otra vez",
+        e1.ok === true && sello2c?.status === "new" && sello2c?.registered_at == null,
+        e1.ok ? JSON.stringify(sello2c) : e1.error,
+      );
+
+      const rs1 = await llamar(accionRestaurar, "/papelera", [{ layawayId }]);
+      const { data: sello2d } = await admin
+        .from("catalog_orders")
+        .select("status, registered_at")
+        .eq("id", pedidoAp2.id)
+        .single();
+      // The seal's date is the LAST live operation: here the euro sale, written after the layaway.
+      const { data: ventaEur } = rEur.ok
+        ? await admin.from("sales").select("created_at").eq("id", rEur.saleId).single()
+        : { data: null };
+      const { data: apartadoUsd } = await admin
+        .from("layaways")
+        .select("created_at")
+        .eq("id", layawayId)
+        .single();
+      const mismoInstante = (a, b) => a != null && b != null && Date.parse(a) === Date.parse(b);
+      check(
+        "20i. restaurarlo vuelve a sellar el pedido, con la fecha de su última operación (la venta en euros)",
+        rs1.ok === true &&
+          sello2d?.status === "registered" &&
+          mismoInstante(sello2d?.registered_at, ventaEur?.created_at),
+        rs1.ok
+          ? `sello ${sello2d?.registered_at} · venta € ${ventaEur?.created_at} · apartado $ ${apartadoUsd?.created_at}`
+          : rs1.error,
+      );
+
+      // Trash it again, sell the dollars, then try to restore: two live operations for the same
+      // goods would make the customer owe them twice.
+      const e2 = await llamar(accionEliminar, `/apartados/${layawayId}`, [{ layawayId }]);
+      const rUsd = await registrar(
+        entradaDe(pedidoAp2.id, "USD", pagoDeMoneda({ amount: 10 }), clienteAp2),
+        pedidoAp2.id,
+      );
+      const rs2 = await llamar(accionRestaurar, "/papelera", [{ layawayId }]);
+      const { data: sigueEnPapelera } = await admin
+        .from("layaways")
+        .select("deleted_at")
+        .eq("id", layawayId)
+        .single();
+      check(
+        "20j. con los dólares vendidos después, restaurar el apartado se rechaza y sigue en la papelera",
+        e2.ok === true && rUsd.ok === true && rs2.ok === false && sigueEnPapelera?.deleted_at != null,
+        `eliminar ${e2.ok} · venta ${rUsd.ok ? "ok" : rUsd.error} · restaurar ${rs2.ok ? "LO RESTAURÓ" : rs2.error}`,
+      );
+    }
+  }
+
 } catch (e) {
   check("la suite llegó al final", false, e.message);
 } finally {
   // ── LIMPIEZA ─────────────────────────────────────────────────────────
   if (creados.ventas.length) await admin.from("sales").delete().in("id", creados.ventas);
   if (creados.clientes.length) {
+    // Section 20's layaways first: they point at the client. Their lines, payments and
+    // installments go with them (`on delete cascade`, migration 236).
+    await admin.from("layaways").delete().in("client_id", creados.clientes);
     await admin.from("movements").delete().in("client_id", creados.clientes);
     await admin.from("sales").delete().in("client_id", creados.clientes);
     await admin.from("clients").delete().in("id", creados.clientes);

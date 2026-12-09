@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label";
 import { WhatsappInput } from "@/components/whatsapp-input";
 import { OWNER_COUNTRY_DIAL_CODE } from "@/lib/countries";
 import { guardarWhatsappDeCliente } from "@/app/(app)/dashboard/actions";
+import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
 import type { OwnerCountry } from "@/lib/types";
 
 // "Este cliente no tiene WhatsApp guardado" — y el campo para arreglarlo aquí
@@ -68,6 +69,9 @@ export function PedirWhatsappDialog({
       track("Share WhatsApp Dialog Answered", { choice: "save_and_share" });
       const r = await guardarWhatsappDeCliente(clientId, limpio);
       if ("error" in r) {
+        // Paused: the app's dialog says why. This one stays open, because sharing is still
+        // allowed and «Compartir de otra forma» is the way to do it without saving a number.
+        if (avisarCuentaPausada(r.error)) return;
         toast.error(r.error);
         return;
       }

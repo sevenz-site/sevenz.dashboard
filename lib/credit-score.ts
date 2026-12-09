@@ -292,6 +292,14 @@ export function computeCreditScore(params: {
   // clientes de los 24 negocios el mismo día. Lo que se arregla aquí es que
   // dos frases de la misma tarjeta digan lo mismo, no cómo se puntúa.
   statusParaMostrar?: ClientStatus;
+  // ONLY THE FIADOS CLOSED IN THIS WINDOW are judged (ms since epoch, both
+  // inclusive). For «Mejores pagadores» in Reportes with a date chosen --
+  // owner's request of 2026-12-08, told as «el puntaje contando solo los
+  // fiados que cerró en ese rango». The ledger is still built from the whole
+  // history, so which payment closed which fiado does not change; only which
+  // closed fiados count. Open fiados are left out with it: in a window, a
+  // fiado still open did not close there. Left out, nothing changes.
+  closedWithin?: { from: number; to: number } | null;
 }): CreditScoreResult {
   const now = new Date();
   const sorted = [...params.movements].sort(
@@ -300,7 +308,13 @@ export function computeCreditScore(params: {
   const monthsActive =
     sorted.length > 0 ? (now.getTime() - new Date(sorted[0].created_at).getTime()) / DAY_MS / 30 : 0;
 
-  const charges = buildChargeLedger(sorted);
+  const ventana = params.closedWithin ?? null;
+  const charges = buildChargeLedger(sorted).filter((c) => {
+    if (!ventana) return true;
+    if (!c.closedAt) return false;
+    const t = new Date(c.closedAt).getTime();
+    return t >= ventana.from && t <= ventana.to;
+  });
   const lifetimeEvals = evaluateCharges(charges, now);
   const lifetime = shrunkRate(lifetimeEvals);
 

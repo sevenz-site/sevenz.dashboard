@@ -1,0 +1,732 @@
+"use client";
+
+// THE PAYMENT SHEET WITH «APARTADO» CHOSEN (CT-186, stage 3) -- frames 1 (`2424:23648`, Venezuela,
+// dollars and euros) and 24 (`2424:26894`, Colombia, pesos, «Plan separe»).
+//
+// ===========================================================================
+// WHY A COMPONENT OF ITS OWN AND NOT A FOURTH BRANCH OF `PagoCampos`
+//
+// `PagoCampos` registers a payment whose chip is a consequence of the amount («paga todo o no
+// paga todo»). In a layaway the chip is a real choice, not something the amount decides, and it
+// carries its own fields (deadline, installments, retention). Folding that into `PagoCampos` would
+// put a second model of money inside the file that already carries the sale's and the catalogue
+// order's. So the sheet swaps components when the chip is touched, and touching «De contado» or
+// «Fiado o crédito» here swaps back (`onTipo`).
+//
+// PER CURRENCY SINCE 4063d5c (2026-12-04). Until then «Apartado» covered the WHOLE sale, every
+// currency at once; now each currency's card sets aside its own part, like the catalogue order of
+// frame 14. This comment said «the whole sale» until 2026-12-06.
+//
+// ===========================================================================
+// WHAT THE FRAMES DRAW THAT IS NOT HERE YET, said so it is not assumed
+//
+//   · The box «Activar notificaciones de sistema de apartado vía WhatsApp» and its states (1d,
+//     1e, 1f, 1g): stage 7, it needs the T1 template and the Max plan.
+// ===========================================================================
+
+import { useState } from "react";
+import { CalendarClock, Check, ChevronDown, Info, X } from "lucide-react";
+import { IconoDeFiado } from "@/components/dashboard/iconos-de-movimiento";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { AttachmentUploader } from "@/components/dashboard/attachment-uploader";
+import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
+import { MetodoDePagoField } from "@/components/dashboard/metodo-de-pago-field";
+import { ChipDePago } from "@/components/dashboard/chip-de-pago";
+import { MovementDescriptionField } from "@/components/dashboard/movement-description-field";
+import { StickyActions } from "@/components/dashboard/sticky-actions";
+import { NOMBRE } from "@/components/dashboard/pago-campos";
+import { PromoPrice } from "@/components/public/promo-price";
+import { useGroupedAmount } from "@/hooks/use-grouped-amount";
+import { conHoy } from "@/lib/exchange-rate/format";
+import { formatCalendarDate } from "@/lib/format";
+import { addDays } from "@/lib/promotions/rules";
+import type { LayawayWords } from "@/lib/layaways/naming";
+import { RETENTION_PRESETS, percentLabel } from "@/lib/layaways/percent";
+import type { PaymentMethod } from "@/lib/payments/methods";
+import { FALTA_METODO, mostrarCampoDeMetodo } from "@/lib/payments/required-method";
+import {
+  formatAmountForInput,
+  formatPriceAmount,
+  parseAmount,
+  type BolivarRates,
+  type PriceCurrency,
+} from "@/lib/products/price";
+import type { RetencionEntrada } from "@/app/(app)/ventas/actions";
+
+// Capitalised labels: the sale sheet's own map, so the two sheets never name a currency apart.
+const nombre = (c: PriceCurrency) => NOMBRE[c] ?? c;
+
+// Same as the sale's amount field: thousands separators, four decimals at most (the column's own).
+const COMO_SE_ESCRIBE = { miles: true, maxDecimales: 4 } as const;
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/** What the sheet hands back. `retencion` is already the shape `crearApartado` takes. */
+export type LayawayDraft = {
+  plazoDias: number;
+  cuotas: number;
+  retencion: RetencionEntrada;
+  abono: {
+    currency: PriceCurrency;
+    amount: number;
+    entryCurrency: "VES" | null;
+    entryAmount: number;
+    paymentMethod: PaymentMethod | null;
+    usarPrevista: boolean;
+  } | null;
+  photoPath: string | null;
+  descripcion: string;
+};
+
+export type LayawayTotal = {
+  currency: PriceCurrency;
+  // What the layaway adds up to in this currency: the promotion only when it reaches «Ventas en
+  // apartado» (migration 238), the same rule `crearApartado` applies when saving.
+  amount: number;
+  // Before any discount, struck on the card when it differs.
+  listTotal: number;
+};
+
+// ── THE DEADLINE OPTIONS ──────────────────────────────────────────────────
+//
+// THE FRAME DRAWS ONE VALUE («45 días · hasta el 15 de enero») AND NO LIST. These are ours, put to
+// the owner in the stage-3 report: a layaway runs longer than a fiado (the fiado offers 7 to 45),
+// so the list starts at 15 and reaches 90, with «Otro plazo…» for anything up to 365 -- the
+// server's limit. 30 is the starting value for the same reason the fiado starts at 7: it is the
+// common case, and the field shows it plainly with its date, so nothing is agreed unseen.
+const PLAZOS = [15, 30, 45, 60, 90] as const;
+const PLAZO_INICIAL = 30;
+const OTRO = "otro";
+// Same list as the fiado's «Cuotas» (owner's decision of 2026-11-20: up to 7).
+const MAX_CUOTAS = 7;
+
+const MESES = [
+  "enero", "febrero", "marzo", "abril", "mayo", "junio",
+  "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+];
+
+// «45 días · hasta el 15 de enero», the frame's own wording. The year only when it is far enough
+// that the month alone could be read as this year's.
+function etiquetaDePlazo(today: string, dias: number): string {
+  const [y, m, d] = addDays(today, dias).split("-").map(Number);
+  const anio = dias > 300 ? ` de ${y}` : "";
+  return `${dias} días · hasta el ${d} de ${MESES[m - 1]}${anio}`;
+}
+
+// What the retention select holds while open: nothing yet, «devolver todo», a preset or «otro».
+type EleccionRetencion = "" | "ninguna" | `${number}` | typeof OTRO;
+
+function eleccionInicial(r: RetencionEntrada | undefined): EleccionRetencion {
+  if (!r) return "";
+  if (r.tipo === "ninguna") return "ninguna";
+  if (r.tipo === "porcentaje") return `${r.porcentaje}`;
+  return OTRO;
+}
+
+export function LayawayPaymentFields({
+  words,
+  ownerId,
+  totales,
+  rates,
+  prevista,
+  today,
+  inicial,
+  onTipo,
+  onGuardar,
+  botonPegadoAbajo = false,
+  mostrarTotales = true,
+  etiquetaBoton,
+}: {
+  // THE CATALOGUE ORDER'S PAY STEP (frame 14, 2026-12-04) is a full screen, not a sheet: its
+  // button sticks to the bottom and hides with the keyboard, like `PagoCampos`'s there
+  // (`botonPegadoAbajo`, owner's request of 2026-10-27).
+  botonPegadoAbajo?: boolean;
+  // That screen draws its own «Total a pagar» card above. The fields' card is then shown only
+  // when the layaway total differs from it (the order's promotion not reaching «como apartado»),
+  // the way `PagoCampos` shows «Total a fiar» only when a fiado's total differs (frame 29).
+  mostrarTotales?: boolean;
+  // The button's label; `words.verb` («Apartar» / «Separar») when absent.
+  etiquetaBoton?: string;
+  words: LayawayWords;
+  ownerId: string;
+  totales: LayawayTotal[];
+  rates: BolivarRates | null;
+  prevista: { fecha: string; usd: number; eur: number } | null;
+  // The business's day today (`businessToday`), for the deadline's date.
+  today: string;
+  inicial: LayawayDraft | null;
+  // «De contado» or «Fiado o crédito» touched: the sheet goes back to `PagoCampos`.
+  onTipo: (tipo: "contado" | "credito") => void;
+  onGuardar: (draft: LayawayDraft) => void;
+}) {
+  const monedas = totales.map((t) => t.currency);
+  const totalDe = (c: PriceCurrency) => totales.find((t) => t.currency === c)?.amount ?? 0;
+  const tasaDe = (c: PriceCurrency): number | null =>
+    rates && (c === "USD" || c === "EUR") ? (c === "EUR" ? rates.eur : rates.usd) : null;
+  // Bolívares are offered only when at least one book converts from them (never in Colombia).
+  const hayBolivares = monedas.some((c) => tasaDe(c) != null);
+
+  // ── «ABONO INICIAL (OPCIONAL)» ──────────────────────────────────────────
+  //
+  // EMPTY BY DEFAULT, unlike the sale's amount, which opens with the whole total: a layaway is
+  // by definition not paid today, and the frame says «Si no abona hoy, déjalo vacío».
+  //
+  // BOLÍVARES BY DEFAULT where there are any, the owner's rule for every payment field since
+  // 2026-10-18 («la moneda por defecto en el monto a pagar debe ser Bolívares»). The frame draws
+  // exactly that.
+  const [entrega, setEntrega] = useState<"VES" | PriceCurrency>(() =>
+    inicial?.abono
+      ? inicial.abono.entryCurrency === "VES"
+        ? "VES"
+        : inicial.abono.currency
+      : hayBolivares
+        ? "VES"
+        : monedas[0],
+  );
+  const [monto, setMonto] = useState(() =>
+    inicial?.abono ? formatAmountForInput(inicial.abono.entryAmount, COMO_SE_ESCRIBE) : "",
+  );
+  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(monto, setMonto, COMO_SE_ESCRIBE.maxDecimales);
+  // «¿A qué moneda abona?» -- only asked when the money is bolívares and the layaway has two
+  // books. Paid in dollars, it goes to the dollars: there is nothing to ask.
+  const [destinoVes, setDestinoVes] = useState<PriceCurrency>(
+    () => inicial?.abono?.currency ?? monedas.find((c) => tasaDe(c) != null) ?? monedas[0],
+  );
+  const destino: PriceCurrency = entrega === "VES" ? destinoVes : entrega;
+  const [usarPrevista, setUsarPrevista] = useState(inicial?.abono?.usarPrevista ?? false);
+  const tasaPrevista = prevista && (destino === "USD" || destino === "EUR") ? (destino === "EUR" ? prevista.eur : prevista.usd) : null;
+  const tasaDeCobro = usarPrevista && tasaPrevista ? tasaPrevista : tasaDe(destino);
+
+  const entregado = parseAmount(monto) ?? 0;
+  const convertido = entrega === "VES" && tasaDeCobro ? entregado / tasaDeCobro : entregado;
+  const totalDestino = totalDe(destino);
+  // The cent that a conversion leaves: within one of the total, it IS the total (the sale's rule,
+  // see `enElLibro` in `pago-campos.tsx`), or a whole payment would leave $0,01 to collect.
+  const abonado = totalDestino > 0 && Math.abs(convertido - totalDestino) <= 0.01 ? totalDestino : r2(convertido);
+  const abonoDeMas = abonado - totalDestino > 0.005;
+  const hayAbono = abonado > 0;
+
+  // THE METHOD, asked whenever something was typed (the sale's rule of 2026-11-26) and required.
+  const [metodo, setMetodo] = useState<PaymentMethod | null>(inicial?.abono?.paymentMethod ?? null);
+  const [faltaMetodo, setFaltaMetodo] = useState(false);
+
+  // ── «FECHA LÍMITE» ──────────────────────────────────────────────────────
+  const plazoGuardado = inicial?.plazoDias ?? PLAZO_INICIAL;
+  const [plazoSel, setPlazoSel] = useState<string>(
+    (PLAZOS as readonly number[]).includes(plazoGuardado) ? String(plazoGuardado) : OTRO,
+  );
+  const [plazoOtro, setPlazoOtro] = useState(
+    (PLAZOS as readonly number[]).includes(plazoGuardado) ? "" : String(plazoGuardado),
+  );
+  const plazoDias = plazoSel === OTRO ? Number(plazoOtro) : Number(plazoSel);
+  const plazoValido = Number.isInteger(plazoDias) && plazoDias >= 1 && plazoDias <= 365;
+
+  // ── «CUOTAS» ─────────────────────────────────────────────────────────────
+  // Never more installments than days (the server refuses it: two on the same date would read
+  // as a mistake). The list shrinks with a short deadline instead of offering what fails.
+  const [cuotas, setCuotas] = useState(String(inicial?.cuotas ?? 1));
+  const maxCuotas = plazoValido ? Math.min(MAX_CUOTAS, plazoDias) : MAX_CUOTAS;
+  const cuotasEfectivas = Math.min(Number(cuotas) || 1, maxCuotas);
+
+  // ── «SI EL CLIENTE CANCELA» ──────────────────────────────────────────────
+  //
+  // MANDATORY AND EMPTY BY DEFAULT (APARTADO-PLAN, 2026-12-03): what is kept of a customer's money
+  // is agreed out loud, never by a default nobody read.
+  //
+  // THE PERCENTAGE IS OF THE TOTAL, decision B of 2026-12-03 (CT-187 validates it with users
+  // before release). The frame still says «de lo abonado», which is the copy that decision
+  // replaced, so the options say «del total».
+  const [retencion, setRetencion] = useState<EleccionRetencion>(eleccionInicial(inicial?.retencion));
+  const [faltaRetencion, setFaltaRetencion] = useState(false);
+  // «Otro monto»: one per currency, typed in that currency or in bolívares (owner, 2026-12-03:
+  // «App debe permitir agregar moneda por separada, incluso en bolívares y hacer la conversión»).
+  const [otros, setOtros] = useState<Record<string, { texto: string; enBs: boolean }>>(() => {
+    const r = inicial?.retencion;
+    const base: Record<string, { texto: string; enBs: boolean }> = {};
+    for (const c of monedas) {
+      const m = r?.tipo === "montos" ? r.montos.find((x) => x.currency === c) : undefined;
+      base[c] = m
+        ? m.entryCurrency === "VES"
+          ? { texto: formatAmountForInput(m.entryAmount ?? 0, COMO_SE_ESCRIBE), enBs: true }
+          : { texto: formatAmountForInput(m.amount ?? 0, COMO_SE_ESCRIBE), enBs: false }
+        : { texto: "", enBs: false };
+    }
+    return base;
+  });
+  // The amount kept in a currency's book, as the server will compute it (today's rate for
+  // bolívares, never the prevista: a retention is not a payment).
+  const retenidoEn = (c: PriceCurrency): number | null => {
+    if (retencion === "" ) return null;
+    if (retencion === "ninguna") return 0;
+    if (retencion !== OTRO) return r2((totalDe(c) * Number(retencion)) / 100);
+    const o = otros[c];
+    const n = o ? parseAmount(o.texto) : null;
+    if (n == null || n < 0) return null;
+    const t = tasaDe(c);
+    return o.enBs ? (t ? r2(n / t) : null) : r2(n);
+  };
+  const retencionDeMas = retencion === OTRO && monedas.some((c) => (retenidoEn(c) ?? 0) - totalDe(c) > 0.005);
+  const [faltaOtro, setFaltaOtro] = useState(false);
+
+  const [photoPath, setPhotoPath] = useState<string | null>(inicial?.photoPath ?? null);
+  const [descripcion, setDescripcion] = useState(inicial?.descripcion ?? "");
+
+  // «Retienes $6,00 (10 %)», the owner's own example of the rule «todo monto va con su porcentaje».
+  // Joined per currency, never summed: dollars and euros are two books.
+  const textoRetiene = (() => {
+    if (retencion === "" || retencion === "ninguna") return null;
+    const partes = monedas.flatMap((c) => {
+      const v = retenidoEn(c);
+      return v == null ? [] : [`${formatPriceAmount(v, c)} (${percentLabel(v, totalDe(c))})`];
+    });
+    if (partes.length === 0) return null;
+    return `Retienes ${partes.length > 1 ? `${partes.slice(0, -1).join(", ")} y ${partes.at(-1)}` : partes[0]}.`;
+  })();
+
+  function cambiarEntrega(siguiente: "VES" | PriceCurrency) {
+    if (siguiente === entrega) return;
+    // RE-EXPRESSED, as in the sale's sheet: leaving 17.724,60 labelled «Dólares» would be a scare
+    // and a re-type of something the app knows how to convert.
+    const actual = parseAmount(monto);
+    if (actual != null && actual > 0) {
+      const desdeVes = entrega === "VES" ? actual : actual * (tasaDe(entrega) ?? 0);
+      const hacia = siguiente === "VES" ? desdeVes : tasaDe(siguiente) ? desdeVes / (tasaDe(siguiente) as number) : null;
+      setMonto(hacia != null && desdeVes > 0 ? formatAmountForInput(hacia, COMO_SE_ESCRIBE) : "");
+    }
+    if (siguiente !== "VES") setDestinoVes(siguiente);
+    setEntrega(siguiente);
+  }
+
+  function guardar() {
+    let bloqueado = false;
+    if (retencion === "") {
+      setFaltaRetencion(true);
+      bloqueado = true;
+    }
+    if (retencion === OTRO && monedas.some((c) => retenidoEn(c) == null)) {
+      setFaltaOtro(true);
+      bloqueado = true;
+    }
+    if (hayAbono && !metodo) {
+      setFaltaMetodo(true);
+      mostrarCampoDeMetodo("apartado-metodo");
+      bloqueado = true;
+    }
+    if (bloqueado || !plazoValido || abonoDeMas || retencionDeMas) return;
+
+    const retencionEntrada: RetencionEntrada =
+      retencion === "ninguna"
+        ? { tipo: "ninguna" }
+        : retencion !== OTRO
+          ? { tipo: "porcentaje", porcentaje: Number(retencion) }
+          : {
+              tipo: "montos",
+              montos: monedas.map((c) => {
+                const o = otros[c];
+                const n = parseAmount(o.texto) ?? 0;
+                return o.enBs
+                  ? { currency: c, entryCurrency: "VES" as const, entryAmount: n }
+                  : { currency: c, amount: r2(n), entryCurrency: null };
+              }),
+            };
+
+    onGuardar({
+      plazoDias,
+      cuotas: cuotasEfectivas,
+      retencion: retencionEntrada,
+      abono: hayAbono
+        ? {
+            currency: destino,
+            amount: abonado,
+            entryCurrency: entrega === "VES" ? "VES" : null,
+            entryAmount: entregado,
+            paymentMethod: metodo,
+            usarPrevista: usarPrevista && entrega === "VES" && prevista != null,
+          }
+        : null,
+      photoPath,
+      descripcion: descripcion.trim(),
+    });
+  }
+
+  const dosMonedas = monedas.length > 1;
+
+  // ONE BUTTON, written once whether or not it is stuck to the bottom (the lesson of
+  // `PagoCampos`'s `Pie`: two copies of a button that writes money drift apart).
+  const boton = (
+    <Button type="button" className="h-10 w-full" disabled={abonoDeMas || retencionDeMas || !plazoValido} onClick={guardar}>
+      {etiquetaBoton ?? words.verb}
+    </Button>
+  );
+
+  return (
+    <div className="flex flex-col gap-5">
+      {/* ── ONE TOTAL CARD PER CURRENCY OF THE LAYAWAY (frame 1). Since 2026-12-04 a sale sets
+          aside per currency, so these are the currencies set aside, not always the whole sale. ── */}
+      {(mostrarTotales ? totales : []).map((t) => {
+        const tasa = tasaDe(t.currency);
+        return (
+          <div key={t.currency} className="flex flex-col gap-1.5 rounded-[14px] border p-4">
+            <span className="text-sm">Total en {nombre(t.currency)}</span>
+            <span className="flex items-center gap-2">
+              <CurrencyFlagIcon currency={t.currency} className="size-4 shrink-0" />
+              <PromoPrice before={t.listTotal > t.amount + 0.005 ? formatPriceAmount(t.listTotal, t.currency) : null}>
+                <span className="text-base font-semibold tabular-nums">{formatPriceAmount(t.amount, t.currency)}</span>
+              </PromoPrice>
+            </span>
+            {tasa ? (
+              <span className="text-sm text-muted-foreground tabular-nums">
+                {conHoy(formatPriceAmount(t.amount * tasa, "VES"))}
+              </span>
+            ) : null}
+          </div>
+        );
+      })}
+
+      <p className="text-base font-semibold">Detalles de pago</p>
+
+      <div className="flex flex-col gap-3 rounded-[14px] border p-4">
+        <p className="text-sm">¿Cuánto paga?</p>
+        <div className="flex flex-wrap gap-2">
+          <ChipDePago texto="De contado" activo={false} onClick={() => onTipo("contado")}>
+            <Check className="size-4 shrink-0 text-money-in" aria-hidden="true" />
+          </ChipDePago>
+          <ChipDePago texto="Fiado o crédito" activo={false} onClick={() => onTipo("credito")}>
+            <IconoDeFiado className="size-4 shrink-0 text-destructive" aria-hidden="true" />
+          </ChipDePago>
+          <ChipDePago texto={words.noun} activo onClick={() => {}}>
+            <CalendarClock className="size-4 shrink-0" aria-hidden="true" />
+          </ChipDePago>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="apartado-abono">Abono inicial (opcional)</Label>
+          <div className="flex items-start gap-1">
+            <div className="relative min-w-0 flex-1">
+              <Input
+                id="apartado-abono"
+                ref={refMonto}
+                className={monto ? "pr-9" : undefined}
+                inputMode="decimal"
+                value={monto}
+                onChange={alTeclearMonto}
+                placeholder="00"
+              />
+              {monto ? (
+                <button
+                  type="button"
+                  aria-label="Borrar el abono"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setMonto("")}
+                  className="absolute top-1/2 right-2 flex size-6 -translate-y-1/2 items-center justify-center rounded text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <X className="size-4" aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+            {/* THE DESIGN SYSTEM'S DROPDOWN, the same build as the sale's amount (`pago-campos.tsx`):
+                both fields ask «¿en qué moneda te lo entregan?». With a single option there is
+                nothing to choose, but frame 24 still draws it («Pesos»), so it stays, inert. */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="outline" className="h-9 shrink-0 gap-2" aria-label="Moneda que te entrega">
+                  <CurrencyFlagIcon currency={entrega} className="size-4 shrink-0" />
+                  <span className="text-xs">{entrega === "VES" ? "Bolívares" : nombre(entrega)}</span>
+                  <ChevronDown className="size-4 shrink-0 opacity-60" aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {([...(hayBolivares ? (["VES"] as const) : []), ...monedas] as ("VES" | PriceCurrency)[]).map((opcion) => (
+                  <DropdownMenuItem key={opcion} onSelect={() => cambiarEntrega(opcion)}>
+                    <CurrencyFlagIcon currency={opcion} className="size-4 shrink-0" />
+                    {opcion === "VES" ? "Bolívares" : nombre(opcion)}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+          {/* Frame 1 with two books; frame 24, one book, drops the first sentence. */}
+          <p className="text-xs text-muted-foreground">
+            {dosMonedas ? "Un abono va a una sola moneda. Si no abona hoy, déjalo vacío." : "Si no abona hoy, déjalo vacío."}
+          </p>
+          {/* THE AMOUNT'S % WHEN IT IS TYPED IN ITS OWN CURRENCY (rule «En el apartado, todo monto va
+              con su porcentaje»). In bolívares it goes with the equivalence, below. Not drawn in
+              the frame, which predates the rule. */}
+          {entrega !== "VES" && hayAbono && !abonoDeMas ? (
+            <p className="text-xs text-muted-foreground tabular-nums">
+              {percentLabel(abonado, totalDestino)} del total en {nombre(destino)}
+            </p>
+          ) : null}
+        </div>
+
+        {entrega === "VES" && monedas.filter((c) => tasaDe(c) != null).length > 1 ? (
+          <div className="flex flex-col gap-2">
+            <p className="text-sm font-medium">¿A qué moneda abona?</p>
+            <div className="flex flex-wrap gap-2">
+              {monedas
+                .filter((c) => tasaDe(c) != null)
+                .map((c) => (
+                  <ChipDePago key={c} texto={nombre(c)} activo={destinoVes === c} onClick={() => setDestinoVes(c)}>
+                    <CurrencyFlagIcon currency={c} className="size-4 shrink-0" />
+                  </ChipDePago>
+                ))}
+            </div>
+          </div>
+        ) : null}
+
+        {prevista && entrega === "VES" && tasaPrevista ? (
+          <label className="flex cursor-pointer items-center gap-2 text-xs">
+            <Checkbox checked={usarPrevista} onCheckedChange={(v) => setUsarPrevista(v === true)} />
+            Aplicar tasa BCV prevista para el {formatCalendarDate(prevista.fecha)}
+          </label>
+        ) : null}
+
+        {entrega === "VES" ? (
+          <div className="flex items-end justify-between gap-2">
+            <span className="flex flex-col gap-0.5">
+              <span className="text-xs font-medium">Equivalencia</span>
+              <span className="text-xl font-semibold tabular-nums text-money-in">{formatPriceAmount(abonado, destino)}</span>
+              {hayAbono && !abonoDeMas ? (
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {percentLabel(abonado, totalDestino)} del total
+                </span>
+              ) : null}
+            </span>
+            <span className="flex shrink-0 items-center gap-1 text-xs">
+              {nombre(destino)}
+              <CurrencyFlagIcon currency={destino} className="size-4" />
+            </span>
+          </div>
+        ) : null}
+
+        {abonoDeMas ? (
+          <p className="text-xs text-destructive">
+            El abono no puede pasar de {formatPriceAmount(totalDestino, destino)}, el total en {nombre(destino).toLowerCase()}.
+          </p>
+        ) : null}
+      </div>
+
+      {entregado > 0 ? (
+        <MetodoDePagoField
+          id="apartado-metodo"
+          bookCurrency={destino}
+          value={metodo}
+          onValueChange={(m) => {
+            setMetodo(m);
+            setFaltaMetodo(false);
+          }}
+          error={faltaMetodo && !metodo ? FALTA_METODO : null}
+        />
+      ) : null}
+
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="apartado-plazo">Fecha límite</Label>
+        <Select
+          value={plazoSel}
+          onValueChange={(v) => {
+            setPlazoSel(v);
+            if (v === OTRO) setPlazoOtro("");
+          }}
+        >
+          <SelectTrigger id="apartado-plazo" className="w-full">
+            <SelectValue placeholder="Elige la fecha límite" />
+          </SelectTrigger>
+          <SelectContent>
+            {PLAZOS.map((d) => (
+              <SelectItem key={d} value={String(d)}>
+                {etiquetaDePlazo(today, d)}
+              </SelectItem>
+            ))}
+            <SelectItem value={OTRO}>Otro plazo…</SelectItem>
+          </SelectContent>
+        </Select>
+        {plazoSel === OTRO ? (
+          <div className="flex items-center gap-2">
+            <Input
+              type="number"
+              min="1"
+              max="365"
+              inputMode="numeric"
+              placeholder="Días"
+              value={plazoOtro}
+              onChange={(e) => setPlazoOtro(e.target.value)}
+              className="w-28"
+              aria-label="Días de plazo"
+            />
+            <span className="text-sm text-muted-foreground">
+              {plazoValido ? etiquetaDePlazo(today, plazoDias).replace(/^\d+ días · /, "") : "días"}
+            </span>
+          </div>
+        ) : null}
+        {plazoSel === OTRO && plazoOtro !== "" && !plazoValido ? (
+          <p className="text-xs text-destructive">Escribe un plazo de 1 a 365 días.</p>
+        ) : null}
+        <p className="text-xs text-muted-foreground">
+          Si no completa el pago en esa fecha, el {words.lower} sale como «Vencido». La app no lo cancela sola.
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="apartado-cuotas">Cuotas</Label>
+        <Select value={String(cuotasEfectivas)} onValueChange={setCuotas}>
+          <SelectTrigger id="apartado-cuotas" className="w-full">
+            <SelectValue placeholder="Elige cuántas cuotas" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="1">Pago único</SelectItem>
+            {Array.from({ length: Math.max(0, maxCuotas - 1) }, (_, i) => i + 2).map((n) => (
+              <SelectItem key={n} value={String(n)}>
+                {n} cuotas
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className="text-xs text-muted-foreground">
+          {dosMonedas ? "Lo que falta se reparte en cuotas iguales, en cada moneda." : "Lo que falta se reparte en cuotas iguales."}
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="apartado-retencion">Si el cliente cancela</Label>
+        <Select
+          value={retencion}
+          onValueChange={(v) => {
+            setRetencion(v as EleccionRetencion);
+            setFaltaRetencion(false);
+            setFaltaOtro(false);
+          }}
+        >
+          <SelectTrigger id="apartado-retencion" className="w-full" aria-invalid={faltaRetencion ? true : undefined}>
+            <SelectValue placeholder="Elige qué pasa si cancela" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="ninguna">Devolver todo lo abonado</SelectItem>
+            {RETENTION_PRESETS.map((p) => (
+              <SelectItem key={p} value={String(p)}>
+                Retener el {p} % del total
+              </SelectItem>
+            ))}
+            <SelectItem value={OTRO}>Otro monto</SelectItem>
+          </SelectContent>
+        </Select>
+        {faltaRetencion ? <p className="text-xs text-destructive">Elige qué pasa si el cliente cancela.</p> : null}
+
+        {retencion === OTRO ? (
+          <div className="flex flex-col gap-3 pt-1">
+            {monedas.map((c) => {
+              const o = otros[c];
+              const t = tasaDe(c);
+              const v = retenidoEn(c);
+              const deMas = v != null && v - totalDe(c) > 0.005;
+              return (
+                <div key={c} className="flex flex-col gap-1.5">
+                  <Label htmlFor={`apartado-retencion-${c}`}>Retención en {nombre(c)}</Label>
+                  <div className="flex items-start gap-1">
+                    <MontoSimple
+                      id={`apartado-retencion-${c}`}
+                      value={o.texto}
+                      onChange={(texto) => {
+                        setOtros((xs) => ({ ...xs, [c]: { ...xs[c], texto } }));
+                        setFaltaOtro(false);
+                      }}
+                    />
+                    {t ? (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button type="button" variant="outline" className="h-9 shrink-0 gap-2" aria-label={`Moneda de la retención en ${nombre(c)}`}>
+                            <CurrencyFlagIcon currency={o.enBs ? "VES" : c} className="size-4 shrink-0" />
+                            <span className="text-xs">{o.enBs ? "Bolívares" : nombre(c)}</span>
+                            <ChevronDown className="size-4 shrink-0 opacity-60" aria-hidden="true" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          {[false, true].map((enBs) => (
+                            <DropdownMenuItem
+                              key={String(enBs)}
+                              onSelect={() => {
+                                if (enBs === o.enBs) return;
+                                const n = parseAmount(o.texto);
+                                const texto = n != null && n > 0 ? formatAmountForInput(enBs ? n * t : n / t, COMO_SE_ESCRIBE) : o.texto;
+                                setOtros((xs) => ({ ...xs, [c]: { texto, enBs } }));
+                              }}
+                            >
+                              <CurrencyFlagIcon currency={enBs ? "VES" : c} className="size-4 shrink-0" />
+                              {enBs ? "Bolívares" : nombre(c)}
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    ) : null}
+                  </div>
+                  {deMas ? (
+                    <p className="text-xs text-destructive">
+                      No puede pasar de {formatPriceAmount(totalDe(c), c)}, el total en {nombre(c).toLowerCase()}.
+                    </p>
+                  ) : faltaOtro && v == null ? (
+                    <p className="text-xs text-destructive">Escribe cuánto retienes en {nombre(c).toLowerCase()}.</p>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+
+        {textoRetiene ? <p className="text-xs font-medium tabular-nums">{textoRetiene}</p> : null}
+        {/* Frames 1, 14 and 16 write «Tu cliente lo ve en su enlace y en el mensaje de WhatsApp.»
+            under this field. It is not drawn yet because it is not true yet: the customer's link
+            shows no layaways until stage 6 (`get_shared_balance`), and no WhatsApp leaves until
+            stage 7 (T1). The owner flagged it on 2026-12-04 («Frase que todavía no es verdad»).
+            Stage 6 brings back «Tu cliente lo ve en su enlace.»; stage 7 adds «y en el mensaje de
+            WhatsApp» only when the notices box is ticked, since without the Max plan, the switch
+            or a phone number no message is sent and the half about WhatsApp would be false. */}
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <Label>Foto (opcional)</Label>
+        <AttachmentUploader ownerId={ownerId} value={photoPath} onChange={setPhotoPath} />
+      </div>
+
+      <MovementDescriptionField id="apartado-nota" value={descripcion} onChange={setDescripcion} />
+
+      <div className="flex items-start gap-2 rounded-lg bg-muted p-3">
+        <Info className="mt-px size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <p className="text-xs text-foreground/85">
+          Los productos quedan guardados: salen del disponible del catálogo hasta que se entreguen o se cancele el{" "}
+          {words.lower}.
+        </p>
+      </div>
+
+      {botonPegadoAbajo ? (
+        <StickyActions>{boton}</StickyActions>
+      ) : (
+        boton
+      )}
+    </div>
+  );
+}
+
+// An amount field with thousands separators, for the «Otro monto» rows.
+function MontoSimple({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
+  const { ref, onChange: alTeclear } = useGroupedAmount(value, onChange, COMO_SE_ESCRIBE.maxDecimales);
+  return (
+    <Input
+      id={id}
+      ref={ref}
+      className="min-w-0 flex-1"
+      inputMode="decimal"
+      value={value}
+      onChange={alTeclear}
+      placeholder="00"
+    />
+  );
+}
