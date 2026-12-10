@@ -511,7 +511,7 @@ export default async function CatalogoPublicoPage({
       )}
 
       <div className="flex flex-col gap-6 px-4 py-6 md:px-12">
-        {promo && shared.products.length > 0 ? <PromotionBanner promo={promo} /> : null}
+        {promo && shared.products.length > 0 ? <PromotionBanner promo={promo} country={shared.owner_country ?? null} /> : null}
         {shared.products.length === 0 ? (
           <EmptyState
             title="Todavía no hay productos publicados"
@@ -608,6 +608,7 @@ export default async function CatalogoPublicoPage({
                             path={p.photo_path}
                             alt=""
                             fill
+                            fit="card"
                             sizes="(min-width: 640px) 33vw, 50vw"
                           />
                         ) : (

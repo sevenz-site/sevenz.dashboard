@@ -152,12 +152,43 @@ if (!env.NEXT_PUBLIC_SUPABASE_URL?.includes("vzqppwrwnmlbrxizskdh")) {
     // other two in three pay 5 times, $5,000. Read in one request, the period stopped at the
     // first 1,000 rows and summed less, with nothing on screen saying so.
     const rango = { desde: new Date(Date.now() - 100 * 86400000), hasta: new Date() };
+    const tSinFecha = Date.now();
     const informe = await cargarFacturacion({ supabase: dueno, ownerId, rango, dosLibros: true, effectiveRate: null });
+    const msSinFecha = Date.now() - tSinFecha;
     check(
       "2g. Reportes suma los 1.500: $10.000 fiados y $5.000 abonados",
       Math.round(informe.fiados.USD ?? 0) === 10000 && Math.round(informe.abonos.USD ?? 0) === 5000,
       `fiados ${informe.fiados.USD} · abonos ${informe.abonos.USD}`,
     );
+
+    // v0.16.0: with a date chosen, «Por cobrar» is what was owed when the range ended, and that
+    // reads every movement of the business up to that date (`saldosHasta`). Production's largest
+    // business had 1,738 movements on 2026-12-08, so this read crosses the 1,000-row page as
+    // well. The rows above are backdated and inserted in bulk, so the balance chain is rebuilt
+    // first. Twenty days ago 1,450 of the 1,500 rows existed: one client in three had borrowed
+    // $100 and paid nothing ($5,000), one in three had paid everything, and the late payers
+    // still owed their last $10 ($500). Today those last payments are in, so it is $5,000.
+    for (let i = 0; i < ids.length; i += 25) {
+      const res = await Promise.all(ids.slice(i, i + 25).map((id) => admin.rpc("recalc_client_running_balance", { p_client_id: id })));
+      const fallo = res.find((r) => r.error);
+      if (fallo) throw new Error(`recalc: ${fallo.error.message}`);
+    }
+    const corte = { desde: new Date(Date.now() - 100 * 86400000), hasta: new Date(Date.now() - 20 * 86400000) };
+    const t0 = Date.now();
+    const alCorte = await cargarFacturacion({ supabase: dueno, ownerId, rango: corte, dosLibros: true, effectiveRate: null, estadoEnRango: true });
+    const ms = Date.now() - t0;
+    check(
+      "2h. con fecha elegida, «Por cobrar» al final del periodo lee los 1.450 movimientos: $5.500",
+      Math.round(alCorte.porCobrar.USD ?? 0) === 5500,
+      `${JSON.stringify(alCorte.porCobrar)} · ${ms} ms`,
+    );
+    const alDia = await cargarFacturacion({ supabase: dueno, ownerId, rango, dosLibros: true, effectiveRate: null, estadoEnRango: true });
+    check(
+      "2i. control: con el rango hasta hoy son $5.000 (si diera lo mismo, 2h no probaría nada)",
+      Math.round(alDia.porCobrar.USD ?? 0) === 5000,
+      JSON.stringify(alDia.porCobrar),
+    );
+    console.log(`      Reportes, 150 clientes y 1.500 movimientos: ${msSinFecha} ms sin recortar el estado, ${ms} ms con fecha elegida`);
 
     const { count: envios } = await admin.from("whatsapp_sends").select("id", { count: "exact", head: true }).eq("owner_id", ownerId);
     check("2f. ningún envío de WhatsApp", envios === 0, String(envios));

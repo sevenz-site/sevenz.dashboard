@@ -181,6 +181,7 @@ export function CatalogStrip({
                     path={foto}
                     alt=""
                     fill
+                    fit="card"
                     sizes="120px"
                     className="absolute inset-0"
                   />

@@ -8,7 +8,6 @@ import { enviarAvisoAlDueno } from "@/lib/whatsapp/send";
 import { scheduleAccountReady } from "@/lib/whatsapp/account-ready";
 import {
   DEVICE_COOKIE,
-  DEVICE_COOKIE_DAYS,
   NOT_ME_TOKEN_HOURS,
   deviceText,
   identityFromHeaders,
@@ -16,6 +15,7 @@ import {
   templateSafe,
   whenText,
 } from "@/lib/security/device-text";
+import { deviceCookieOptions } from "@/lib/security/session-device";
 
 // WHAT HAPPENS RIGHT AFTER A SHOPKEEPER SIGNS IN (C2 of PL-22). Owner's decision of
 // 2026-11-05. Three steps, none of which may fail the sign-in:
@@ -74,14 +74,9 @@ export async function recordLoginDevice(user: { id: string; email: string | null
     if (!/^[A-Za-z0-9_-]{32,}$/.test(raw)) {
       raw = randomBytes(24).toString("base64url");
     }
-    // Refreshed on every sign-in so an active device never ages out.
-    jar.set(DEVICE_COOKIE, raw, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: DEVICE_COOKIE_DAYS * 24 * 3600,
-    });
+    // Refreshed on every sign-in, and by the proxy on every page, so an active device never
+    // ages out. The attributes are shared with the proxy's writer: see `deviceCookieOptions`.
+    jar.set(DEVICE_COOKIE, raw, deviceCookieOptions(process.env.NODE_ENV === "production"));
 
     const identity = identityFromHeaders(await headers());
     const supabase = createServiceClient();

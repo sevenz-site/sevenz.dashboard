@@ -47,6 +47,7 @@ export default async function NuevoProductoPage({ searchParams }: { searchParams
         retail: [datos.lastBaseCurrency ?? datos.defaultCurrency],
         wholesale: [datos.lastBaseCurrency ?? datos.defaultCurrency],
       }}
+      photoCap={datos.photoCap}
       supplierSuggestions={datos.supplierSuggestions}
       categorias={datos.categorias}
       lastCostCurrency={datos.lastCostCurrency}

@@ -1,5 +1,6 @@
 import { maskEmail } from "@/lib/security/code-text";
 import { formatDisplayCurrency } from "@/lib/exchange-rate/format";
+import { planLabel } from "@/lib/plans";
 
 // HOW EVERYTHING DONE TO AN ACCOUNT READS, in one place (point 4 of the owner's
 // request of 2026-11-07: «se debe ver todo lo hecho con esa cuenta»).
@@ -118,7 +119,7 @@ function planTitle(e: PlanEvent): string {
   if (e.monto_usd != null && e.metodo_pago) {
     return `Pagó ${usd(e.monto_usd)} por ${METODO[e.metodo_pago] ?? e.metodo_pago}`;
   }
-  if (cambioDePlan) return `Cambió de ${e.desde_plan === "pro" ? "Pro" : "Free"} a ${e.hasta_plan === "pro" ? "Pro" : "Free"}`;
+  if (cambioDePlan) return `Cambió de ${planLabel(e.desde_plan)} a ${planLabel(e.hasta_plan)}`;
   if (cambioDeEstado) return `Pasó de ${ESTADO[e.desde_estado!] ?? e.desde_estado} a ${ESTADO[e.hasta_estado!] ?? e.hasta_estado}`;
   if (!e.desde_estado && e.hasta_estado) return "Cuenta creada en el sistema de planes";
   return e.motivo ?? "Cambio sin efecto visible";

@@ -30,6 +30,9 @@ import { registrarTodoElPedido } from "@/lib/orders/registrar-todo";
 import { totalesDelBloque, type LineaSelladaDelBloque } from "@/lib/orders/bloques-de-moneda";
 import { useOrderPromo } from "@/components/dashboard/order-promo-context";
 import { useZonaDelNegocio } from "@/components/fecha";
+import { LayawayPaymentFields, type LayawayDraft } from "@/components/dashboard/layaway-payment-fields";
+import { layawayWords } from "@/lib/layaways/naming";
+import { businessToday } from "@/lib/promotions/rules";
 import {
   formatPriceAmount,
   type BolivarRates,
@@ -89,10 +92,14 @@ export function OrderCurrencyPaymentForm({
   monedas,
   lineasDelPedido,
   fichas,
+  country,
 }: {
   pedidoId: string;
   moneda: PriceCurrency;
   ownerId: string;
+  // The business's country: «Apartado» or «Plan separe» (`layawayWords`), and the business's
+  // today for the layaway's deadline (`businessToday`).
+  country: string | null;
   // ── EL TOTAL SE CALCULA AQUÍ, NO LLEGA HECHO ──────────────────────
   //
   // Llegaba del servidor y por eso estaba MAL después de editar una línea:
@@ -189,7 +196,45 @@ export function OrderCurrencyPaymentForm({
     () => null,
   );
 
-  async function guardar(r: Registro) {
+  // ── «APARTADO» / «PLAN SEPARE», PER CURRENCY (CT-186, frame 14) ──────
+  //
+  // Owner's decision of 2026-12-04: «cada moneda es una operación independiente, al registrar los
+  // dólares puede ver la opción de apartado junto a de contado y fiado, también pasaría lo mismo
+  // al registrar los euros». So this screen offers the third chip, and choosing it swaps
+  // `PagoCampos` for the layaway's fields, scoped to THIS block only.
+  //
+  // THIS DEPARTS FROM FRAME 14, which draws one sheet with both totals: there, a two-currency
+  // order would be one layaway. The owner's answer came after the frame, and it is the one built.
+  //
+  // IT STAYS A DRAFT, like any other payment of this flow: the layaway is written at the end,
+  // by `registrarTodoElPedido`, with the rest of the order.
+  const words = layawayWords(country);
+  // `null` until the shopkeeper touches a chip: then the SAVED draft decides. Not a `useState`
+  // initializer, because on a full page load the first render is the hydration one, where
+  // `inicial` is still the server's null (the trap described above `PagoCampos` below).
+  const [eleccion, setModo] = useState<"pago" | "apartado" | null>(null);
+  const modo = eleccion ?? (inicial?.apartado ? "apartado" : "pago");
+  const [tipoAlVolver, setTipoAlVolver] = useState<"contado" | "credito" | undefined>(undefined);
+
+  function guardarApartado(d: LayawayDraft) {
+    // The payment fields empty and ignored: the server reads `apartado` (see `PagoDeMoneda`).
+    void guardar({
+      amount: 0,
+      entryCurrency: null,
+      entryAmount: null,
+      plazo: "",
+      cuotas: "",
+      usarPrevista: false,
+      photoPath: null,
+      description: "",
+      paymentMethod: null,
+      apartado: d,
+    });
+  }
+
+  async function guardar(r: Registro | PagoDeMoneda) {
+    // A payment saved through `PagoCampos` ends a drafted layaway of this currency: the object
+    // replaces the whole entry, `apartado` included.
     fijarPagoDeMoneda(pedidoId, moneda, r);
 
     // ── EL ROMBO DEL SITEMAP, RESUELTO AQUÍ ──────────────────────────
@@ -333,7 +378,8 @@ export function OrderCurrencyPaymentForm({
     }
     // EL BORRADOR SE BORRA SOLO DESPUÉS DE QUE LA VENTA ATERRICE.
     borrarBorrador(pedidoId);
-    router.push(`/ventas/${resultado.primeraVentaId}`);
+    // The first operation's success screen: a sale's summary, or the layaway's (frame 14).
+    router.push(resultado.destino);
     router.refresh();
   }
 
@@ -356,7 +402,28 @@ export function OrderCurrencyPaymentForm({
           which is why it went unseen since the edits landed. A saved payment
           (`inicial`) had the same problem on a reload. One frame without the
           fields, the same trade `abono-monto.tsx` makes for its ceiling. */}
-      {enElNavegador ? (
+      {enElNavegador && modo === "apartado" ? (
+        <LayawayPaymentFields
+          words={words}
+          ownerId={ownerId}
+          // THIS BLOCK ONLY: the layaway of this currency. Its total is the layaway one, with
+          // the order's promotion only where it reaches «como apartado» (migration 238).
+          totales={[{ currency: moneda, amount: totales.layaway, listTotal: totales.list }]}
+          rates={rates}
+          prevista={prevista}
+          today={businessToday(country)}
+          inicial={inicial?.apartado ?? null}
+          // The page's «Total a pagar» card is above. Repeated only when it says something else.
+          mostrarTotales={Math.abs(totales.layaway - total) > 0.005}
+          botonPegadoAbajo
+          etiquetaBoton={cerrando ? "Registrando…" : undefined}
+          onTipo={(tipo) => {
+            setTipoAlVolver(tipo);
+            setModo("pago");
+          }}
+          onGuardar={guardarApartado}
+        />
+      ) : enElNavegador ? (
         <PagoCampos
           moneda={moneda}
           ownerId={ownerId}
@@ -365,7 +432,11 @@ export function OrderCurrencyPaymentForm({
           avisoPromo={totales.aviso}
           rates={rates}
           prevista={prevista}
-          inicial={inicial}
+          // A drafted layaway is not a payment: coming back from it, the fields start fresh.
+          inicial={inicial?.apartado ? null : inicial}
+          tipoInicial={tipoAlVolver}
+          // The third chip, «Apartado» / «Plan separe» (frame 14, per currency).
+          apartado={{ texto: words.noun, onElegir: () => setModo("apartado") }}
           // «Total a pagar» YA ESTÁ ARRIBA, dibujado por la página como en el
           // frame. La tarjeta de total de los campos sería la misma cifra otra
           // vez.

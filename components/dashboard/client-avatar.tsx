@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/sheet";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import { createClient } from "@/lib/supabase/client";
+import { uploadFile } from "@/lib/storage/upload";
 import { fileToResizedBlob } from "@/lib/image";
 import { getPublicClientProfilePictureUrl } from "@/lib/supabase/storage";
 import { setClientProfilePicture } from "@/app/(app)/clients/[id]/actions";
@@ -89,11 +89,7 @@ export function ClientAvatar({
       // dejaría al dueño mirando la foto vieja sin entender por qué. La
       // anterior no queda tirada: setClientProfilePicture la borra.
       const path = `${ownerId}/${clientId}-${crypto.randomUUID()}.jpg`;
-      const supabase = createClient();
-      const { error } = await supabase.storage
-        .from("client-profile-pictures")
-        .upload(path, blob, { contentType: "image/jpeg" });
-      if (error) throw error;
+      await uploadFile("client-profile-pictures", path, blob, { contentType: "image/jpeg" });
 
       const guardado = await setClientProfilePicture(clientId, path);
       if (guardado.error) throw new Error(guardado.error);

@@ -70,8 +70,17 @@ const TASAS = { usd: 100, eur: 120, usdt: null };
   }
   check("1n. hay una sola escritura de líneas de venta en el código", escrituras.length === 1, escrituras.map((e) => e.ruta).join(", "));
   check("1o. esa escritura guarda el costo y el proveedor", escrituras.every((e) => e.trozo.includes("unit_cost") && e.trozo.includes("supplier")), escrituras.map((e) => e.ruta).join(", "));
-  const sql = readdirSync("supabase").filter((f) => /^\d/.test(f) && /insert\s+into\s+public\.sale_lines/i.test(readFileSync(join("supabase", f), "utf8")));
-  check("1p. ninguna función de la base escribe líneas de venta por su cuenta", sql.length === 0, sql.join(", "));
+  // Since 237 (CT-186) delivering a layaway writes its sale lines in the database, copying the
+  // cost and supplier the layaway line froze when it was set aside. So the rule is no longer
+  // «no SQL writer» but «every SQL writer carries both columns».
+  const sinCosto = [];
+  for (const f of readdirSync("supabase").filter((x) => /^\d/.test(x))) {
+    const texto = readFileSync(join("supabase", f), "utf8");
+    for (const m of texto.matchAll(/insert\s+into\s+public\.sale_lines\s*\(([^)]*)\)/gi)) {
+      if (!/\bunit_cost\b/.test(m[1]) || !/\bsupplier\b/.test(m[1])) sinCosto.push(f);
+    }
+  }
+  check("1p. toda función de la base que escribe líneas de venta guarda el costo y el proveedor", sinCosto.length === 0, sinCosto.join(", "));
 }
 
 // ── Part 2: DEV ──────────────────────────────────────────────────────────────

@@ -6,6 +6,7 @@ import type { ProductRow } from "@/lib/products/catalog";
 import type { BolivarRates, CostCurrency, PriceCurrency, PriceTier } from "@/lib/products/price";
 import type { CategoriaConConteo } from "@/components/dashboard/category-manager";
 import { readAllPages } from "@/lib/supabase/read-all";
+import { readProductPhotoCap } from "@/lib/products/photo-cap";
 
 // LO QUE EL FLUJO DE CREAR O EDITAR UN PRODUCTO NECESITA DEL SERVIDOR.
 //
@@ -27,13 +28,16 @@ export type DatosDelFlujo = {
   categorias: CategoriaConConteo[];
   lastCostCurrency: CostCurrency | null;
   lastBaseCurrency: PriceCurrency | null;
+  // How many photos a product of this business may have (migration 235): 5 on Max, 1
+  // otherwise. The form shows the Max notice past it; the save checks it again.
+  photoCap: number;
 };
 
 export async function cargarDatosDelFlujo(
   supabase: SupabaseClient,
   ownerId: string,
 ): Promise<DatosDelFlujo> {
-  const [{ data: products }, { data: ultimoProducto }, country, rateContext, { data: categorias }] = await Promise.all([
+  const [{ data: products }, { data: ultimoProducto }, country, rateContext, { data: categorias }, photoCap] = await Promise.all([
     // PL-34: every product, not the first 1,000 (lib/supabase/read-all.ts). The supplier
     // suggestions and category counts come from these; a failure reads as none, as when
     // the error was dropped.
@@ -64,6 +68,8 @@ export async function cargarDatosDelFlujo(
     readOwnerCountry(supabase, ownerId),
     getOwnerRateContext(supabase, ownerId),
     supabase.from("product_categories").select("id, name").eq("owner_id", ownerId),
+    // The signed-in owner's own client, which is what `my_product_photo_cap` needs.
+    readProductPhotoCap(supabase),
   ]);
 
   const porCategoria = new Map<string, number>();
@@ -83,6 +89,7 @@ export async function cargarDatosDelFlujo(
     })),
     lastCostCurrency: (ultimoProducto?.cost_currency as CostCurrency | null) ?? null,
     lastBaseCurrency: (ultimoProducto?.base_currency as PriceCurrency | null) ?? null,
+    photoCap,
   };
 }
 

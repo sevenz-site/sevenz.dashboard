@@ -42,9 +42,17 @@ import type { UsdtP2p } from "@/lib/exchange-rate/usdt-p2p";
 // which needs a session. The client's, on `/s/[token]`, has no session and
 // asks `/api/share-usdt` with the link's token instead. Both read the same
 // server cache and answer the same `{ usdt }` shape.
-async function traerPrecio(shareToken?: string): Promise<UsdtP2p | null> {
+//
+// A THIRD DOOR, 2026-12-09: the login screen's calculator, used by someone with neither a
+// session nor a link. It asks `/api/public-usdt`, which needs nothing and is cached at
+// Vercel's edge for a minute (why: that route's header). `publico` is a boolean and not
+// an object on purpose: it sits in the effect's dependencies below, and an object literal
+// would be a new value on every render, refetching forever.
+async function traerPrecio(shareToken?: string, publico = false): Promise<UsdtP2p | null> {
   try {
-    const res = shareToken
+    const res = publico
+      ? await fetch("/api/public-usdt")
+      : shareToken
       ? await fetch("/api/share-usdt", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -62,7 +70,7 @@ async function traerPrecio(shareToken?: string): Promise<UsdtP2p | null> {
   }
 }
 
-export function usePrecioUsdt(abierto: boolean, shareToken?: string) {
+export function usePrecioUsdt(abierto: boolean, shareToken?: string, publico = false) {
   const [precio, setPrecio] = useState<UsdtP2p | null>(null);
   // La edad es ESTADO y se recalcula al recibir, no durante el render.
   //
@@ -104,20 +112,20 @@ export function usePrecioUsdt(abierto: boolean, shareToken?: string) {
       if (!cancelado) aplicar(nuevo);
     };
 
-    traerPrecio(shareToken).then(recibir);
+    traerPrecio(shareToken, publico).then(recibir);
 
     // `visibilitychange` cubre la reanudación de la PWA y el volver a la
     // pestaña en escritorio. Solo mientras la calculadora está abierta: si
     // está cerrada no hay nada que refrescar.
     const alVolver = () => {
-      if (document.visibilityState === "visible") traerPrecio(shareToken).then(recibir);
+      if (document.visibilityState === "visible") traerPrecio(shareToken, publico).then(recibir);
     };
     document.addEventListener("visibilitychange", alVolver);
     return () => {
       cancelado = true;
       document.removeEventListener("visibilitychange", alVolver);
     };
-  }, [abierto, aplicar, shareToken]);
+  }, [abierto, aplicar, shareToken, publico]);
 
   return { precio, edadSegundos };
 }

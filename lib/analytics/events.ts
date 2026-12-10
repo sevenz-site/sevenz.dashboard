@@ -126,6 +126,43 @@ export type RestoreRejectionReason =
   | "no_longer_fits"
   | "db_error";
 
+// Every layaway door shares one list: the database answers them all with the same codes.
+export type LayawayRejectionReason =
+  | "paused_account"
+  | "no_session"
+  | "not_found"
+  | "closed"
+  | "empty_layaway"
+  | "too_many_lines"
+  | "client_invalid"
+  | "term_invalid"
+  | "installments_invalid"
+  | "context_unavailable"
+  | "lines_refused"
+  | "zero_total"
+  | "currency_not_in_layaway"
+  | "currency_paid"
+  | "payment_method_invalid"
+  | "rate_missing"
+  | "invalid_amount"
+  | "exceeds_remaining"
+  | "retention_missing"
+  | "retention_invalid"
+  | "no_lines"
+  | "line_invalid"
+  | "fiado_missing"
+  | "changed_meanwhile"
+  | "canceller_missing"
+  | "settlement_invalid"
+  | "fiado_invalid"
+  | "debt_in_currency"
+  | "deadline_invalid"
+  | "reason_too_long"
+  | "has_payments"
+  | "has_deliveries"
+  | "order_reregistered"
+  | "db_error";
+
 export type CatalogOrderRejectionReason =
   | "invalid_link"
   | "too_many_orders"
@@ -176,7 +213,11 @@ export type ImportRejectionReason =
   | "db_error"
   | "refused";
 
-export type ConsentFlow = "sale" | "payment" | "new_client" | "import";
+// Which limit raised the Max plan notice. "layaway" is for the layaway notice (1f), when
+// that session builds it.
+export type MaxUpsellFeature = "photos" | "layaway";
+
+export type ConsentFlow ="sale" | "payment" | "new_client" | "import";
 
 type Loose = Record<string, unknown>;
 
@@ -268,6 +309,79 @@ export type EventProps = {
   };
   "Transaction Restore Rejected": { reason: RestoreRejectionReason };
 
+  // ── Layaways (CT-186, since 2026-12-04) ────────────────────────────────
+  // Business question: the owner's request of 2026-11-04, «Todas las transacciones deben
+  // tener eventos», applied to the layaway. See each `trackServer` call for what it decides.
+  "Layaway Created": FlowContext &
+    Money<"total"> &
+    Money<"initial_payment"> & {
+      layaway_id: string;
+      client_id: string;
+      origin: "wizard" | "catalog_order";
+      lines: number;
+      units: number;
+      currencies_count: number;
+      has_initial_payment: boolean;
+      // «VES» when the initial payment was typed in bolívares; null without one.
+      initial_payment_entry: string | null;
+      term_days: number;
+      installments: number;
+      retention: "none" | "percent" | "amounts";
+      retention_percent: number | null;
+    };
+  "Layaway Rejected": FlowContext & {
+    origin: "wizard" | "catalog_order";
+    reason: LayawayRejectionReason;
+  };
+  "Layaway Payment Recorded": Money<"amount"> & {
+    layaway_id: string;
+    client_id: string;
+    currency: string;
+    entry_currency: string;
+    // This payment left nothing to pay in its currency.
+    completes_currency: boolean;
+  };
+  "Layaway Delivered": {
+    layaway_id: string;
+    client_id: string;
+    sale_id: string | null;
+    lines_delivered: number;
+    fully_delivered: boolean;
+    // Currencies the payments did not cover, left as a fiado (frame 9).
+    fiados_created: number;
+  };
+  "Layaway Cancelled": Money<"refunded"> &
+    Money<"retained"> &
+    Money<"to_credit"> &
+    Money<"to_fiados"> & {
+      layaway_id: string;
+      client_id: string;
+      cancelled_by: "client" | "business";
+      moved_to_other_product: boolean;
+      // Lines whose added units did not go back to the inventory.
+      stock_discarded_lines: number;
+    };
+  "Layaway Deadline Changed": {
+    layaway_id: string;
+    days_to_deadline: number;
+    installments: number;
+    has_reason: boolean;
+  };
+  "Layaway Deleted": { layaway_id: string; client_id: string; from_order: boolean };
+  "Layaway Restored": { layaway_id: string; client_id: string; stock_added_lines: number };
+  "Layaway Action Rejected": {
+    action: "payment" | "delivery" | "cancel" | "deadline" | "delete" | "restore";
+    reason: LayawayRejectionReason;
+  };
+  // Business question: which filter does the owner open the list for? If «Por entregar»
+  // dominates, the list exists to deliver, and Inicio's card could land there directly. A gesture,
+  // sent from the browser, so a floor. Filed under the owner.
+  "Layaway List Filtered": {
+    filter: "all" | "in_progress" | "to_deliver" | "overdue";
+    // How many layaways the chosen pill holds.
+    count: number;
+  };
+
   // ── The steps of the owner's funnels. Gestures, so they go through the browser
   // and are a floor; what was saved is counted by the server events above. ───────
   "Register Menu Opened": { surface: "fab" | "desktop_button" | "report"; screen: string };
@@ -338,7 +452,12 @@ export type EventProps = {
   "Order Step Viewed": FlowContext & { order_id: string; step: "blocks" | "confirm" | "payment" | "client" };
   "Order Currency Registered": FlowContext & {
     order_id: string;
-    sale_id: string;
+    // null when the currency was set aside as a layaway (CT-186, frame 14): then `layaway_id`.
+    sale_id: string | null;
+    layaway_id: string | null;
+    // «sale» or «layaway»: which operation this currency became. Every event before 2026-12-04
+    // lacks it and was a sale.
+    operation: "sale" | "layaway";
     currency: string;
     currencies_left: number;
     // Products the shopkeeper added on step 1/3 that the customer did not order
@@ -356,7 +475,15 @@ export type EventProps = {
   "Import Batch Finished": { batch_id?: string; clients_uploaded: number; clients_left: number };
   "Import Draft Answered": { choice: "resume" | "discard" };
 
-  "Signup Completed": { country: string; referral_source: string; email_confirmation_required: boolean };
+  // The two optional fields since 2026-12-09: whether this browser used the login screen's
+  // calculator before signing up, and that use's anonymous id (lib/analytics/login-calculator.ts).
+  "Signup Completed": {
+    country: string;
+    referral_source: string;
+    email_confirmation_required: boolean;
+    used_login_calculator?: boolean;
+    login_calculator_id?: string;
+  };
   "Signup Rejected": { reason: string };
   "Login Completed": { new_device?: boolean; second_factor?: boolean };
   // C1 of PL-22: the optional code by WhatsApp (email as fallback). `purpose` is which door
@@ -429,6 +556,9 @@ export type EventProps = {
   "Product Tips Changed": { enabled: boolean; source: "settings" | "email_link" };
   // CT-182, 2026-11-23. The switch in Mi negocio; sent by the server after it saved.
   "Barcodes Setting Changed": { enabled: boolean };
+  // CT-186, 2026-12-08. The layaway notices' own switch (Mi negocio) or the box in the layaway
+  // payment (frame 1g); sent by the server after it saved.
+  "Layaway Notices Changed": { enabled: boolean; source: "settings" | "payment_box" };
   // CT-182, 2026-11-23. One per code read (camera or gun), where it was read, and what it
   // turned out to be. A browser event: a floor, not a count.
   "Barcode Scanned": {
@@ -447,7 +577,7 @@ export type EventProps = {
   "Transaction Detail Opened": { kind: "movement" | "cash_sale" };
   // `kind` since 2026-11-09, when a cash sale got its own «Compartir»: the same
   // values as «Transaction Detail Opened», so shares compare to opens.
-  "Transaction Shared": { method: "native" | "clipboard"; kind: "movement" | "cash_sale" };
+  "Transaction Shared": { method: "native" | "clipboard"; kind: "movement" | "cash_sale" | "layaway" };
 
   "Search Performed": { screen: string; query_type: "text" | "transaction_code"; query_length: number; results_count: number };
   "Search Result Selected": { screen: string; result_type: "client" | "transaction" };
@@ -455,9 +585,12 @@ export type EventProps = {
   "History Filtered": { filter: "type" | "status" | "date" | "clear_date" | "currency"; value?: string };
   "Report Filter Applied": { filter: "client" | "product" | "supplier" };
 
-  "Home Card Tapped": { card: "balance" | "sales" | "orders"; destination: string };
+  "Home Card Tapped": { card: "balance" | "sales" | "layaways" | "orders"; destination: string };
   "Balance Visibility Toggled": { card: "balance" | "sales"; visible: boolean };
   "Calculator Used": { action: "opened" | "shared" };
+  // The login screen's calculator, used with no account (2026-12-09). Filed under
+  // `anonymous-calc-<id>`; why, and how it joins the signup: lib/analytics/login-calculator.ts.
+  "Login Calculator Used": { action: "opened" | "shared"; known_device: boolean };
   "Notifications Opened": { items_count: number };
   "Notification Tapped": { notification_type: string; action: "view" | "view_product" | "view_order" | "restore" };
   "Install Banner Shown": { mode: "prompt" | "steps" };
@@ -471,6 +604,19 @@ export type EventProps = {
   "AI Report Viewed": { degraded: boolean };
   "Unsaved Changes Answered": { choice: "stay" | "leave" | "save_and_leave"; screen: string };
   "Account Paused Screen Viewed": { screen: string };
+  // THE MAX PLAN NOTICE (2026-12-03). BUSINESS QUESTION, the owner's, approved that day:
+  // «¿cuántos tenderos de Pro quieren más de una foto, y cuántos de ellos escriben para
+  // activar Max?». Many views and few taps: the price or the offer is not convincing, and
+  // that decides what goes into Max next. Few views: the cap is not what holds the catalogue
+  // back. `feature` says which limit raised it, so the layaway notice (1f) can send the same
+  // pair. `store_app` because inside the Play Store app there is no button to tap, so those
+  // views cannot turn into taps and must be left out of the ratio.
+  //
+  // Browser-side gestures (`track`), filed under the owner: a FLOOR, not a count -- a tab
+  // closed at the wrong moment loses the event. The real conversion is the plan change
+  // recorded in /admin (`subscription_events`).
+  "Max Upsell Viewed": { feature: MaxUpsellFeature; store_app: boolean };
+  "Max Upsell Contact Tapped": { feature: MaxUpsellFeature };
 
   // ── The client's side: filed under the owner. `viewer_signed_in` marks a visit
   // from someone with a session, usually the shopkeeper opening their own link. ──
@@ -498,6 +644,14 @@ export type EventProps = {
   "AI Report Rated": Loose;
   // Owner's request of 2026-11-17: a link per recommendation. See reportes-asistente.tsx.
   "Assistant Link Clicked": { enlace: string; posicion: number };
+  // v0.16.0 (2026-12-07): going into a past close. A month picked in the month card's selector,
+  // a week opened from a month's sheet, a day opened from a week's sheet. `current`: the span
+  // holds today. Business question next to its calls in `reportes-cierres-sheet.tsx`.
+  "Report Close Level Opened": {
+    level: "month" | "week" | "day";
+    source: "month_selector" | "month_sheet" | "week_sheet";
+    current: boolean;
+  };
   // Two buttons, one event. `shared_balance`: the balance link, sent by
   // `app/api/share-contact/route.ts`, where its business question is written.
   // `catalog`: the catalogue's header since v0.14.0, sent through `/api/public-event`;

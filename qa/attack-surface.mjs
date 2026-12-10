@@ -211,6 +211,17 @@ export const MANIFEST = {
     account_feedback: { via: "none" },
     account_commercial_events: { via: "none" },
     plans: { via: "none" },
+    // 236-238 (CT-186): the layaway. Read-only to the owner (select grant, no write grant); every
+    // write goes through its definer functions. `layaways` carries `owner_id`; the six children
+    // reach the owner through it, so qa:attack plants one layaway of B's with a row in each and
+    // reads them by `layaway_id`.
+    layaways: { via: "owner" },
+    layaway_lines: { via: "layaway" },
+    layaway_installments: { via: "layaway" },
+    layaway_payments: { via: "layaway" },
+    layaway_deadline_changes: { via: "layaway" },
+    layaway_cancellations: { via: "layaway" },
+    layaway_retentions: { via: "layaway" },
     product_currencies: { via: "product" },
     product_hides: { via: "owner" },
     // 184: one per product; the composite key keeps a product off another owner's
@@ -454,6 +465,34 @@ export const MANIFEST = {
     get_shared_days_since_payment: "public",
     // the client's link, by token
     get_shared_open_charges: "public",
+    // 241 (CT-186, stage 6): the client's layaways, by token. Resolves the client through
+    // share_links and returns only his layaways; an unknown token returns null. The detail page
+    // looks the layaway up inside this answer, never by the id in the URL alone.
+    get_shared_layaways: "public",
+    // 236-239 (CT-186): the owner's layaway writes. Each one finds the layaway by id AND
+    // `owner_id = auth.uid()` and refuses another owner's with `apartado_no_encontrado`; qa:attack
+    // runs all six against B's layaway with real arguments and reads B's rows afterwards.
+    // `layaway_book` is internal: revoked from every session (237).
+    create_layaway: "owner",
+    add_layaway_payment: "owner",
+    deliver_layaway: "owner",
+    cancel_layaway: "owner",
+    change_layaway_deadline: "owner",
+    trash_layaway: "owner",
+    restore_layaway: "owner",
+    layaway_book: "service",
+    // 235 (the Max plan): the photo cap. `product_photo_cap` takes any owner's id and is for the
+    // server; `my_product_photo_cap` answers only about auth.uid(). qa:fotos covers both.
+    product_photo_cap: "service",
+    my_product_photo_cap: "owner",
+    // 243 (CT-186, stage 7): the layaway's WhatsApp notices. Called only by the server with the
+    // service key (lib/whatsapp/layaway-notices.ts) or from inside other definer functions.
+    // Revoked from public, anon and authenticated.
+    layaway_as_json: "service",
+    layaway_notices_blocked_reason: "service",
+    layaway_notices_plan: "service",
+    layaway_notice_target: "service",
+    whatsapp_layaway_cuotas_candidatas: "service",
     // public catalogue, by token
     get_shared_product: "public",
     // 226: the logo for the balance link's preview card, by token. Read-only: it returns
@@ -479,6 +518,22 @@ export const MANIFEST = {
   actions: {
     "app/(app)/abonos/actions.ts#registrarAbonoDirigido": "cubierta: qa:abono-accion, abono dirigido a un fiado de OTRO dueño",
     "app/(app)/abonos/actions.ts#registrarAbonoRepartido": "atacada",
+    // CT-186: restores a layaway from the bin. It reads the row with `.eq("owner_id", user.id)`
+    // before calling `restore_layaway`, and that function refuses another owner's layaway.
+    // CT-186: the layaway's writes. All of them go through `abrir()`, which reads the layaway with
+    // `.eq("owner_id", user.id)` before any function runs, and the function behind each one refuses
+    // another owner's layaway again. Not attacked over HTTP: a successful control sends a Mixpanel
+    // event, and `abonarApartado`'s can send the client a WhatsApp. Their functions are attacked
+    // with B's real layaway in qa:attack, section 3b, and the rows of qa:apartados named here.
+    "app/(app)/apartados/actions.ts#abonarApartado": "cubierta: qa:apartados, fila 6b («ni puede abonarle»), y qa:attack, «A → B · apartado»",
+    "app/(app)/apartados/actions.ts#entregarApartado": "cubierta: qa:apartados, fila 14g («ni entregarlo»), y qa:attack, «A → B · apartado»",
+    "app/(app)/apartados/actions.ts#cancelarApartado": "cubierta: qa:apartados, fila 14h («ni cancelarlo»), y qa:attack, «A → B · apartado»",
+    "app/(app)/apartados/actions.ts#cambiarFechaLimite": "cubierta: qa:attack, «A → B · apartado» (cambiarle la fecha límite al apartado de B)",
+    "app/(app)/apartados/actions.ts#eliminarApartado": "cubierta: qa:apartados, fila 14f («otro dueño no puede mandarlo a la papelera»), y qa:attack, «A → B · apartado»",
+    // The owner's own switch: no id from the browser, it writes `owners` with `.eq("id", user.id)`.
+    "app/(app)/apartados/actions.ts#cambiarAvisosDeApartado": "atacada",
+    "app/(app)/apartados/actions.ts#leerAvisosDeApartado": "atacada",
+    "app/(app)/apartados/actions.ts#restaurarApartado": "cubierta: qa:apartados, fila 19h («otro dueño no puede restaurarlo»)",
     // C2 of PL-22: unauthenticated by design, one-use token in, three fixed sentences out.
     // qa:new-device drives the function it calls with an invented, a used and an expired
     // token, and proves anon cannot call it; the action adds no decision of its own.
@@ -593,6 +648,16 @@ export const MANIFEST = {
     // v0.13.0: the red dot on «Reportes». No argument: it resolves the session itself.
     "app/(app)/reportes/actions.ts#getAssistantNoteUnread": "atacada",
     "app/(app)/reportes/actions.ts#guardarUmbralDeStock": "atacada",
+    // v0.16.0: the close drill-down (a month, its weeks, a week's days, one day). They take
+    // only dates; the owner comes from the session and every read filters by it.
+    "app/(app)/reportes/actions.ts#cargarCierreDeMes": "atacada",
+    "app/(app)/reportes/actions.ts#cargarSemanasDelMes": "atacada",
+    "app/(app)/reportes/actions.ts#cargarDiasDeLaSemana": "atacada",
+    "app/(app)/reportes/actions.ts#cargarDiaDelCierre": "atacada",
+    // CT-186: sets a layaway aside from the sale's payment step. The client is read with
+    // `.eq("owner_id", user.id)` before `create_layaway`, which refuses a client that is not
+    // the caller's.
+    "app/(app)/ventas/actions.ts#crearApartado": "cubierta: qa:apartados, fila 6c («ni crear uno con un cliente que no es suyo»)",
     "app/(app)/ventas/actions.ts#buscarProductosParaVenta": "atacada",
     // v0.13.0: the currencies and rates of the caller's own business. No argument.
     "app/(app)/ventas/actions.ts#contextoParaMonto": "atacada",
@@ -623,12 +688,18 @@ export const MANIFEST = {
     "app/forgot-password/actions.ts#requestPasswordReset": "excluida: manda correos reales a través de Supabase Auth, y su abuso lo frena el límite de Supabase",
     "app/login/actions.ts#login": "atacada",
     "app/reset-password/actions.ts#resetPassword": "atacada",
+    // 2026-12-08, HttpOnly cookie: the recovery link's tokens become the session on the server.
+    "app/reset-password/actions.ts#beginRecoverySession": "cubierta: qa:subidas-firmadas, filas 3a-3d (fichas o código inventados: sin sesión)",
     "app/s/[token]/actions.ts#acceptWhatsappConsent": "atacada",
     "app/s/[token]/actions.ts#revokeWhatsappConsent": "atacada",
     "app/s/[token]/actions.ts#submitDocumentId": "atacada",
     "app/s/[token]/actions.ts#submitFeedback": "atacada",
     "app/s/[token]/actions.ts#uploadProfilePicture": "atacada",
     "app/signup/actions.ts#signup": "excluida: crea cuentas y manda correos reales a través de Supabase Auth",
+    // 2026-12-08, HttpOnly cookie: the browser has no session, so the server signs each upload
+    // and removes the leftovers. Two layers: the own-folder check in code and Storage's policy.
+    "lib/storage/signed-upload-actions.ts#signUpload": "cubierta: qa:subidas-firmadas, filas 1b-1h (carpeta de otro dueño, «..», bucket ajeno, sin sesión)",
+    "lib/storage/signed-upload-actions.ts#removeUploads": "cubierta: qa:subidas-firmadas, filas 2a-2b (el archivo de otro dueño sigue ahí)",
   },
 
   // Routes under app/api and what stops a stranger.
@@ -658,6 +729,12 @@ export const MANIFEST = {
     // token in, `{ usdt }` out; an unknown token gets the same null as «no price». Reads the
     // 60-second cache shared with /api/usdt, behind 120 calls per link per hour.
     "/api/share-usdt": "public",
+    // The login screen's calculator (2026-12-09), used by people with no account at all.
+    // public-usdt: nothing in, the same public price out, cached at the edge for 60 s.
+    // login-calculator-event: an action from a closed list in, 204 out whatever happens,
+    // same-origin only, capped per address; it can inflate a Mixpanel count, nothing else.
+    "/api/public-usdt": "public",
+    "/api/login-calculator-event": "public",
   },
 
   buckets: {

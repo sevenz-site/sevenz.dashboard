@@ -1,13 +1,14 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { fileToPhotoAndThumbnail } from "@/lib/image";
+import { uploadFile } from "@/lib/storage/upload";
 import {
   PRODUCT_THUMBNAIL_QUALITY,
   PRODUCT_THUMBNAIL_WIDTH,
   productThumbnailPath,
 } from "@/lib/supabase/storage";
 
-// UPLOADS ONE PRODUCT PHOTO AND ITS THUMBNAIL, from the browser, with the shopkeeper's
-// own session. Returns the photo's path, which is what gets saved on the product.
+// UPLOADS ONE PRODUCT PHOTO AND ITS THUMBNAIL, from the browser, through upload URLs the
+// server signs for the shopkeeper (lib/storage/upload.ts, since the session cookie became
+// HttpOnly on 2026-12-08). Returns the photo's path, which is what gets saved on the product.
 //
 // ONE FUNCTION FOR EVERY DOOR. Two inputs upload product photos -- the wizard's
 // (`product-photos-input.tsx`) and the quick sheet's inside a sale
@@ -27,23 +28,20 @@ import {
 //
 // A YEAR OF CACHE ON THE THUMBNAIL: its name carries the photo's uuid and it is never
 // rewritten, so a phone on a weak signal does not ask for it again.
-export async function uploadProductPhoto(supabase: SupabaseClient, ownerId: string, file: File): Promise<string> {
+export async function uploadProductPhoto(ownerId: string, file: File): Promise<string> {
   const { photo, thumbnail } = await fileToPhotoAndThumbnail(file, {
     width: PRODUCT_THUMBNAIL_WIDTH,
     quality: PRODUCT_THUMBNAIL_QUALITY,
   });
   const path = `${ownerId}/${crypto.randomUUID()}.jpg`;
-  const { error } = await supabase.storage.from("product-photos").upload(path, photo, {
-    contentType: "image/jpeg",
-  });
-  if (error) throw error;
+  await uploadFile("product-photos", path, photo, { contentType: "image/jpeg" });
 
   if (thumbnail) {
     try {
-      const { error: thumbnailError } = await supabase.storage
-        .from("product-photos")
-        .upload(productThumbnailPath(path), thumbnail, { contentType: "image/jpeg", cacheControl: "31536000" });
-      if (thumbnailError) console.error("[uploadProductPhoto] thumbnail:", thumbnailError.message);
+      await uploadFile("product-photos", productThumbnailPath(path), thumbnail, {
+        contentType: "image/jpeg",
+        cacheControl: "31536000",
+      });
     } catch (thumbnailError) {
       console.error("[uploadProductPhoto] thumbnail threw:", thumbnailError);
     }

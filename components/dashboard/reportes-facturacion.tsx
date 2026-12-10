@@ -27,10 +27,14 @@ import { MetodosDePago } from "@/components/dashboard/reportes-metodos-de-pago";
 import {
   BotonDelOjo,
   ReportesCierreDelDia,
+  ReportesCierreDeLaSemana,
   ReportesCierreDelMes,
   type DesgloseDelCierre,
 } from "@/components/dashboard/reportes-cierre-del-mes";
 import type { CierreDelDia, CierreDelMes, FilaDelDia } from "@/lib/reports/cierre-del-mes";
+import type { PorLibro } from "@/lib/reports/abonos-a-apartados";
+import { layawayWords } from "@/lib/layaways/naming";
+import type { MesDelSelector, Tramo } from "@/lib/reports/cierres-por-tramo";
 import type {
   ClavePlazo,
   ClienteDePlazo,
@@ -42,8 +46,9 @@ import type {
 // LA PESTAÑA «FACTURACIÓN» — frame `1502:10283`
 //
 // Since the owner's frame of 2026-11-17 (2189:28237), in this order: the day's and the month's
-// close, Por cobrar, Ventas de contado, Transacciones, Abonos, Fiados, Devoluciones, Pedidos,
-// Métodos de pago, Plazos de pago and Mejores pagadores. Where each figure comes from, and the
+// close, Por cobrar, Ventas de contado, Métodos de pago (moved up on 2026-12-09), Abonos a
+// apartados (CT-186, 2026-12-06), Transacciones, Abonos, Fiados, Devoluciones, Pedidos, Plazos
+// de pago and Mejores pagadores. Where each figure comes from, and the
 // decisions the mock does not take, is in `lib/reports/facturacion.ts`.
 // ═══════════════════════════════════════════════════════════════════════
 
@@ -261,23 +266,50 @@ function TituloDeBloque({
 export function ReportesFacturacion({
   datos,
   periodoTexto,
+  rangoTotal,
   tasas,
   cierreDelDia,
   desgloseDelDia,
   ventasDelDia,
   cierreDelMes,
   desgloseDelMes,
+  mesInicial,
+  meses,
+  mesDelWhatsapp,
+  semana,
+  cierreDeLaSemana,
+  desgloseDeLaSemana,
+  cierreAbierto,
   country,
+  abonosAApartados,
 }: {
   datos: Facturacion;
+  /**
+   * «Abonos a apartados» for the period (`lib/reports/abonos-a-apartados.ts`). Null: not drawn --
+   * the read failed, or the business never set anything aside.
+   */
+  abonosAApartados: PorLibro | null;
+  /**
+   * Which close's sheet starts open: none, unless the page was reached through a close's own
+   * anchor, e.g. the `cierre_mensual` WhatsApp (cards with a sheet since 2026-12-09; until then
+   * accordions, and the day's started open).
+   */
+  cierreAbierto: "dia" | "semana" | "mes" | null;
   /** Today so far, and its sales (`lib/reports/cierre-del-mes.ts`). Null: not drawn. */
   cierreDelDia: CierreDelDia | null;
   /** The four types of each close (Facturación's own arithmetic over its span). */
   desgloseDelDia: DesgloseDelCierre | null;
   desgloseDelMes: DesgloseDelCierre | null;
   ventasDelDia: FilaDelDia[];
-  /** The last closed month. Null: not drawn. */
+  /** The current month's close, the month card's. Null: not drawn. */
   cierreDelMes: CierreDelMes | null;
+  mesInicial: MesDelSelector;
+  meses: MesDelSelector[];
+  mesDelWhatsapp: { year: number; month: number };
+  /** This week, Monday to today (2026-12-07). Null: not drawn. */
+  semana: Tramo;
+  cierreDeLaSemana: Omit<CierreDelMes, "mes"> | null;
+  desgloseDeLaSemana: DesgloseDelCierre | null;
   country: string | null;
   /**
    * Bs por dólar y por euro, para la segunda línea de cada tarjeta.
@@ -290,6 +322,10 @@ export function ReportesFacturacion({
   // así que las frases lo pegan tal cual. Escribir «en {periodoTexto}» daba
   // «en del 28 sep al 27 oct», que se vio en pantalla el 2026-10-27.
   periodoTexto: string;
+  // No date chosen in the filter: the four «state» metrics read today's state,
+  // as before 2026-12-08, and their copy says so. A legacy `?periodo=7d` counts
+  // as no date here (see `estadoEnRango` in the page).
+  rangoTotal: boolean;
 }) {
   // ── EL OJO TACHADO DEL FRAME (nodo `1502:10315`) ──────────────────
   //
@@ -375,30 +411,54 @@ export function ReportesFacturacion({
       {/* ══ LOS CIERRES — owner's request of 2026-11-17 (frame 2189:28187) ══════════════
           At the top, under the assistant: «Cierre del día» (today so far) and «Cierre de …»
           (the last closed month, moved here from Inventario). Each is null when it could not
-          be read or a client is picked; see `app/(app)/reportes/page.tsx`. */}
+          be read or a client is picked; see `app/(app)/reportes/page.tsx`.
+          SINCE 2026-12-09 (frame 2560:21828) they are three cards under a «Cierres» title that
+          carries the eye, and each opens its sheet. ON THE WEB, THE THREE IN A ROW (owner's
+          answer that day, «Tres en una fila»): they fit side by side and read at one glance. */}
+      {cierreDelDia || cierreDeLaSemana || cierreDelMes ? (
+        <TituloDeBloque texto="Cierres" accion={<BotonDelOjo oculto={oculto} onClick={alternarOculto} />} />
+      ) : null}
+      <div className="grid gap-3 md:grid-cols-3">
       {cierreDelDia ? (
-        <section id="cierre-del-dia" className="flex scroll-mt-28 flex-col pt-3">
+        <section id="cierre-del-dia" className="flex scroll-mt-28 flex-col">
           <ReportesCierreDelDia
             cierre={cierreDelDia}
             desglose={desgloseDelDia}
             ventas={ventasDelDia}
+            abiertaAlInicio={cierreAbierto === "dia"}
             country={country}
             oculto={oculto}
-            onAlternarOculto={alternarOculto}
+          />
+        </section>
+      ) : null}
+      {/* The week, between the day and the month (frame 1 of section 2510:1206, 2026-12-07). */}
+      {cierreDeLaSemana ? (
+        <section id="cierre-de-la-semana" className="flex scroll-mt-28 flex-col">
+          <ReportesCierreDeLaSemana
+            cierre={cierreDeLaSemana}
+            desglose={desgloseDeLaSemana}
+            semana={semana}
+            abiertaAlInicio={cierreAbierto === "semana"}
+            country={country}
+            oculto={oculto}
           />
         </section>
       ) : null}
       {cierreDelMes ? (
-        <section id="cierre-del-mes" className="flex scroll-mt-28 flex-col pt-3">
+        <section id="cierre-del-mes" className="flex scroll-mt-28 flex-col">
           <ReportesCierreDelMes
             cierre={cierreDelMes}
             desglose={desgloseDelMes}
+            mesInicial={mesInicial}
+            meses={meses}
+            mesDelWhatsapp={mesDelWhatsapp}
+            abiertaAlInicio={cierreAbierto === "mes"}
             country={country}
             oculto={oculto}
-            onAlternarOculto={alternarOculto}
           />
         </section>
       ) : null}
+      </div>
 
       {/* ══ POR COBRAR ═══════════════════════════════════════════════════
           «Cartera» until 2026-11-17, renamed by the owner. THE ANCHOR STAYS `cartera`: the
@@ -448,8 +508,15 @@ export function ReportesFacturacion({
                 antes. El peor caso es un tendero que abre Reportes y cree
                 que casi nadie le debe. Lo del periodo lo contestan «Fiados»
                 y «Abonos», más abajo. */}
+            {/* SINCE 2026-12-08 IT FOLLOWS THE RANGE, but as «what was owed
+                when the range ended», not «debt born in the range». That is
+                what keeps the worst case above away: the debt from before is
+                still in the figure, and a range that ends today shows exactly
+                today's balance. */}
             <p className="text-xs leading-4 text-muted-foreground">
-              Total de lo que te deben. No cambia con el periodo que elijas.
+              {rangoTotal
+                ? "Total de lo que te deben."
+                : "Lo que te debían al final del periodo, incluida la deuda de antes."}
             </p>
           </div>
         )}
@@ -505,6 +572,69 @@ export function ReportesFacturacion({
         </section>
       ) : null}
 
+      {/* ══ MÉTODOS DE PAGO ═══════════════════════════════════════════ */}
+      {/* Owner's request of 2026-11-17: «¿Cuáles son los métodos de pago que generan mayor
+          ingreso?». See `MetodosDePago`.
+          RIGHT AFTER «VENTAS DE CONTADO» since 2026-12-09, owner's request: «sube "Métodos de
+          pago" arriba de la sección de "Abonos a apartados"». It sat after «Pedidos» until then.
+          In a shop with no layaways that block is not drawn, so this one follows «Ventas de
+          contado» and precedes «Transacciones». */}
+      <section id="metodos-de-pago" className="flex scroll-mt-28 flex-col">
+        <TituloDeBloque
+          texto="Métodos de pago"
+          subtitulo={`Lo que cobraste ${periodoTexto} con cada método, de mayor a menor. Ya descuenta lo que devolviste por cada uno.`}
+        />
+        <MetodosDePago libros={libros} porMetodo={datos.porMetodo} oculto={oculto} />
+      </section>
+
+      {/* ══ ABONOS A APARTADOS — frames 23 (`2424:26862`) and 23w (`2429:32376`), CT-186 ══════
+          Money received in the period that the business still holds for layaways not yet
+          delivered; the definition and its worst case are in `lib/reports/abonos-a-apartados.ts`.
+          IT CHANGES WITH THE PERIOD, owner's answer of 2026-12-06.
+
+          AFTER «VENTAS DE CONTADO»: the frame is a fragment and does not place it. Placed on
+          2026-12-06, when its money moved to «Ventas» on delivery; since 2026-12-08 that money is in
+          «Abonos» the day it comes in, and the block stays where the owner has already seen it.
+
+          The cards are the frame's own (12px label, flag and 16px semibold amount, bolívares of
+          today), not `TarjetaDeMonto`; the title uses `TituloDeBloque`, the style the owner set
+          for every block of this tab on 2026-11-17 (the frame writes it 16 semibold). */}
+      {abonosAApartados ? (
+        <section id="abonos-a-apartados" className="flex scroll-mt-28 flex-col">
+          <TituloDeBloque
+            texto={`Abonos a ${layawayWords(country).plural.toLowerCase()}`}
+            subtitulo={`Dinero recibido por ${layawayWords(country).plural.toLowerCase()} que todavía no se entregan.`}
+          />
+          <div className="flex flex-col gap-3">
+            <div className="flex gap-2">
+              {libros.map((l) => (
+                <div key={l} className="flex min-w-0 flex-1 flex-col gap-1.5 rounded-xl border p-3">
+                  <span className="text-xs text-muted-foreground">
+                    {libros.length > 1 ? `En ${NOMBRE_EN_PLURAL[l]}` : "Total"}
+                  </span>
+                  <Monto
+                    valor={abonosAApartados[l] ?? 0}
+                    libro={l}
+                    oculto={oculto}
+                    className="gap-1.5 text-base leading-5 font-semibold"
+                  />
+                  <EnBolivares valor={abonosAApartados[l] ?? 0} libro={l} oculto={oculto} tasas={tasas} />
+                </div>
+              ))}
+            </div>
+            {/* THE NOTE CHANGED ON 2026-12-08, AND IT IS NOT THE FRAME'S. Frame 23 said «Pasan a
+                "Ventas" el día que se entregan», true until the owner decided that day that each
+                layaway payment is income in «Abonos» the day it comes in («En "Abonos"»). This
+                block now answers a different question: how much of that money is still for goods
+                not handed over. Said in the report; the frame is owed. */}
+            <p className="rounded-lg bg-neutral-100 p-3 text-xs leading-4 text-brand-primary">
+              Ya cuentan en «Abonos» el día que se pagan. Aquí queda lo que todavía no se entrega. Si el{" "}
+              {layawayWords(country).lower} se cancela, lo devuelto sale de aquí y lo retenido queda.
+            </p>
+          </div>
+        </section>
+      ) : null}
+
       {/* ══ TRANSACCIONES ════════════════════════════════════════════ */}
       <section id="transacciones" className="flex scroll-mt-28 flex-col">
         <TituloDeBloque
@@ -531,29 +661,10 @@ export function ReportesFacturacion({
               { nombre: "Devolución", clase: "bg-warning" },
             ]}
           />
-          {/* «DE CONTADO Y FIADOS POR CATÁLOGO» — frame 2189:31547, owner's answer of
-              2026-11-17. The figure did not change: everything that went through catalogue
-              orders, credit and cash (his decision of 2026-10-29). Under «Ventas de contado»
-              it could read larger than the cash total beside it; the label now says what it
-              counts and the card lives with the counts. */}
-          <div className="flex gap-3">
-            {libros.map((l) => (
-              <TarjetaDeMonto
-                key={l}
-                rotulo="De contado y fiados por catálogo"
-                valor={datos.ventasPorCatalogo[l] ?? 0}
-                libro={l}
-                oculto={oculto}
-                tasas={tasas}
-                color="text-brand-sales"
-                // THE ICON IS «CATÁLOGO»'S IN THE BOTTOM BAR, owner's request of 2026-10-29:
-                // the frame specifies `package_2`, and `Package` is the one `mobile-nav.tsx`
-                // uses for the catalogue tab. Two drawings for the same thing on one screen ask
-                // him to learn two. The green stays.
-                icono={<Package className="size-4 text-brand-sales" aria-hidden />}
-              />
-            ))}
-          </div>
+          {/* NO «DE CONTADO Y FIADOS POR CATÁLOGO» CARDS SINCE v0.16.0. They lived here from
+              2026-11-17 (frame 2189:31547) until the owner removed them on 2026-12-08:
+              *«Cards "De contado y fiados por catálogo, elimínalas»*. The figure itself
+              (`ventasPorCatalogo`) is still computed: the assistant's facts read it. */}
         </div>
       </section>
 
@@ -580,9 +691,16 @@ export function ReportesFacturacion({
           </div>
           {/* WHAT WAS PAID WHEN LENDING COUNTS HERE TOO: a fiado with a first payment writes
               no abono movement, so without this that money was on no card of the screen. */}
+          {/* AND THE LAYAWAY PAYMENTS, since the owner's decision of 2026-12-08 («En "Abonos"»),
+              minus what went back when one was cancelled («Sí, se restan ese día»). Only said where
+              there are layaways, so a business that never set anything aside reads what it read. */}
           <p className="text-xs leading-4 text-muted-foreground">
             Lo que tus clientes pagaron de sus deudas, incluido lo que abonaron al momento de
-            fiar.
+            fiar
+            {abonosAApartados
+              ? `, y lo que abonaron a sus ${layawayWords(country).plural.toLowerCase()}, menos lo que devolviste al cancelarlos`
+              : ""}
+            .
           </p>
         </div>
       </section>
@@ -604,7 +722,11 @@ export function ReportesFacturacion({
             ))}
           </div>
           <p className="text-xs leading-4 text-muted-foreground">
-            Lo que fiaste {periodoTexto}. «Por cobrar», arriba, es lo que te deben en total.
+            {/* With a date chosen «Por cobrar» is the balance at the end of the range
+                (2026-12-08), so «lo que te deben en total» would be false there. */}
+            {rangoTotal
+              ? `Lo que fiaste ${periodoTexto}. «Por cobrar», arriba, es lo que te deben en total.`
+              : `Lo que fiaste ${periodoTexto}. «Por cobrar», arriba, es lo que te debían al final del periodo.`}
           </p>
         </div>
       </section>
@@ -642,7 +764,12 @@ export function ReportesFacturacion({
           24px with its label and the box icon on the first line; the money waiting, muted at
           16px with its flag, and the chevron on the second. */}
       <section id="pedidos" className="flex scroll-mt-28 flex-col">
-        <TituloDeBloque texto="Pedidos" />
+        <TituloDeBloque
+          texto="Pedidos"
+          // With a date chosen the card counts only the orders that arrived in it, so it can
+          // read less than the bell (2026-12-08). The line says which ones it counts.
+          subtitulo={rangoTotal ? undefined : `Los que llegaron ${periodoTexto} y aún no atiendes.`}
+        />
         <Link
           href="/productos/ordenes"
           className="flex flex-col gap-1 rounded-[10px] border px-3 py-3 transition-colors active:bg-accent"
@@ -672,23 +799,19 @@ export function ReportesFacturacion({
         </Link>
       </section>
 
-      {/* ══ MÉTODOS DE PAGO ═══════════════════════════════════════════ */}
-      {/* Owner's request of 2026-11-17: «¿Cuáles son los métodos de pago que generan mayor
-          ingreso?». After the money cards it splits, before the clients. See `MetodosDePago`. */}
-      <section id="metodos-de-pago" className="flex scroll-mt-28 flex-col">
-        <TituloDeBloque
-          texto="Métodos de pago"
-          subtitulo={`Lo que cobraste ${periodoTexto} con cada método, de mayor a menor. Ya descuenta lo que devolviste por cada uno.`}
-        />
-        <MetodosDePago libros={libros} porMetodo={datos.porMetodo} oculto={oculto} />
-      </section>
+      {/* «Métodos de pago» lived here, after «Pedidos», until 2026-12-09: see its block,
+          now under «Ventas de contado». */}
 
       {/* ══ PLAZOS DE PAGO ═══════════════════════════════════════════ */}
       {/* `id` + `scroll-mt-28`: el ancla sirve de poco si el titulo queda
           DEBAJO de la cabecera pegada, que mide 112px colapsada. Ver
           `lib/reports/secciones.ts`. */}
       <section id="plazos" className="flex scroll-mt-28 flex-col">
-        <TituloDeBloque texto="Plazos de pago" />
+        <TituloDeBloque
+          texto="Plazos de pago"
+          // With a date chosen, only the open fiados made in it (2026-12-08, migration 240).
+          subtitulo={rangoTotal ? undefined : `Solo los fiados que hiciste ${periodoTexto}.`}
+        />
         <div className="grid grid-cols-2 gap-3">
           {/* LOS CUATRO ICONOS Y SUS DOS COLORES salen del frame `1618:12530`,
               leído el 2026-10-27. No son decorativos: separan «hay que
@@ -726,7 +849,14 @@ export function ReportesFacturacion({
           // YA NO LLEVA EL PERIODO, porque la lista ya no depende de él: el
           // puntaje mide toda la historia del cliente. Prometer un rango que
           // no se aplica es la clase de rótulo que hace dudar de la cifra.
-          subtitulo="Tus clientes con mejor puntaje de crédito, de toda su historia contigo."
+          //
+          // WITH A DATE CHOSEN IT FOLLOWS IT (2026-12-08): only the fiados closed in the range
+          // are judged, and the line says so instead of promising the whole history.
+          subtitulo={
+            rangoTotal
+              ? "Tus clientes con mejor puntaje de crédito, de toda su historia contigo."
+              : `Tus clientes con mejor puntaje de crédito, contando los fiados que cerraron ${periodoTexto}.`
+          }
         />
         {datos.mejoresPagadores.length === 0 ? (
           <EmptyState
@@ -739,7 +869,11 @@ export function ReportesFacturacion({
             // arriba. Y dice la razón de verdad: el puntaje necesita fiados
             // CERRADOS para existir, así que un negocio joven --o uno que
             // solo vende de contado-- no tiene a nadie que calificar.
-            subtitle="Un cliente califica cuando ha cerrado algún fiado. Todavía no hay ninguno con historial suficiente."
+            subtitle={
+              rangoTotal
+                ? "Un cliente califica cuando ha cerrado algún fiado. Todavía no hay ninguno con historial suficiente."
+                : `Ningún cliente cerró un fiado ${periodoTexto}.`
+            }
           >
             {/* EL ESTADO VACÍO OFRECE LA ACCIÓN, no solo informa. Encargo del
                 dueño el 2026-10-27: *«al seleccionar el botón "Registrar

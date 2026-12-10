@@ -4,6 +4,7 @@ import { enviarAtencionSemanal } from "@/lib/whatsapp/cartera-attention";
 import { diaIsoEnColombia } from "@/lib/whatsapp/send";
 import { registrarLatido } from "@/lib/whatsapp/latido";
 import { sendInstallmentNotices } from "@/lib/whatsapp/installment-notices";
+import { sendLayawayInstallmentNotices } from "@/lib/whatsapp/layaway-notices";
 import { createServiceClient } from "@/lib/supabase/service";
 import { getRateHealth } from "@/lib/admin/rate-health";
 import { avisarTasaRetenida } from "@/lib/whatsapp/tasa-retenida";
@@ -122,6 +123,12 @@ export async function GET(request: Request) {
     // has to be a client notice, not the summary. The gate also keeps 50 for owners.
     const avisosDeCuota = await sendInstallmentNotices();
 
+    // THE LAYAWAY'S NOTICE BEFORE EACH INSTALLMENT (T4, CT-186), AFTER the fiado's on purpose:
+    // they share one weekly cap per phone (T-tope), and the day both are due the fiado's goes
+    // (owner's decision of 2026-11-30). Running second, this pass sees that send and holds its
+    // own. Never throws.
+    const avisosDeApartado = await sendLayawayInstallmentNotices();
+
     // Sin `detalle`: lleva ids de dueños y no tiene por qué existir en una
     // respuesta HTTP. Lo que hace falta para saber si la tanda fue bien son
     // los contadores; lo demás está en whatsapp_sends y en el log.
@@ -135,6 +142,7 @@ export async function GET(request: Request) {
       },
       atencion,
       avisosDeCuota,
+      avisosDeApartado,
       cuentasListas,
       pruebaPorVencer,
       avisosInactividad,

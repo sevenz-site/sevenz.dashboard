@@ -108,6 +108,8 @@ const PAGE_SIZE = 10;
 export function MovementHistoryList({
   movements,
   ventasDeContado = [],
+  ventasDeApartado = [],
+  country = null,
   token,
   ledger = null,
   titulo = null,
@@ -119,6 +121,10 @@ export function MovementHistoryList({
   // también mientras la migración `131` no esté corrida: la clave no viene y
   // la pantalla enseña lo de siempre en vez de romperse.
   ventasDeContado?: SharedVentaDeContado[];
+  // THE SALES THAT ARE A LAYAWAY'S DELIVERY, by id (migration 244, `get_shared_layaways`). Those
+  // rows read «Apartado entregado», as on the owner's side (2026-12-08). Empty before 244.
+  ventasDeApartado?: string[];
+  country?: string | null;
   // EL TOKEN DE LA DIRECCIÓN QUE EL CLIENTE YA TIENE ABIERTA. Cada fila lleva
   // a `/s/<token>/t/<id>` desde el 2026-10-19, cuando el detalle dejó de ser un
   // diálogo. Es lo único que hace falta para construir ese enlace, y el cliente
@@ -442,7 +448,8 @@ export function MovementHistoryList({
             return (
               <HistoryCard
                 key={`venta-${v.sale_id}-${v.currency ?? "cop"}`}
-                kind="contado"
+                kind={ventasDeApartado.includes(v.sale_id) ? "apartado" : "contado"}
+                country={country}
                 productos={v.lineas.map((l) => l.name)}
                 createdAt={v.created_at}
                 amount={Number(v.amount)}

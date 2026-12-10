@@ -267,6 +267,24 @@ export const PLANTILLAS_ESPERADAS = {
     cuerpo: ["client_name", "installment", "business_name", "days_overdue", "installment_due", "amount_due"],
     boton: "url_suffix",
   },
+  // THE LAYAWAY FAMILY (CT-186, stage 7), on the clients' number. All three approved by Meta and
+  // compared with their specs on 2026-12-08: the owner sent Kapso's previews (body line by line,
+  // bullets, footer, «Ver mi apartado») and Kapso's curls (parameter names and order, dynamic
+  // button on https://cliente.sevenz.site/s/{{1}}). `layaway_created` is the body corrected on
+  // 2026-12-06, closing on a fixed line after Meta rejected one ending in a variable.
+  // No code sends them yet: stage 7 wires them up behind Max and the owner's switch.
+  layaway_created: {
+    cuerpo: ["client_name", "business_name", "layaway_name", "products", "total", "paid", "deadline", "cancellation_terms"],
+    boton: "url_suffix",
+  },
+  layaway_ready_for_pickup: {
+    cuerpo: ["client_name", "layaway_name", "business_name", "payment_amount", "paid", "products"],
+    boton: "url_suffix",
+  },
+  layaway_installment_due: {
+    cuerpo: ["client_name", "installment", "layaway_name", "business_name", "due_date", "installment_due", "remaining"],
+    boton: "url_suffix",
+  },
 };
 
 /**

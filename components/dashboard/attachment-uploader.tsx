@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { Camera, Paperclip, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { createClient } from "@/lib/supabase/client";
+import { uploadFile } from "@/lib/storage/upload";
 import { fileToResizedBlob } from "@/lib/image";
 import { useIsMobile } from "@/hooks/use-mobile";
 
@@ -29,11 +29,7 @@ export function AttachmentUploader({
     try {
       const blob = await fileToResizedBlob(file);
       const path = `${ownerId}/${crypto.randomUUID()}.jpg`;
-      const supabase = createClient();
-      const { error } = await supabase.storage.from("attachments").upload(path, blob, {
-        contentType: "image/jpeg",
-      });
-      if (error) throw error;
+      await uploadFile("attachments", path, blob, { contentType: "image/jpeg" });
       onChange(path);
       setFileName(file.name);
     } catch (error) {

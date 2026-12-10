@@ -101,13 +101,28 @@ try {
   if (grBError) throw new Error(`promotion_groups: ${grBError.message}`);
   const { error: itBError } = await svc.from("promotion_group_items").insert({ owner_id: B.id, promotion_id: prB.id, group_id: grB.id, product_id: pB.id, kind: "exclude" });
   if (itBError) throw new Error(`promotion_group_items: ${itBError.message}`);
+  // CT-186 (v0.18.0): one layaway of B's with a row in each of its seven tables, so «A reads 0
+  // rows of B» is read against tables that hold B's rows, and section 3b has something to attack.
+  // Inserted with the service key on purpose: the owner has no write grant on any of them.
+  const lyIns = async (tabla, fila) => {
+    const { data, error } = await svc.from(tabla).insert(fila).select("*").single();
+    if (error) throw new Error(`${tabla}: ${error.message}`);
+    return data;
+  };
+  const lyB = await lyIns("layaways", { owner_id: B.id, client_id: cB.id, deadline: dia(30), installments: 1 });
+  const llB = await lyIns("layaway_lines", { layaway_id: lyB.id, name: "Línea apartada de B", quantity: 1, unit_price: 10, currency: "USD" });
+  await lyIns("layaway_installments", { layaway_id: lyB.id, number: 1, due_date: dia(30), currency: "USD", amount: 9 });
+  await lyIns("layaway_payments", { layaway_id: lyB.id, currency: "USD", amount: 1, is_initial: true, payment_method: "cash" });
+  await lyIns("layaway_deadline_changes", { layaway_id: lyB.id, previous_deadline: dia(20), new_deadline: dia(30), installments: 1 });
+  await lyIns("layaway_cancellations", { layaway_id: lyB.id, currency: "USD", held: 0 });
+  await lyIns("layaway_retentions", { layaway_id: lyB.id, currency: "USD", percent: 10, amount: 1 });
   const { data: cA } = await svc.from("clients").insert({ owner_id: A.id, name: "Cliente de A" }).select("id").single();
   const { data: mA } = await svc.from("movements").insert({ client_id: cA.id, created_by: A.id, type: "charge", amount: 50, currency: "USD", source: "manual" }).select("id").single();
 
   // Anything that comes back holding one of these leaked the victim.
-  const SECRETOS = ["Cliente de B", "Producto de B", "Pedido de B", "Línea de B", "12345678", tokB, B.email, "ZZ Attack b", "Pago móvil de B", "Promoción de B"];
+  const SECRETOS = ["Cliente de B", "Producto de B", "Pedido de B", "Línea de B", "12345678", tokB, B.email, "ZZ Attack b", "Pago móvil de B", "Promoción de B", "Línea apartada de B"];
   const filtra = (x) => { const t = JSON.stringify(x ?? ""); return SECRETOS.find((s) => t.includes(s)) ?? null; };
-  const DE_B = { owner: ["owner_id", B.id], id: ["id", B.id], client: ["client_id", cB.id], sale: ["sale_id", sB.id], product: ["product_id", pB.id], order: ["order_id", oB.id] };
+  const DE_B = { owner: ["owner_id", B.id], id: ["id", B.id], client: ["client_id", cB.id], sale: ["sale_id", sB.id], product: ["product_id", pB.id], order: ["order_id", oB.id], layaway: ["layaway_id", lyB.id] };
 
   // ── 1. Every table and view: a stranger, and A against B ─────────────
   for (const [tabla, { via }] of Object.entries(MANIFEST.tables)) {
@@ -224,6 +239,44 @@ try {
     const { data, error } = await f();
     const paso = !error && (Array.isArray(data) ? data.length > 0 : data?.ok === true);
     rec("A → B · escribir", n, paso ? "VULN" : "BLOQUEADO", error?.code ?? JSON.stringify(data)?.slice(0, 60));
+  }
+
+  // ── 3b. A against B's layaway (CT-186) ───────────────────────────────
+  // Each of the owner's layaway functions, with REAL arguments aimed at B's layaway, plus the two
+  // direct writes the grants must refuse. Two conditions for «BLOQUEADO», and both are read:
+  // B's seven tables are byte-identical afterwards (the verdict is the database, never the
+  // response), AND the refusal is the ownership one -- `apartado_no_encontrado`,
+  // `cliente_no_valido` or a 42501. Any other error means the call was malformed and refused for
+  // the wrong reason, so it attacked nothing: SIN PROBAR, which fails.
+  const fotoDeB = async () => {
+    const leer = (t, col) => svc.from(t).select("*").eq(col, lyB.id).order("created_at");
+    const partes = await Promise.all([
+      leer("layaways", "id"), leer("layaway_lines", "layaway_id"), leer("layaway_installments", "layaway_id"),
+      leer("layaway_payments", "layaway_id"), leer("layaway_deadline_changes", "layaway_id"),
+      leer("layaway_cancellations", "layaway_id"), leer("layaway_retentions", "layaway_id"),
+      svc.from("layaways").select("id").eq("client_id", cB.id),
+    ]);
+    return JSON.stringify(partes.map((r) => r.data));
+  };
+  const antesDeB = await fotoDeB();
+  const negadoPorDueno = (e) => !!e && (e.code === "42501" || /apartado_no_encontrado|cliente_no_valido|permission denied/i.test(e.message));
+  const ataquesAlApartado = [
+    ["abonarle al apartado de B", () => A.db.rpc("add_layaway_payment", { p_layaway_id: lyB.id, p_currency: "USD", p_amount: 1, p_entry_currency: "USD", p_entry_amount: 1, p_rate_used: null, p_payment_method: "cash", p_photo_path: null, p_description: null })],
+    ["entregar el apartado de B", () => A.db.rpc("deliver_layaway", { p_layaway_id: lyB.id, p_line_ids: [llB.id], p_charges: [] })],
+    ["cancelar el apartado de B", () => A.db.rpc("cancel_layaway", { p_layaway_id: lyB.id, p_cancelled_by: "client", p_moved_to_other_product: false, p_settlement: [], p_discard_added: [] })],
+    ["cambiarle la fecha límite al apartado de B", () => A.db.rpc("change_layaway_deadline", { p_layaway_id: lyB.id, p_deadline: dia(60), p_installments: 1, p_installment_rows: [{ number: 1, due_date: dia(60), currency: "USD", amount: 9 }], p_reason: "x" })],
+    ["mandar a la papelera el apartado de B", () => A.db.rpc("trash_layaway", { p_layaway_id: lyB.id, p_discard_added: [] })],
+    ["restaurar el apartado de B", () => A.db.rpc("restore_layaway", { p_layaway_id: lyB.id })],
+    ["crear un apartado con el cliente de B", () => A.db.rpc("create_layaway", { p_client_id: cB.id, p_deadline: dia(30), p_installments: 1, p_retentions: [], p_description: null, p_photo_path: null, p_catalog_order_id: null, p_lines: [{ product_id: null, name: "x", quantity: 1, unit_price: 1, currency: "USD" }], p_installment_rows: [{ number: 1, due_date: dia(30), currency: "USD", amount: 1 }], p_initial_payment: [] })],
+    ["marcar entregado el apartado de B a mano", () => A.db.from("layaways").update({ status: "delivered" }).eq("id", lyB.id).select("id")],
+    ["anotar un abono a mano en el apartado de B", () => A.db.from("layaway_payments").insert({ layaway_id: lyB.id, currency: "USD", amount: 1 }).select("id")],
+  ];
+  for (const [n, f] of ataquesAlApartado) {
+    const { data, error } = await f();
+    const intacto = (await fotoDeB()) === antesDeB;
+    const filas = Array.isArray(data) ? data.length : 0;
+    const veredicto = !intacto || filas > 0 ? "VULN" : negadoPorDueno(error) || (!error && filas === 0) ? "BLOQUEADO" : "SIN PROBAR";
+    rec("A → B · apartado", n, veredicto, !intacto ? "cambió el apartado de B" : error ? `${error.code} ${error.message.slice(0, 60)}` : `${filas} filas`);
   }
 
   // ── 4. A against its own limits ──────────────────────────────────────

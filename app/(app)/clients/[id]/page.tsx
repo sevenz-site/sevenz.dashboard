@@ -30,6 +30,10 @@ import { combinedBalanceUsd } from "@/lib/exchange-rate/convert";
 import { formatBalanceSummary, type LedgerDisplay } from "@/lib/exchange-rate/movement-display";
 import type { MovementRateContext } from "@/lib/exchange-rate/convert";
 import { withReturns } from "@/lib/returns/read";
+import { ApartadoTarjeta } from "@/components/dashboard/apartado-tarjeta";
+import { loadLiveLayawayCards } from "@/lib/layaways/load-cards";
+import { layawayWords } from "@/lib/layaways/naming";
+import type { LayawayCard } from "@/lib/layaways/cards";
 import { claveDeLibro } from "@/lib/sale-lines";
 import {
   CLIENT_STATUS_BADGE_CLASS,
@@ -372,6 +376,12 @@ export default async function ClientDetailPage({
         </BalanceRowCard>
       )}
 
+      {/* «APARTADOS», UNDER THE BALANCE CARDS (frame 5, CT-186 stage 5). Streamed: the rest of
+          the profile does not wait for it. Draws nothing when the client has no live layaway. */}
+      <Suspense fallback={null}>
+        <ApartadosDelCliente clientId={id} ownerId={user!.id} country={ownerCountry} />
+      </Suspense>
+
       <div className="rounded-lg border bg-muted/30 px-3 py-2">
         <ClientFlagControl
           clientId={client.id}
@@ -405,6 +415,7 @@ export default async function ClientDetailPage({
           // —cuántos días lleva sin abonar nada—, así que no cabe en una
           // consulta de movimientos: baja de aquí, donde ya está leído.
           diasSinPagar={clientSummary?.days_since_payment ?? 0}
+          country={ownerCountry}
         />
       </Suspense>
 
@@ -469,6 +480,45 @@ function BalanceRowCard({
         </div>
       ) : null}
     </div>
+  );
+}
+
+// THE CLIENT'S LIVE LAYAWAYS (frame 5, `2424:24240`; web 5w). Only the live ones: owner's decision
+// of 2026-12-06, «Solo los vivos» -- a delivered one already shows as sales in the history and a
+// cancelled one as returns. Newest first, as the frame orders them (1 dic above 20 nov).
+//
+// THE FOOTNOTE IS THE FRAME'S and it matters: the cards sit right under «Por cobrar», and a figure
+// called «Falta para retirar» next to it reads as more debt unless something says it is not.
+async function ApartadosDelCliente({
+  clientId,
+  ownerId,
+  country,
+}: {
+  clientId: string;
+  ownerId: string;
+  country: OwnerCountry;
+}) {
+  const supabase = await getRequestClient();
+  let cards: LayawayCard[];
+  try {
+    cards = await loadLiveLayawayCards(supabase, ownerId, { country, clientId });
+  } catch (e) {
+    console.error("[ficha] apartados:", e instanceof Error ? e.message : e);
+    // Said, not hidden: an empty section would read as «no layaways», which may be false.
+    return <p className="text-xs text-muted-foreground">No se pudieron cargar los apartados. Recarga la página.</p>;
+  }
+  if (cards.length === 0) return null;
+  const words = layawayWords(country);
+  return (
+    <section className="flex flex-col gap-3">
+      <h2 className="text-base font-semibold">{words.plural}</h2>
+      {[...cards]
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map((c) => (
+          <ApartadoTarjeta key={c.id} card={c} country={country} titulo="fecha" />
+        ))}
+      <p className="text-xs text-muted-foreground">No suma a «Por cobrar»: un {words.lower} no es deuda.</p>
+    </section>
   );
 }
 
@@ -599,10 +649,12 @@ async function MovementHistory({
   clientId,
   ledger,
   diasSinPagar,
+  country,
 }: {
   clientId: string;
   ledger: LedgerDisplay | null;
   diasSinPagar: number;
+  country: OwnerCountry;
 }) {
   const supabase = await getRequestClient();
 
@@ -636,7 +688,7 @@ async function MovementHistory({
   // directas no están apareciendo en el historial de movimiento del cliente».
   const { data: ventasCrudas } = await supabase
     .from("sales")
-    .select("id, created_at, transaction_code")
+    .select("id, created_at, transaction_code, layaway_id")
     .eq("client_id", clientId)
     .is("deleted_at", null)
     .order("created_at", { ascending: false });
@@ -687,7 +739,11 @@ async function MovementHistory({
       (productosPorVenta[clave] ??= []).push(l.name as string);
     }
     ventasDeContado = filasDeContado(
-      (ventasCrudas ?? []).map((v) => ({ id: v.id as string, created_at: v.created_at as string })),
+      (ventasCrudas ?? []).map((v) => ({
+        id: v.id as string,
+        created_at: v.created_at as string,
+        layaway_id: (v.layaway_id as string | null) ?? null,
+      })),
       pagos ?? [],
       lineasDeVenta ?? [],
       clavesConCargo,
@@ -741,6 +797,7 @@ async function MovementHistory({
         pendientePorFiado={pendientePorFiadoMapa}
         diasSinPagar={diasSinPagar}
         productosPorVenta={productosPorVenta}
+        country={country}
       />
     </div>
   );

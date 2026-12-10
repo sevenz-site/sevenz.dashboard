@@ -6,6 +6,7 @@ import {
   bloquear,
   borrarComprobante,
   cambiarPlan,
+  currentPlanCode,
   darDemo,
   desbloquear,
   guardarComprobante,
@@ -14,6 +15,7 @@ import {
   subirComprobante,
   type Periodicidad,
 } from "@/lib/admin/subscriptions";
+import { isPaidPlan, planLabel } from "@/lib/plans";
 
 // Cada acción vuelve a pasar por requireSuperadmin(), aunque el layout ya lo
 // haga.
@@ -130,6 +132,17 @@ export async function accionCambiarPlan(
   const precio = precioRaw === "" ? null : Number(precioRaw);
   if (precio !== null && (!Number.isFinite(precio) || precio < 0)) {
     return { error: "El precio no es un número válido.", ok: false };
+  }
+
+  // A NEW PAID PLAN ALWAYS ASKS ITS PRICE. Owner's rule of 2026-12-03: «when an user change
+  // to a new plan (upgrade or downgrade) from admin/ system needs to ask the price». The form
+  // used to start with the account's current price, so moving a $19.50 Pro to Max and
+  // pressing Confirm saved Max at $19.50; an empty field silently took the catalogue's. Here
+  // as well as in the form, because an action is an endpoint anyone signed in can post to.
+  // Kept optional when the plan stays the same (a new period, say), and for Free, a gift.
+  // Zero is refused too: on a paid plan it would be the silent gift the comment above names.
+  if (isPaidPlan(plan) && plan !== (await currentPlanCode(ownerId)) && !(precio !== null && precio > 0)) {
+    return { error: `Escribe el precio que pagará este negocio en ${planLabel(plan)}.`, ok: false };
   }
 
   const { error, eventoId } = await cambiarPlan(ownerId, plan, email, periodicidad, precio, notas);

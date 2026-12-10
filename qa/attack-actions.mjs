@@ -485,11 +485,17 @@ try {
     ...[["actions.ts#getNotifications"], ["actions.ts#getUnreadNotificationCount"], ["actions.ts#completeOnboarding"], ["productos/actions.ts#getOrCreateCatalogLink"], ["ventas/actions.ts#resolverMostrador"],
         ["profile/actions.ts#registrarPreguntaAvisos"], ["profile/actions.ts#registrarAvisoDelResumen"],
         // v0.13.0: three reads of the caller's own business, with no argument.
-        ["reportes/actions.ts#getAssistantNoteUnread"], ["ventas/actions.ts#contextoParaMonto"], ["ventas/actions.ts#monedasDelNegocio"]].map(([k]) => ({
+        ["reportes/actions.ts#getAssistantNoteUnread"], ["ventas/actions.ts#contextoParaMonto"], ["ventas/actions.ts#monedasDelNegocio"],
+        // CT-186 (v0.18.0): the layaway notices' setting of the caller's own business.
+        ["apartados/actions.ts#leerAvisosDeApartado"]].map(([k]) => ({
       clave: P(k), fase: 2, ataques: [["un anónimo la llama", null, () => []]], control: [A.cookie, () => []],
     })),
     { clave: P("actions.ts#recordImportNotification"), fase: 2, ataques: [["un anónimo la llama", null, () => [{ fileName: "zz", status: "done", movementsCount: 1 }]]], control: [A.cookie, () => [{ fileName: "zz", status: "done", movementsCount: 1 }]] },
     { clave: P("profile/actions.ts#changePassword"), fase: 2, ataques: [["un anónimo la llama", null, () => [null, fd({ new_password: "zzZZ1234!x", confirm_password: "zzZZ1234!x" })]]], control: [A.cookie, () => [null, fd({ new_password: "zzZZ1234!x", confirm_password: "zzZZ1234!x" })]] },
+    // CT-186 (v0.18.0): the layaway notices' switch. It takes no id, so the attack that exists is
+    // calling it without a session; it emits «Layaway Notices Changed» when it works, so its control
+    // is its sibling reader, behind the same session check.
+    { clave: P("apartados/actions.ts#cambiarAvisosDeApartado"), fase: 2, ataques: [["un anónimo la llama", null, () => [false, "settings"]]], control: null, hermana: P("apartados/actions.ts#leerAvisosDeApartado"), sinControl: "manda un evento a Mixpanel al salir bien; su control es leerAvisosDeApartado (misma sesión)" },
     { clave: P("profile/actions.ts#guardarAvisosWhatsapp"), fase: 2, ataques: [["un anónimo la llama", null, () => [false, "zz"]]], control: [A.cookie, () => [false, "zz"]] },
     // «Consejos de Sevenz» (migration 217). The control runs with A's cookie, so a missing
     // column or grant shows up as a failed control.
@@ -513,6 +519,13 @@ try {
     { clave: P("profile/actions.ts#deletePaymentMethod"), fase: 2, orden: 40, ataques: [["borra el método de pago de B", A.cookie, () => [ctx.pmB]]], control: [A.cookie, () => [ctx.pmA]],
       exitoAsync: async (r) => funciono(r) && (await svc.from("owner_payment_methods").select("id").eq("id", ctx.pmA)).data?.length === 0 },
     { clave: P("reportes/actions.ts#guardarUmbralDeStock"), fase: 2, ataques: [["un anónimo la llama", null, () => [3]]], control: [A.cookie, () => [3]] },
+    // v0.16.0: the close drill-down. No id from the browser, only dates: the attack that
+    // exists is calling them without a session. The control reads A's own closes.
+    ...[["reportes/actions.ts#cargarCierreDeMes", [2026, 11]], ["reportes/actions.ts#cargarSemanasDelMes", [2026, 11]],
+        ["reportes/actions.ts#cargarDiasDeLaSemana", ["2026-11-02", "2026-11-08", true]], ["reportes/actions.ts#cargarDiaDelCierre", ["2026-11-03"]]].map(([k, args]) => ({
+      clave: P(k), fase: 2, ataques: [["un anónimo la llama", null, () => args]], control: [A.cookie, () => args],
+      exito: (r) => funciono(r) && r.valor?.ok === true,
+    })),
     { clave: P("reportes/actions.ts#calificarAsistente"), fase: 2, ataques: [["un anónimo la llama", null, () => ["useful"]]], control: null, sinControl: "manda un evento a Mixpanel; su ataque es solo anónimo" },
     { clave: P("clients/nuevo/actions.ts#validarCliente"), fase: 2, ataques: [["un anónimo la llama", null, () => [fd({ name: "ZZ anónimo", whatsapp: "", address: "", document_id: "45678901", document_type: "V" })]]], control: [A.cookie, () => [fd({ name: "ZZ nuevo", whatsapp: "", address: "", document_id: "45678901", document_type: "V" })]] },
     { clave: P("clients/nuevo/actions.ts#registrarCliente"), fase: 2, ataques: [["un anónimo la llama", null, () => [fd({ name: "ZZ anónimo", whatsapp: "", address: "", document_id: "", document_type: "V" })]]], control: null, hermana: P("clients/nuevo/actions.ts#validarCliente"), sinControl: "manda un evento a Mixpanel al salir bien; su control es validarCliente (mismo formulario)" },

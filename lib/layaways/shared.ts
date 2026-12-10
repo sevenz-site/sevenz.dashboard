@@ -1,0 +1,171 @@
+// THE CLIENT'S LAYAWAYS, AS HIS LINK SEES THEM (CT-186, stage 6) -- what `get_shared_layaways`
+// (migration 241) returns, turned into the figures of frames 13 and 26.
+//
+// EVERY FIGURE COMES FROM THE OWNER'S OWN FUNCTIONS: `layawayBook` for «Abonado» and «Falta para
+// retirar», `layawayStatus` for the chip, `installmentStatuses` for «Próximas cuotas». The SQL
+// returns rows only, so the two faces cannot disagree (CLAUDE.md, «Un valor visual que sale en
+// más de una pantalla NACE en un componente»; the `CT-124` trap of computing it twice).
+//
+// Imports through `@/` only, which `analytics/alias-hooks.mjs` resolves, so `qa/` can load it.
+
+import { layawayBook, layawayStatus, type LayawayBookRow, type LayawayStatus } from "@/lib/layaways/book";
+import { installmentStatuses, type InstallmentRowStatus } from "@/lib/layaways/installment-status";
+
+type Currency = "USD" | "EUR" | "COP";
+
+export type SharedLayawayLine = {
+  id: string;
+  name: string;
+  quantity: number;
+  unitPrice: number;
+  currency: Currency;
+  tier: "retail" | "wholesale" | null;
+  listPrice: number | null;
+  promoPercent: number | null;
+  deliveredAt: string | null;
+  releasedAt: string | null;
+  chargedAmount: number | null;
+};
+
+export type SharedLayawayPayment = {
+  id: string;
+  currency: Currency;
+  amount: number;
+  entryCurrency: string | null;
+  entryAmount: number | null;
+  paymentMethod: string | null;
+  // From migration 242; `null` before it runs. The storage path, never signed here: the page that
+  // shows the photo signs it on the server.
+  photoPath: string | null;
+  description: string | null;
+  isInitial: boolean;
+  createdAt: string;
+};
+
+export type SharedLayaway = {
+  id: string;
+  code: string | null;
+  createdAt: string;
+  deadline: string;
+  status: LayawayStatus;
+  cancelledAt: string | null;
+  cancelledBy: "client" | "business" | null;
+  lines: SharedLayawayLine[];
+  payments: SharedLayawayPayment[];
+  book: LayawayBookRow[];
+  installmentRows: InstallmentRowStatus[];
+  retentions: { currency: Currency; amount: number; entryCurrency: string | null; entryAmount: number | null }[];
+  // The sales its deliveries wrote (migration 244). Empty before 244: the history then reads
+  // «De contado» for a delivery, which is yesterday's page, not an error.
+  saleIds: string[];
+  cancellations: { currency: Currency; held: number; refunded: number; retained: number; toFiados: number; toCredit: number }[];
+};
+
+type Raw = Record<string, unknown>;
+const n = (v: unknown) => Number(v);
+const nOrNull = (v: unknown) => (v == null ? null : Number(v));
+const sOrNull = (v: unknown) => (v == null ? null : String(v));
+const list = (v: unknown) => (Array.isArray(v) ? (v as Raw[]) : []);
+
+/**
+ * `null` in, `null` out: an unknown token or a failed read. An empty list is an answer (this
+ * client never set anything aside); `null` is not, and the page draws no section for it.
+ */
+export function parseSharedLayaways(data: unknown, today: string): SharedLayaway[] | null {
+  if (!Array.isArray(data)) return null;
+  return (data as Raw[]).map((l) => {
+    const lines: SharedLayawayLine[] = list(l.lines).map((x) => ({
+      id: String(x.id),
+      name: String(x.name ?? ""),
+      quantity: n(x.quantity),
+      unitPrice: n(x.unit_price),
+      currency: x.currency as Currency,
+      tier: (x.tier as "retail" | "wholesale" | null) ?? null,
+      listPrice: nOrNull(x.list_price),
+      promoPercent: nOrNull(x.promo_percent),
+      deliveredAt: sOrNull(x.delivered_at),
+      releasedAt: sOrNull(x.released_at),
+      chargedAmount: nOrNull(x.charged_amount),
+    }));
+    const payments: SharedLayawayPayment[] = list(l.payments).map((p) => ({
+      id: String(p.id),
+      currency: p.currency as Currency,
+      amount: n(p.amount),
+      entryCurrency: sOrNull(p.entry_currency),
+      entryAmount: nOrNull(p.entry_amount),
+      paymentMethod: sOrNull(p.payment_method),
+      photoPath: sOrNull(p.photo_path),
+      description: sOrNull(p.description),
+      isInitial: p.is_initial === true,
+      createdAt: String(p.created_at),
+    }));
+    const book = layawayBook(lines, payments);
+    const status = layawayStatus({
+      stored: l.status as "open" | "delivered" | "cancelled",
+      deadline: String(l.deadline),
+      today,
+      lines,
+      book,
+    });
+    // What covers the calendar, per currency: the same sum the owner's detail page passes
+    // (`app/(app)/apartados/[id]/page.tsx`), for the reason `installment-status.ts` gives.
+    const covered: Record<string, number> = {};
+    for (const b of book) {
+      covered[b.currency] =
+        b.charged + payments.filter((p) => p.currency === b.currency && !p.isInitial).reduce((s, p) => s + p.amount, 0);
+    }
+    return {
+      id: String(l.id),
+      code: sOrNull(l.transaction_code),
+      createdAt: String(l.created_at),
+      deadline: String(l.deadline),
+      status,
+      cancelledAt: sOrNull(l.cancelled_at),
+      cancelledBy: (l.cancelled_by as "client" | "business" | null) ?? null,
+      lines,
+      payments,
+      book,
+      installmentRows: installmentStatuses({
+        installments: list(l.installments).map((i) => ({
+          number: n(i.number),
+          dueDate: String(i.due_date),
+          currency: String(i.currency),
+          amount: n(i.amount),
+        })),
+        coveredByCurrency: covered,
+        today,
+      }),
+      saleIds: Array.isArray(l.sale_ids) ? (l.sale_ids as unknown[]).map(String) : [],
+      retentions: list(l.retentions).map((r) => ({
+        currency: r.currency as Currency,
+        amount: n(r.amount),
+        entryCurrency: sOrNull(r.entry_currency),
+        entryAmount: nOrNull(r.entry_amount),
+      })),
+      cancellations: list(l.cancellations).map((k) => ({
+        currency: k.currency as Currency,
+        held: n(k.held),
+        refunded: n(k.refunded),
+        retained: n(k.retained),
+        toFiados: n(k.to_fiados),
+        toCredit: n(k.to_credit),
+      })),
+    };
+  });
+}
+
+/**
+ * The total of a currency, the base of every percentage on the customer's screens: the lines not
+ * released, or every line once cancelled (all of them are released then). The owner's detail
+ * computes the same in `apartado-detalle.tsx`.
+ */
+export function totalDelApartado(l: SharedLayaway, c: string): number {
+  const cancelado = l.status === "cancelled";
+  return (
+    Math.round(
+      l.lines
+        .filter((x) => x.currency === c && (cancelado || !x.releasedAt))
+        .reduce((s, x) => s + Math.round(x.quantity * x.unitPrice * 100) / 100, 0) * 100,
+    ) / 100
+  );
+}

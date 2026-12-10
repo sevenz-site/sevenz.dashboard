@@ -20,7 +20,7 @@ import { ProductThumbnail } from "@/components/product-thumbnail";
 import { formatBsHoy } from "@/lib/exchange-rate/format";
 import { StockBadge } from "@/components/stock-badge";
 import { formatCantidad } from "@/lib/products/cantidad";
-import type { ProductoDeHoja } from "@/lib/reports/inventario";
+import type { DineroDeProducto, ProductoDeHoja } from "@/lib/reports/inventario";
 import { esMonedaConocida, formatDinero, type Dinero } from "@/lib/reports/ganancia";
 import { foldForSearch } from "@/lib/search/fold";
 
@@ -295,10 +295,30 @@ function TarjetaDinero({
   );
 }
 
+// ── A BIG AMOUNT SHRINKS TO FIT; IT NEVER SPLITS ─────────────────────────
+//
+// It was `break-all` at a fixed 24px. In a half-width card at 375px (about 117px
+// for the figure, after the flag), «$34.386,70» does not fit, and the owner's
+// screenshot of 2026-12-09 showed «$34.386,7» with the «0» alone on the next
+// line -- an amount read as $34.386,7 and a stray zero.
+//
+// Now the line is a size container and the figure takes
+// `min(24px, (width − flag) / (characters × 0.6))`: 24px whenever it fits, as
+// the frame draws it, and only as small as it has to be otherwise. 0.6em is a
+// safe width for a tabular digit; dots and commas are narrower. Floor of 12px;
+// below that `overflow-wrap: anywhere` is the last resort, for amounts in the
+// billions.
+//
+// A FREE-TEXT CURRENCY («230,00 pesos argentinos») keeps 24px and wraps between
+// words instead: shrinking 25 characters into 117px would leave it unreadable.
 function Importe({ d, grande = false }: { d: Dinero; grande?: boolean }) {
+  const texto = formatDinero(d);
+  const conocida = esMonedaConocida(d.currency);
+  const ajusta = grande && conocida;
   return (
     <span
       className={`flex items-center gap-1.5 ${grande ? "text-2xl leading-8" : "text-sm"} tabular-nums`}
+      style={ajusta ? { containerType: "inline-size" } : undefined}
     >
       {/* LA BANDERA SOLO SI EXISTE. Con una moneda libre --«pesos
           argentinos»-- `FLAG_SRC` da `undefined` y `next/image` pinta un
@@ -307,7 +327,16 @@ function Importe({ d, grande = false }: { d: Dinero; grande?: boolean }) {
       {esMonedaConocida(d.currency) ? (
         <CurrencyFlagIcon currency={d.currency} className="size-4 shrink-0" />
       ) : null}
-      <span className="min-w-0 break-all">{formatDinero(d)}</span>
+      <span
+        className={`min-w-0 ${ajusta ? "[overflow-wrap:anywhere]" : "break-words"}`}
+        style={
+          ajusta
+            ? { fontSize: `max(0.75rem, min(1.5rem, calc((100cqw - 22px) / ${(texto.length * 0.6).toFixed(2)})))` }
+            : undefined
+        }
+      >
+        {texto}
+      </span>
     </span>
   );
 }
@@ -339,6 +368,47 @@ function LineaEnBs({
     <span className="truncate text-xs text-muted-foreground tabular-nums">
       {formatBsHoy(d.amount * tasa)}
     </span>
+  );
+}
+
+// ── THE «DINERO EN INVENTARIO» LINES — owner's request of 2026-12-09 ──────
+//
+// His own example sets the shape: *«5 zapatos costo 10USD = 50 USD, ganancia
+// estimada XX»*. So the multiplication is written out, not just its result:
+// the owner checks it against his shelf by counting, and a bare «$50,00» cannot
+// be checked.
+//
+// WRAPS, DOES NOT TRUNCATE: at 375px «12,5 kg × $1.234,56 = $15.432,00» does not
+// fit on one line, and cutting it eats the total, which is the figure the row
+// is for. Same lesson as the «en mercancía» chip in `reportes-inventario.tsx`.
+//
+// No cost -> it says so and that it does not add up, instead of «$0,00», which
+// would claim the stock is worth nothing (owner's choice of the same day).
+function LineasDeInventario({ d }: { d: DineroDeProducto }) {
+  const unidades = `${formatCantidad(d.cantidad)}${d.unidad ? ` ${d.unidad}` : ""}`;
+  if (!d.monto || !d.costoUnitario) {
+    return (
+      <span className="text-xs text-muted-foreground tabular-nums">
+        {unidades} · Sin costo, no suma al total
+      </span>
+    );
+  }
+  return (
+    <>
+      <span className="flex items-start gap-1.5 text-xs tabular-nums">
+        {esMonedaConocida(d.monto.currency) ? (
+          <CurrencyFlagIcon currency={d.monto.currency} className="mt-px size-3.5 shrink-0" />
+        ) : null}
+        <span className="min-w-0">
+          {unidades} × {formatDinero(d.costoUnitario)} = {formatDinero(d.monto)}
+        </span>
+      </span>
+      <span className="text-xs text-muted-foreground tabular-nums">
+        {d.ganancia && d.margenPct != null
+          ? `Ganancia estimada: ${formatDinero(d.ganancia)} (${d.margenPct.toLocaleString("es-VE", { maximumFractionDigits: 1 })}%)`
+          : "Ganancia estimada: — · sin margen anotado"}
+      </span>
+    </>
   );
 }
 
@@ -377,7 +447,9 @@ function FilaDeProducto({
 
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate text-sm font-semibold">{p.nombre}</span>
-        {p.devueltas != null ? (
+        {p.enInventario ? (
+          <LineasDeInventario d={p.enInventario} />
+        ) : p.devueltas != null ? (
           <span className="truncate text-xs text-muted-foreground tabular-nums">
             Devuelto: {formatCantidad(p.devueltas)}
             {p.unidad ? ` ${p.unidad}` : ""}

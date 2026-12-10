@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { ChevronDown, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -18,7 +18,13 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { guardarAvisosWhatsapp, guardarConsejosSevenz } from "@/app/(app)/profile/actions";
 import { TEXTO_AVISOS_WHATSAPP_V2, aceptaAvisosWhatsapp } from "@/lib/whatsapp-opt-in";
+import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
+import { useGuardiaDeCuentaPausada } from "@/components/dashboard/cuenta-pausada";
 import type { Owner } from "@/lib/types";
+import { LayawayNoticesUpsell } from "@/components/dashboard/layaway-notices-upsell";
+import { cambiarAvisosDeApartado, leerAvisosDeApartado } from "@/app/(app)/apartados/actions";
+import { layawayNoticesEffectiveOn, type LayawayNoticesSetting } from "@/lib/layaways/notices-setting";
+import { layawayWords } from "@/lib/layaways/naming";
 
 // "Notificaciones", plegado por defecto.
 //
@@ -39,19 +45,90 @@ export function NotificacionesAccordion({ owner }: { owner: Owner }) {
   const [abierto, setAbierto] = useState(false);
   const [confirmandoBaja, setConfirmandoBaja] = useState(false);
   const [guardando, startTransition] = useTransition();
+  const guardia = useGuardiaDeCuentaPausada();
   // «Consejos de Sevenz» (2026-11-17): its own switch and its own transition, so saving one
   // never greys out the other.
   const [consejos, setConsejos] = useState(!owner.product_tips_opt_out_at);
   const [guardandoConsejos, startConsejos] = useTransition();
+  // «NOTIFICACIONES DE APARTADO» (CT-186, frames 28, 28b, 28c), owner's decision of 2026-12-08:
+  // «deben ser un checkbox independiente a las notificaciones ya existentes». Its own switch, read
+  // on mount; until the answer arrives the block is not drawn. `null` also when 244 is not run.
+  const palabras = layawayWords(owner.country);
+  const [apartado, setApartado] = useState<LayawayNoticesSetting | null>(null);
+  const [upsellApartado, setUpsellApartado] = useState(false);
+  const [guardandoApartado, startApartado] = useTransition();
+  useEffect(() => {
+    let vivo = true;
+    leerAvisosDeApartado()
+      .then((x) => {
+        if (vivo) setApartado(x);
+      })
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
+  }, []);
+  const apartadoEncendido = apartado ? layawayNoticesEffectiveOn(apartado) : false;
+
+  function cambiarApartado(siguiente: boolean) {
+    if (!apartado) return;
+    // Without the plan the switch never moves: turning it on opens the Max notice (frame 28's
+    // note: «Al encenderlo, si no tienes el plan, sale el aviso para mejorarlo»).
+    if (siguiente && apartado.plan === "none") {
+      setUpsellApartado(true);
+      return;
+    }
+    // No confirmation to switch off, like the tips: nothing about his own business is lost, and
+    // no frame draws one. Paused: on refused before the switch moves, off stays open.
+    if (siguiente && guardia()) return;
+    const antes = apartado;
+    setApartado({ ...apartado, switchedOn: siguiente });
+    startApartado(async () => {
+      const r = await cambiarAvisosDeApartado(siguiente, "settings");
+      if (r.error) {
+        setApartado(antes);
+        if (avisarCuentaPausada(r.error)) return;
+        toast.error(r.error);
+        return;
+      }
+      toast.success(
+        siguiente
+          ? `Notificaciones de ${palabras.lower} activadas.`
+          : `Notificaciones de ${palabras.lower} desactivadas.`,
+      );
+    });
+  }
+
+  // The note under the switch, by plan and state. Max: frames 28b (on) and 28c (off); no plan:
+  // frame 28. The trial is not drawn: its two sentences are ours, built from 1e.
+  const notaApartado = !apartado
+    ? null
+    : apartado.plan === "none"
+      ? { verde: false, texto: "Incluidas en el plan Max. Al encenderlo, si no tienes el plan, sale el aviso para mejorarlo." }
+      : apartado.plan === "trial"
+        ? {
+            verde: apartadoEncendido,
+            texto: apartado.trialEndsLabel
+              ? `Incluidas en tu prueba gratis, hasta el ${apartado.trialEndsLabel}. Después, solo con el plan Max.`
+              : "Incluidas en tu prueba gratis. Después, solo con el plan Max.",
+          }
+        : apartadoEncendido
+          ? { verde: true, texto: "Incluidas en tu plan Max. Puedes apagarlas cuando quieras: lo demás no cambia." }
+          : { verde: false, texto: "Incluidas en tu plan Max. Apagadas: tus clientes no reciben estos tres mensajes." };
 
   function cambiarConsejos(siguiente: boolean) {
     // No confirmation, unlike the WhatsApp notices: switching off tips loses nothing about his
     // own business, and a question in the way of leaving is what turns tips into spam.
+    //
+    // Paused: turning ON is refused before the switch moves, same rule as the notices (owner's
+    // decision of 2026-12-03, «Sí, igual»). Off stays open.
+    if (siguiente && guardia()) return;
     setConsejos(siguiente);
     startConsejos(async () => {
       const r = await guardarConsejosSevenz(siguiente);
       if (r.error) {
         setConsejos(!siguiente);
+        if (avisarCuentaPausada(r.error)) return;
         toast.error(r.error);
         return;
       }
@@ -68,6 +145,9 @@ export function NotificacionesAccordion({ owner }: { owner: Owner }) {
       const r = await guardarAvisosWhatsapp(siguiente, TEXTO_AVISOS_WHATSAPP_V2);
       if (r.error) {
         setActivo(!siguiente);
+        // Paused (only when turning on: off is always allowed, owner's decision of 2026-12-03).
+        // The app's paused-account dialog says why, instead of a toast that does not.
+        if (avisarCuentaPausada(r.error)) return;
         toast.error(r.error);
         return;
       }
@@ -87,6 +167,9 @@ export function NotificacionesAccordion({ owner }: { owner: Owner }) {
       setConfirmandoBaja(true);
       return;
     }
+    // Paused: turning ON is refused before the switch moves (owner's decision of 2026-12-03,
+    // «puede apagarlos pero no activarlos»). Turning off above stays open.
+    if (guardia()) return;
     guardar(true);
   }
 
@@ -100,7 +183,14 @@ export function NotificacionesAccordion({ owner }: { owner: Owner }) {
           <div className="flex flex-col gap-1">
             <span className="text-sm">Notificaciones</span>
             <span className="text-xs text-muted-foreground">
-              {activo ? "Avisos por WhatsApp activados" : "Avisos por WhatsApp desactivados"}
+              {/* Frame 28b: «Avisos por WhatsApp y de apartado activados» when both are on. */}
+              {activo && apartadoEncendido
+                ? `Avisos por WhatsApp y de ${palabras.lower} activados`
+                : activo
+                  ? "Avisos por WhatsApp activados"
+                  : apartadoEncendido
+                    ? `Avisos de ${palabras.lower} activados`
+                    : "Avisos por WhatsApp desactivados"}
             </span>
           </div>
           <ChevronDown
@@ -156,6 +246,45 @@ export function NotificacionesAccordion({ owner }: { owner: Owner }) {
               Si llevas días sin registrar ventas durante tu prueba, cada 3 semanas te enviamos por
               WhatsApp y por correo ideas para sacarle provecho a Sevenz.
             </p>
+
+            {/* Drawn when paused too: switching OFF stays open (owner, 2026-12-03). */}
+            {apartado ? (
+              <div className="flex flex-col gap-2 border-t pt-3">
+                <div className="flex items-start justify-between gap-4">
+                  <Label htmlFor="avisos-apartado" className="text-sm font-normal">
+                    Notificaciones de {palabras.lower}
+                  </Label>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {guardandoApartado ? <Loader2 className="size-3.5 animate-spin text-muted-foreground" /> : null}
+                    <Switch
+                      id="avisos-apartado"
+                      checked={apartadoEncendido}
+                      onCheckedChange={cambiarApartado}
+                      disabled={guardandoApartado}
+                    />
+                  </div>
+                </div>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Les llegan a tus clientes, por WhatsApp, solo a los que aceptaron recibir avisos:
+                </p>
+                <ul className="flex flex-col gap-1 text-xs leading-relaxed text-muted-foreground">
+                  <li>• Al {palabras.verb.toLowerCase()}: el resumen del {palabras.lower}, con lo que pasa si cancela.</li>
+                  <li>• Antes de cada cuota: cuánto toca pagar y cuánto falta para retirar.</li>
+                  <li>• Al completar el pago: que ya puede pasar a retirar sus productos.</li>
+                </ul>
+                {notaApartado ? (
+                  <p
+                    className={`rounded-md px-2.5 py-2 text-xs ${
+                      notaApartado.verde
+                        ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400"
+                        : "bg-muted text-foreground/85"
+                    }`}
+                  >
+                    {notaApartado.texto}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         </CollapsibleContent>
       </Collapsible>
@@ -186,6 +315,7 @@ export function NotificacionesAccordion({ owner }: { owner: Owner }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <LayawayNoticesUpsell open={upsellApartado} onOpenChange={setUpsellApartado} words={palabras} />
     </section>
   );
 }

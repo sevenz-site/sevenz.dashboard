@@ -27,8 +27,18 @@ const escritaAMano = (linea) =>
 const sinLaPalabra = (linea) =>
   /format(Bs|PriceAmount)\([^)]*\*\s*tasa\b/.test(linea) && !/(formatBsHoy|conHoy)\(/.test(linea);
 
+// THE OTHER DOOR, closed on 2026-12-09. The owner found «Bs. 3.967,6194» with no word under
+// each total of the sale's payment step: the figure was worked out in a variable (`bs`,
+// `totalEnBolivares`) and printed with `formatPriceAmount(x, "VES")`, which pattern 2 cannot
+// see. In this codebase that spelling is only ever an equivalence: a typed or sealed bolivar
+// goes through `formatBs`, by its own rule. So a `formatPriceAmount(…, "VES")` without
+// `conHoy` is a bolivar of today written without saying so.
+const vesSinPalabra = (linea) =>
+  /formatPriceAmount\([^;]*,\s*"VES"\)/.test(linea) && !/(formatBsHoy|conHoy)\(/.test(linea);
+
 const aMano = [];
 const sinPalabra = [];
+const vesSinHoy = [];
 for (const ruta of [...archivos("app"), ...archivos("components"), ...archivos("lib")]) {
   if (ruta.replaceAll("\\", "/").endsWith("lib/exchange-rate/format.ts")) continue;
   readFileSync(ruta, "utf8").split(/\r?\n/).forEach((linea, i) => {
@@ -36,6 +46,7 @@ for (const ruta of [...archivos("app"), ...archivos("components"), ...archivos("
     if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*") || t.startsWith("{/*")) return;
     if (escritaAMano(linea)) aMano.push(`${ruta}:${i + 1}`);
     if (sinLaPalabra(linea)) sinPalabra.push(`${ruta}:${i + 1}`);
+    if (vesSinPalabra(linea)) vesSinHoy.push(`${ruta}:${i + 1}`);
   });
 }
 
@@ -60,10 +71,12 @@ const ciegos = malas.filter((l) => !escritaAMano(l));
 const falsos = buenas.filter((l) => escritaAMano(l));
 check(
   "0. los patrones cazan las líneas malas de ejemplo y dejan pasar las buenas",
-  ciegos.length === 0 && falsos.length === 0 && !sinLaPalabra("{formatBsHoy(a * tasa)}") && sinLaPalabra("{formatBs(a * tasa)}"),
+  ciegos.length === 0 && falsos.length === 0 && !sinLaPalabra("{formatBsHoy(a * tasa)}") && sinLaPalabra("{formatBs(a * tasa)}")
+    && vesSinPalabra('{formatPriceAmount(bs, "VES")}') && !vesSinPalabra('{conHoy(formatPriceAmount(bs, "VES"))}'),
   `no cazan: ${ciegos.join(" · ") || "—"}; cazan de más: ${falsos.join(" · ") || "—"}`,
 );
 check("1. nadie escribe «hoy» ni «al día del pago» a mano junto a una cifra", aMano.length === 0, aMano.join(", "));
 check("2. bolívares calculados con la tasa llevan «hoy»", sinPalabra.length === 0, sinPalabra.join(", "));
+check("3. una equivalencia escrita con formatPriceAmount(…, \"VES\") lleva «hoy»", vesSinHoy.length === 0, vesSinHoy.join(", "));
 console.log(`\n${filas.filter(Boolean).length}/${filas.length} pasan.`);
 process.exit(filas.every(Boolean) ? 0 : 1);

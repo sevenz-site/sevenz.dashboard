@@ -2,6 +2,7 @@ import Image from "next/image";
 import { getPublicLogoUrl } from "@/lib/supabase/storage";
 import { catalogModeNote, customerEndDay, maxPercent, type SharedPromotion } from "@/lib/promotions/pricing";
 import { dayLabel } from "@/lib/promotions/rules";
+import { layawayWords } from "@/lib/layaways/naming";
 
 // THE PROMOTION'S BANNER ABOVE THE PRODUCTS (CT-184, frames 10, 11 and 16 of `2300:21627`):
 // the owner's image when he uploaded one (115px tall on a phone, 280 on the web, cropped to
@@ -10,10 +11,11 @@ import { dayLabel } from "@/lib/promotions/rules";
 //
 // Under the header, in BOTH headers (the white one of a customised catalogue and the dark one):
 // it belongs to the product list, not to the shop's identity.
-export function PromotionBanner({ promo }: { promo: SharedPromotion }) {
+export function PromotionBanner({ promo, country }: { promo: SharedPromotion; country: string | null }) {
   const pct = maxPercent(promo);
   // Migration 232: a promotion that only holds for one payment kind says so (frame 30).
-  const mode = catalogModeNote(promo);
+  // 238: «Solo apartando» / «Solo separando», by the business's country.
+  const mode = catalogModeNote(promo, layawayWords(country).gerund);
   return (
     <section aria-label={`Promoción ${promo.name}`} className="flex flex-col gap-2.5">
       {promo.banner_path ? (

@@ -15,6 +15,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { endPromotion } from "@/app/(app)/productos/promociones/actions";
+import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
 
 // «Finalizar promoción» (CT-184, frame 9), behind a confirmation: it cannot be undone, and the
 // customer's catalogue goes back to list prices at once. Orders already received keep theirs.
@@ -46,6 +47,12 @@ export function EndPromotionButton({ id, name }: { id: string; name: string }) {
                 startTransition(async () => {
                   const r = await endPromotion(id);
                   if (!r.ok) {
+                    // Paused: this confirmation closes so the app's paused-account dialog is
+                    // the one left on screen, not stacked behind it.
+                    if (avisarCuentaPausada(r.error)) {
+                      setOpen(false);
+                      return;
+                    }
                     toast.error(r.error);
                     return;
                   }

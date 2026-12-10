@@ -18,7 +18,9 @@ import { zonaDelNegocio } from "@/lib/format";
 // ticket, accepted.
 
 export const DEVICE_COOKIE = "sz_device";
-export const DEVICE_COOKIE_DAYS = 400;
+// The cookie's lifetime is no longer a constant here: it lives with its other attributes in
+// `deviceCookieOptions` (lib/security/session-device.ts), 72 hours without use since the
+// owner's decision of 2026-12-08. It was 400 days until then.
 export const KNOWN_PLACE_DAYS = 90;
 export const NOT_ME_TOKEN_HOURS = 24;
 

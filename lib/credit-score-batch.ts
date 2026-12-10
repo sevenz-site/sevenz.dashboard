@@ -45,6 +45,9 @@ export async function computeCreditScoresForClients(
   supabase: SupabaseServerClient,
   rows: ClientSummary[],
   effectiveRate: EffectiveRate | null = null,
+  // Reportes' «Mejores pagadores» with a date chosen: see `closedWithin` in
+  // `computeCreditScore`. Cartera, Malas pagas and the client's page never pass it.
+  closedWithin: { from: number; to: number } | null = null,
 ): Promise<Record<string, CreditScoreResult>> {
   const clientIds = rows.map((r) => r.client_id);
   if (clientIds.length === 0) return {};
@@ -110,6 +113,7 @@ export async function computeCreditScoresForClients(
       worstChargeDueAt: row.worst_unpaid_charge_due_at ?? null,
       isFlagged: row.is_flagged,
       mostRecentUnflaggedAt: lastUnflagByClient.get(row.client_id) ?? null,
+      closedWithin,
     });
   }
   return scores;

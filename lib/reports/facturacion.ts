@@ -5,6 +5,7 @@ import { diasDelRango, type Rango } from "@/lib/reports/rango";
 import { countUnregisteredOrders, pendingOrdersMoney } from "@/lib/orders/catalog-orders";
 import { claveDeFila, libroDeVenta } from "@/lib/ventas-de-contado";
 import { cargarDevoluciones } from "@/lib/reports/devoluciones";
+import { cargarDineroDeApartados } from "@/lib/reports/dinero-de-apartados";
 import { computeCreditScoresForClients } from "@/lib/credit-score-batch";
 import type { EffectiveRate } from "@/lib/exchange-rate/convert";
 import type { ClientStatus, ClientSummary } from "@/lib/types";
@@ -352,6 +353,135 @@ function libroDeMovimiento(currency: string | null): Libro {
   return (currency as Libro | null) ?? "COP";
 }
 
+// ── WHAT A CLIENT OWED WHEN THE RANGE ENDED ─────────────────────────────
+//
+// Per client and ledger, the `running_balance` of the last live movement up to
+// `hastaIso`, ordered as `client_summary` orders («created_at desc, id desc»).
+// Only the clients of `filas`, which `client_summary` already filtered (trash,
+// the `?cliente=` filter).
+async function saldosHasta(
+  supabase: SupabaseClient,
+  filas: ClientSummary[],
+  hastaIso: string,
+): Promise<Map<string, Partial<Record<Libro, number>>>> {
+  const ids = filas.map((f) => f.client_id);
+  const out = new Map<string, Partial<Record<Libro, number>>>();
+  if (!ids.length) return out;
+  const filasLeidas = await readAllByIds<{
+    id: string;
+    client_id: string;
+    currency: string | null;
+    created_at: string;
+    running_balance: number | string | null;
+  }>(ids, (batch, from, to) =>
+    supabase
+      .from("movements")
+      .select("id, client_id, currency, created_at, running_balance", { count: "exact" })
+      .in("client_id", batch)
+      .is("deleted_at", null)
+      .lte("created_at", hastaIso)
+      .order("id")
+      .range(from, to),
+  );
+  const ultima = new Map<string, { created_at: string; id: string; saldo: number }>();
+  for (const m of filasLeidas) {
+    const clave = `${m.client_id}|${libroDeMovimiento(m.currency)}`;
+    const t = ultima.get(clave);
+    const masNueva =
+      !t ||
+      new Date(m.created_at).getTime() > new Date(t.created_at).getTime() ||
+      (new Date(m.created_at).getTime() === new Date(t.created_at).getTime() && m.id > t.id);
+    if (masNueva) ultima.set(clave, { created_at: m.created_at, id: m.id, saldo: Number(m.running_balance ?? 0) });
+  }
+  for (const [clave, v] of ultima) {
+    const [clientId, libro] = clave.split("|") as [string, Libro];
+    const porLibro = out.get(clientId) ?? {};
+    porLibro[libro] = v.saldo;
+    out.set(clientId, porLibro);
+  }
+  return out;
+}
+
+type EstadoDelLibro = {
+  chargeAt: string | null;
+  plazoDias: number | null;
+  dueAt: string | null;
+  vencidos: number | null;
+  pendiente: number;
+};
+
+// ── THE WORST OPEN FIADO OF EACH LEDGER, AMONG THOSE MADE IN THE RANGE ───
+//
+// `get_open_charge_states_between` (migration 240) is the ranking of
+// `client_summary` with a window on the fiado's date, for every client of the
+// business in one call. Read by pages: a set-returning function stops at the
+// API's 1,000 rows like any table (PL-34).
+async function estadosDelRango(
+  supabase: SupabaseClient,
+  ownerId: string,
+  ventana: { desdeIso: string; hastaIso: string },
+): Promise<Map<string, Map<Libro, EstadoDelLibro>>> {
+  const filas = await readAllPages<{
+    client_id: string;
+    currency: string | null;
+    charge_at: string | null;
+    plazo_dias: number | null;
+    due_at: string | null;
+    overdue_count: number | null;
+    pending_total: number | string | null;
+  }>((from, to) =>
+    supabase
+      .rpc(
+        "get_open_charge_states_between",
+        { p_owner_id: ownerId, p_from: ventana.desdeIso, p_to: ventana.hastaIso },
+        { count: "exact" },
+      )
+      .order("client_id")
+      .order("currency", { nullsFirst: true })
+      .range(from, to),
+  );
+  const out = new Map<string, Map<Libro, EstadoDelLibro>>();
+  for (const f of filas) {
+    const porLibro = out.get(f.client_id) ?? new Map<Libro, EstadoDelLibro>();
+    porLibro.set(libroDeMovimiento(f.currency), {
+      chargeAt: f.charge_at,
+      plazoDias: f.plazo_dias,
+      dueAt: f.due_at,
+      vencidos: f.overdue_count,
+      pendiente: Number(f.pending_total ?? 0),
+    });
+    out.set(f.client_id, porLibro);
+  }
+  return out;
+}
+
+// The summary row with its worst-fiado columns taken from the range. Every key
+// is SET, to null when the ledger has nothing in the range: `estadoDeCliente`
+// reads an ABSENT key as «a database without migration 146» and would fall back
+// to the client-wide columns, which are not the range's.
+function filaDelRango(r: ClientSummary, porLibro: Map<Libro, EstadoDelLibro>): ClientSummary {
+  const de = (libro: Libro) => porLibro.get(libro);
+  return {
+    ...r,
+    worst_unpaid_charge_at: null,
+    worst_unpaid_charge_plazo_dias: null,
+    worst_unpaid_charge_due_at: null,
+    overdue_charge_count: null,
+    worst_unpaid_charge_at_cop: de("COP")?.chargeAt ?? null,
+    worst_unpaid_charge_plazo_dias_cop: de("COP")?.plazoDias ?? null,
+    worst_unpaid_charge_due_at_cop: de("COP")?.dueAt ?? null,
+    overdue_charge_count_cop: de("COP")?.vencidos ?? null,
+    worst_unpaid_charge_at_usd: de("USD")?.chargeAt ?? null,
+    worst_unpaid_charge_plazo_dias_usd: de("USD")?.plazoDias ?? null,
+    worst_unpaid_charge_due_at_usd: de("USD")?.dueAt ?? null,
+    overdue_charge_count_usd: de("USD")?.vencidos ?? null,
+    worst_unpaid_charge_at_eur: de("EUR")?.chargeAt ?? null,
+    worst_unpaid_charge_plazo_dias_eur: de("EUR")?.plazoDias ?? null,
+    worst_unpaid_charge_due_at_eur: de("EUR")?.dueAt ?? null,
+    overdue_charge_count_eur: de("EUR")?.vencidos ?? null,
+  };
+}
+
 export async function cargarFacturacion({
   supabase,
   ownerId,
@@ -375,6 +505,13 @@ export async function cargarFacturacion({
    * reads every movement of the business, and the closes do not draw it.
    */
   soloTransacciones = false,
+  /**
+   * The four «state» metrics (Por cobrar, Pedidos, Plazos, Mejores pagadores) follow `rango`
+   * (2026-12-08). Only the Reportes screen passes it, with a date chosen. The assistant, the
+   * closes and the exports keep today's state whatever window they read: nobody asked to
+   * change what they say, and an absent flag reads exactly as before.
+   */
+  estadoEnRango = false,
 }: {
   supabase: SupabaseClient;
   ownerId: string;
@@ -383,6 +520,7 @@ export async function cargarFacturacion({
   effectiveRate?: EffectiveRate | null;
   clientId?: string | null;
   soloTransacciones?: boolean;
+  estadoEnRango?: boolean;
 }): Promise<Facturacion> {
   // DOS DÍAS DE HOLGURA EN LA CONSULTA, y ni uno en el dibujo. Los cubos
   // reparten el rango exacto; la consulta pide un poco más por los bordes,
@@ -404,7 +542,7 @@ export async function cargarFacturacion({
     readAllPages<Record<string, unknown>>((from, to) => {
       let q = supabase
         .from("sales")
-        .select("id, created_at, catalog_order_id, client_id", { count: "exact" })
+        .select("id, created_at, catalog_order_id, client_id, layaway_id", { count: "exact" })
         .eq("owner_id", ownerId)
         .is("deleted_at", null)
         .gte("created_at", desdeIso)
@@ -480,12 +618,37 @@ export async function cargarFacturacion({
     p.catch((e: Error) => {
       throw new Error(`reportes: ${que}: ${e.message}`);
     });
+  // ── THE FOUR «STATE» METRICS FOLLOW THE RANGE ONLY WHEN ONE WAS CHOSEN ──
+  //
+  // Owner's request of 2026-12-08: *«El resto de métricas de reportes (las que
+  // no son cierres) deben mostrarse según el margen de fecha seleccionado en
+  // filtros»*, for Por cobrar, Pedidos por atender, Plazos de pago and Mejores
+  // pagadores. What each one means in a range, as he was told it and agreed:
+  //   * Por cobrar: what was owed when the range ended.
+  //   * Pedidos por atender: orders that arrived in the range and are still
+  //     unattended today.
+  //   * Plazos de pago: only the open fiados made in the range.
+  //   * Mejores pagadores: the score counting only fiados closed in the range.
+  //
+  // WITH NO DATE (`rango.total`, the default since that same day), or from
+  // any caller but the screen (`estadoEnRango`), THEY READ
+  // EXACTLY WHAT THEY READ BEFORE, with no filter at all. Not only tidy: the
+  // WhatsApp templates quote «Por cobrar» and «Plazos vencidos», and their
+  // buttons open Reportes with no date (`lib/whatsapp/destinos.ts`).
+  //
+  // EXACT BOUNDS, NOT THE QUERY'S TWO DAYS OF SLACK: those exist so the bars
+  // do not lose a movement at the edge, and here a fiado one day outside the
+  // range would be counted in it.
+  const ventana = estadoEnRango && !rango.total
+    ? { desdeIso: rango.desde.toISOString(), hastaIso: rango.hasta.toISOString() }
+    : null;
+
   const [ventas, movimientos, resumenes, pedidos, dineroPorAtender] = await Promise.all([
     conNombre("ventas", leerVentas()),
     conNombre("movimientos", leerMovimientos()),
     soloTransacciones ? Promise.resolve([] as Record<string, unknown>[]) : conNombre("resúmenes", leerResumenes()),
-    soloTransacciones ? Promise.resolve(0) : countUnregisteredOrders(supabase, ownerId),
-    soloTransacciones ? Promise.resolve(null) : pendingOrdersMoney(supabase, ownerId),
+    soloTransacciones ? Promise.resolve(0) : countUnregisteredOrders(supabase, ownerId, ventana),
+    soloTransacciones ? Promise.resolve(null) : pendingOrdersMoney(supabase, ownerId, ventana),
   ]);
 
   const idsDeVenta = (ventas ?? []).map((v) => v.id as string);
@@ -494,6 +657,14 @@ export async function cargarFacturacion({
   );
   const cuandoSeVendio = new Map(
     (ventas ?? []).map((v) => [v.id as string, v.created_at as string]),
+  );
+  // THE DELIVERY OF A LAYAWAY IS A SALE WHOSE PAYMENTS ARE MONEY ALREADY COUNTED (CT-186, owner's
+  // decision of 2026-12-08): each layaway payment went to «Abonos» on the day it came in
+  // (`dinero-de-apartados.ts`). Its `sale_payments` are skipped below in every pass -- «Ventas»,
+  // «Abonos», the methods and the «De contado» count -- or Friday would add María's $60 again.
+  // Its lines still count where goods are counted (catálogo, the closes' «Total vendido»).
+  const deApartado = new Set(
+    (ventas ?? []).filter((v) => v.layaway_id).map((v) => v.id as string),
   );
 
   // `in()` con una lista vacía devuelve todo en PostgREST, así que se corta
@@ -564,14 +735,27 @@ export async function cargarFacturacion({
   );
 
   // ── CARTERA ────────────────────────────────────────────────────────
+  //
+  // A RANGE THAT ENDS TODAY OR LATER READS TODAY'S BALANCES, from
+  // `client_summary`. One that ended before today reads, per client and
+  // ledger, the `running_balance` of the last live movement up to its end --
+  // the same rule `client_summary` (migration 154) applies with no end, so the
+  // two cannot disagree on the day they meet.
+  const saldosAlCierre = ventana && rango.hasta.getTime() < Date.now()
+    ? await conNombre("saldos al cierre del rango", saldosHasta(supabase, (resumenes ?? []) as ClientSummary[], ventana.hastaIso))
+    : null;
   const porCobrar: Partial<Record<Libro, number>> = {};
   for (const l of libros) porCobrar[l] = 0;
   for (const r of (resumenes ?? []) as ClientSummary[]) {
+    const s = saldosAlCierre?.get(r.client_id);
+    const usd = saldosAlCierre ? (s?.USD ?? 0) : Number(r.balance_usd ?? 0);
+    const eur = saldosAlCierre ? (s?.EUR ?? 0) : Number(r.balance_eur ?? 0);
+    const cop = saldosAlCierre ? (s?.COP ?? 0) : Number(r.balance ?? 0);
     if (dosLibros) {
-      porCobrar.USD = (porCobrar.USD ?? 0) + Math.max(0, Number(r.balance_usd ?? 0));
-      porCobrar.EUR = (porCobrar.EUR ?? 0) + Math.max(0, Number(r.balance_eur ?? 0));
+      porCobrar.USD = (porCobrar.USD ?? 0) + Math.max(0, usd);
+      porCobrar.EUR = (porCobrar.EUR ?? 0) + Math.max(0, eur);
     } else {
-      porCobrar.COP = (porCobrar.COP ?? 0) + Math.max(0, Number(r.balance ?? 0));
+      porCobrar.COP = (porCobrar.COP ?? 0) + Math.max(0, cop);
     }
   }
 
@@ -654,6 +838,7 @@ export async function cargarFacturacion({
   for (const pg of pagos ?? []) {
     const libro = (pg.currency as Libro) ?? "COP";
     if (!libros.includes(libro)) continue;
+    if (deApartado.has(pg.sale_id as string)) continue;
     const cuando = cuandoSeVendio.get(pg.sale_id as string);
     const i = cuando ? cuboDe(cs, cuando) : -1;
     if (i < 0) continue;
@@ -710,6 +895,7 @@ export async function cargarFacturacion({
   for (const pg of pagos ?? []) {
     const clave = claveDeFila(pg.sale_id as string, libroDeVenta(pg.currency as string));
     if (librosFiados.has(clave) || contadoYaContado.has(clave)) continue;
+    if (deApartado.has(pg.sale_id as string)) continue;
     const cuando = cuandoSeVendio.get(pg.sale_id as string);
     const i = cuando ? cuboDe(cs, cuando) : -1;
     if (i < 0) continue;
@@ -738,6 +924,27 @@ export async function cargarFacturacion({
       serieTransacciones[i].fiado += 1;
       contar(libro, "fiado");
       fiadosPorLibro[libro] = (fiadosPorLibro[libro] ?? 0) + monto;
+    }
+  }
+
+  // ── THE LAYAWAY MONEY: IN «ABONOS» THE DAY IT CAME IN, OUT THE DAY IT WENT BACK ──
+  //
+  // Owner's decisions of 2026-12-08, at the top of `dinero-de-apartados.ts`. Each payment is one
+  // «abono» in the counts too, so the bar, the count and the card move together. A refund is NOT
+  // a «Devolución»: that card is goods coming back (`sale_returns`), and here nothing came back
+  // but money. It only comes off «Abonos» and off the method it was paid back by.
+  for (const d of await cargarDineroDeApartados(supabase, { ownerId, desdeIso, hastaIso, clientId })) {
+    const libro = d.currency as Libro;
+    const i = cuboDe(cs, d.createdAt);
+    if (!libros.includes(libro) || i < 0) continue;
+    if (d.kind === "payment") {
+      serieTransacciones[i].abono += 1;
+      contar(libro, "abono");
+      abonosPorLibro[libro] = (abonosPorLibro[libro] ?? 0) + d.amount;
+      sumarMetodo(libro, d.method, d.amount);
+    } else {
+      abonosPorLibro[libro] = (abonosPorLibro[libro] ?? 0) - d.amount;
+      sumarMetodo(libro, d.method, -d.amount);
     }
   }
 
@@ -778,15 +985,35 @@ export async function cargarFacturacion({
     sinPlazo: [],
   };
 
-  for (const r of (resumenes ?? []) as ClientSummary[]) {
+  // WITH A RANGE, each client is judged by its open fiados MADE in the range
+  // alone (migration 240, the same ranking `client_summary` uses), and its
+  // amount is what those still owe. A client with none there is not listed in
+  // any sheet, «Malas pagas» included.
+  const estadosEnRango = ventana && !soloTransacciones
+    ? await conNombre("plazos del rango", estadosDelRango(supabase, ownerId, ventana))
+    : null;
+
+  for (const original of (resumenes ?? []) as ClientSummary[]) {
+    let r = original;
+    let saldos = {
+      cop: Number(r.balance ?? 0),
+      usd: Number(r.balance_usd ?? 0),
+      eur: Number(r.balance_eur ?? 0),
+    };
+    if (estadosEnRango) {
+      const porLibro = estadosEnRango.get(r.client_id);
+      if (!porLibro) continue;
+      r = filaDelRango(original, porLibro);
+      saldos = {
+        cop: porLibro.get("COP")?.pendiente ?? 0,
+        usd: porLibro.get("USD")?.pendiente ?? 0,
+        eur: porLibro.get("EUR")?.pendiente ?? 0,
+      };
+    }
     const { status, currency } = estadoDeCliente({
       fila: r,
-      saldos: {
-        cop: Number(r.balance ?? 0),
-        usd: Number(r.balance_usd ?? 0),
-        eur: Number(r.balance_eur ?? 0),
-      },
-      saldoCombinado: Number(r.balance ?? 0),
+      saldos,
+      saldoCombinado: estadosEnRango ? saldos.cop + saldos.usd + saldos.eur : Number(r.balance ?? 0),
       dosLibros,
     });
 
@@ -796,12 +1023,7 @@ export async function cargarFacturacion({
     // sigue -- el estado y su importe hablan del mismo libro o no hablan de
     // nada.
     const libro: Libro = currency ?? (dosLibros ? "USD" : "COP");
-    const monto =
-      libro === "USD"
-        ? Number(r.balance_usd ?? 0)
-        : libro === "EUR"
-          ? Number(r.balance_eur ?? 0)
-          : Number(r.balance ?? 0);
+    const monto = libro === "USD" ? saldos.usd : libro === "EUR" ? saldos.eur : saldos.cop;
 
     const venceEl =
       (libro === "USD"
@@ -881,6 +1103,12 @@ export async function cargarFacturacion({
   // que esta tarjeta deja de moverse con el selector de fechas, igual que
   // «Por cobrar», y el subtítulo de la pantalla lo dice.
   //
+  // DISPLACED ON 2026-12-08, AND BOTH DECISIONS STAY WRITTEN. The owner chose
+  // «Mejores pagadores» among the metrics that follow the range, told that it
+  // would mean «el puntaje contando solo los fiados que cerró en ese rango»
+  // and that a short range («Hoy») leaves the list nearly empty. With no date
+  // chosen -- the new default -- it is still the whole history described above.
+  //
   // LOS «SIN HISTORIAL» QUEDAN FUERA. Un cliente sin cargos cerrados no es un
   // buen pagador: es un desconocido. Dejarlo entrar pondría arriba a quien
   // nunca ha debido nada por delante de quien lleva dos años pagando a
@@ -898,7 +1126,13 @@ export async function cargarFacturacion({
   // miles» of rows; the API cut at 1,000.
   const puntajes = soloTransacciones
     ? {}
-    : await computeCreditScoresForClients(supabase, (resumenes ?? []) as ClientSummary[], effectiveRate);
+    : await computeCreditScoresForClients(
+        supabase,
+        (resumenes ?? []) as ClientSummary[],
+        effectiveRate,
+        // With a range, only the fiados closed in it are judged (2026-12-08).
+        ventana ? { from: rango.desde.getTime(), to: rango.hasta.getTime() } : null,
+      );
 
   const mejoresPagadores: MejorPagador[] = ((resumenes ?? []) as ClientSummary[])
     .map((r) => ({ r, p: puntajes[r.client_id] }))

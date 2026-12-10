@@ -137,6 +137,19 @@ export async function darDemo(
   return { error: error?.message ?? null, eventoId: leeEvento(data) };
 }
 
+// The plan the business is on right now, as its subscription says. `null` when it has none
+// yet (admin_cambiar_plan creates it), which the caller treats as a change of plan.
+export async function currentPlanCode(ownerId: string): Promise<string | null> {
+  const db = createServiceClient();
+  const { data, error } = await db
+    .from("subscriptions")
+    .select("plan_code")
+    .eq("owner_id", ownerId)
+    .maybeSingle();
+  if (error) console.error("[admin] currentPlanCode:", error.message);
+  return (data?.plan_code as string | undefined) ?? null;
+}
+
 export async function cambiarPlan(
   ownerId: string,
   plan: string,

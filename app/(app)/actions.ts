@@ -2,7 +2,9 @@
 
 import { trackServer } from "@/lib/mixpanel-server";
 import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
+import { SIGNED_IN_COOKIE } from "@/lib/auth/session-closed-notice";
 import { refreshStockAlerts } from "@/lib/stock-alerts";
 import { countUnreadNotifications } from "@/lib/notifications/unread-count";
 import type { LedgerCurrency, MovementCurrencyCode } from "@/lib/types";
@@ -33,9 +35,14 @@ import { roundBs } from "@/lib/exchange-rate/format";
 //
 // What «en todos» cannot do: an access token already issued keeps working
 // against the database until it expires (up to 60 minutes, measured
-// 2026-11-02). Screens are closed at once -- the proxy asks Auth on every
+// 2026-11-02; 15 minutes once Supabase Auth carries the owner's decision of
+// 2026-12-08). Screens are closed at once -- the proxy asks Auth on every
 // request -- and the token cannot be renewed; the console window that remains
 // is bounded by RLS and by migration 180's rules.
+//
+// A SESSION CLOSED HERE IS NOT «closed for security»: the marker behind that
+// notice goes with it (lib/auth/session-closed-notice.ts), or the next visit
+// to /login would tell him the app closed a session he closed himself.
 export async function logout(scope?: string): Promise<{ error: string }> {
   const supabase = await createClient();
   const {
@@ -54,6 +61,7 @@ export async function logout(scope?: string): Promise<{ error: string }> {
   // HOW MANY CLOSE THE SESSION, AND EVERYWHERE. A rise in `global` can mean a shared
   // account or a lost phone. Filed under the owner.
   if (user) trackServer("Logout Completed", user.id, { scope: scope === "global" ? "global" : "local" }, user.email);
+  (await cookies()).delete(SIGNED_IN_COOKIE);
   redirect("/login");
 }
 

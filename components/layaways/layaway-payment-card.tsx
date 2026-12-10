@@ -1,0 +1,109 @@
+// ONE PAYMENT OF A LAYAWAY, THE CARD AND ITS PHOTO (CT-186) -- shared by the owner's screen
+// (`app/(app)/apartados/[id]/abonos/[paymentId]`, stage 4) and the customer's
+// (`app/s/[token]/a/[layawayId]/abonos/[paymentId]`, stage 6). Moved here unchanged from the
+// owner's page on 2026-12-08, when the customer's needed the same card (CLAUDE.md, «Un valor visual
+// que sale en más de una pantalla NACE en un componente»).
+//
+// The bolívares go exactly as typed when the payment was made in bolívares (CLAUDE.md, «SIEMPRE
+// MANDA EL MONTO QUE TECLEÓ EL TENDERO»), and the amount carries its % of the currency's total
+// («En el apartado, todo monto va con su porcentaje»).
+//
+// No "use client": both pages are server components.
+
+import Image from "next/image";
+import { ImageOff } from "lucide-react";
+import { ChipConTono } from "@/components/dashboard/chip-de-estado";
+import { alDiaDelPago, formatBs } from "@/lib/exchange-rate/format";
+import { formatDateTime } from "@/lib/format";
+import { percentLabel } from "@/lib/layaways/percent";
+import { methodLabel } from "@/lib/payments/methods";
+import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
+
+export function LayawayPaymentCard({
+  createdAt,
+  zona,
+  country,
+  isInitial,
+  currency,
+  amount,
+  entryCurrency,
+  entryAmount,
+  paymentMethod,
+  description,
+  total,
+  photoUrl,
+}: {
+  createdAt: string;
+  zona: string;
+  country: string | null;
+  isInitial: boolean;
+  currency: PriceCurrency;
+  amount: number;
+  entryCurrency: string | null;
+  entryAmount: number | null;
+  paymentMethod: string | null;
+  description: string | null;
+  // The currency's total, the base of the percentage.
+  total: number;
+  photoUrl: string | null;
+}) {
+  const metodo = methodLabel(paymentMethod, currency);
+  const tecleadoEnBs = entryCurrency === "VES" && entryAmount != null;
+  return (
+    <>
+      <div className="flex flex-col gap-3 rounded-[14px] border p-4">
+        <Fila rotulo="Fecha">{formatDateTime(createdAt, zona)}</Fila>
+        {isInitial ? (
+          <Fila rotulo="Tipo">
+            <ChipConTono tono="azul">{country === "CO" ? "Al separar" : "Al apartar"}</ChipConTono>
+          </Fila>
+        ) : null}
+        <Fila rotulo="Abonó">
+          <span className="flex flex-col items-end">
+            <span className="font-semibold tabular-nums">
+              {tecleadoEnBs ? formatBs(Number(entryAmount)) : formatPriceAmount(amount, currency)}
+            </span>
+            {tecleadoEnBs ? (
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {alDiaDelPago(formatPriceAmount(amount, currency))}
+              </span>
+            ) : null}
+          </span>
+        </Fila>
+        <Fila rotulo="Del total">{total > 0 ? `${percentLabel(amount, total)} de ${formatPriceAmount(total, currency)}` : "—"}</Fila>
+        <Fila rotulo="Método de pago">{metodo ?? "Sin registrar"}</Fila>
+        {description ? <Fila rotulo="Descripción">{description}</Fila> : null}
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <span className="text-xs text-muted-foreground">Foto</span>
+        {photoUrl ? (
+          <a href={photoUrl} target="_blank" rel="noopener noreferrer">
+            <Image
+              src={photoUrl}
+              alt="Foto del abono"
+              width={640}
+              height={360}
+              unoptimized
+              className="h-[137px] w-full rounded-xl border object-cover"
+            />
+          </a>
+        ) : (
+          <div className="flex h-24 w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed bg-muted/40 text-muted-foreground">
+            <ImageOff className="size-5" aria-hidden />
+            <span className="text-xs">Sin foto adjunta</span>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+function Fila({ rotulo, children }: { rotulo: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <span className="shrink-0 text-xs leading-5 text-muted-foreground">{rotulo}</span>
+      <span className="text-right text-sm break-words">{children}</span>
+    </div>
+  );
+}

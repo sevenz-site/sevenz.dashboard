@@ -65,6 +65,7 @@ export function MovementHistoryList({
   diasSinPagar = 0,
   productosPorVenta = {},
   navegable = true,
+  country = null,
 }: {
   movements: Movement[];
   // null = plain COP ledger.
@@ -78,6 +79,8 @@ export function MovementHistoryList({
   // convertirlas en filas de esa tabla -- el saldo, el puntaje de crédito y
   // las gráficas siguen leyendo solo `movements` y no se enteran.
   ventasDeContado?: VentaDeContado[];
+  // The business's country, for the title of a layaway's delivery («Apartado» / «Plan separe»).
+  country?: string | null;
   // AQUÍ ESTUVO `estadosDeFiado`, el chip «Dentro del plazo» / «Plazo
   // vencido» de cada fiado. Lo pidió el dueño el 2026-10-20 y lo quitó el
   // 2026-10-21, al reescribir esta fila contra el frame `1512:10061`, que no
@@ -581,7 +584,8 @@ export function MovementHistoryList({
             return (
               <HistoryCard
                 key={`venta-${v.saleId}-${v.currency ?? "cop"}`}
-                kind="contado"
+                kind={v.layawayId ? "apartado" : "contado"}
+                country={country}
                 productos={v.lineas.map((l) => l.name)}
                 createdAt={v.createdAt}
                 amount={v.amount}
