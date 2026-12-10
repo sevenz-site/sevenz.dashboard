@@ -13,8 +13,10 @@ import { requireSuperadmin } from "@/lib/admin/guard";
 import { seccionDe } from "@/lib/admin/secciones";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import {
+  getAdoption,
   getAverageCreditScore,
   getByOwner,
+  getCohorts,
   getByOwnerMoney,
   getCurrencySummary,
   getHealth,
@@ -26,6 +28,7 @@ import {
   getTransactionTrend,
   getTrend,
   type Bucket,
+  type CohortCell,
   type MetricFilters as Filters,
   type TransactionRow,
 } from "@/lib/admin/metrics";
@@ -557,7 +560,22 @@ async function SeccionClientes({ filters }: { filters: Filters }) {
 
 // ── NEGOCIOS ──────────────────────────────────────────────────────────────
 async function SeccionNegocios({ filters }: { filters: Filters }) {
-  const [byOwner, dinero] = await Promise.all([getByOwner(filters), getByOwnerMoney(filters)]);
+  const [byOwner, dinero, adopcion, cohortes] = await Promise.all([
+    getByOwner(filters),
+    getByOwnerMoney(filters),
+    getAdoption(filters),
+    getCohorts(filters),
+  ]);
+
+  // The 30-day window as the function computes it: it ends on «Hasta», or
+  // today when it is empty. «Today» is Caracas's here, for the label only; the
+  // count itself uses each business's own calendar (Bogotá is one hour behind,
+  // so the two can differ only in the first hour after midnight).
+  const finVentana = filters.to ? filters.to.slice(0, 10) : hoyEnCaracas();
+  const inicioVentana = restarDias(finVentana, 29);
+  const ventana = `del ${diaCorto(inicioVentana)} al ${diaCorto(finVentana)}`;
+  const registradosHasta = filters.to ? ` hasta el ${diaCorto(finVentana)}` : "";
+  const porcentaje = (n: number, de: number) => (de > 0 ? `${Math.round((n / de) * 100)}%` : "—");
 
   // THE MONEY COMES FROM `getByOwnerMoney`, one row per (business, currency).
   // `byOwner.charge_total` adds dollars to euros when no currency filter is
@@ -590,6 +608,29 @@ async function SeccionNegocios({ filters }: { filters: Filters }) {
 
   return (
     <div className="flex flex-col gap-6">
+      {/* THE PITCH DECK FIGURES (migration 233). The deck reads these same
+          functions, so what an investor is shown is what this tab says. */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat
+          label="Negocios activos (30 días)"
+          value={String(adopcion.active_30d)}
+          hint={`${ventana} · de ${adopcion.registered} registrados`}
+          explica="Negocios que registraron al menos una venta de contado, un fiado o un abono en los 30 días que terminan en «Hasta», o hoy si no hay fecha. «Desde» no la mueve. Cuenta las mismas transacciones que la pestaña Transacciones, así que un negocio que solo vende de contado es activo. Con un filtro de moneda, activo quiere decir que movió esa moneda. Una devolución sola no cuenta."
+        />
+        <Stat
+          label="Con al menos un registro"
+          value={String(adopcion.with_activity)}
+          hint={`de ${adopcion.registered} registrados${registradosHasta} · ${porcentaje(adopcion.with_activity, adopcion.registered)}`}
+          explica="De los negocios registrados hasta «Hasta» (todos si no hay fecha), cuántos registraron alguna vez una venta de contado, un fiado o un abono, hasta ese día. Los que se registraron y nunca anotaron nada son la diferencia. Un fiado leído de una foto de libreta lleva la fecha de la libreta y cuenta en esa fecha."
+        />
+        <Stat
+          label="Mensajes de WhatsApp"
+          value={String(adopcion.whatsapp_sent)}
+          hint={filters.from || filters.to ? "enviados en el periodo" : "enviados desde siempre"}
+          explica="Mensajes que Sevenz mandó por WhatsApp a los negocios y a sus clientes y que Kapso aceptó. Aceptado no quiere decir entregado: un teléfono apagado o un número que bloqueó a Sevenz cuentan igual. Respeta el rango de fechas; el filtro de moneda no le afecta, porque un mensaje no tiene moneda."
+        />
+      </div>
+
       {/* Summarises the table directly below it, from the same rows, so the two
           cannot disagree. That is why it is built from byOwner rather than by
           asking admin_metrics_totals once per country: `clients_created` there
@@ -670,7 +711,106 @@ async function SeccionNegocios({ filters }: { filters: Filters }) {
           ))}
         </tbody>
       </Tabla>
+
+      {/* Last on the tab, below «Por negocio»: the owner's choice of 2026-12-03. */}
+      <TablaDeCohortes cohortes={cohortes} />
     </div>
+  );
+}
+
+// ── RETENTION BY COHORT ───────────────────────────────────────────────────
+//
+// Rows are registration months, columns are months since registration. Each
+// cell is «active · % of the cohort», the owner's choice of 2026-12-03. Three
+// states a cell can be in, and they must not look alike:
+//   - a number (0 included): that month happened and this is who was active;
+//   - «en curso»: the month is still running, so the figure can only go up --
+//     read as a drop it would make the newest cohorts look like churn;
+//   - empty: that month has not happened yet for this cohort.
+function TablaDeCohortes({ cohortes }: { cohortes: CohortCell[] }) {
+  const filas = [...cohortes
+    .reduce((acc, c) => {
+      const fila = acc.get(c.cohort) ?? { cohort: c.cohort, size: c.cohort_size, celdas: new Map<number, CohortCell>() };
+      fila.celdas.set(c.month_n, c);
+      acc.set(c.cohort, fila);
+      return acc;
+    }, new Map<string, { cohort: string; size: number; celdas: Map<number, CohortCell> }>())
+    .values()].sort((a, b) => a.cohort.localeCompare(b.cohort));
+  const columnas = cohortes.length === 0 ? 0 : Math.max(...cohortes.map((c) => c.month_n)) + 1;
+
+  return (
+    <Tabla
+      titulo="Retención por cohortes"
+      nota="Cada fila son los negocios registrados ese mes; cada columna, los meses desde su registro (mes 0 es el del registro). Activo es lo mismo que arriba: al menos una venta de contado, un fiado o un abono ese mes. Las fechas eligen qué cohortes salen; la actividad se cuenta siempre hasta hoy."
+    >
+      <thead className="border-b bg-muted/30">
+        <tr>
+          <th className="px-3 py-2 text-left font-medium whitespace-nowrap">Cohorte</th>
+          <th className={th}>Negocios</th>
+          {Array.from({ length: columnas }, (_, n) => (
+            <th key={n} className={th}>
+              Mes {n}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {filas.length === 0 ? (
+          <tr>
+            <td colSpan={2 + columnas} className="px-3 py-6 text-center text-muted-foreground">
+              No hay negocios registrados en este rango.
+            </td>
+          </tr>
+        ) : (
+          filas.map((f) => (
+            <tr key={f.cohort} className="border-b align-top last:border-0">
+              <td className="px-3 py-2 whitespace-nowrap">{mesCorto(f.cohort)}</td>
+              <td className={td}>{f.size}</td>
+              {Array.from({ length: columnas }, (_, n) => {
+                const celda = f.celdas.get(n);
+                if (!celda) return <td key={n} className={td} />;
+                const pct = f.size > 0 ? Math.round((celda.active / f.size) * 100) : 0;
+                return (
+                  <td key={n} className={`${td} whitespace-nowrap`}>
+                    <span className={celda.en_curso ? "text-muted-foreground" : ""}>
+                      {celda.active} · {pct}%
+                    </span>
+                    {celda.en_curso ? (
+                      <span className="block text-xs text-muted-foreground">en curso</span>
+                    ) : null}
+                  </td>
+                );
+              })}
+            </tr>
+          ))
+        )}
+      </tbody>
+    </Tabla>
+  );
+}
+
+// Calendar days as 'YYYY-MM-DD' strings, formatted in UTC so the label is the
+// day written and not that day shifted by the server's zone (Vercel runs UTC,
+// the reader is in Caracas or Bogotá).
+function hoyEnCaracas() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Caracas" }).format(new Date());
+}
+
+function restarDias(dia: string, dias: number) {
+  const d = new Date(`${dia}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - dias);
+  return d.toISOString().slice(0, 10);
+}
+
+function diaCorto(dia: string) {
+  return new Intl.DateTimeFormat("es-VE", { day: "numeric", month: "short", timeZone: "UTC" }).format(
+    new Date(`${dia}T00:00:00Z`),
+  );
+}
+
+function mesCorto(dia: string) {
+  return new Intl.DateTimeFormat("es-VE", { month: "short", year: "numeric", timeZone: "UTC" }).format(
+    new Date(`${dia.slice(0, 10)}T00:00:00Z`),
   );
 }
 
