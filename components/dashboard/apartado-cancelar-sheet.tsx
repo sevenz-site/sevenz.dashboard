@@ -36,7 +36,7 @@ import {
 import { PreguntaDeInventario, lineasConSumado, type DecisionDeInventario } from "@/components/dashboard/apartado-inventario";
 import { cancelarApartado, type RepartoAlCancelar } from "@/app/(app)/apartados/actions";
 import { layawayWords } from "@/lib/layaways/naming";
-import { retentionPercentLabel } from "@/lib/layaways/percent";
+import { agreedRetentionStillSetAside, retentionPercentLabel } from "@/lib/layaways/percent";
 import { joinWithY } from "@/lib/layaways/retention-phrase";
 import type { PaymentMethod } from "@/lib/payments/methods";
 import { FALTA_METODO, mostrarCampoDeMetodo } from "@/lib/payments/required-method";
@@ -94,7 +94,8 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
     const lineas = detalle.lines.filter((l) => l.currency === c);
     const total = lineas.reduce((s, l) => s + valorDeLinea(l), 0);
     const sinEntregar = lineas.filter((l) => !l.deliveredAt).reduce((s, l) => s + valorDeLinea(l), 0);
-    return total > 0 ? Math.min(r2((acordado * sinEntregar) / total), held) : 0;
+    // The same function the «Retenido» label uses afterwards (`retainedPercentLabel`).
+    return Math.min(agreedRetentionStillSetAside(acordado, total, sinEntregar), held);
   };
   const totalDe = (c: PriceCurrency) => detalle.book.find((b) => b.currency === c)?.total ?? 0;
   const hayRetencion = tenidos.some((t) => techo(t.currency, t.held) > 0.005);

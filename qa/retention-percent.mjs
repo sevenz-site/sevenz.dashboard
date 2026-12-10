@@ -70,6 +70,26 @@ check("14. una retención acordada de cero no convierte en «0 %» un monto rete
     refusedByDatabase === 0, `${refusedByDatabase} rechazados`);
 }
 
+// AFTER A PARTIAL DELIVERY (owner's decision of 2026-12-10, «Tras una entrega parcial lo retenido
+// debe ser lo acordado»): the agreed retention applies to what was still set aside, and keeping
+// that in full reads as the agreed percentage. The amounts of 18 and 21 are the ones walked on the
+// demo business that day (Harina $1,60 delivered, Arroz $1,45 cancelled, 15 % agreed).
+{
+  const { agreedRetentionStillSetAside } = await import("../lib/layaways/percent.ts");
+  check("18. María: $10 acordados (10 %) de $100, entregado $50, retenidos $5: dice 10 %, no 5 %",
+    ...es(retainedPercentLabel(5, { amount: 10, percent: 10 }, 100, 50), "10 %"));
+  check("19. con entrega parcial y habiendo abonado menos ($3 de los $5): dice lo que de verdad se retuvo",
+    ...es(retainedPercentLabel(3, { amount: 10, percent: 10 }, 100, 50), "3 %"));
+  check("20. sin entregas nada cambia: retener menos de lo acordado sigue diciendo su propio porcentaje",
+    ...es(retainedPercentLabel(0.2, { amount: 0.31, percent: 10 }, 3.05, 3.05), "6,6 %"));
+  check("21. el caso recorrido: $0,46 acordados (15 %) de $3,05, queda apartado $1,45: son $0,22 y dice 15 %",
+    agreedRetentionStillSetAside(0.46, 3.05, 1.45) === 0.22 && retainedPercentLabel(0.22, { amount: 0.46, percent: 15 }, 3.05, 1.45) === "15 %",
+    `${agreedRetentionStillSetAside(0.46, 3.05, 1.45)} · ${retainedPercentLabel(0.22, { amount: 0.46, percent: 15 }, 3.05, 1.45)}`);
+  check("22. todo entregado o sin acuerdo: no hay retención que aplicar",
+    agreedRetentionStillSetAside(10, 100, 0) === 0 && agreedRetentionStillSetAside(0, 100, 50) === 0 && agreedRetentionStillSetAside(10, 0, 0) === 0);
+  check("23. lo no entregado nunca cuenta por más que el total", ...es(String(agreedRetentionStillSetAside(10, 100, 250)), "10"));
+}
+
 const fallos = filas.filter((p) => !p).length;
 console.log(`\n${filas.length - fallos}/${filas.length} pasan.`);
 process.exit(fallos === 0 ? 0 : 1);

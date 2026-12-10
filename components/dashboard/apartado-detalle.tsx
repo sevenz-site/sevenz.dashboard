@@ -281,7 +281,13 @@ export function ApartadoDetalle({
         ))}
 
         {cancelado ? (
-          <QuePasoConLoAbonado cancellations={detalle.cancellations} retentions={detalle.retentions} totalDe={totalDe} voz="dueno" />
+          <QuePasoConLoAbonado
+            cancellations={detalle.cancellations}
+            retentions={detalle.retentions}
+            totalDe={totalDe}
+            sinEntregarDe={(c) => r2(detalle.lines.filter((l) => l.currency === c && !l.deliveredAt).reduce((sum, l) => sum + valorDeLinea(l), 0))}
+            voz="dueno"
+          />
         ) : (
           <section className="flex flex-col gap-3">
             <h2 className="text-base font-semibold">Pagos</h2>

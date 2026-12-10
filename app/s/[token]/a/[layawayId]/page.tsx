@@ -152,7 +152,19 @@ export default async function ApartadoDelCliente({
           ))}
 
           {s === "cancelled" ? (
-            <QuePasoConLoAbonado cancellations={l.cancellations} retentions={l.retentions} totalDe={totalDe} voz="cliente" />
+            <QuePasoConLoAbonado
+              cancellations={l.cancellations}
+              retentions={l.retentions}
+              totalDe={totalDe}
+              sinEntregarDe={(c) =>
+                Math.round(
+                  l.lines
+                    .filter((x) => x.currency === c && !x.deliveredAt)
+                    .reduce((sum, x) => sum + Math.round(x.quantity * x.unitPrice * 100) / 100, 0) * 100,
+                ) / 100
+              }
+              voz="cliente"
+            />
           ) : (
             <section className="flex flex-col gap-3">
               <h2 className="text-base font-semibold">Pagos</h2>

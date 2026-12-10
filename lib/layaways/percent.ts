@@ -72,12 +72,45 @@ export function retentionPercentLabel(r: { amount: number; percent?: number | nu
  * ONLY WHEN THE FULL AGREED AMOUNT WAS KEPT. A customer who had paid $0,20 of a $0,31 retention
  * loses $0,20, which is 6,6 % of the total: writing «10 %» there would claim more than was kept.
  * No agreed retention for that currency (an old row, «Devolver todo»): the amount's own figure.
+ *
+ * AFTER A PARTIAL DELIVERY «the full agreed amount» is the agreed retention of what was still set
+ * aside (`agreedRetentionStillSetAside`). Owner's decision of 2026-12-10, «Tras una entrega
+ * parcial lo retenido debe ser lo acordado», asked with this case: María sets aside two pairs of
+ * shoes of $50 at 10 % ($10), pays $60, takes one pair and cancels the other. The business keeps
+ * $5; the cancel sheet said «retención acordada (10 %)… Retienes $5,00» and this row then read
+ * «Retenido $5,00 · 5 %», two screens of the same cancellation naming two percentages. It reads
+ * 10 % now. Known cost, named to him before he chose: «Devuelto $5,00 · 5 %» sits right above
+ * «Retenido $5,00 · 10 %», the same amount with two percentages, because every other row of the
+ * card is a share of the total and this one is the agreement.
+ *
+ * `undelivered` is the value of that currency's lines that were never delivered. Left out, it is
+ * the total: nothing was delivered.
  */
 export function retainedPercentLabel(
   retained: number,
   agreed: { amount: number; percent?: number | null } | null | undefined,
   total: number,
+  undelivered: number = total,
 ): string {
-  if (agreed && agreed.amount > 0 && Math.abs(retained - agreed.amount) < 0.005) return retentionPercentLabel(agreed, total);
+  if (agreed && agreed.amount > 0) {
+    const due = agreedRetentionStillSetAside(agreed.amount, total, undelivered);
+    if (due > 0 && Math.abs(retained - due) < 0.005) return retentionPercentLabel(agreed, total);
+  }
   return percentLabel(retained, total);
+}
+
+/**
+ * THE AGREED RETENTION OF WHAT IS STILL SET ASIDE: the agreed amount, in proportion to the lines
+ * not delivered (edge 20 of the plan, «la retención se calcula solo sobre lo que queda»), to the
+ * cent. With nothing delivered it is the agreed amount itself.
+ *
+ * One function for the cancel sheet's ceiling and for the «Retenido» label, so the figure the
+ * shopkeeper confirms and the percentage written afterwards cannot come from two formulas.
+ * `cancel_layaway` (migration 238) computes the same ceiling in SQL and is the one that refuses a
+ * retention above it; neither caller applies the other half of that ceiling here (never more
+ * than what the business holds), which is the caller's to apply.
+ */
+export function agreedRetentionStillSetAside(agreedAmount: number, total: number, undelivered: number): number {
+  if (!(total > 0) || !(agreedAmount > 0) || !(undelivered > 0)) return 0;
+  return Math.round(((agreedAmount * Math.min(undelivered, total)) / total) * 100) / 100;
 }

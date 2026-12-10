@@ -169,6 +169,7 @@ export function QuePasoConLoAbonado({
   cancellations,
   retentions,
   totalDe,
+  sinEntregarDe,
   voz,
 }: {
   cancellations: {
@@ -183,6 +184,10 @@ export function QuePasoConLoAbonado({
   // go back to «10,2 %» without anything failing (see `retainedPercentLabel`).
   retentions: { currency: PriceCurrency; amount: number; percent?: number | null }[];
   totalDe: (c: PriceCurrency) => number;
+  // The value of that currency's lines that were never delivered: after a partial delivery the
+  // agreed retention applies to that part only (owner's decision of 2026-12-10, see
+  // `retainedPercentLabel`). Required for the same reason as `retentions`.
+  sinEntregarDe: (c: PriceCurrency) => number;
   voz: Voz;
 }) {
   const filas = ORDEN_DE_MONEDAS.flatMap((c) => cancellations.filter((x) => x.currency === c));
@@ -202,7 +207,7 @@ export function QuePasoConLoAbonado({
             {x.toFiados > 0.005 ? <FilaConPorcentaje rotulo={`A ${su}s fiados`} cifra={f(x.toFiados)} pct={percentLabel(x.toFiados, t)} /> : null}
             {x.toCredit > 0.005 ? <FilaConPorcentaje rotulo={`A ${su} favor`} cifra={f(x.toCredit)} pct={percentLabel(x.toCredit, t)} /> : null}
             <div className="h-px w-full bg-border" />
-            <FilaConPorcentaje rotulo="Retenido" cifra={f(x.retained)} pct={x.retained > 0 ? retainedPercentLabel(x.retained, retentions.find((r) => r.currency === x.currency), t) : null} total />
+            <FilaConPorcentaje rotulo="Retenido" cifra={f(x.retained)} pct={x.retained > 0 ? retainedPercentLabel(x.retained, retentions.find((r) => r.currency === x.currency), t, sinEntregarDe(x.currency)) : null} total />
           </div>
         );
       })}
