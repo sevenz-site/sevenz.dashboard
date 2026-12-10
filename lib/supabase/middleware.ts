@@ -192,7 +192,24 @@ export async function updateSession(request: NextRequest) {
     return done(response);
   }
 
-  if (user && isAuthRoute) {
+  // THE SIGN-IN FORM'S OWN SUBMISSION IS NEVER REDIRECTED (2026-12-09, owner's «Sí, arréglala»).
+  // With Strict cookies the sign-in screen can show while the session is alive: the app's launch
+  // arrived without the cookie (see lib/auth/cross-site-bounce.ts). The form's POST then carries
+  // it, and redirecting that POST to /dashboard handed the action a page instead of its answer.
+  // Next threw «An unexpected response was received from the server» and the owner met its
+  // English error page in the store app; reproduced on a production build that day with two tabs.
+  // Letting it through, the action signs in with what was typed and lands on Inicio itself.
+  //
+  // Only /login, and only the action (a POST with `Next-Action`). Opening /login with a session
+  // still goes to /dashboard. /signup and /forgot-password keep the redirect on purpose: their
+  // actions would create a second account or send a reset email for someone already inside, and
+  // the error screen's reload (components/app-error-screen.tsx) lands them in their account.
+  const isSignInSubmit =
+    request.method === "POST" &&
+    request.headers.has("next-action") &&
+    request.nextUrl.pathname === "/login";
+
+  if (user && isAuthRoute && !isSignInSubmit) {
     const url = request.nextUrl.clone();
     url.pathname = "/dashboard";
     return done(NextResponse.redirect(url));
