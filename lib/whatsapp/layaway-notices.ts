@@ -2,6 +2,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { zonaDelNegocio } from "@/lib/format";
 import { formatBs } from "@/lib/exchange-rate/format";
 import { formatCantidad } from "@/lib/products/cantidad";
+import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { layawayWords } from "@/lib/layaways/naming";
 import { percentLabel, retentionPercentLabel } from "@/lib/layaways/percent";
@@ -130,7 +131,8 @@ export function paidAtCreation(l: SharedLayaway): string {
 export function cancellationTerms(l: SharedLayaway): string {
   const kept = byOrder(l.retentions.filter((r) => r.amount > TOLERANCE));
   if (kept.length === 0) return "te devuelven todo lo abonado";
-  const withPct = kept.map((r) => ({ text: money(r.amount, r.currency), pct: retentionPercentLabel(r, totalOf(l, r.currency)) }));
+  // Exact, as the screens write it (owner's decision of 2026-12-10): «$0,145», never «$0,15».
+  const withPct = kept.map((r) => ({ text: formatExactAmount(r.amount, r.currency as PriceCurrency), pct: retentionPercentLabel(r, totalOf(l, r.currency)) }));
   const tail = "nunca más de lo que hayas abonado";
   if (new Set(withPct.map((x) => x.pct)).size === 1) {
     return `el negocio retiene ${joinAmounts(withPct.map((x) => x.text))}, el ${withPct[0].pct} del total, ${tail}`;

@@ -36,7 +36,8 @@ import {
 import { PreguntaDeInventario, lineasConSumado, type DecisionDeInventario } from "@/components/dashboard/apartado-inventario";
 import { cancelarApartado, type RepartoAlCancelar } from "@/app/(app)/apartados/actions";
 import { layawayWords } from "@/lib/layaways/naming";
-import { agreedRetentionStillSetAside, retentionPercentLabel } from "@/lib/layaways/percent";
+import { formatExactAmount } from "@/lib/layaways/exact-amount";
+import { agreedRetentionStillSetAside, r4, retentionPercentLabel } from "@/lib/layaways/percent";
 import { joinWithY } from "@/lib/layaways/retention-phrase";
 import type { PaymentMethod } from "@/lib/payments/methods";
 import { FALTA_METODO, mostrarCampoDeMetodo } from "@/lib/payments/required-method";
@@ -84,7 +85,10 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
   const lista = (f: (c: PriceCurrency, held: number) => number) =>
     joinWithY(tenidos.flatMap((t) => {
       const v = f(t.currency, t.held);
-      return v > 0.005 ? [formatPriceAmount(v, t.currency)] : [];
+      // The retention and its refund are exact (owner's decision of 2026-12-10): «Devuelves
+      // $1,305. Retienes $0,145.». Any figure in cents reads as it did.
+      // Above nothing, not above half a cent: an exact retention can be smaller than that.
+      return v > 0.00005 ? [formatExactAmount(v, t.currency)] : [];
     }));
 
   // The retention ceiling, as `cancel_layaway` computes it: the agreed amount in proportion to
@@ -98,7 +102,7 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
     return Math.min(agreedRetentionStillSetAside(acordado, total, sinEntregar), held);
   };
   const totalDe = (c: PriceCurrency) => detalle.book.find((b) => b.currency === c)?.total ?? 0;
-  const hayRetencion = tenidos.some((t) => techo(t.currency, t.held) > 0.005);
+  const hayRetencion = tenidos.some((t) => techo(t.currency, t.held) > 0.00005);
   const pctAcordado = (() => {
     const labels = [
       ...new Set(
@@ -139,7 +143,7 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
     if (destinoEfectivo === "devolver") return { ...base, refunded: t.held };
     if (destinoEfectivo === "retener") {
       const ret = techo(c, t.held);
-      return { ...base, retained: ret, refunded: r2(t.held - ret) };
+      return { ...base, retained: ret, refunded: r4(t.held - ret) };
     }
     if (destinoEfectivo === "favor" || destinoEfectivo === "otro_producto") return { ...base, toCredit: t.held };
     const fiados = fiadosEn(c)
@@ -224,7 +228,7 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
               activa={destinoEfectivo === "retener"}
               onClick={() => setDestino("retener")}
               titulo={`Devolver menos la retención acordada${pctAcordado}`}
-              subtitulo={`${lista((c, h) => r2(h - techo(c, h))) ? `Devuelves ${lista((c, h) => r2(h - techo(c, h)))}. ` : ""}Retienes ${lista((c, h) => techo(c, h))}.`}
+              subtitulo={`${lista((c, h) => r4(h - techo(c, h))) ? `Devuelves ${lista((c, h) => r4(h - techo(c, h)))}. ` : ""}Retienes ${lista((c, h) => techo(c, h))}.`}
             />
           ) : null}
           {debeEnAlgunLibro ? (

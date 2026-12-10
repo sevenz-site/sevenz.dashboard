@@ -99,18 +99,50 @@ export function retainedPercentLabel(
   return percentLabel(retained, total);
 }
 
+/** Four decimals, what the retention columns keep (migration 250). */
+export const r4 = (n: number) => Math.round(n * 10_000) / 10_000;
+
+/**
+ * A PRESET RETENTION IS THE PERCENTAGE OF THE TOTAL, EXACT, not rounded to cents.
+ *
+ * Owner's decision of 2026-12-10 («Exacta, $0,145»), asked with this case: Ana sets aside rice of
+ * $1,45 at 10 %. 10 % of $1,45 is $0,145. The app kept $0,14 -- `1.45 * 10 / 100` is
+ * 0.14500000000000002 in floating point and the rounding to cents that followed fell on the low
+ * side -- so the business retained 9,7 % of a layaway it had agreed at 10 %. Three options were
+ * put to him: leave $0,14, round to the cent ($0,15, the recommendation) or keep $0,145. He
+ * chose the exact figure, told its cost: it is the only dollar amount of the app with a third or
+ * fourth decimal, and cash cannot pay «Devuelves $1,305» to the last digit.
+ *
+ * FOUR DECIMALS ARE ENOUGH AND EXACT: a total has cents and a preset is a whole percentage, so
+ * cents × percent is an integer and dividing it by 10.000 needs no fifth decimal. Integer
+ * arithmetic on purpose, for the float above.
+ *
+ * ONE FUNCTION FOR THE FORM AND THE SERVER (`layaway-payment-fields.tsx`, `crearApartado`), so the
+ * «Retienes …» the shopkeeper reads before saving is the figure that gets stored.
+ *
+ * WHAT STAYS IN CENTS: «Otro monto», which the shopkeeper types (bolívares convert to cents as a
+ * payment does), and what the business holds. A layaway agreed before migration 250 keeps the
+ * rounded amount it was agreed with: the past is not recomputed.
+ */
+export function retentionAmountOfPercent(total: number, percent: number): number {
+  if (!(total > 0) || !(percent > 0)) return 0;
+  return Math.round(Math.round(total * 100) * percent) / 10_000;
+}
+
 /**
  * THE AGREED RETENTION OF WHAT IS STILL SET ASIDE: the agreed amount, in proportion to the lines
- * not delivered (edge 20 of the plan, «la retención se calcula solo sobre lo que queda»), to the
- * cent. With nothing delivered it is the agreed amount itself.
+ * not delivered (edge 20 of the plan, «la retención se calcula solo sobre lo que queda»), to four
+ * decimals since 2026-12-10 (`retentionAmountOfPercent`): 15 % of $3,05 is $0,4575, and with the
+ * $1,45 of rice still set aside it is $0,2175, which is 15 % of $1,45 to the last digit. With
+ * nothing delivered it is the agreed amount itself.
  *
  * One function for the cancel sheet's ceiling and for the «Retenido» label, so the figure the
  * shopkeeper confirms and the percentage written afterwards cannot come from two formulas.
- * `cancel_layaway` (migration 238) computes the same ceiling in SQL and is the one that refuses a
+ * `cancel_layaway` (migration 250) computes the same ceiling in SQL and is the one that refuses a
  * retention above it; neither caller applies the other half of that ceiling here (never more
  * than what the business holds), which is the caller's to apply.
  */
 export function agreedRetentionStillSetAside(agreedAmount: number, total: number, undelivered: number): number {
   if (!(total > 0) || !(agreedAmount > 0) || !(undelivered > 0)) return 0;
-  return Math.round(((agreedAmount * Math.min(undelivered, total)) / total) * 100) / 100;
+  return r4((agreedAmount * Math.min(undelivered, total)) / total);
 }

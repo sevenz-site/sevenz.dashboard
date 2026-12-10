@@ -72,6 +72,7 @@ import { LAYAWAY_STATUS_LABEL, LAYAWAY_STATUS_TONE, type LayawayBookRow, type La
 import type { InstallmentRowStatus } from "@/lib/layaways/installment-status";
 import { layawayWords } from "@/lib/layaways/naming";
 import { CompartirApartado } from "@/components/dashboard/apartado-compartir";
+import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import { percentLabel } from "@/lib/layaways/percent";
 import { joinWithY, retentionPhrase } from "@/lib/layaways/retention-phrase";
 import { formatPriceAmount, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
@@ -414,7 +415,7 @@ function textoDeCancelacion(d: DetalleDeApartado, dia: (iso: string) => string):
     joinWithY(
       ORDEN.flatMap((c) => {
         const x = d.cancellations.find((k) => k.currency === c);
-        return x && x[campo] > 0.005 ? [formatPriceAmount(x[campo], c)] : [];
+        return x && x[campo] > 0.00005 ? [formatExactAmount(x[campo], c)] : [];
       }),
     );
   const partes: string[] = [];

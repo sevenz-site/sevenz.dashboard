@@ -36,6 +36,10 @@ type Currency = "USD" | "EUR" | "COP";
 export type ResultadoDeApartado = { ok: true } | { ok: false; error: string };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+// The retention and what it leaves to refund keep four decimals (owner's decision of 2026-12-10,
+// `retentionAmountOfPercent`): rounding them to cents here would turn «Devuelves $1,305. Retienes
+// $0,145.» into $1,31 and $0,15, a cent more than the business holds.
+const r4 = (n: number) => Math.round(n * 10_000) / 10_000;
 const bookOf = (c: string): LedgerCurrency | null => (c === "USD" || c === "EUR" ? c : null);
 
 // What the database answers, in the shopkeeper's words. Anything not in the map is a bug: it is
@@ -504,8 +508,8 @@ async function cancelar(entrada: CancelacionDelApartado): Promise<ResultadoDeApa
 
   const reparto: Record<string, unknown>[] = [];
   for (const s of entrada.settlement ?? []) {
-    const refunded = r2(Number(s.refunded) || 0);
-    const retained = r2(Number(s.retained) || 0);
+    const refunded = r4(Number(s.refunded) || 0);
+    const retained = r4(Number(s.retained) || 0);
     const toCredit = r2(Number(s.toCredit) || 0);
     if ([refunded, retained, toCredit].some((n) => !Number.isFinite(n) || n < 0)) return { ok: false, error: ERRORES.monto_invalido };
     if (refunded > 0 && !isMethodForBook(s.refundMethod, bookOf(s.currency))) return { ok: false, error: ERRORES.falta_metodo };

@@ -10,8 +10,9 @@
 // decision B replaced: it would be false now.
 
 import { formatBs } from "@/lib/exchange-rate/format";
+import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import { agreedRetentionStillSetAside, retentionPercentLabel } from "@/lib/layaways/percent";
-import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
+import type { PriceCurrency } from "@/lib/products/price";
 
 const ORDEN: PriceCurrency[] = ["USD", "EUR", "COP"];
 
@@ -70,9 +71,9 @@ function keptFigures(
     const undelivered = undeliveredOf(c);
     if (somethingStillSetAside && total - undelivered > 0.005) {
       const due = agreedRetentionStillSetAside(r.amount, total, undelivered);
-      return due > 0 ? [`${formatPriceAmount(due, c)} (${retentionPercentLabel(r, total)})`] : [];
+      return due > 0 ? [`${formatExactAmount(due, c)} (${retentionPercentLabel(r, total)})`] : [];
     }
-    const figure = r.entryCurrency === "VES" && r.entryAmount != null ? formatBs(r.entryAmount) : formatPriceAmount(r.amount, c);
+    const figure = r.entryCurrency === "VES" && r.entryAmount != null ? formatBs(r.entryAmount) : formatExactAmount(r.amount, c);
     return [`${figure} (${retentionPercentLabel(r, total)})`];
   });
   return figures.length ? joinWithY(figures) : null;

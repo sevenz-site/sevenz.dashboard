@@ -44,6 +44,7 @@ import { alDiaDelPago, formatBs } from "@/lib/exchange-rate/format";
 import { dayInZone, zonaDelNegocio } from "@/lib/format";
 import { LAYAWAY_STATUS_LABEL, LAYAWAY_STATUS_TONE } from "@/lib/layaways/book";
 import { layawayWords } from "@/lib/layaways/naming";
+import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import { percentLabel } from "@/lib/layaways/percent";
 import { joinWithY, retentionPhraseForClient } from "@/lib/layaways/retention-phrase";
 import { parseSharedLayaways, sinEntregarDelApartado, totalDelApartado, type SharedLayaway } from "@/lib/layaways/shared";
@@ -235,7 +236,7 @@ function avisoDelCliente(
     joinWithY(
       ORDEN_DE_MONEDAS.flatMap((c) => {
         const x = l.cancellations.find((k) => k.currency === c);
-        return x && x[campo] > 0.005 ? [formatPriceAmount(x[campo], c)] : [];
+        return x && x[campo] > 0.00005 ? [formatExactAmount(x[campo], c)] : [];
       }),
     );
   const partes: string[] = [];

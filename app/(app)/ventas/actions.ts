@@ -24,7 +24,7 @@ import { costoParaCongelar } from "@/lib/reports/ganancia";
 import { applyPromotion } from "@/lib/promotions/pricing";
 import { addDays, businessToday } from "@/lib/promotions/rules";
 import { layawayInstallments } from "@/lib/layaways/installments";
-import { RETENTION_PRESETS, percentOfTotal } from "@/lib/layaways/percent";
+import { RETENTION_PRESETS, percentOfTotal, retentionAmountOfPercent } from "@/lib/layaways/percent";
 import {
   EVERY_CHANNEL,
   channelsFromDb,
@@ -2356,7 +2356,8 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
     if (r.tipo === "ninguna") {
       retenciones.push({ currency, percent: 0, amount: 0, entry_currency: null, entry_amount: null, rate_used: null });
     } else if (r.tipo === "porcentaje") {
-      retenciones.push({ currency, percent: r.porcentaje, amount: redondear((total * r.porcentaje) / 100), entry_currency: null, entry_amount: null, rate_used: null });
+      // Exact, never rounded to cents (owner's decision of 2026-12-10, `retentionAmountOfPercent`).
+      retenciones.push({ currency, percent: r.porcentaje, amount: retentionAmountOfPercent(total, r.porcentaje), entry_currency: null, entry_amount: null, rate_used: null });
     } else {
       const m = r.montos.find((x) => x.currency === currency);
       if (!m) return fallo(ERRORES_DEL_APARTADO.falta_la_retencion, "retention_missing");

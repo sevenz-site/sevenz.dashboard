@@ -52,7 +52,8 @@ import { conHoy } from "@/lib/exchange-rate/format";
 import { formatCalendarDate } from "@/lib/format";
 import { addDays } from "@/lib/promotions/rules";
 import type { LayawayWords } from "@/lib/layaways/naming";
-import { RETENTION_PRESETS, percentLabel } from "@/lib/layaways/percent";
+import { formatExactAmount } from "@/lib/layaways/exact-amount";
+import { RETENTION_PRESETS, percentLabel, retentionAmountOfPercent } from "@/lib/layaways/percent";
 import type { PaymentMethod } from "@/lib/payments/methods";
 import { FALTA_METODO, mostrarCampoDeMetodo } from "@/lib/payments/required-method";
 import {
@@ -269,7 +270,8 @@ export function LayawayPaymentFields({
   const retenidoEn = (c: PriceCurrency): number | null => {
     if (retencion === "" ) return null;
     if (retencion === "ninguna") return 0;
-    if (retencion !== OTRO) return r2((totalDe(c) * Number(retencion)) / 100);
+    // A preset is exact, the same function `crearApartado` stores it with (2026-12-10).
+    if (retencion !== OTRO) return retentionAmountOfPercent(totalDe(c), Number(retencion));
     const o = otros[c];
     const n = o ? parseAmount(o.texto) : null;
     if (n == null || n < 0) return null;
@@ -291,7 +293,7 @@ export function LayawayPaymentFields({
       // A preset is the percentage the shopkeeper just tapped: it is written as chosen, never
       // worked back from the rounded amount (`retentionPercentLabel`, the 10,2 % of 2026-12-10).
       const pct = retencion === OTRO ? percentLabel(v ?? 0, totalDe(c)) : `${retencion} %`;
-      return v == null ? [] : [`${formatPriceAmount(v, c)} (${v > 0 ? pct : "0 %"})`];
+      return v == null ? [] : [`${formatExactAmount(v, c)} (${v > 0 ? pct : "0 %"})`];
     });
     if (partes.length === 0) return null;
     return `Retienes ${partes.length > 1 ? `${partes.slice(0, -1).join(", ")} y ${partes.at(-1)}` : partes[0]}.`;
