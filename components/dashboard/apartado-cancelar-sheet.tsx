@@ -157,7 +157,8 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
     return v - f.pending > 0.005;
   });
   const repartoDeMas = reparto.some((x) => x.refunded < -0.005);
-  const hayDevolucion = reparto.some((x) => x.refunded > 0.005);
+  // Same threshold as the server's «refunded > 0»: a refund of half a cent still needs its method.
+  const hayDevolucion = reparto.some((x) => x.refunded > 0.00005);
   const faltaDecidirInventario = sumados.some((l) => !inventario[l.id]);
 
   function guardar() {
