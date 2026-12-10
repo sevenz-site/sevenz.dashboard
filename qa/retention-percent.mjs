@@ -38,6 +38,38 @@ check("13. lo acordado sin porcentaje guardado (enlace del cliente antes de la m
 check("14. una retención acordada de cero no convierte en «0 %» un monto retenido",
   ...es(retainedPercentLabel(0.31, { amount: 0, percent: 0 }, 3.05), "10,2 %"));
 
+// THE WHOLE RANGE, not four hand-picked totals (owner's request of 2026-12-10: «verifica que los
+// porcentajes de sistema de apartado y retenciones, etc siempre correspondan al porcentaje exacto
+// del input de retención»). Every total from 0,01 to 3.000,00 against every option of the form,
+// with the amount as `crearApartado` and the form compute it. What must hold: «Si cancela» and
+// «Retenido» write the option that was chosen, and `create_layaway` would accept the pair
+// (its tolerance, migration 238). Under ten cents an option can round to zero cents: nothing is
+// kept then, and the screens say «Devuelves todo lo abonado» instead of a percentage.
+{
+  const { RETENTION_PRESETS } = await import("../lib/layaways/percent.ts");
+  let withAmount = 0;
+  let wrongAgreed = 0;
+  let wrongRetained = 0;
+  let refusedByDatabase = 0;
+  for (let cents = 1; cents <= 300_000; cents++) {
+    for (const p of RETENTION_PRESETS) {
+      const total = cents / 100;
+      const amount = Math.round(((total * p) / 100) * 100) / 100;
+      if (Math.abs(amount - (total * p) / 100) > 0.01 + total * 0.000001) refusedByDatabase++;
+      if (!(amount > 0)) continue;
+      withAmount++;
+      if (retentionPercentLabel({ amount, percent: p }, total) !== `${p} %`) wrongAgreed++;
+      if (retainedPercentLabel(amount, { amount, percent: p }, total) !== `${p} %`) wrongRetained++;
+    }
+  }
+  check("15. todos los totales de 0,01 a 3.000,00 con cada opción: «Si cancela» dice la opción elegida",
+    wrongAgreed === 0 && withAmount > 1_700_000, `${withAmount} casos, ${wrongAgreed} distintos`);
+  check("16. los mismos casos, al cancelar reteniendo lo acordado: «Retenido» dice la opción elegida",
+    wrongRetained === 0, `${wrongRetained} distintos`);
+  check("17. la base aceptaría cada par de porcentaje y monto que el formulario manda",
+    refusedByDatabase === 0, `${refusedByDatabase} rechazados`);
+}
+
 const fallos = filas.filter((p) => !p).length;
 console.log(`\n${filas.length - fallos}/${filas.length} pasan.`);
 process.exit(fallos === 0 ? 0 : 1);
