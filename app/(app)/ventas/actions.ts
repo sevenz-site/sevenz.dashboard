@@ -2390,6 +2390,7 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
   // ── THE COST OF THE DAY, frozen on the line (CLAUDE.md, «UNA CIFRA DEL PASADO…»): delivering
   // the layaway copies it to the sale line, so Reportes reads the cost of the day it was set
   // aside. A failure here does not stop the layaway, like a sale.
+  // bounded: the products on the lines of ONE layaway.
   const { data: costos, error: errorCostos } = await supabase
     .from("products")
     .select("id, cost, cost_currency, supplier")

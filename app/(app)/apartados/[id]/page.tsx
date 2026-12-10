@@ -11,6 +11,7 @@ import { layawayBook, layawayStatus } from "@/lib/layaways/book";
 import { installmentStatuses } from "@/lib/layaways/installment-status";
 import type { BolivarRates, PriceCurrency } from "@/lib/products/price";
 import { formatCantidad } from "@/lib/products/cantidad";
+import { readAllByIds } from "@/lib/supabase/read-all";
 
 export const metadata = { title: "Detalle del apartado — Sevenz" };
 
@@ -89,6 +90,7 @@ export default async function ApartadoDetallePage({
       .from("layaway_retentions")
       .select("currency, amount, entry_currency, entry_amount")
       .eq("layaway_id", apartado.id),
+    // bounded: the delivery sales of ONE layaway, at most one per unit on its lines.
     supabase
       .from("sales")
       .select("id, created_at")
@@ -173,8 +175,15 @@ export default async function ApartadoDetallePage({
   const saleIds = [...new Set(filas.map((f) => f.sale_id).filter((x): x is string => x != null))];
   const nombres = new Map<string, string[]>();
   if (saleIds.length) {
-    const { data: sl } = await supabase.from("sale_lines").select("sale_id, name").in("sale_id", saleIds);
-    for (const l of sl ?? []) nombres.set(l.sale_id as string, [...(nombres.get(l.sale_id as string) ?? []), l.name as string]);
+    // Read to the end (qa:lecturas-sin-tope): a client's open fiados can add up to more lines
+    // than one page. A failed read only costs the product names of the option, never the page.
+    const sl = await readAllByIds<{ sale_id: string; name: string }>(saleIds, (batch, from, to) =>
+      supabase.from("sale_lines").select("sale_id, name").in("sale_id", batch).order("id").range(from, to),
+    ).catch((e: unknown) => {
+      console.error("[apartado] nombres de los fiados:", e instanceof Error ? e.message : e);
+      return [];
+    });
+    for (const l of sl) nombres.set(l.sale_id, [...(nombres.get(l.sale_id) ?? []), l.name]);
   }
   const openFiados = filas.map((f) => ({
     movementId: f.movement_id,
