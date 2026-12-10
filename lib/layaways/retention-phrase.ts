@@ -43,6 +43,11 @@ export function joinWithY(parts: string[]): string {
 // itself, and with everything delivered there is nothing left to cancel, so the row stays as the
 // record of what was agreed instead of turning into «Devuelves todo lo abonado».
 //
+// «Everything delivered» is judged for the LAYAWAY, not per currency. María sets aside shoes in
+// dollars and socks in euros, and takes the socks: the euros are all delivered while the shoes are
+// still set aside, so cancelling now keeps nothing in euros and the sentence drops them. Judged per
+// currency it would go on quoting «€1,50 (10 %)», a retention `cancel_layaway` no longer applies.
+//
 // The shrunk figure is always in the book's currency, also when the retention was typed in
 // bolívares: the typed figure is the whole agreement, and a proportional share of it is a number
 // nobody typed (CLAUDE.md, «SIEMPRE MANDA EL MONTO QUE TECLEÓ EL TENDERO»). The percentage stays
@@ -57,13 +62,13 @@ function keptFigures(
 ): string | null {
   const kept = retentions.filter((r) => r.amount > 0);
   if (kept.length === 0) return null;
+  const somethingStillSetAside = ORDEN.some((c) => undeliveredOf(c) > 0.005);
   const figures = ORDEN.flatMap((c) => {
     const r = kept.find((x) => x.currency === c);
     if (!r) return [];
     const total = totalOf(c);
     const undelivered = undeliveredOf(c);
-    const partlyDelivered = undelivered > 0.005 && total - undelivered > 0.005;
-    if (partlyDelivered) {
+    if (somethingStillSetAside && total - undelivered > 0.005) {
       const due = agreedRetentionStillSetAside(r.amount, total, undelivered);
       return due > 0 ? [`${formatPriceAmount(due, c)} (${retentionPercentLabel(r, total)})`] : [];
     }

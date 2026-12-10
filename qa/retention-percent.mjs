@@ -113,6 +113,12 @@ check("14. una retención acordada de cero no convierte en «0 %» un monto rete
   const dos = [...pedro, { currency: "EUR", amount: 1.5, percent: 10, entryCurrency: null, entryAmount: null }];
   check("29. dos monedas, entrega solo en dólares: cada una con lo suyo",
     ...es(retentionPhrase(dos, (c) => (c === "USD" ? 3.05 : 15), (c) => (c === "USD" ? 1.45 : 15)), "Retienes $0,22 (15 %) y €1,50 (10 %)"));
+  check("31. dos monedas y los euros ya entregados del todo: la frase deja de nombrarlos, porque ahí ya no se retiene nada",
+    ...es(retentionPhrase(dos, (c) => (c === "USD" ? 3.05 : 15), (c) => (c === "USD" ? 3.05 : 0)), "Retienes $0,46 (15 %)"));
+  check("32. dos monedas y TODO entregado: queda el acuerdo entero como constancia",
+    ...es(retentionPhrase(dos, (c) => (c === "USD" ? 3.05 : 15), () => 0), "Retienes $0,46 (15 %) y €1,50 (10 %)"));
+  check("33. solo había retención en la moneda que ya se entregó entera: «Devuelves todo lo abonado»",
+    ...es(retentionPhrase([dos[1]], (c) => (c === "USD" ? 3.05 : 15), (c) => (c === "USD" ? 3.05 : 0)), "Devuelves todo lo abonado"));
   check("30. sin retención acordada sigue diciendo «Devuelves todo lo abonado»",
     ...es(retentionPhrase([{ currency: "USD", amount: 0, percent: 0, entryCurrency: null, entryAmount: null }], total, () => 1.45), "Devuelves todo lo abonado"));
 }
