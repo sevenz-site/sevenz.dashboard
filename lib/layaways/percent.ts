@@ -47,11 +47,37 @@ function formatPercent(p: number): string {
  * what `percentLabel` did. The fallback to the amount covers a caller that does not have the
  * stored figure: `layaway_as_json` hands it over only from migration 248 on.
  *
- * NOT for money that actually moved («Qué pasó con lo abonado», a payment): those percentages
- * add up to each other on the screen, and each one is its own amount over the total.
+ * NOT for money that actually moved (a payment, «Devuelto»): each of those is its own amount
+ * over the total. «Retenido» in a cancelled layaway has its own function below.
  */
 export function retentionPercentLabel(r: { amount: number; percent?: number | null }, total: number): string {
   if (!(r.amount > 0)) return "0 %";
   if (typeof r.percent === "number" && Number.isFinite(r.percent) && r.percent > 0) return formatPercent(r.percent);
   return percentLabel(r.amount, total);
+}
+
+/**
+ * «RETENIDO» IN A CANCELLED LAYAWAY: the agreed percentage when what was kept IS the agreed
+ * amount, otherwise its own amount over the total.
+ *
+ * Owner's decision of 2026-12-10 («Sí, ponlo en 10 %»), asked with this case: Gustavo sets aside
+ * $3,05 at 10 %, pays $1,07 and cancels. The card read «Abonado $1,07 (35,1 %) · Devuelto $0,76
+ * (24,9 %) · Retenido $0,31 (10,2 %)». The customer agreed to 10 % and was reading 10,2 %.
+ *
+ * WHAT IT DISPLACES, and both stay written: until that day this row was left on its own amount
+ * on purpose, because then the card's percentages add up (24,9 + 10,2 = 35,1). They no longer
+ * do by a tenth or two (24,9 + 10 = 34,9); the AMOUNTS still add up to the cent, and the owner
+ * chose the agreed figure knowing it.
+ *
+ * ONLY WHEN THE FULL AGREED AMOUNT WAS KEPT. A customer who had paid $0,20 of a $0,31 retention
+ * loses $0,20, which is 6,6 % of the total: writing «10 %» there would claim more than was kept.
+ * No agreed retention for that currency (an old row, «Devolver todo»): the amount's own figure.
+ */
+export function retainedPercentLabel(
+  retained: number,
+  agreed: { amount: number; percent?: number | null } | null | undefined,
+  total: number,
+): string {
+  if (agreed && agreed.amount > 0 && Math.abs(retained - agreed.amount) < 0.005) return retentionPercentLabel(agreed, total);
+  return percentLabel(retained, total);
 }

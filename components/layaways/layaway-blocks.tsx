@@ -19,7 +19,7 @@ import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 import type { LayawayBookRow } from "@/lib/layaways/book";
 import type { InstallmentRowStatus } from "@/lib/layaways/installment-status";
-import { percentLabel } from "@/lib/layaways/percent";
+import { percentLabel, retainedPercentLabel } from "@/lib/layaways/percent";
 import { joinWithY } from "@/lib/layaways/retention-phrase";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
@@ -167,6 +167,7 @@ export function TarjetaDePagos({ fila }: { fila: LayawayBookRow }) {
 // Frame 21: «Qué pasó con lo abonado», one card per currency that held money when cancelled.
 export function QuePasoConLoAbonado({
   cancellations,
+  retentions,
   totalDe,
   voz,
 }: {
@@ -178,6 +179,9 @@ export function QuePasoConLoAbonado({
     toFiados: number;
     toCredit: number;
   }[];
+  // What was agreed when the layaway was made. Required, so a new screen cannot leave it out and
+  // go back to «10,2 %» without anything failing (see `retainedPercentLabel`).
+  retentions: { currency: PriceCurrency; amount: number; percent?: number | null }[];
   totalDe: (c: PriceCurrency) => number;
   voz: Voz;
 }) {
@@ -198,7 +202,7 @@ export function QuePasoConLoAbonado({
             {x.toFiados > 0.005 ? <FilaConPorcentaje rotulo={`A ${su}s fiados`} cifra={f(x.toFiados)} pct={percentLabel(x.toFiados, t)} /> : null}
             {x.toCredit > 0.005 ? <FilaConPorcentaje rotulo={`A ${su} favor`} cifra={f(x.toCredit)} pct={percentLabel(x.toCredit, t)} /> : null}
             <div className="h-px w-full bg-border" />
-            <FilaConPorcentaje rotulo="Retenido" cifra={f(x.retained)} pct={x.retained > 0 ? percentLabel(x.retained, t) : null} total />
+            <FilaConPorcentaje rotulo="Retenido" cifra={f(x.retained)} pct={x.retained > 0 ? retainedPercentLabel(x.retained, retentions.find((r) => r.currency === x.currency), t) : null} total />
           </div>
         );
       })}

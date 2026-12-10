@@ -1,7 +1,7 @@
 // No database, no server. The percentage written next to an AGREED retention is the one the
 // shopkeeper chose, never one worked back from the rounded amount (owner's correction of
 // 2026-12-10: $3,05 at 10 % read «Retienes $0,31 (10,2 %)»). See `retentionPercentLabel`.
-import { percentLabel, percentOfTotal, retentionPercentLabel } from "../lib/layaways/percent.ts";
+import { percentLabel, percentOfTotal, retainedPercentLabel, retentionPercentLabel } from "../lib/layaways/percent.ts";
 
 const filas = [];
 function check(nombre, pasa, detalle) {
@@ -25,6 +25,18 @@ check("7. «Devolver todo»: sin monto no hay porcentaje, aunque llegue uno", ..
 check("8. un porcentaje que no es número no se escribe: cae al cálculo",
   ...es(retentionPercentLabel({ amount: 6, percent: Number.NaN }, 60), "10 %"));
 check("9. un monto mínimo no dice «0 %» de dinero que existe", ...es(retentionPercentLabel({ amount: 0.01, percent: percentOfTotal(0.01, 5000) }, 5000), "<0,1 %"));
+
+// «Retenido» in a cancelled layaway (owner's decision of 2026-12-10, «Sí, ponlo en 10 %»).
+check("10. apartado cancelado: se retuvo lo acordado ($0,31 de $3,05 al 10 %) y dice 10 %",
+  ...es(retainedPercentLabel(0.31, { amount: 0.31, percent: 10 }, 3.05), "10 %"));
+check("11. se retuvo MENOS de lo acordado ($0,20 de una retención de $0,31): dice lo que de verdad se retuvo",
+  ...es(retainedPercentLabel(0.2, { amount: 0.31, percent: 10 }, 3.05), "6,6 %"));
+check("12. sin retención acordada para esa moneda cae al cálculo del monto",
+  retainedPercentLabel(0.31, undefined, 3.05) === "10,2 %" && retainedPercentLabel(0.31, null, 3.05) === "10,2 %");
+check("13. lo acordado sin porcentaje guardado (enlace del cliente antes de la migración 248) cae al cálculo",
+  ...es(retainedPercentLabel(0.31, { amount: 0.31, percent: null }, 3.05), "10,2 %"));
+check("14. una retención acordada de cero no convierte en «0 %» un monto retenido",
+  ...es(retainedPercentLabel(0.31, { amount: 0, percent: 0 }, 3.05), "10,2 %"));
 
 const fallos = filas.filter((p) => !p).length;
 console.log(`\n${filas.length - fallos}/${filas.length} pasan.`);
