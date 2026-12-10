@@ -175,7 +175,9 @@ export type TransactionKind = "contado" | "fiado" | "abono";
 export type TransactionRow = {
   kind: TransactionKind;
   // contado: venta · fiado: venta | deuda_antigua | libreta | manual ·
-  // abono: abono | al_vender. See the header of migration 169.
+  // abono: abono | al_vender | apartado | apartado_devuelto. See the header of
+  // migration 169, and 247 for the two layaway origins: `apartado_devuelto`
+  // is negative and carries tx_count 0.
   origin: string;
   currency: string;
   tx_count: number;
