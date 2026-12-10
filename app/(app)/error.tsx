@@ -1,9 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
-import { RotateCw } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/dashboard/empty-state";
+import { AppErrorScreen } from "@/components/app-error-screen";
 
 // WHAT THE OWNER SEES WHEN A SCREEN FAILS TO LOAD (2026-11-15).
 //
@@ -14,8 +11,11 @@ import { EmptyState } from "@/components/dashboard/empty-state";
 // stay usable and only the broken screen is replaced.
 //
 // WHAT IT DOES NOT CATCH: an error in app/(app)/layout.tsx itself. Per Next's
-// docs an error.tsx does not wrap the layout of its own segment; that would need
-// app/global-error.tsx, which is not part of this change.
+// docs an error.tsx does not wrap the layout of its own segment. Since 2026-12-09
+// app/error.tsx and app/global-error.tsx catch that.
+//
+// SINCE 2026-12-09 THE SCREEN ITSELF LIVES IN components/app-error-screen.tsx, shared
+// with those two, and it adds a case that reloads on its own (lib/stale-deployment.ts).
 //
 // `retry`, not `reset`: in this Next version (16.3) `retry` re-fetches and
 // re-renders the segment, which is what a dropped connection needs; `reset`
@@ -33,20 +33,9 @@ export default function AppError({
   error: Error & { digest?: string };
   retry: () => void;
 }) {
-  useEffect(() => {
-    console.error(error);
-  }, [error]);
-
   return (
     <div className="flex flex-1 flex-col justify-center py-8">
-      <EmptyState
-        title="No pudimos cargar esta pantalla"
-        subtitle="Revisa tu conexión."
-      >
-        <Button type="button" className="h-10 w-full text-base font-semibold" onClick={() => retry()}>
-          <RotateCw className="size-5" /> Reintentar
-        </Button>
-      </EmptyState>
+      <AppErrorScreen error={error} retry={retry} />
     </div>
   );
 }
