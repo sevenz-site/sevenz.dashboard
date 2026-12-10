@@ -10,10 +10,20 @@
 // decision B replaced: it would be false now.
 
 import { formatBs } from "@/lib/exchange-rate/format";
-import { percentLabel } from "@/lib/layaways/percent";
+import { retentionPercentLabel } from "@/lib/layaways/percent";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 
 const ORDEN: PriceCurrency[] = ["USD", "EUR", "COP"];
+
+// `percent` is the agreed one, as stored (`layaway_retentions.percent`). Optional only because the
+// client's side receives it from migration 248 on; see `retentionPercentLabel`.
+type Retention = {
+  currency: PriceCurrency;
+  amount: number;
+  percent?: number | null;
+  entryCurrency: string | null;
+  entryAmount: number | null;
+};
 
 /** «a», «a y b», «a, b y c». */
 export function joinWithY(parts: string[]): string {
@@ -22,7 +32,7 @@ export function joinWithY(parts: string[]): string {
 
 /** «$6,00 (10 %) y €1,50 (10 %)», or `null` when nothing is kept. */
 function keptFigures(
-  retentions: { currency: PriceCurrency; amount: number; entryCurrency: string | null; entryAmount: number | null }[],
+  retentions: Retention[],
   totalOf: (c: PriceCurrency) => number,
 ): string | null {
   const kept = retentions.filter((r) => r.amount > 0);
@@ -32,13 +42,13 @@ function keptFigures(
       const r = kept.find((x) => x.currency === c);
       if (!r) return [];
       const figure = r.entryCurrency === "VES" && r.entryAmount != null ? formatBs(r.entryAmount) : formatPriceAmount(r.amount, c);
-      return [`${figure} (${percentLabel(r.amount, totalOf(c))})`];
+      return [`${figure} (${retentionPercentLabel(r, totalOf(c))})`];
     }),
   );
 }
 
 export function retentionPhrase(
-  retentions: { currency: PriceCurrency; amount: number; entryCurrency: string | null; entryAmount: number | null }[],
+  retentions: Retention[],
   totalOf: (c: PriceCurrency) => number,
 ): string {
   const figures = keptFigures(retentions, totalOf);
@@ -50,7 +60,7 @@ export function retentionPhrase(
 // owner's ones above: «El negocio se queda con $6,00 (10 %)». Same function, so the two faces
 // cannot quote different amounts for the same layaway.
 export function retentionPhraseForClient(
-  retentions: { currency: PriceCurrency; amount: number; entryCurrency: string | null; entryAmount: number | null }[],
+  retentions: Retention[],
   totalOf: (c: PriceCurrency) => number,
 ): string {
   const figures = keptFigures(retentions, totalOf);

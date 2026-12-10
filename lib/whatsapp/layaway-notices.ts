@@ -4,7 +4,7 @@ import { formatBs } from "@/lib/exchange-rate/format";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { layawayWords } from "@/lib/layaways/naming";
-import { percentLabel } from "@/lib/layaways/percent";
+import { percentLabel, retentionPercentLabel } from "@/lib/layaways/percent";
 import { parseSharedLayaways, type SharedLayaway } from "@/lib/layaways/shared";
 import { daysBefore } from "@/lib/whatsapp/installment-notices";
 import { enviarPlantilla } from "@/lib/whatsapp/kapso";
@@ -130,7 +130,7 @@ export function paidAtCreation(l: SharedLayaway): string {
 export function cancellationTerms(l: SharedLayaway): string {
   const kept = byOrder(l.retentions.filter((r) => r.amount > TOLERANCE));
   if (kept.length === 0) return "te devuelven todo lo abonado";
-  const withPct = kept.map((r) => ({ text: money(r.amount, r.currency), pct: percentLabel(r.amount, totalOf(l, r.currency)) }));
+  const withPct = kept.map((r) => ({ text: money(r.amount, r.currency), pct: retentionPercentLabel(r, totalOf(l, r.currency)) }));
   const tail = "nunca más de lo que hayas abonado";
   if (new Set(withPct.map((x) => x.pct)).size === 1) {
     return `el negocio retiene ${joinAmounts(withPct.map((x) => x.text))}, el ${withPct[0].pct} del total, ${tail}`;

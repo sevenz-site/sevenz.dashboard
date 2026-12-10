@@ -36,7 +36,7 @@ import {
 import { PreguntaDeInventario, lineasConSumado, type DecisionDeInventario } from "@/components/dashboard/apartado-inventario";
 import { cancelarApartado, type RepartoAlCancelar } from "@/app/(app)/apartados/actions";
 import { layawayWords } from "@/lib/layaways/naming";
-import { percentLabel } from "@/lib/layaways/percent";
+import { retentionPercentLabel } from "@/lib/layaways/percent";
 import { joinWithY } from "@/lib/layaways/retention-phrase";
 import type { PaymentMethod } from "@/lib/payments/methods";
 import { FALTA_METODO, mostrarCampoDeMetodo } from "@/lib/payments/required-method";
@@ -101,7 +101,7 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
   const pctAcordado = (() => {
     const labels = [
       ...new Set(
-        detalle.retentions.filter((r) => r.amount > 0).map((r) => percentLabel(r.amount, totalDe(r.currency))),
+        detalle.retentions.filter((r) => r.amount > 0).map((r) => retentionPercentLabel(r, totalDe(r.currency))),
       ),
     ];
     return labels.length === 1 ? ` (${labels[0].replace(" ", " ")})` : "";

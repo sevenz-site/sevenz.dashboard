@@ -137,7 +137,7 @@ export type DetalleDeApartado = {
     toFiados: number;
     toCredit: number;
   }[];
-  retentions: { currency: PriceCurrency; amount: number; entryCurrency: string | null; entryAmount: number | null }[];
+  retentions: { currency: PriceCurrency; percent: number; amount: number; entryCurrency: string | null; entryAmount: number | null }[];
   deliveries: { saleId: string; createdAt: string; label: string }[];
   openFiados: FiadoAbiertoDelCliente[];
   rates: BolivarRates | null;

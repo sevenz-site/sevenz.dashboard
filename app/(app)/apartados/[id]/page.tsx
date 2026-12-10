@@ -88,7 +88,7 @@ export default async function ApartadoDetallePage({
       .eq("layaway_id", apartado.id),
     supabase
       .from("layaway_retentions")
-      .select("currency, amount, entry_currency, entry_amount")
+      .select("currency, percent, amount, entry_currency, entry_amount")
       .eq("layaway_id", apartado.id),
     // bounded: the delivery sales of ONE layaway, at most one per unit on its lines.
     supabase
@@ -235,6 +235,7 @@ export default async function ApartadoDetallePage({
     })),
     retentions: (retenciones.data ?? []).map((r) => ({
       currency: r.currency as PriceCurrency,
+      percent: Number(r.percent),
       amount: Number(r.amount),
       entryCurrency: (r.entry_currency as string | null) ?? null,
       entryAmount: r.entry_amount == null ? null : Number(r.entry_amount),
