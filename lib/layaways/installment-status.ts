@@ -10,12 +10,21 @@
 // early delivery a chip here can read «Pagado» while the deadline change does not keep that
 // installment. The deadline sheet previews with the server's walk, not with these chips.
 //
-//   covered = Σ payments that are NOT the initial one + what became a fiado (`charged`)
+//   covered = Σ live installments − what is still missing (`book.remaining`)
 //
-// The initial payment is outside the calendar: the installments were drawn over what was left
-// after it (`layawayInstallments`). A fiado left by an early delivery counts as covered: that
-// money is no longer owed to the layaway, it is owed to the fiado, and leaving it «Falta» would
-// make the shopkeeper chase the same dollars twice.
+// Said the other way round: what is missing sits on the LAST installments, so the «Falta» of the
+// rows always adds up to «Falta para retirar». Until 2026-12-09 this was «payments after the
+// initial one + charged», which is the same number while the calendar is the one drawn at
+// creation (it spreads total − initial, and a fiado from an early delivery is money no longer
+// owed to the layaway). It stops being the same after a deadline change that follows an early
+// delivery: `change_layaway_deadline` re-spreads total − charged − initial, so `charged` was
+// subtracted twice and the rows owed less than the layaway. Invisible while the table showed
+// whole installments; not once it shows what is left of each one (below).
+//
+// WHAT IS LEFT OF EACH INSTALLMENT is what the screens show, not its whole amount. Owner's
+// decision of 2026-12-09, «Mostrar lo que queda de la cuota»: Luisa owed $1,50 of a $4,50
+// installment and her link said «Próxima cuota 5 ene · $4,50», so she could pay $4,50, or be
+// charged it. `missing` is that figure; `amount` stays for the «de $4,50» next to it.
 //
 // A ROW IS A DATE, not a number. The calendar is stored per currency, and after a deadline change
 // each currency is renumbered after its own kept installments, so «3» can be two different dates
@@ -44,16 +53,23 @@ const TOLERANCE = 0.005;
 
 export function installmentStatuses({
   installments,
-  coveredByCurrency,
+  remainingByCurrency,
   today,
 }: {
   // Only the live ones (`superseded_at is null`).
   installments: InstallmentForStatus[];
-  // Per currency: non-initial payments + charged.
-  coveredByCurrency: Record<string, number>;
+  // Per currency: what is still missing, `book.remaining` (total − charged − every payment).
+  remainingByCurrency: Record<string, number>;
   // The business's day (`businessToday`), `YYYY-MM-DD`.
   today: string;
 }): InstallmentRowStatus[] {
+  // 0. What covers each currency's calendar (see the header), never below zero.
+  const coveredByCurrency: Record<string, number> = {};
+  for (const i of installments) coveredByCurrency[i.currency] = r2((coveredByCurrency[i.currency] ?? 0) + i.amount);
+  for (const c of Object.keys(coveredByCurrency)) {
+    coveredByCurrency[c] = Math.max(0, r2(coveredByCurrency[c] - (remainingByCurrency[c] ?? 0)));
+  }
+
   // 1. Per currency, walk the installments in number order and give each what the money reaches.
   const missingOf = new Map<InstallmentForStatus, number>();
   // Dollars, then euros, then pesos, as every other money list of the app and as frame 3 writes

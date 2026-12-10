@@ -29,7 +29,7 @@ import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { ChipConTono } from "@/components/dashboard/chip-de-estado";
 import { FilterPill } from "@/components/layaways/filter-pill";
-import { ORDEN_DE_MONEDAS } from "@/components/layaways/layaway-blocks";
+import { ORDEN_DE_MONEDAS, quedaDeCuota } from "@/components/layaways/layaway-blocks";
 import { dayInZone, zonaDelNegocio } from "@/lib/format";
 import {
   LAYAWAY_STATUS_LABEL,
@@ -39,10 +39,7 @@ import {
 import { isLive } from "@/lib/layaways/cards";
 import { layawayWords } from "@/lib/layaways/naming";
 import { percentLabel } from "@/lib/layaways/percent";
-import {
-  joinWithY,
-  retentionPhraseForClient,
-} from "@/lib/layaways/retention-phrase";
+import { retentionPhraseForClient } from "@/lib/layaways/retention-phrase";
 import { totalDelApartado, type SharedLayaway } from "@/lib/layaways/shared";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
@@ -213,12 +210,9 @@ function TarjetaDelCliente({
           </div>
           {proxima && !pagado ? (
             <Fila rotulo="Próxima cuota">
-              {dayLabel(proxima.dueDate)} ·{" "}
-              {joinWithY(
-                proxima.parts.map((p) =>
-                  formatPriceAmount(p.amount, p.currency as PriceCurrency),
-                ),
-              )}
+              {/* What is LEFT of it, not its whole amount (owner's decision of 2026-12-09):
+                  «$1,50» once $3 of a $4,50 installment is paid, the figure she has to bring. */}
+              {dayLabel(proxima.dueDate)} · {quedaDeCuota(proxima.parts)}
             </Fila>
           ) : null}
           <Fila rotulo="Fecha límite">

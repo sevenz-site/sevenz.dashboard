@@ -140,13 +140,10 @@ export default async function ApartadoDetallePage({
     book,
   });
 
-  // What covers the calendar, per currency: payments after the initial one and what became a
-  // fiado (see `installment-status.ts`).
-  const covered: Record<string, number> = {};
-  for (const b of book) {
-    covered[b.currency] =
-      b.charged + payments.filter((p) => p.currency === b.currency && !p.isInitial).reduce((s, p) => s + p.amount, 0);
-  }
+  // What is still missing, per currency: the calendar is covered from the first installment and
+  // what is left sits on the last ones (see `installment-status.ts`).
+  const remaining: Record<string, number> = {};
+  for (const b of book) remaining[b.currency] = b.remaining;
   const installmentRows = installmentStatuses({
     installments: (cuotas.data ?? []).map((i) => ({
       number: Number(i.number),
@@ -154,7 +151,7 @@ export default async function ApartadoDetallePage({
       currency: i.currency as string,
       amount: Number(i.amount),
     })),
-    coveredByCurrency: covered,
+    remainingByCurrency: remaining,
     today,
   });
 

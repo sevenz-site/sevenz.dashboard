@@ -107,13 +107,10 @@ export function parseSharedLayaways(data: unknown, today: string): SharedLayaway
       lines,
       book,
     });
-    // What covers the calendar, per currency: the same sum the owner's detail page passes
+    // What is still missing, per currency: the same figure the owner's detail page passes
     // (`app/(app)/apartados/[id]/page.tsx`), for the reason `installment-status.ts` gives.
-    const covered: Record<string, number> = {};
-    for (const b of book) {
-      covered[b.currency] =
-        b.charged + payments.filter((p) => p.currency === b.currency && !p.isInitial).reduce((s, p) => s + p.amount, 0);
-    }
+    const remaining: Record<string, number> = {};
+    for (const b of book) remaining[b.currency] = b.remaining;
     return {
       id: String(l.id),
       code: sOrNull(l.transaction_code),
@@ -132,7 +129,7 @@ export function parseSharedLayaways(data: unknown, today: string): SharedLayaway
           currency: String(i.currency),
           amount: n(i.amount),
         })),
-        coveredByCurrency: covered,
+        remainingByCurrency: remaining,
         today,
       }),
       saleIds: Array.isArray(l.sale_ids) ? (l.sale_ids as unknown[]).map(String) : [],

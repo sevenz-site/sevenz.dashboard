@@ -232,7 +232,11 @@ export function InicioResumenCards({
         }
         insignia={apartados ? <Globo n={apartados.toDeliver} /> : null}
       >
-        <span className="text-2xl leading-8 tabular-nums">{apartados ? apartados.live : "—"}</span>
+        {/* THE BIG NUMBER IS THE ONE ITS CAPTION NAMES, as «Pedidos» does with «Sin atender».
+            Owner's decision of 2026-12-09: it showed the live layaways, so «2» sat over «Pagados,
+            por entregar» with none of them paid, and read as two to hand over. `live` stays in
+            the data; nothing on this card shows it. */}
+        <span className="text-2xl leading-8 tabular-nums">{apartados ? apartados.toDeliver : "—"}</span>
       </Tarjeta>
 
       {/* ══ PEDIDOS ══════════════════════════════════════════════════ */}

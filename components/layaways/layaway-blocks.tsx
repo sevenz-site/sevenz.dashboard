@@ -245,6 +245,32 @@ export function FilaMovimiento({
   );
 }
 
+// THE «MONTO» OF AN INSTALLMENT ROW: what is left of it, and its whole amount underneath once
+// something has been paid on it («$1,50» over «de $4,50»). Owner's decision of 2026-12-09,
+// «Mostrar lo que queda de la cuota». A paid row keeps its whole amount next to «Pagado». The
+// «de …» line is not in frames 3, 18 or 19, which only draw untouched installments. Shared by
+// «Próximas cuotas» on both faces and by the deadline sheet's preview, so the three agree.
+export function MontoDeCuota({ parts }: { parts: { currency: string; amount: number; missing: number }[] }) {
+  const entero = joinWithY(parts.map((p) => formatPriceAmount(p.amount, p.currency as PriceCurrency)));
+  const pendientes = parts.filter((p) => p.missing > 0.005);
+  if (pendientes.length === 0) return <>{entero}</>;
+  const queda = joinWithY(pendientes.map((p) => formatPriceAmount(p.missing, p.currency as PriceCurrency)));
+  if (queda === entero) return <>{entero}</>;
+  return (
+    <span className="flex flex-col">
+      <span>{queda}</span>
+      <span className="text-muted-foreground">de {entero}</span>
+    </span>
+  );
+}
+
+// What is left of a row, for one-line places such as «Próxima cuota» on the customer's card.
+export function quedaDeCuota(parts: { currency: string; amount: number; missing: number }[]): string {
+  const pendientes = parts.filter((p) => p.missing > 0.005);
+  const lista = pendientes.length > 0 ? pendientes.map((p) => [p.missing, p.currency] as const) : parts.map((p) => [p.amount, p.currency] as const);
+  return joinWithY(lista.map(([n, c]) => formatPriceAmount(n, c as PriceCurrency)));
+}
+
 export function TablaDeCuotas({ filas }: { filas: InstallmentRowStatus[] }) {
   return (
     <section className="flex flex-col gap-3">
@@ -256,7 +282,6 @@ export function TablaDeCuotas({ filas }: { filas: InstallmentRowStatus[] }) {
         <span className="min-w-0 flex-1 text-right">Estado</span>
       </div>
       {filas.map((f) => {
-        const monto = joinWithY(f.parts.map((p) => formatPriceAmount(p.amount, p.currency as PriceCurrency)));
         const falta = joinWithY(
           f.parts.filter((p) => p.missing > 0.005).map((p) => formatPriceAmount(p.missing, p.currency as PriceCurrency)),
         );
@@ -264,7 +289,9 @@ export function TablaDeCuotas({ filas }: { filas: InstallmentRowStatus[] }) {
           <div key={f.dueDate} className="flex items-center gap-2 text-xs">
             <span className="w-7 shrink-0 tabular-nums">{f.position}</span>
             <span className="w-16 shrink-0">{dayLabel(f.dueDate)}</span>
-            <span className="min-w-0 flex-1 tabular-nums">{monto}</span>
+            <span className="min-w-0 flex-1 tabular-nums">
+              <MontoDeCuota parts={f.parts} />
+            </span>
             <span className="flex min-w-0 flex-1 justify-end">
               {f.status === "paid" ? (
                 <ChipConTono tono="verde">Pagado</ChipConTono>

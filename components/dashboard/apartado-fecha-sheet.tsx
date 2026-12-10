@@ -27,6 +27,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Textarea } from "@/components/ui/textarea";
 import { ChipConTono } from "@/components/dashboard/chip-de-estado";
 import type { DetalleDeApartado } from "@/components/dashboard/apartado-detalle";
+import { MontoDeCuota } from "@/components/layaways/layaway-blocks";
 import { cambiarFechaLimite } from "@/app/(app)/apartados/actions";
 import { LAYAWAY_STATUS_LABEL, LAYAWAY_STATUS_TONE, LAYAWAY_TOLERANCE } from "@/lib/layaways/book";
 import { layawayInstallments } from "@/lib/layaways/installments";
@@ -124,7 +125,7 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
     }
     const nuevas = fechaValida ? layawayInstallments({ today, days: dias, count: cuotasEfectivas, remaining: restante }) : [];
     const fechas = [...new Set(nuevas.map((n) => n.due_date))].sort();
-    return [
+    const filas = [
       ...kept.map((k) => ({ ...k, pagada: true })),
       ...fechas.map((f) => ({
         dueDate: f,
@@ -132,6 +133,23 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
         pagada: false,
       })),
     ];
+    // WHAT IS LEFT OF EACH ROW, the way «Próximas cuotas» will show it once saved
+    // (`installment-status.ts`): per currency, the calendar minus what is missing covers the rows
+    // from the first one. A payment that covered part of an installment is not kept by the walk
+    // above, so the server re-spreads it whole and the first new row starts partly paid:
+    // «$0,60 de $0,92», not «$0,92» under «Falta $0,60» (seen at 375px on 2026-12-09).
+    const cubierto: Record<string, number> = {};
+    for (const f of filas) for (const p of f.parts) cubierto[p.currency] = r2((cubierto[p.currency] ?? 0) + p.amount);
+    for (const b of detalle.book) cubierto[b.currency] = Math.max(0, r2((cubierto[b.currency] ?? 0) - b.remaining));
+    return filas.map((f) => {
+      const parts = f.parts.map((p) => {
+        const tomado = Math.min(Math.max(cubierto[p.currency] ?? 0, 0), p.amount);
+        cubierto[p.currency] = r2((cubierto[p.currency] ?? 0) - tomado);
+        return { ...p, missing: r2(p.amount - tomado) };
+      });
+      // A new row the money already covers reads «Pagado», as it will once saved.
+      return { ...f, parts, pagada: f.pagada || parts.every((p) => p.missing <= LAYAWAY_TOLERANCE) };
+    });
   }, [detalle, today, dias, cuotasEfectivas, fechaValida]);
 
   const falta = joinWithY(
@@ -237,7 +255,7 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
               <span className="w-7 shrink-0 tabular-nums">{k + 1}</span>
               <span className="w-16 shrink-0">{dayLabel(f.dueDate)}</span>
               <span className="min-w-0 flex-1 tabular-nums">
-                {joinWithY(f.parts.map((p) => formatPriceAmount(p.amount, p.currency as PriceCurrency)))}
+                <MontoDeCuota parts={f.parts} />
               </span>
               <span className="flex min-w-0 flex-1 justify-end">
                 {f.pagada ? <ChipConTono tono="verde">Pagado</ChipConTono> : <ChipConTono tono="azul">Dentro del plazo</ChipConTono>}

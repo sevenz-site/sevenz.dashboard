@@ -207,8 +207,20 @@ console.log("\n── A. El texto y la decisión, sin base de datos ──\n");
   check("A13. una cuota ya cubierta por un abono no avisa", pagada.notices.length === 0);
   const media = N.planLayawayInstallmentNotices([fila({}, { payments: [pago("USD", 5)] })], el("2026-12-16"));
   check("A13b. media cuota pagada: avisa lo que falta de ESA cuota, $15,00, y queda $55,00", media.notices[0]?.params.installment_due === "$15,00" && media.notices[0]?.params.remaining === "$55,00", JSON.stringify(media.notices[0]?.params));
-  const inicial = N.planLayawayInstallmentNotices([fila({}, { payments: [pago("USD", 20, { is_initial: true })] })], el("2026-12-16"));
-  check("A13c. el abono inicial NO cubre la cuota 1 (el calendario reparte lo que falta después de él)", inicial.notices.length === 1, `${inicial.notices.length} aviso`);
+  // $80 with $20 down: the three $20 installments are the $60 left AFTER the initial payment, as
+  // `create_layaway` requires (`cuotas_no_cuadran`). Until 2026-12-09 this row used the $60
+  // layaway above with a $20 initial payment on top, a calendar the database refuses; it passed
+  // while installments were walked with «payments after the initial one» and broke once they
+  // are walked with what is missing (`installment-status.ts`), which is the honest failure.
+  const inicial = N.planLayawayInstallmentNotices(
+    [fila({}, { lines: [linea("Zapatos", 1, 80)], payments: [pago("USD", 20, { is_initial: true })] })],
+    el("2026-12-16"),
+  );
+  check(
+    "A13c. el abono inicial NO cubre la cuota 1 (el calendario reparte lo que falta después de él)",
+    inicial.notices.length === 1 && inicial.notices[0]?.params.installment_due === "$20,00" && inicial.notices[0]?.params.remaining === "$60,00",
+    `${inicial.notices.length} aviso · ${JSON.stringify(inicial.notices[0]?.params ?? null)}`,
+  );
 
   const tope = N.planLayawayInstallmentNotices([fila({ ultimo_aviso: "2026-12-13T14:00:00Z" })], el("2026-12-16"));
   check("A14. un aviso de cuota (de fiado o de apartado) hace 3 días: se espera (tope semanal compartido)", tope.notices.length === 0 && tope.heldByWeeklyCap === 1);
