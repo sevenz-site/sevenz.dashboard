@@ -368,6 +368,10 @@ export const MANIFEST = {
     admin_registrar_pago: "service",
     admin_report_assistant_health: "service",
     admin_tx_rows: "service",
+    // 233: the pitch deck figures of /admin. `requireSuperadmin()` first (lib/admin/metrics.ts).
+    // Revoked from public, anon and authenticated.
+    admin_metrics_adoption: "service",
+    admin_metrics_cohorts: "service",
     admin_whatsapp_cron_salud: "service",
     bloquear_vencidas: "service",
     // Finding 7, closed by 178: a stranger froze the libreta queue for 24.9 days.
@@ -492,6 +496,9 @@ export const MANIFEST = {
     layaway_notices_blocked_reason: "service",
     layaway_notices_plan: "service",
     layaway_notice_target: "service",
+    // 246: the success screen's «Le enviamos el resumen por WhatsApp» reads the send log through
+    // it, with the service key and the session's owner id. Revoked from the other three.
+    whatsapp_send_status: "service",
     whatsapp_layaway_cuotas_candidatas: "service",
     // public catalogue, by token
     get_shared_product: "public",

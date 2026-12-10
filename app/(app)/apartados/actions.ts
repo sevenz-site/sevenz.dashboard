@@ -824,6 +824,13 @@ async function restaurar(entrada: { layawayId: string }): Promise<ResultadoDeRes
 // Read and written for the session's own owner only: no id comes from the browser. The plan is
 // read through the service role because `layaway_notices_plan` (244) is not granted to
 // `authenticated` -- it takes an owner id, and an owner must not be able to ask about another.
+//
+// THE SERVICE KEY CALLS THE FUNCTION AND NOTHING ELSE. The owner's row and the trial's end are
+// read with his own session: `owners` and `subscriptions` hold no grant for `service_role` in
+// production, so reading them with that key works in dev and fails there, and this function
+// would have answered null for every business -- no switch in Mi negocio, no box in the payment
+// (`qa:service-role`, v0.18.0 checklist, 2026-12-09). `mi_fin_de_prueba` (175) returns the end
+// date only while the trial runs, which is the only case that draws it.
 export async function leerAvisosDeApartado(): Promise<LayawayNoticesSetting | null> {
   const supabase = await createClient();
   const {
@@ -831,10 +838,10 @@ export async function leerAvisosDeApartado(): Promise<LayawayNoticesSetting | nu
   } = await supabase.auth.getUser();
   if (!user) return null;
   const service = createServiceClient();
-  const [{ data: plan, error: planError }, { data: owner }, { data: sub }, escribe] = await Promise.all([
+  const [{ data: plan, error: planError }, { data: owner }, { data: trialEndsAt }, escribe] = await Promise.all([
     service.rpc("layaway_notices_plan", { p_owner: user.id }),
-    service.from("owners").select("layaway_whatsapp_notices, country").eq("id", user.id).maybeSingle(),
-    service.from("subscriptions").select("demo_termina_el").eq("owner_id", user.id).maybeSingle(),
+    supabase.from("owners").select("layaway_whatsapp_notices, country").eq("id", user.id).maybeSingle(),
+    supabase.rpc("mi_fin_de_prueba"),
     puedeEscribir(supabase, user.id),
   ]);
   // Fails toward drawing nothing: before 244 runs the function does not exist.
@@ -846,7 +853,7 @@ export async function leerAvisosDeApartado(): Promise<LayawayNoticesSetting | nu
     plan,
     switchedOn: owner.layaway_whatsapp_notices !== false,
     trialEndsLabel:
-      plan === "trial" ? trialEndsLabel(sub?.demo_termina_el as string | null, owner.country as string | null) : null,
+      plan === "trial" ? trialEndsLabel(trialEndsAt as string | null, owner.country as string | null) : null,
     paused: !escribe,
   };
 }

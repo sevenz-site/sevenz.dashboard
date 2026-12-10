@@ -1,4 +1,5 @@
 import { createServiceClient } from "@/lib/supabase/service";
+import { toOwnerPlan } from "@/lib/plans";
 
 // Las cuentas de la plataforma: qué plan tiene cada negocio, en qué estado
 // está y qué se le ha hecho.
@@ -137,17 +138,22 @@ export async function darDemo(
   return { error: error?.message ?? null, eventoId: leeEvento(data) };
 }
 
-// The plan the business is on right now, as its subscription says. `null` when it has none
-// yet (admin_cambiar_plan creates it), which the caller treats as a change of plan.
+// The plan the business is on right now, as /admin's own list shows it: the same value the
+// «Cambiar plan» form starts from (`cuenta.plan_code`), so the form and the action agree on
+// what counts as a change of plan. `null` when the account is not found or the read fails,
+// which the caller treats as a change of plan (the price is asked).
+//
+// Through `admin_cuentas_lista`, never the table: `subscriptions` has no grant, so a direct
+// read with the service key works in dev and fails in production, where every paid plan
+// would have asked its price even with the plan unchanged (`qa:service-role`, 2026-12-09).
 export async function currentPlanCode(ownerId: string): Promise<string | null> {
-  const db = createServiceClient();
-  const { data, error } = await db
-    .from("subscriptions")
-    .select("plan_code")
-    .eq("owner_id", ownerId)
-    .maybeSingle();
-  if (error) console.error("[admin] currentPlanCode:", error.message);
-  return (data?.plan_code as string | undefined) ?? null;
+  try {
+    const cuenta = (await getCuentas()).find((c) => c.owner_id === ownerId);
+    return cuenta ? toOwnerPlan(cuenta.plan_code) : null;
+  } catch (e) {
+    console.error("[admin] currentPlanCode:", e instanceof Error ? e.message : e);
+    return null;
+  }
 }
 
 export async function cambiarPlan(

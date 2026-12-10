@@ -328,17 +328,19 @@ export async function layawayCreatedNoticeShown(
   now: Date = new Date(),
 ): Promise<boolean> {
   const supabase = createServiceClient();
-  const { data: row, error } = await supabase
-    .from("whatsapp_sends")
-    .select("ok")
-    .eq("owner_id", ownerId)
-    .eq("template", TEMPLATE_LAYAWAY_CREATED)
-    .eq("period_key", `apartado:${layawayId}:creado`)
-    .maybeSingle();
+  // Through a function, never the table: `whatsapp_sends` has no grant, so a direct read with
+  // the service key works in dev and fails in production (migration 246, `qa:service-role`).
+  const { data: status, error } = await supabase.rpc("whatsapp_send_status", {
+    p_owner_id: ownerId,
+    p_template: TEMPLATE_LAYAWAY_CREATED,
+    p_period_key: `apartado:${layawayId}:creado`,
+  });
   if (error) {
     console.error("[aviso de apartado] leer el envío de T1:", error.message);
     return false;
   }
+  const sent = status as { found?: boolean; ok?: boolean | null } | null;
+  const row = sent?.found ? { ok: sent.ok ?? null } : null;
   const justCreated = now.getTime() - new Date(createdAt).getTime() < JUST_CREATED_MS;
   if (row || !justCreated || !clientNoticesEnabled()) {
     return createdNoticeShows({ row: row ?? null, justCreated, eligible: false });
