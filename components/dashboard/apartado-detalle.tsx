@@ -203,6 +203,9 @@ export function ApartadoDetalle({
     cancelado
       ? r2(detalle.lines.filter((l) => l.currency === c).reduce((sum, l) => sum + valorDeLinea(l), 0))
       : totalDeMoneda(detalle.lines, c);
+  // What was never delivered, per currency: the part an agreed retention still applies to.
+  const sinEntregarDe = (c: PriceCurrency) =>
+    r2(detalle.lines.filter((l) => l.currency === c && !l.deliveredAt).reduce((sum, l) => sum + valorDeLinea(l), 0));
   const nombreCorto = primerNombre(detalle.clientName);
 
   // ── THE NOTICE (frames 4, 18 and 21) ──────────────────────────────────
@@ -265,7 +268,7 @@ export function ApartadoDetalle({
             ) : null}
           </div>
           <FilaDato rotulo="Si cancela" alinearArriba>
-            {retentionPhrase(detalle.retentions, totalDe)}
+            {retentionPhrase(detalle.retentions, totalDe, sinEntregarDe)}
           </FilaDato>
         </div>
 
@@ -285,7 +288,7 @@ export function ApartadoDetalle({
             cancellations={detalle.cancellations}
             retentions={detalle.retentions}
             totalDe={totalDe}
-            sinEntregarDe={(c) => r2(detalle.lines.filter((l) => l.currency === c && !l.deliveredAt).reduce((sum, l) => sum + valorDeLinea(l), 0))}
+            sinEntregarDe={sinEntregarDe}
             voz="dueno"
           />
         ) : (

@@ -46,7 +46,7 @@ import { LAYAWAY_STATUS_LABEL, LAYAWAY_STATUS_TONE } from "@/lib/layaways/book";
 import { layawayWords } from "@/lib/layaways/naming";
 import { percentLabel } from "@/lib/layaways/percent";
 import { joinWithY, retentionPhraseForClient } from "@/lib/layaways/retention-phrase";
-import { parseSharedLayaways, totalDelApartado, type SharedLayaway } from "@/lib/layaways/shared";
+import { parseSharedLayaways, sinEntregarDelApartado, totalDelApartado, type SharedLayaway } from "@/lib/layaways/shared";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { dayLabel } from "@/lib/promotions/rules";
 import { createClient } from "@/lib/supabase/server";
@@ -94,6 +94,7 @@ export default async function ApartadoDelCliente({
   const abierto = s !== "delivered" && s !== "cancelled";
   const monedas = ORDEN_DE_MONEDAS.filter((c) => l.lines.some((x) => x.currency === c));
   const totalDe = (c: PriceCurrency) => totalDelApartado(l, c);
+  const sinEntregarDe = (c: PriceCurrency) => sinEntregarDelApartado(l, c);
   const aviso = avisoDelCliente(l, words.lower, dia);
 
   return (
@@ -140,7 +141,7 @@ export default async function ApartadoDelCliente({
             <FilaDato rotulo="Fecha límite">{dayLabel(l.deadline, true)}</FilaDato>
             {abierto ? (
               <FilaDato rotulo="Si cancelas" alinearArriba>
-                {retentionPhraseForClient(l.retentions, totalDe)}
+                {retentionPhraseForClient(l.retentions, totalDe, sinEntregarDe)}
               </FilaDato>
             ) : null}
           </div>
@@ -156,13 +157,7 @@ export default async function ApartadoDelCliente({
               cancellations={l.cancellations}
               retentions={l.retentions}
               totalDe={totalDe}
-              sinEntregarDe={(c) =>
-                Math.round(
-                  l.lines
-                    .filter((x) => x.currency === c && !x.deliveredAt)
-                    .reduce((sum, x) => sum + Math.round(x.quantity * x.unitPrice * 100) / 100, 0) * 100,
-                ) / 100
-              }
+              sinEntregarDe={sinEntregarDe}
               voz="cliente"
             />
           ) : (

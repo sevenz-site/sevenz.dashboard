@@ -168,3 +168,18 @@ export function totalDelApartado(l: SharedLayaway, c: string): number {
     ) / 100
   );
 }
+
+/**
+ * What was never delivered of a currency, to the cent: the part an agreed retention still applies
+ * to after a partial delivery (`agreedRetentionStillSetAside`). The owner's detail computes the
+ * same in `apartado-detalle.tsx`.
+ */
+export function sinEntregarDelApartado(l: SharedLayaway, c: string): number {
+  return (
+    Math.round(
+      l.lines
+        .filter((x) => x.currency === c && !x.deliveredAt)
+        .reduce((s, x) => s + Math.round(x.quantity * x.unitPrice * 100) / 100, 0) * 100,
+    ) / 100
+  );
+}

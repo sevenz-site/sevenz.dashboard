@@ -40,7 +40,7 @@ import { isLive } from "@/lib/layaways/cards";
 import { layawayWords } from "@/lib/layaways/naming";
 import { percentLabel } from "@/lib/layaways/percent";
 import { retentionPhraseForClient } from "@/lib/layaways/retention-phrase";
-import { totalDelApartado, type SharedLayaway } from "@/lib/layaways/shared";
+import { sinEntregarDelApartado, totalDelApartado, type SharedLayaway } from "@/lib/layaways/shared";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { dayLabel } from "@/lib/promotions/rules";
@@ -121,6 +121,7 @@ function TarjetaDelCliente({
   const vivo = isLive(l.status);
   const pagado = l.status === "paid_to_deliver";
   const totalDe = (c: PriceCurrency) => totalDelApartado(l, c);
+  const sinEntregarDe = (c: PriceCurrency) => sinEntregarDelApartado(l, c);
 
   // Live: what is still on the shelf for him, as the owner's card says it. Delivered or
   // cancelled: everything it held, since nothing is left on the shelf to name.
@@ -220,7 +221,7 @@ function TarjetaDelCliente({
           </Fila>
           <p className="rounded-lg bg-muted p-3 text-sm text-foreground">
             Si cancelas:{" "}
-            {lowerFirst(retentionPhraseForClient(l.retentions, totalDe))}.
+            {lowerFirst(retentionPhraseForClient(l.retentions, totalDe, sinEntregarDe))}.
           </p>
         </>
       ) : null}

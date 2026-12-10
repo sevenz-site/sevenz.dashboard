@@ -90,9 +90,10 @@ export function ApartadoRegistrado({
   const monedas = ORDEN.filter((c) => resumen.lineas.some((l) => l.currency === c));
 
   // «Retienes $6,00 (10 %) y €1,50 (10 %)», one function for this screen and the detail.
-  const siCancela = retentionPhrase(resumen.retenciones, (c) =>
-    r2(resumen.lineas.filter((l) => l.currency === c).reduce((s, l) => s + r2(l.quantity * l.unitPrice), 0)),
-  );
+  // Just set aside: nothing is delivered yet, so what is undelivered is the total.
+  const totalDe = (c: PriceCurrency) =>
+    r2(resumen.lineas.filter((l) => l.currency === c).reduce((s, l) => s + r2(l.quantity * l.unitPrice), 0));
+  const siCancela = retentionPhrase(resumen.retenciones, totalDe, totalDe);
 
   const cuotas = resumen.installments > 1 ? `${resumen.installments} cuotas` : "pago único";
 

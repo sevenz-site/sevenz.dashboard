@@ -10,7 +10,7 @@
 // decision B replaced: it would be false now.
 
 import { formatBs } from "@/lib/exchange-rate/format";
-import { retentionPercentLabel } from "@/lib/layaways/percent";
+import { agreedRetentionStillSetAside, retentionPercentLabel } from "@/lib/layaways/percent";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 
 const ORDEN: PriceCurrency[] = ["USD", "EUR", "COP"];
@@ -30,28 +30,55 @@ export function joinWithY(parts: string[]): string {
   return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} y ${parts.at(-1)}` : (parts[0] ?? "");
 }
 
+// AFTER A PARTIAL DELIVERY THE SENTENCE QUOTES WHAT WOULD REALLY BE KEPT. Owner's decision of
+// 2026-12-10 («proporcional a lo acordado»), asked with this case: Pedro sets aside flour ($1,60)
+// and rice ($1,45) at 15 %, which is $0,46, takes the flour and then cancels the rice. The business
+// keeps $0,22, the agreed retention of what was still set aside (edge 20 of the plan,
+// `cancel_layaway`), not the $0,46: the other option, keeping all of it, would charge a retention
+// on something he bought and took home. Until that day this sentence went on saying «Retienes
+// $0,46 (15 %)» after the delivery, on both faces, and the cancel sheet then said $0,22.
+//
+// `undeliveredOf` is the value of that currency's lines that were never delivered. The amount
+// shrinks only BETWEEN the first delivery and the last: with nothing delivered it is the agreement
+// itself, and with everything delivered there is nothing left to cancel, so the row stays as the
+// record of what was agreed instead of turning into «Devuelves todo lo abonado».
+//
+// The shrunk figure is always in the book's currency, also when the retention was typed in
+// bolívares: the typed figure is the whole agreement, and a proportional share of it is a number
+// nobody typed (CLAUDE.md, «SIEMPRE MANDA EL MONTO QUE TECLEÓ EL TENDERO»). The percentage stays
+// the agreed one. What this sentence still does not know is how much the customer has paid: the
+// business never keeps more than it holds, and the cancel sheet is where that shows.
+
 /** «$6,00 (10 %) y €1,50 (10 %)», or `null` when nothing is kept. */
 function keptFigures(
   retentions: Retention[],
   totalOf: (c: PriceCurrency) => number,
+  undeliveredOf: (c: PriceCurrency) => number,
 ): string | null {
   const kept = retentions.filter((r) => r.amount > 0);
   if (kept.length === 0) return null;
-  return joinWithY(
-    ORDEN.flatMap((c) => {
-      const r = kept.find((x) => x.currency === c);
-      if (!r) return [];
-      const figure = r.entryCurrency === "VES" && r.entryAmount != null ? formatBs(r.entryAmount) : formatPriceAmount(r.amount, c);
-      return [`${figure} (${retentionPercentLabel(r, totalOf(c))})`];
-    }),
-  );
+  const figures = ORDEN.flatMap((c) => {
+    const r = kept.find((x) => x.currency === c);
+    if (!r) return [];
+    const total = totalOf(c);
+    const undelivered = undeliveredOf(c);
+    const partlyDelivered = undelivered > 0.005 && total - undelivered > 0.005;
+    if (partlyDelivered) {
+      const due = agreedRetentionStillSetAside(r.amount, total, undelivered);
+      return due > 0 ? [`${formatPriceAmount(due, c)} (${retentionPercentLabel(r, total)})`] : [];
+    }
+    const figure = r.entryCurrency === "VES" && r.entryAmount != null ? formatBs(r.entryAmount) : formatPriceAmount(r.amount, c);
+    return [`${figure} (${retentionPercentLabel(r, total)})`];
+  });
+  return figures.length ? joinWithY(figures) : null;
 }
 
 export function retentionPhrase(
   retentions: Retention[],
   totalOf: (c: PriceCurrency) => number,
+  undeliveredOf: (c: PriceCurrency) => number,
 ): string {
-  const figures = keptFigures(retentions, totalOf);
+  const figures = keptFigures(retentions, totalOf, undeliveredOf);
   return figures ? `Retienes ${figures}` : "Devuelves todo lo abonado";
 }
 
@@ -62,7 +89,8 @@ export function retentionPhrase(
 export function retentionPhraseForClient(
   retentions: Retention[],
   totalOf: (c: PriceCurrency) => number,
+  undeliveredOf: (c: PriceCurrency) => number,
 ): string {
-  const figures = keptFigures(retentions, totalOf);
+  const figures = keptFigures(retentions, totalOf, undeliveredOf);
   return figures ? `El negocio se queda con ${figures}` : "El negocio te devuelve todo lo abonado";
 }

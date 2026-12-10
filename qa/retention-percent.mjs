@@ -90,6 +90,33 @@ check("14. una retención acordada de cero no convierte en «0 %» un monto rete
   check("23. lo no entregado nunca cuenta por más que el total", ...es(String(agreedRetentionStillSetAside(10, 100, 250)), "10"));
 }
 
+// «SI CANCELA» AFTER A PARTIAL DELIVERY (owner's decision of 2026-12-10, «proporcional a lo
+// acordado»): the sentence quotes what would really be kept, on both faces, with the agreed
+// percentage. Needs the alias loader (`retention-phrase.ts` imports through «@/»), which is why
+// the npm script registers it.
+{
+  const { retentionPhrase, retentionPhraseForClient } = await import("../lib/layaways/retention-phrase.ts");
+  const pedro = [{ currency: "USD", amount: 0.46, percent: 15, entryCurrency: null, entryAmount: null }];
+  const total = () => 3.05;
+  check("24. sin entregas: «Retienes $0,46 (15 %)», como siempre",
+    ...es(retentionPhrase(pedro, total, () => 3.05), "Retienes $0,46 (15 %)"));
+  check("25. Pedro se llevó la harina ($1,60) y queda el arroz ($1,45): «Retienes $0,22 (15 %)», no $0,46",
+    ...es(retentionPhrase(pedro, total, () => 1.45), "Retienes $0,22 (15 %)"));
+  check("26. lo mismo en la voz del cliente: «El negocio se queda con $0,22 (15 %)»",
+    ...es(retentionPhraseForClient(pedro, total, () => 1.45), "El negocio se queda con $0,22 (15 %)"));
+  check("27. todo entregado: la fila queda como constancia del acuerdo, no pasa a «Devuelves todo»",
+    ...es(retentionPhrase(pedro, total, () => 0), "Retienes $0,46 (15 %)"));
+  const enBs = [{ currency: "USD", amount: 0.46, percent: 15.082, entryCurrency: "VES", entryAmount: 430 }];
+  check("28. retención tecleada en bolívares: entera sale como se tecleó; tras una entrega, en dólares",
+    retentionPhrase(enBs, total, () => 3.05) === "Retienes Bs. 430,0000 (15,1 %)" && retentionPhrase(enBs, total, () => 1.45) === "Retienes $0,22 (15,1 %)",
+    `${retentionPhrase(enBs, total, () => 3.05)} · ${retentionPhrase(enBs, total, () => 1.45)}`);
+  const dos = [...pedro, { currency: "EUR", amount: 1.5, percent: 10, entryCurrency: null, entryAmount: null }];
+  check("29. dos monedas, entrega solo en dólares: cada una con lo suyo",
+    ...es(retentionPhrase(dos, (c) => (c === "USD" ? 3.05 : 15), (c) => (c === "USD" ? 1.45 : 15)), "Retienes $0,22 (15 %) y €1,50 (10 %)"));
+  check("30. sin retención acordada sigue diciendo «Devuelves todo lo abonado»",
+    ...es(retentionPhrase([{ currency: "USD", amount: 0, percent: 0, entryCurrency: null, entryAmount: null }], total, () => 1.45), "Devuelves todo lo abonado"));
+}
+
 const fallos = filas.filter((p) => !p).length;
 console.log(`\n${filas.length - fallos}/${filas.length} pasan.`);
 process.exit(fallos === 0 ? 0 : 1);
