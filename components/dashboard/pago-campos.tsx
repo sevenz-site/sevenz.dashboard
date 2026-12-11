@@ -186,6 +186,8 @@ export function PagoCampos({
   // quedaría flotando encima del teclado justo mientras se teclea el dinero
   // --el fallo que el dueño ha reportado tres veces--.
   botonPegadoAbajo = false,
+  ocupado = false,
+  destructivoSiFiado = false,
   avisoSiFiado,
   mostrarTotal = true,
   pideDescripcion = true,
@@ -258,6 +260,12 @@ export function PagoCampos({
   // Es un nodo y no un texto para que quien llama decida el tono y las
   // palabras sin que este fichero tenga que conocer el caso.
   avisoSiFiado?: React.ReactNode;
+  // The button saves the whole sale and it is being saved: disabled meanwhile. Only the sale's
+  // «Registrar pago» without cards passes it (2026-12-11), where this button ends the step.
+  ocupado?: boolean;
+  // RED ON A FIADO TO A MALA PAGA, as the cards' «Finalizar» was. Only where this button closes
+  // the sale; the warning dialog itself is the caller's.
+  destructivoSiFiado?: boolean;
   mostrarTotal?: boolean;
   /** False in a sale with no product: its description was asked in «Monto» and names the sale. */
   pideDescripcion?: boolean;
@@ -941,7 +949,8 @@ export function PagoCampos({
       <Button
         type="button"
         className="h-10 w-full"
-        disabled={!listo}
+        variant={destructivoSiFiado && !esContado ? "destructive" : undefined}
+        disabled={!listo || ocupado}
         onClick={() => {
           // REQUIRED WHEREVER IT SHOWS (2026-11-26): any amount above zero, also one worth $0.00.
           if (pideMetodo && !metodo) {
