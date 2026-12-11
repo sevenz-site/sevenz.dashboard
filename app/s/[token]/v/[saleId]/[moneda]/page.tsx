@@ -11,7 +11,7 @@ import { SetupNotice } from "@/components/setup-notice";
 import { Button } from "@/components/ui/button";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { FilaDeTotal } from "@/components/dashboard/fila-de-total";
-import { Fila, Grupo, NOMBRE_DE_MONEDA } from "@/components/dashboard/detail-rows";
+import { Fila, Grupo, NOMBRE_DE_MONEDA, TARJETA } from "@/components/dashboard/detail-rows";
 import { ProductosDelMovimiento } from "@/components/dashboard/productos-del-movimiento";
 import { alDiaDelPago, formatBs } from "@/lib/exchange-rate/format";
 import { Fecha } from "@/components/fecha";
@@ -183,7 +183,17 @@ export default async function VentaDeContadoDelClientePage({
       <CodigoDeTransaccion codigo={venta.transaction_code ?? null} />
 
       <dl className="flex flex-col gap-4">
-        <Grupo>
+        {/* MISMO RECUADRO QUE LA CARA DEL DUEÑO desde el 2026-12-11 -- frame
+            `2625:26628`. Ya era una tarjeta, pero con radio 12 y el suyo
+            propio: ahora las dos salen de `TARJETA`, que es lo que impide que
+            se separen sin que nadie lo note. Fecha y tipo entran aquí, bajo el
+            título, como en la ficha del fiado. */}
+        <div className={`${TARJETA} gap-1.5`}>
+          <p className="pb-1.5 text-base">
+            Resumen de compra{moneda ? ` en ${NOMBRE_DE_MONEDA[moneda]}` : ""}
+          </p>
+
+          <Grupo>
           <Fila nombre="Fecha"><Fecha iso={venta.created_at} /></Fila>
           {/* Under «Fecha», as on the owner's side: owner's decision of 2026-11-04. */}
           <Fila nombre="Tipo">
@@ -195,12 +205,7 @@ export default async function VentaDeContadoDelClientePage({
               <Check className="size-4 text-emerald-700 dark:text-emerald-400" aria-hidden />
             </span>
           </Fila>
-        </Grupo>
-
-        <div className="flex flex-col gap-1.5 rounded-xl border p-4">
-          <p className="pb-1.5 text-base">
-            Resumen de compra{moneda ? ` en ${NOMBRE_DE_MONEDA[moneda]}` : ""}
-          </p>
+          </Grupo>
 
           {lineas.length > 0 ? (
             <ProductosDelMovimiento productos={lineas} formatearMonto={formatear} />

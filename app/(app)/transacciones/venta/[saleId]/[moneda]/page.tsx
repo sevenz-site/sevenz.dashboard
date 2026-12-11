@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { CatalogOrderTrace } from "@/components/dashboard/catalog-order-trace";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { FilaDeTotal } from "@/components/dashboard/fila-de-total";
-import { Fila, Grupo, NOMBRE_DE_MONEDA } from "@/components/dashboard/detail-rows";
+import { Fila, Grupo, NOMBRE_DE_MONEDA, TARJETA } from "@/components/dashboard/detail-rows";
 import { ProductosDelMovimiento } from "@/components/dashboard/productos-del-movimiento";
 import { VentaAcciones } from "@/components/dashboard/venta-acciones";
 import { DetalleBotones } from "@/components/dashboard/detalle-acciones";
@@ -311,7 +311,24 @@ export default async function VentaDeContadoPage({
       <CodigoDeTransaccion codigo={(venta.transaction_code as string | null) ?? null} />
 
       <dl className="flex flex-col gap-4">
-        <Grupo>
+        {/* LA TARJETA ES UN RECUADRO desde el 2026-12-11 -- frame
+            `2625:26628` («De contado V9»), que el dueño ajustó ese día junto
+            con los del fiado y el abono, para que las tres fichas se lean
+            igual.
+
+            SE SEPARABA CON UNA LÍNEA, no con un recuadro, por el frame
+            `1487:9948`, y así estuvo hasta ese día. Queda escrito por si
+            alguien se plantea devolverlo: no fue un descuido, fue una decisión
+            anterior que esta sustituye.
+
+            Y FECHA Y TIPO ENTRARON AQUÍ, bajo el título: estaban sueltos
+            encima de la tarjeta. Su título sigue en 16 semibold. */}
+        <div className={`${TARJETA} gap-1.5`}>
+          <p className="py-2 text-base leading-6 font-semibold">
+            Resumen de compra{moneda ? ` en ${NOMBRE_DE_MONEDA[moneda]}` : ""}
+          </p>
+
+          <Grupo>
           <Fila nombre="Fecha"><Fecha iso={venta.created_at as string} /></Fila>
           {/* Under «Fecha», as in every transaction: owner's decision of 2026-11-04. */}
           <Fila nombre="Tipo">
@@ -328,14 +345,7 @@ export default async function VentaDeContadoPage({
               <Check className="size-4 text-emerald-700 dark:text-emerald-400" aria-hidden />
             </span>
           </Fila>
-        </Grupo>
-
-        {/* LA TARJETA SE SEPARA CON UNA LÍNEA, no con un recuadro — frame
-            `1487:9948`. Y su título va en 16 semibold. */}
-        <div className="flex flex-col gap-1.5 border-t py-2.5">
-          <p className="py-2 text-base leading-6 font-semibold">
-            Resumen de compra{moneda ? ` en ${NOMBRE_DE_MONEDA[moneda]}` : ""}
-          </p>
+          </Grupo>
 
           {lineas.length > 0 ? (
             <ProductosDelMovimiento

@@ -21,6 +21,33 @@ import { estadosDelFiado } from "@/lib/estado-del-plazo";
 // and the amount is pinned right with `tabular-nums` so the digits line up.
 // Nothing here can outgrow its track: the longest date in Spanish is
 // "30 de sept de 2026" and the amounts are the charge's own split.
+// LA FILA «Cuotas», APARTE, para que la ficha de transacción la ponga en la
+// tarjeta del acuerdo y la tabla se quede en la suya. El texto vive aquí y no
+// en las dos: «Pago único» frente a «N cuotas» es una decisión, no un formato.
+export function FilaDeCuotas({ cuotas }: { cuotas: number }) {
+  return (
+    <>
+{/* LA FILA «Cuotas», AL LADO DE «Plazo de pago» Y CON SU MISMA FORMA.
+        Frames `1463:18100` y `1479:9456`: dicen «00 cuotas» y nada más.
+
+        DECÍA «3 cuotas dentro de 30 días» hasta el 2026-10-20. La frase era
+        mía, no del frame: explicaba de dónde salen las fechas. Lo explica la
+        tabla de abajo, que las enseña — y el plazo ya está escrito en la
+        fila justo encima, así que la frase lo repetía. */}
+    <div className="flex items-baseline justify-between gap-4 py-1">
+      <span className="text-xs leading-4 text-muted-foreground">Cuotas</span>
+      {/* «Pago único» CUANDO ES UNA, que es como lo llama el formulario
+          donde se eligió (`cuotas-select.tsx`) y lo que el dueño leyó al
+          registrarlo. «1 cuotas» no lo dice nadie, y «1 cuota» sería una
+          palabra distinta de la que él escogió. */}
+      <span className="text-sm leading-5 tabular-nums">
+        {cuotas === 1 ? "Pago único" : `${cuotas} cuotas`}
+      </span>
+    </div>
+    </>
+  );
+}
+
 export function CuotasTable({
   createdAt,
   plazoDias,
@@ -29,7 +56,15 @@ export function CuotasTable({
   formatearMonto,
   pagado,
   cuotaDays = null,
+  sinFilaDeCuotas = false,
 }: {
+  // LA FILA «Cuotas» SE PUEDE DEJAR FUERA desde el 2026-12-11. En la ficha de
+  // transacción va en la tarjeta de «Total por cobrar» y «Plazo de pago»
+  // --frame `2625:26686`--, no en la de la tabla. Es exactamente donde el
+  // comentario de esa fila dice que vive desde que se escribió; lo que faltaba
+  // era poder separarla. Las otras dos pantallas que montan esta tabla no pasan
+  // nada y la siguen dibujando igual.
+  sinFilaDeCuotas?: boolean;
   createdAt: string;
   plazoDias: number;
   cuotas: number;
@@ -74,23 +109,7 @@ export function CuotasTable({
 
   return (
     <div className="flex flex-col gap-4">
-      {/* LA FILA «Cuotas», AL LADO DE «Plazo de pago» Y CON SU MISMA FORMA.
-          Frames `1463:18100` y `1479:9456`: dicen «00 cuotas» y nada más.
-
-          DECÍA «3 cuotas dentro de 30 días» hasta el 2026-10-20. La frase era
-          mía, no del frame: explicaba de dónde salen las fechas. Lo explica la
-          tabla de abajo, que las enseña — y el plazo ya está escrito en la
-          fila justo encima, así que la frase lo repetía. */}
-      <div className="flex items-baseline justify-between gap-4 py-1">
-        <span className="text-xs leading-4 text-muted-foreground">Cuotas</span>
-        {/* «Pago único» CUANDO ES UNA, que es como lo llama el formulario
-            donde se eligió (`cuotas-select.tsx`) y lo que el dueño leyó al
-            registrarlo. «1 cuotas» no lo dice nadie, y «1 cuota» sería una
-            palabra distinta de la que él escogió. */}
-        <span className="text-sm leading-5 tabular-nums">
-          {cuotas === 1 ? "Pago único" : `${cuotas} cuotas`}
-        </span>
-      </div>
+      {sinFilaDeCuotas ? null : <FilaDeCuotas cuotas={cuotas} />}
 
       {/* «Próximas cuotas» SIN RECUADRO Y EN 16 SEMIBOLD, que es como lo
           dibuja el frame `1489:10209` (nodos `1489:10451` y `1489:10452`).

@@ -1,6 +1,21 @@
 import type React from "react";
 import type { MovementCurrencyCode } from "@/lib/types";
 
+// LA TARJETA DE CADA SEGMENTO DE LA FICHA: borde, radio 10 y 16 de padding --
+// frame `2625:26365` («Ficha de transacción: casos layout segemntado»), que el
+// dueño ajustó el 2026-12-11 a partir de los que se construyeron ese día. Hasta
+// entonces la ficha era UNA sola tarjeta con todo dentro, padding 10, y el
+// resto colgando suelto debajo.
+//
+// AQUÍ Y NO EN CADA PANTALLA: la dibujan el fiado, el abono, la venta de
+// contado y las dos caras del cliente. Copiada, basta que alguien toque una
+// para que las demás dejen de medir igual sin que nada avise -- es la regla de
+// los valores visuales que salen en más de un sitio.
+//
+// SIN `gap`: cada segmento pone el suyo, porque no todos separan igual sus
+// filas. Lo que se comparte es lo que TIENE que medir igual.
+export const TARJETA = "flex flex-col rounded-[10px] border p-4";
+
 // Las piezas con las que se dibuja la ficha de un movimiento.
 //
 // POR QUÉ VIVEN APARTE. Habia dos fichas —la que se abre desde el historial y
