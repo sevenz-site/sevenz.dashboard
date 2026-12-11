@@ -17,7 +17,13 @@ export const ZXING_WASM_VERSION_SERVED = "3.1.6";
 
 // Retail and shop-label formats only. Fewer formats is faster and misreads less: a QR on
 // the same package would otherwise win over its barcode.
-export const SCAN_FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "itf"] as const;
+//
+// CODE 39 SINCE 2026-12-10 (owner's request: «Agrega también el formato Code 39 a la cámara»),
+// for labels with letters that are not Code 128. Before it, such a label never read and had to
+// be typed. It carries no check digit, so a smudged bar can read as another valid code; the two
+// equal reads that `createConfirmer` asks for are what keeps that out. Its dashes, dots and
+// spaces are dropped by `normalizeBarcode`, the same as when a gun types them.
+export const SCAN_FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "itf"] as const;
 
 export type DetectedCode = { rawValue: string; boundingBox?: { x: number; y: number; width: number; height: number } };
 export type Detector = { detect(source: CanvasImageSource): Promise<DetectedCode[]> };
