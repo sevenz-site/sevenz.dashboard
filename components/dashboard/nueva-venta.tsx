@@ -582,6 +582,94 @@ export function NuevaVenta({
   // are cards: the cards, then «Registrar pago» of one currency (`cobrando`).
   const pasoEnPantalla =
     paso === 4 ? pasos : paso === 3 && conTarjetas && cobrando ? 4 : paso;
+
+  // ── THE PHONE'S BACK BUTTON GOES BACK ONE STEP, AND STAYS IN THE FLOW ───────────────────────
+  //
+  // Owner's request of 2026-12-11: «Al seleccionar el botón regresar nativo del dispositivo está
+  // sacando al usuario del flujo de venta, está mal, debería regresarlo al paso anterior pero no
+  // sacarlo del flujo». The steps live in `useState`, so the browser held ONE history entry for
+  // the whole flow and its back button left the page, cart and all.
+  //
+  // Every screen the flow moves FORWARD to pushes a history entry with no URL of its own, and the
+  // back button pops it: the listener below puts that screen back. A move BACK made inside the flow
+  // (the arrow, «Seguir comprando») rewinds the history to the entry it already has instead of
+  // pushing a new one, so the stack never holds a screen twice and one tap is always one step.
+  //
+  // `pushState` without a URL is safe with Next: its patched `pushState` copies `__NA` and the
+  // route tree into the entry, so popping it restores this same page without remounting it (read
+  // in node_modules/next/dist/client/components/app-router.js, 2026-12-11).
+  //
+  // ENTRIES OF AN EARLIER SALE are skipped: after «Finalizar», going back reaches this page again
+  // as a fresh flow, and the entries the old one pushed would otherwise be taps that do nothing.
+  const pila = useRef<Posicion[]>([]);
+  const indice = useRef(0);
+  const posicion: Posicion = { paso, cobrando: paso === 3 ? cobrando : null };
+  useEffect(() => {
+    const actual = pila.current[indice.current];
+    if (!actual) {
+      pila.current = [posicion];
+      indice.current = 0;
+      window.history.replaceState({ ...window.history.state, sevenzVenta: { flujo, i: 0 } }, "");
+      return;
+    }
+    if (mismaPosicion(actual, posicion)) return;
+    let atras = -1;
+    for (let i = indice.current - 1; i >= 0; i--) {
+      if (mismaPosicion(pila.current[i], posicion)) {
+        atras = i;
+        break;
+      }
+    }
+    if (atras >= 0) {
+      window.history.go(atras - indice.current);
+      indice.current = atras;
+      return;
+    }
+    pila.current = [...pila.current.slice(0, indice.current + 1), posicion];
+    indice.current += 1;
+    window.history.pushState({ sevenzVenta: { flujo, i: indice.current } }, "");
+    // Only when the screen changes; `posicion` is rebuilt on every render and `flujo` never changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paso, posicion.cobrando]);
+  useEffect(() => {
+    function alRetroceder(e: PopStateEvent) {
+      const marca = (e.state as { sevenzVenta?: { flujo: string; i: number } } | null)?.sevenzVenta;
+      if (!marca) return;
+      if (marca.flujo !== flujo) {
+        window.history.back();
+        return;
+      }
+      const destino = pila.current[marca.i];
+      if (!destino) return;
+      indice.current = marca.i;
+      setPaso(destino.paso);
+      setCobrando(destino.cobrando);
+    }
+    window.addEventListener("popstate", alRetroceder);
+    return () => window.removeEventListener("popstate", alRetroceder);
+  }, [flujo]);
+
+  // ── «CANCELAR» LEAVES THE FLOW, AFTER ASKING ────────────────────────────────────────────────
+  //
+  // Owner's request of 2026-12-11: «Agregar botón "Cancelar" en los headers del flujo de venta o
+  // fiado, el botón cancela/saca al usuario del flujo, muestra modal de confirmación (pasos: 2/4,
+  // 3/4, 4/4)». From step 2 on, every screen; step 1 keeps «Omitir» and its arrow already leaves.
+  //
+  // IT REWINDS THE WHOLE FLOW, to the page the sale was opened from: the same place the arrow of
+  // step 1 goes, without walking every step back. A flow opened with nothing before it in the
+  // history (a link typed, the app's start screen) has nowhere to rewind to, so after a moment it
+  // goes to Inicio.
+  //
+  // Not an analytics event of its own: leaving shows in the funnel as the step nobody reached (see
+  // «THE SALE FUNNEL» above).
+  const [cancelando, setCancelando] = useState(false);
+  function salirDelFlujo() {
+    setCancelando(false);
+    window.history.go(-(indice.current + 1));
+    window.setTimeout(() => {
+      if (window.location.pathname.startsWith("/ventas/nueva")) router.replace("/dashboard");
+    }, 600);
+  }
   const [avisando, setAvisando] = useState<Elegido | null>(null);
 
   // ── NO SE TERMINA UNA VENTA A MEDIO REGISTRAR ──────────────────────
@@ -938,9 +1026,29 @@ export function NuevaVenta({
             <Button type="button" variant="ghost" className="-my-1 -mr-2 h-10" onClick={omitirProductos}>
               Omitir
             </Button>
+          ) : pasoEnPantalla > 1 ? (
+            <Button type="button" variant="ghost" className="-my-1 -mr-2 h-10" onClick={() => setCancelando(true)}>
+              Cancelar
+            </Button>
           ) : null
         }
       />
+      <AlertDialog open={cancelando} onOpenChange={setCancelando}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>¿Cancelar esta venta?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Se pierden los productos del carrito y los pagos que anotaste. La venta no se guarda.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Seguir con la venta</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={salirDelFlujo}>
+              Cancelar venta
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* ── TRES PASOS, Y EL CLIENTE NO ES UNO DE ELLOS ──────────────────
           Frame `1389:8329`, que dice «1/3 Producto». Hasta esta mañana eran
@@ -1871,10 +1979,12 @@ function PasoPago({
   // bolívares, the saldo a favor, the layaway's card, and the button that ends the step -- so
   // «Pagar» still starts there and the back arrow returns there with nothing saved.
   //
-  // WHAT IS NEW, AND MINE (no frame draws it; said to the owner): with more than one currency
-  // the screen says «Pago 1 de 2 · Dólares», and saving one goes STRAIGHT to the next currency
-  // still unregistered, so two currencies are two screens in a row and not two trips to the
-  // cards. After the last one, the cards.
+  // WITH MORE THAN ONE CURRENCY the screen says «Pago 1 de 2 · Dólares», and saving one goes
+  // BACK TO THE CARDS, where the currency still unpaid shows its «Pagar». Owner's request of
+  // 2026-12-11: «al seleccionar "Pagar" el flujo debe redireccionar nuevamente al paso "3/5
+  // Pago" con la card de la moneda pendiente por pagar y el botón "Pagar"». It displaces what I
+  // had built that morning without a frame: saving one went straight to the next currency's
+  // screen, so the two payments came one after the other and the cards were skipped.
   //
   // THE BUTTONS ARE PINNED THROUGH `StickyActions` (`botonPegadoAbajo`), as on the order's
   // payment page, which mounts these same two components full-screen since 2026-10-27.
@@ -1909,12 +2019,9 @@ function PasoPago({
   if (enPantalla) {
     const monedaEnPantalla = enPantalla;
     const orden = cuentas.map((c) => c.currency);
-    // The next currency with nothing registered, in the cards' order. `sinRegistrar` is read
-    // BEFORE this save lands, so the one on screen is left out by hand.
-    const siguiente = sinRegistrar.find((c) => c !== monedaEnPantalla) ?? null;
+    // Without cards, saving ends the step; with them, it returns to them (see above).
     const seguir = () => {
       if (directo) terminarAlGuardar.current = true;
-      else if (siguiente) abrir(siguiente);
       else setCobrando(null);
     };
     // The cards' button, moved here (owner, 2026-12-11: «Finalizar / Continuar»), with its rule:
@@ -3086,4 +3193,12 @@ function precioDeLinea(
   if (lista == null) return null;
   // Below the minimum there is no tier; the price shown is the retail block's, as before.
   return priceToday(promocion, "sale", l.productId, escalon ?? "retail", lista, l.currency);
+}
+
+/** One screen of the sale flow, as the browser history holds it: the step, and inside «Pago» the
+ * currency whose «Registrar pago» is open. */
+type Posicion = { paso: 1 | 2 | 3 | 4; cobrando: PriceCurrency | null };
+
+function mismaPosicion(a: Posicion, b: Posicion): boolean {
+  return a.paso === b.paso && a.cobrando === b.cobrando;
 }

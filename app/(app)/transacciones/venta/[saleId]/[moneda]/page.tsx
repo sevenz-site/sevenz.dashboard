@@ -1,5 +1,9 @@
 import Link from "next/link";
 import { CodigoDeTransaccion } from "@/components/dashboard/codigo-de-transaccion";
+import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
+import { backOf, transactionOriginFrom } from "@/lib/transaction-origin";
+import { formatDocumentId } from "@/lib/format";
+import { telefonoLegible } from "@/lib/phone";
 import { MetodoDePagoFila, metodoUnico } from "@/components/dashboard/metodo-de-pago-fila";
 import { redirect, notFound } from "next/navigation";
 import { Check } from "lucide-react";
@@ -62,8 +66,11 @@ const DEL_SEGMENTO: Record<string, LedgerCurrency | null> = {
 
 export default async function VentaDeContadoPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ saleId: string; moneda: string }>;
+  // `?volver=` — where it was opened from, for the back arrow (`lib/transaction-origin.ts`).
+  searchParams: Promise<{ volver?: string }>;
 }) {
   if (!isSupabaseConfigured()) return <SetupNotice />;
 
@@ -81,13 +88,21 @@ export default async function VentaDeContadoPage({
   const { data: venta } = await supabase
     .from("sales")
     .select(
-      "id, owner_id, created_at, client_id, transaction_code, catalog_order_id, layaway_id, clients!inner(id, name, is_walk_in)",
+      "id, owner_id, created_at, client_id, transaction_code, catalog_order_id, layaway_id, clients!inner(id, name, is_walk_in, document_id, document_type, whatsapp)",
     )
     .eq("id", saleId)
     .maybeSingle();
 
-  const cliente = venta?.clients as unknown as { id: string; name: string; is_walk_in: boolean } | null;
+  const cliente = venta?.clients as unknown as {
+    id: string;
+    name: string;
+    is_walk_in: boolean;
+    document_id: string | null;
+    document_type: string | null;
+    whatsapp: string | null;
+  } | null;
   if (!venta || !cliente || venta.owner_id !== user.id) notFound();
+  const volverA = backOf(transactionOriginFrom((await searchParams).volver), cliente);
 
   const [lineas, { data: pagosCrudos }] = await Promise.all([
     // `conCosto` PORQUE ESTA ES LA CARA DEL DUEÑO. Ver `lineasDe`.
@@ -294,7 +309,7 @@ export default async function VentaDeContadoPage({
       {/* LA BARRA DEL FRAME: flecha a la izquierda, «⋮» a la derecha. */}
       <div className="sticky top-0 z-20 -mx-4 -mt-4 flex items-center justify-between border-b bg-background px-4 py-3">
         <Button variant="ghost" size="icon" asChild className="-ml-2">
-          <Link href={`/clients/${cliente.id}`} aria-label={`Volver a ${cliente.name}`}>
+          <Link href={volverA.href} aria-label={volverA.label}>
             <IconoVolver className="text-primary" />
           </Link>
         </Button>
@@ -309,6 +324,15 @@ export default async function VentaDeContadoPage({
 
       <ScreenTitle>Detalle de transacción</ScreenTitle>
       <CodigoDeTransaccion codigo={(venta.transaction_code as string | null) ?? null} />
+      {/* WHO BOUGHT, owner's request of 2026-12-11 (`datos-del-comprador.tsx`). Not for the
+          counter («mostrador»): nobody is behind it. */}
+      {cliente.is_walk_in ? null : (
+        <DatosDelComprador
+          nombre={cliente.name}
+          documento={formatDocumentId(cliente.document_id, cliente.document_type)}
+          telefono={cliente.whatsapp ? telefonoLegible(cliente.whatsapp) : "—"}
+        />
+      )}
 
       <dl className="flex flex-col gap-4">
         {/* LA TARJETA ES UN RECUADRO desde el 2026-12-11 -- frame

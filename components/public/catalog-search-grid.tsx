@@ -11,6 +11,7 @@ import { EmptyState } from "@/components/dashboard/empty-state";
 import { foldForSearch } from "@/lib/search/fold";
 import { CategoryChips } from "@/components/category-chips";
 import type { Categoria } from "@/lib/products/categories";
+import { useCatalogPromoFocus } from "@/components/public/catalog-promo-focus";
 
 // EL BUSCADOR DEL CATÁLOGO QUE VE EL CLIENTE.
 //
@@ -71,7 +72,12 @@ export function CatalogSearchGrid({
 }) {
   const [query, setQuery] = useState("");
   const [categoryId, setCategoryId] = useState<string | null>(null);
-  const [promoOpen, setPromoOpen] = useState(false);
+  // Shared with the page's header when the provider is there (`catalog-promo-focus.tsx`), so
+  // opening the promotion can hide it; on its own otherwise.
+  const focus = useCatalogPromoFocus();
+  const [ownPromoOpen, setOwnPromoOpen] = useState(false);
+  const promoOpen = focus?.open ?? ownPromoOpen;
+  const setPromoOpen = focus?.setOpen ?? setOwnPromoOpen;
   // PAGES OF TEN, the same numbered pages as the sale's product step: owner's decision
   // of 2026-11-15, «mismo paginado y filtros para ambos».
   //
@@ -92,12 +98,22 @@ export function CatalogSearchGrid({
     setPagina(1);
   };
   // Opening the promotion clears the category: a chip picked before could hold none of its
-  // products and the customer would land on an empty list. The search text stays, and filters
-  // inside the promotion.
+  // products and the customer would land on an empty list.
+  //
+  // AND THE SEARCH TEXT, since 2026-12-11: the open promotion hides the search field (owner's
+  // request, see `catalog-promo-focus.tsx`), so a word typed before would keep filtering its
+  // products with nothing on screen saying so. Ana types «arroz», taps «Ver», and sees one of
+  // twelve discounted products with no way to know why. It stayed and filtered inside the
+  // promotion until then, when the field was still visible.
+  //
+  // BACK TO THE TOP both ways: open, the banner is the first thing on screen, as asked; closed,
+  // the header and the strip come back above where the customer was looking.
   const abrirPromo = (abierta: boolean) => {
     setPromoOpen(abierta);
     setCategoryId(null);
+    if (abierta) setQuery("");
     setPagina(1);
+    window.scrollTo({ top: 0 });
   };
   const irAPagina = (n: number) => {
     setPagina(n);
@@ -168,7 +184,8 @@ export function CatalogSearchGrid({
   );
 
   return (
-    <div className="flex flex-col gap-3">
+    // 16px above the banner when it is alone at the top: the header that gave that room is hidden.
+    <div className={promoOpen ? "flex flex-col gap-3 pt-3 md:pt-4" : "flex flex-col gap-3"}>
       {promo ? (
         promoOpen ? (
           promo.hasImage ? (
@@ -210,14 +227,18 @@ export function CatalogSearchGrid({
 
       {/* 640px wide on the web, as frame `2115:21784` draws it, now that the catalogue
           takes the full width there. */}
-      <div className="w-full md:max-w-[640px]">
-        <SearchField value={query} onChange={buscar} placeholder="Buscar producto" />
-      </div>
+      {/* Hidden with the promotion open, like the chips below: only its banner and its products
+          stay (owner's request of 2026-12-11, `catalog-promo-focus.tsx`). */}
+      {promoOpen ? null : (
+        <div className="w-full md:max-w-[640px]">
+          <SearchField value={query} onChange={buscar} placeholder="Buscar producto" />
+        </div>
+      )}
 
       {/* THE OWNER'S SECTION, WITH A VARIANT — his answer of 2026-11-03: the
           same title and chips, no «Editar», because the customer manages
           nothing here. No categories, no section: a title over nothing. */}
-      {conChips.length > 0 ? (
+      {conChips.length > 0 && !promoOpen ? (
         // NO VISIBLE «Categorías» TITLE since 2026-12-11, owner's answer with layout A:
         // «Quitarlo, como en el frame A». It undoes his answer of 2026-11-03 (the same title
         // as the owner's screen), and he took it knowing that: 24px more of products before

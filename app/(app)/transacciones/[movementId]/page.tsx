@@ -1,6 +1,10 @@
 import { CatalogOrderTrace } from "@/components/dashboard/catalog-order-trace";
 import { redirect, notFound } from "next/navigation";
 import { CodigoDeTransaccion } from "@/components/dashboard/codigo-de-transaccion";
+import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
+import { backOf, transactionOriginFrom, withOrigin } from "@/lib/transaction-origin";
+import { formatDocumentId } from "@/lib/format";
+import { telefonoLegible } from "@/lib/phone";
 import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
@@ -71,7 +75,8 @@ export default async function TransaccionPage({
   // fila del historial desde el 2026-10-22, porque esa fila abre el FIADO.
   // `?registrada=1` — recién registrada una devolución: la ficha es su pantalla
   // de éxito, y solo cambia el título.
-  searchParams: Promise<{ abono?: string; registrada?: string }>;
+  // `?volver=` — where it was opened from, for the back arrow (`lib/transaction-origin.ts`).
+  searchParams: Promise<{ abono?: string; registrada?: string; volver?: string }>;
 }) {
   if (!isSupabaseConfigured()) return <SetupNotice />;
 
@@ -80,7 +85,7 @@ export default async function TransaccionPage({
   // abre su propia ficha, así que nadie llega aquí con ese parámetro. Se
   // sigue aceptando en la URL —hay enlaces compartidos con él— y se
   // ignora, que es lo que hace que no rompan.
-  const { registrada } = await searchParams;
+  const { registrada, volver } = await searchParams;
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
   if (!user) redirect("/login");
@@ -90,13 +95,32 @@ export default async function TransaccionPage({
   // del navegador, y aquí ese id es toda la dirección de la página.
   const { data: fila } = await supabase
     .from("movements")
-    .select("*, clients!inner(id, name, owner_id, is_walk_in)")
+    .select("*, clients!inner(id, name, owner_id, is_walk_in, document_id, document_type, whatsapp)")
     .eq("id", movementId)
     .is("deleted_at", null)
     .maybeSingle();
 
-  const cliente = fila?.clients as unknown as { id: string; name: string; owner_id: string; is_walk_in: boolean } | null;
+  const cliente = fila?.clients as unknown as {
+    id: string;
+    name: string;
+    owner_id: string;
+    is_walk_in: boolean;
+    document_id: string | null;
+    document_type: string | null;
+    whatsapp: string | null;
+  } | null;
   if (!fila || !cliente || cliente.owner_id !== user.id) notFound();
+  const origen = transactionOriginFrom(volver);
+  const volverA = backOf(origen, cliente);
+  // WHO BOUGHT, owner's request of 2026-12-11 (`datos-del-comprador.tsx`). Not for the counter
+  // («mostrador»): nobody is behind it, the same reason the sale's success screen shows no card.
+  const comprador = cliente.is_walk_in ? null : (
+    <DatosDelComprador
+      nombre={cliente.name}
+      documento={formatDocumentId(cliente.document_id, cliente.document_type)}
+      telefono={cliente.whatsapp ? telefonoLegible(cliente.whatsapp) : "—"}
+    />
+  );
   const m = fila as unknown as Movement;
 
   // ── LA TASA DEL NEGOCIO ──────────────────────────────────────────────
@@ -494,7 +518,7 @@ export default async function TransaccionPage({
           ? { fecha: f.created_at, plazoDias: f.plazo_dias, cuotas: f.cuotas, cuotaDays: f.cuota_days, amount: f.amount }
           : null,
         fiadoDeleted: aplicaA != null && f == null,
-        hrefDelFiado: f && aplicaA ? `/transacciones/${aplicaA}` : null,
+        hrefDelFiado: f && aplicaA ? withOrigin(`/transacciones/${aplicaA}`, origen) : null,
       };
     });
   }
@@ -575,7 +599,7 @@ export default async function TransaccionPage({
     const bloqueo = gastadoEn
       ? {
           texto: `Este saldo a favor ya se usó. Elimina primero ${destino === "venta" ? "la venta" : "el fiado"} que lo gastó y después podrás eliminar esta devolución.`,
-          href: `/transacciones/${gastadoEn as string}`,
+          href: withOrigin(`/transacciones/${gastadoEn as string}`, origen),
           boton: `Ir ${destino === "venta" ? "a la venta" : "al fiado"}`,
         }
       : null;
@@ -584,7 +608,7 @@ export default async function TransaccionPage({
       <div className="flex flex-1 flex-col gap-4">
         <div className="sticky top-0 z-20 -mx-4 -mt-4 flex items-center justify-between border-b bg-background px-4 py-2">
           <Button variant="ghost" size="icon" asChild className="-ml-2">
-            <Link href={`/clients/${cliente.id}`} aria-label={`Volver a ${cliente.name}`}>
+            <Link href={volverA.href} aria-label={volverA.label}>
               <IconoVolver className="text-primary" />
             </Link>
           </Button>
@@ -600,6 +624,7 @@ export default async function TransaccionPage({
 
         <ScreenTitle>{registrada ? "Devolución registrada" : "Detalle de transacción"}</ScreenTitle>
         <CodigoDeTransaccion codigo={(m.transaction_code as string | null) ?? null} />
+        {comprador}
 
         <DetalleDeDevolucion
           createdAt={m.created_at}
@@ -607,18 +632,18 @@ export default async function TransaccionPage({
           currency={m.currency}
           ledger={ledger}
           runningBalance={Math.min(...lineas.map((l) => Number(l.running_balance)))}
-          fiadoHref={devolucion.charge_movement_id ? `/transacciones/${devolucion.charge_movement_id}` : null}
+          fiadoHref={devolucion.charge_movement_id ? withOrigin(`/transacciones/${devolucion.charge_movement_id}`, origen) : null}
           ventaHref={
             devolucion.charge_movement_id
               ? null
-              : `/transacciones/venta/${devolucion.sale_id}/${bookSegment(m.currency)}`
+              : withOrigin(`/transacciones/venta/${devolucion.sale_id}/${bookSegment(m.currency)}`, origen)
           }
           otherFiados={aOtros.map((l) => ({
             movementId: l.id,
             amount: Number(l.amount),
             title: `fiado ${codigos.get(l.applies_to_movement_id as string) ?? ""}`.trim(),
             href: codigos.has(l.applies_to_movement_id as string)
-              ? `/transacciones/${l.applies_to_movement_id}`
+              ? withOrigin(`/transacciones/${l.applies_to_movement_id}`, origen)
               : null,
           }))}
         />
@@ -668,7 +693,7 @@ export default async function TransaccionPage({
           salida. */}
       <div className="sticky top-0 z-20 -mx-4 -mt-4 flex items-center justify-between border-b bg-background px-4 py-3">
         <Button variant="ghost" size="icon" asChild className="-ml-2">
-          <Link href={`/clients/${cliente.id}`} aria-label={`Volver a ${cliente.name}`}>
+          <Link href={volverA.href} aria-label={volverA.label}>
             <IconoVolver className="text-primary" />
           </Link>
         </Button>
@@ -694,10 +719,11 @@ export default async function TransaccionPage({
 
       <ScreenTitle>Detalle de transacción</ScreenTitle>
       <CodigoDeTransaccion codigo={(m.transaction_code as string | null) ?? null} />
+      {comprador}
 
       <DetalleDeTransaccion
         // Cada tarjeta de «Abonos relacionados» abre la ficha de ese abono.
-        hrefDeUnAbono={(id) => `/transacciones/${id}`}
+        hrefDeUnAbono={(id) => withOrigin(`/transacciones/${id}`, origen)}
         type={m.type}
         amount={Number(m.amount)}
         currency={m.currency}
@@ -733,7 +759,7 @@ export default async function TransaccionPage({
         // filtra por `deleted_at is null`, así que «no está» y «está borrado»
         // son lo mismo aquí.
         fiadoBorrado={m.type === "payment" && m.applies_to_movement_id != null && fiadoAplicado == null}
-        hrefDelFiado={fiadoAplicado ? `/transacciones/${fiadoAplicado.movementId}` : null}
+        hrefDelFiado={fiadoAplicado ? withOrigin(`/transacciones/${fiadoAplicado.movementId}`, origen) : null}
         abonosRecibidos={abonosRecibidos}
         lineasDelAbono={lineasDelAbono}
         abonoInicial={abonoInicial}

@@ -15,6 +15,7 @@ import { useSearchFocus } from "@/components/dashboard/search-focus-context";
 import { track } from "@/lib/mixpanel";
 import { clientHref } from "@/lib/client-origin";
 import { TransactionResultList } from "@/components/dashboard/transaction-result-list";
+import { withOrigin } from "@/lib/transaction-origin";
 import { useTransactionSearch } from "@/components/dashboard/use-transaction-search";
 
 // El buscador de Cartera: campo arriba del todo y las coincidencias justo
@@ -198,7 +199,8 @@ export function ClientSearchCartera({
             results={transactions.results}
             onSelect={(r) => {
               track("Search Result Selected", { screen: "home", result_type: "transaction" });
-              router.push(r.href);
+              // Its back arrow returns to Inicio, where it was found (2026-12-11).
+              router.push(withOrigin(r.href, "inicio"));
             }}
           />
           {/* «SIN RESULTADOS» SOLO CUANDO NADIE TIENE NADA QUE DECIR: ni los

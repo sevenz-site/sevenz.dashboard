@@ -2,7 +2,8 @@
 
 import { track } from "@/lib/mixpanel";
 import Link from "next/link";
-import { Share2, User } from "lucide-react";
+import { Share2 } from "lucide-react";
+import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
 import { SuccessHeader } from "@/components/dashboard/success-header";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -143,7 +144,9 @@ export function VentaResumen({
               nombrar. Una tarjeta con tres rayas sería peor que ninguna: dice
               que faltan datos de alguien, cuando lo cierto es que no hay
               alguien. */}
-          {comprador ? <TarjetaDelComprador comprador={comprador} /> : null}
+          {comprador ? (
+            <DatosDelComprador nombre={comprador.nombre} documento={comprador.documento} telefono={comprador.telefono} />
+          ) : null}
 
           {bloques.map((b) => (
             <TarjetaDeMoneda key={b.currency} bloque={b} rates={rates} />
@@ -188,33 +191,6 @@ export function VentaResumen({
   );
 }
 
-function TarjetaDelComprador({ comprador }: { comprador: CompradorDelResumen }) {
-  return (
-    <section className="flex flex-col rounded-[10px] border p-4">
-      <div className="flex items-center justify-between gap-2 pt-2 pb-4">
-        <h2 className="text-base font-semibold">Datos del comprador</h2>
-        <User className="size-6 shrink-0" aria-hidden="true" />
-      </div>
-      <div className="flex flex-col gap-2 pb-3">
-        <Dato etiqueta="Nombre y apellido" valor={comprador.nombre} />
-        <Dato etiqueta="Documento" valor={comprador.documento} />
-        <Dato etiqueta="Teléfono" valor={comprador.telefono} />
-      </div>
-    </section>
-  );
-}
-
-// Rótulo tenue a la izquierda con su ancho fijo, valor a la derecha y más
-// grande: el frame le da 12px apagados al rótulo y 14px de tinta al dato,
-// porque lo que se comprueba es el dato y la etiqueta solo dice qué es.
-function Dato({ etiqueta, valor }: { etiqueta: string; valor: string }) {
-  return (
-    <div className="flex items-center gap-1.5">
-      <span className="w-[124px] shrink-0 text-xs text-muted-foreground">{etiqueta}</span>
-      <span className="min-w-0 flex-1 text-right text-sm break-words">{valor}</span>
-    </div>
-  );
-}
 
 function TarjetaDeMoneda({ bloque, rates }: { bloque: BloqueDelResumen; rates: BolivarRates | null }) {
   const nombre = NOMBRE_MONEDA[bloque.currency] ?? bloque.currency;

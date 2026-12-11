@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect, notFound } from "next/navigation";
-import { User } from "lucide-react";
+import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
 import { SuccessHeader } from "@/components/dashboard/success-header";
 import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
 import type { LedgerCurrency } from "@/lib/types";
@@ -282,21 +282,13 @@ export default async function AbonoRegistradoPage({
         code={(abono.transaction_code as string | null) ?? null}
       />
 
-      <section className="flex flex-col rounded-[10px] border p-4">
-        <div className="flex items-center justify-between pb-2">
-          <h2 className="text-base font-semibold">Datos del comprador</h2>
-          <User className="size-6 shrink-0 text-muted-foreground" aria-hidden="true" />
-        </div>
-        {/* LA FILA SE QUEDA AUNQUE EL DATO FALTE, con un guion. Es la regla de
-            `DESIGN-SYSTEM.md`: un dato ausente que desaparece no se distingue
-            de uno que nunca se pidió. */}
-        <Dato etiqueta="Nombre y apellido" valor={cliente.name} />
-        <Dato etiqueta="Documento" valor={formatDocumentId(cliente.document_id, cliente.document_type)} />
-        <Dato
-          etiqueta="Teléfono"
-          valor={cliente.whatsapp ? telefonoLegible(cliente.whatsapp) : "—"}
-        />
-      </section>
+      {/* THE SHARED CARD since 2026-12-11 (`datos-del-comprador.tsx`), and a row stays with «—»
+          when its value is missing. */}
+      <DatosDelComprador
+        nombre={cliente.name}
+        documento={formatDocumentId(cliente.document_id, cliente.document_type)}
+        telefono={cliente.whatsapp ? telefonoLegible(cliente.whatsapp) : "—"}
+      />
 
       {/* ══════════════════════════════════════════════════════════════
           UNA TARJETA POR LIBRO — frames `1576:11405` y `1576:11484`
@@ -592,13 +584,4 @@ export default async function AbonoRegistradoPage({
 
 function nombreDeMoneda(c: string) {
   return c === "USD" ? "Dólares" : c === "EUR" ? "Euros" : c === "VES" ? "Bolívares" : "Pesos";
-}
-
-function Dato({ etiqueta, valor }: { etiqueta: string; valor: string }) {
-  return (
-    <div className="flex items-center justify-between gap-4 py-1">
-      <span className="text-xs text-muted-foreground">{etiqueta}</span>
-      <span className="truncate text-sm">{valor}</span>
-    </div>
-  );
 }

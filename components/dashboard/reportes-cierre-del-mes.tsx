@@ -76,11 +76,14 @@ export function ReportesCierreDelMes({
   country,
   oculto,
   abiertaAlInicio,
+  deVuelta = false,
 }: {
   cierre: CierreDelMes;
   desglose: DesgloseDelCierre | null;
   /** The `cierre_mensual` WhatsApp landed here: the sheet opens by itself, on the month it states. */
   abiertaAlInicio: boolean;
+  /** Back from a transaction opened in this close's sheet (`vuelta=1`). */
+  deVuelta?: boolean;
   /** The month of the card: always the current one. */
   mesInicial: MesDelSelector;
   /** Frame 2: from this month back to the first one with movements, newest first. */
@@ -96,8 +99,10 @@ export function ReportesCierreDelMes({
   // 2026-12-09, «La hoja ya abierta»). The card keeps the current month; the sheet loads that
   // one, as if it had been picked in the selector. A business younger than a month has no closed
   // month in the selector: its sheet opens on the current one.
+  // NOT ON THE WAY BACK FROM A TRANSACTION (`vuelta=1`, 2026-12-11): that reopens the month the
+  // sheet was on, which `onVuelta` below restores.
   const [delWhatsapp] = useState(() =>
-    abiertaAlInicio
+    abiertaAlInicio && !deVuelta
       ? (meses.find((x) => x.year === mesDelWhatsapp.year && x.month === mesDelWhatsapp.month) ?? null)
       : null,
   );
@@ -153,6 +158,21 @@ export function ReportesCierreDelMes({
     // Once, on arrival.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Back from a transaction: the month the sheet was on, loaded as if picked in the selector but
+  // without counting it as a pick.
+  function alVolver(m: { year: number; month: number }) {
+    const elegido = meses.find((x) => x.year === m.year && x.month === m.month);
+    if (!elegido || (elegido.year === mes.year && elegido.month === mes.month)) return;
+    setMes(elegido);
+    setCargando(true);
+    traer(elegido)
+      .then(poner)
+      .catch(() => {
+        setCargando(false);
+        setError("No pudimos cargar este cierre. Inténtalo otra vez.");
+      });
+  }
 
   function alCerrar(abierta: boolean) {
     if (abierta) return;
@@ -220,6 +240,8 @@ export function ReportesCierreDelMes({
       country={country}
       oculto={oculto}
       abiertaAlInicio={abiertaAlInicio}
+      deVuelta={deVuelta}
+      onVuelta={alVolver}
       onOpenChange={alCerrar}
     >
       {/* NO «Descargar» HERE. The card carried one from 2026-11-17 until the owner removed it on
@@ -247,10 +269,13 @@ export function ReportesCierreDeLaSemana({
   country,
   oculto,
   abiertaAlInicio,
+  deVuelta = false,
 }: {
   cierre: Omit<CierreDelMes, "mes">;
   desglose: DesgloseDelCierre | null;
   abiertaAlInicio: boolean;
+  /** Back from a transaction opened in this close's sheet (`vuelta=1`). */
+  deVuelta?: boolean;
   /** This week, Monday to today (`semanaEnCurso`). */
   semana: Tramo;
   country: string | null;
@@ -282,6 +307,7 @@ export function ReportesCierreDeLaSemana({
       country={country}
       oculto={oculto}
       abiertaAlInicio={abiertaAlInicio}
+      deVuelta={deVuelta}
     >
       <TarjetaDeCierre
         titulo={semana.titulo}
@@ -302,8 +328,11 @@ export function ReportesCierreDelDia({
   country,
   oculto,
   abiertaAlInicio,
+  deVuelta = false,
 }: {
   abiertaAlInicio: boolean;
+  /** Back from a transaction opened in this close's sheet (`vuelta=1`). */
+  deVuelta?: boolean;
   cierre: CierreDelDia;
   desglose: DesgloseDelCierre | null;
   ventas: FilaDelDia[];
@@ -330,6 +359,7 @@ export function ReportesCierreDelDia({
       country={country}
       oculto={oculto}
       abiertaAlInicio={abiertaAlInicio}
+      deVuelta={deVuelta}
     >
       <TarjetaDeCierre
         titulo="Cierre del día"
