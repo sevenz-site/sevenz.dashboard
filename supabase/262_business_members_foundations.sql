@@ -8,7 +8,8 @@
 --   1. business_members and business_job_titles. An employee is an auth user
 --      of their own, with NO row in owners; this table ties them to the
 --      business. Nothing writes here yet: phase 1 does, from the server.
---   2. current_owner_id(), is_business_owner(), member_can(key). For an owner
+--   2. current_owner_id(), is_business_owner(), member_can(key), and
+--      my_session_context() with all of it in one call. For an owner
 --      they answer exactly what auth.uid() answered before: their own id,
 --      true, true. For an active employee: their owner's id, false, and
 --      whether the key is in their permissions. For anyone else: null,
@@ -190,6 +191,34 @@ as $$
   end;
 $$;
 
+-- The same answer in one round trip, for the server's getSessionContext()
+-- (lib/auth/session-context.ts): every page and action needs the owner id,
+-- and two RPCs per request would be two waits on every screen. No row means
+-- "not part of any business right now" (no session, removed, suspended, or
+-- still invited), and the server treats it like no session at all.
+-- Authenticated only: anon has nothing to ask.
+drop function if exists public.my_session_context();
+create function public.my_session_context()
+returns table (owner_id uuid, is_owner boolean, permissions text[], first_name text, last_name text)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select o.id, true, null::text[], null::text, null::text
+    from public.owners o
+   where o.id = auth.uid()
+  union all
+  select m.owner_id, false, m.permissions, m.first_name, m.last_name
+    from public.business_members m
+   where m.user_id = auth.uid()
+     and m.status = 'active'
+     and not exists (select 1 from public.owners o2 where o2.id = auth.uid())
+  limit 1;
+$$;
+revoke execute on function public.my_session_context() from public, anon;
+grant execute on function public.my_session_context() to authenticated, service_role;
+
 revoke execute on function public.is_business_owner(), public.current_owner_id(), public.member_can(text) from public;
 grant execute on function public.is_business_owner(), public.current_owner_id(), public.member_can(text)
   to anon, authenticated, service_role;
@@ -351,7 +380,7 @@ $$;
 insert into public.schema_migrations (key, description)
 values (
   '262_business_members_foundations',
-  'PL-52 fase 0: cimientos de empleados sin cambio visible para el dueño. Tablas business_members y business_job_titles (sin escrituras todavía), funciones current_owner_id(), is_business_owner() y member_can(), handle_new_user() enlaza al empleado invitado con su fila del equipo en vez de crearle un negocio, y las 107 políticas que usaban auth.uid() como dueño pasan a leer «el negocio de esta sesión» y a dejar las escrituras solo al dueño hasta la fase 2.'
+  'PL-52 fase 0: cimientos de empleados sin cambio visible para el dueño. Tablas business_members y business_job_titles (sin escrituras todavía), funciones current_owner_id(), is_business_owner(), member_can() y my_session_context(), handle_new_user() enlaza al empleado invitado con su fila del equipo en vez de crearle un negocio, y las 107 políticas que usaban auth.uid() como dueño pasan a leer «el negocio de esta sesión» y a dejar las escrituras solo al dueño hasta la fase 2.'
 )
 on conflict (key) do update set description = excluded.description;
 

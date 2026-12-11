@@ -286,6 +286,8 @@ export const MANIFEST = {
     current_owner_id: "public",
     is_business_owner: "public",
     member_can: "public",
+    // 262: the same, in one call, for the server's getSessionContext().
+    my_session_context: "owner",
     // 260 (PL-52): read-only listing of policies, functions and triggers for
     // the qa suites. Server only.
     security_inventory: "service",

@@ -127,6 +127,8 @@ try {
   const { data: aRpc } = await sA.rpc("current_owner_id");
   const { data: aCan } = await sA.rpc("member_can", { p_key: "cualquiera" });
   check("Dueña: current_owner_id y member_can", aRpc === A.id && aCan === true, `${aRpc === A.id ? "id propio" : aRpc}, ${aCan}`);
+  const { data: aCtx } = await sA.rpc("my_session_context");
+  check("Dueña: my_session_context", aCtx?.length === 1 && aCtx[0].owner_id === A.id && aCtx[0].is_owner === true, JSON.stringify(aCtx?.[0] ?? null).slice(0, 80));
   const { data: aTeam } = await sA.from("business_members").select("user_id");
   check("Dueña: ve a su equipo", aTeam?.length === 1 && aTeam[0].user_id === M.id);
 
@@ -135,6 +137,8 @@ try {
   const { data: mCan } = await sM.rpc("member_can", { p_key: "registrar_fiados" });
   check("Empleado: su negocio es el de la dueña", mRpc === A.id, String(mRpc));
   check("Empleado: sin permisos, member_can dice que no", mCan === false, String(mCan));
+  const { data: mCtx } = await sM.rpc("my_session_context");
+  check("Empleado: my_session_context", mCtx?.length === 1 && mCtx[0].owner_id === A.id && mCtx[0].is_owner === false && mCtx[0].first_name === "Luis", JSON.stringify(mCtx?.[0] ?? null).slice(0, 90));
   const { data: mCli } = await sM.from("clients").select("id");
   check("Empleado: lee los clientes del negocio", mCli?.length === 2, `${mCli?.length} filas`);
   const { data: mBiz } = await sM.from("owners").select("id, business_name");
@@ -172,7 +176,8 @@ try {
   await svc.from("business_members").update({ status: "suspended" }).eq("user_id", M.id);
   const { data: sCli } = await sM.from("clients").select("id");
   const { data: sRpc } = await sM.rpc("current_owner_id");
-  check("Empleado en pausa: no lee nada", !sCli?.length && sRpc === null, `${sCli?.length ?? 0} filas`);
+  const { data: sCtx } = await sM.rpc("my_session_context");
+  check("Empleado en pausa: no lee nada", !sCli?.length && sRpc === null && !sCtx?.length, `${sCli?.length ?? 0} filas, contexto ${sCtx?.length ?? 0}`);
 
   // ── outsiders ──
   const { data: bCli } = await sB.from("clients").select("id").eq("id", cli.id);
@@ -185,6 +190,8 @@ try {
   check("Sin sesión: no ve el cliente", !nCli?.length, enCli ? enCli.code : "lista vacía");
   const { data: nRpc, error: enRpc } = await anon.rpc("current_owner_id");
   check("Sin sesión: current_owner_id es nulo", !enRpc && nRpc === null, enRpc?.message ?? "");
+  const { error: enCtx } = await anon.rpc("my_session_context");
+  check("Sin sesión: my_session_context negado", enCtx?.code === "42501", enCtx?.code ?? "respondió");
   const { data: nTeam } = await anon.from("business_members").select("id");
   check("Sin sesión: no ve equipos", !nTeam?.length);
 } finally {
