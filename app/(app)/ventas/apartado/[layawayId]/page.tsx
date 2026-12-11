@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
 import { ApartadoRegistrado, type ApartadoResumen } from "@/components/dashboard/apartado-registrado";
+import { formatReceiptDateTime } from "@/lib/format";
 import type { PriceCurrency } from "@/lib/products/price";
 import { layawayCreatedNoticeShown } from "@/lib/whatsapp/layaway-notices";
 
@@ -90,12 +91,16 @@ export default async function ApartadoRegistradoPage({
   // Supabase types an embedded to-one relation as an object or an array depending on the
   // generator; read both.
   const uno = <T,>(x: T | T[] | null | undefined): T | null => (Array.isArray(x) ? (x[0] ?? null) : (x ?? null));
+  const pais = uno(apartado.owners as { country: string | null } | { country: string | null }[] | null)?.country ?? null;
   const resumen: ApartadoResumen = {
     id: apartado.id,
     code: (apartado.transaction_code as string | null) ?? null,
     clientId: apartado.client_id,
     clientName: uno(apartado.clients as { name: string } | { name: string }[] | null)?.name ?? "",
-    country: uno(apartado.owners as { country: string | null } | { country: string | null }[] | null)?.country ?? null,
+    country: pais,
+    // Formatted here, in the business's zone: the success head is drawn like the sale's, date
+    // and time under the title (`formatReceiptDateTime`, the same function as the sale's).
+    fecha: formatReceiptDateTime(apartado.created_at as string, pais),
     deadline: apartado.deadline,
     installments: apartado.installments,
     lineas: (lineas.data ?? []).map((l) => ({

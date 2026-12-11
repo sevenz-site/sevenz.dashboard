@@ -29,7 +29,7 @@ import { costoParaCongelar } from "@/lib/reports/ganancia";
 import { applyPromotion } from "@/lib/promotions/pricing";
 import { addDays, businessToday } from "@/lib/promotions/rules";
 import { layawayInstallments } from "@/lib/layaways/installments";
-import { RETENTION_PRESETS, percentOfTotal, retentionAmountOfPercent } from "@/lib/layaways/percent";
+import { isRetentionPercent, percentOfTotal, retentionAmountOfPercent } from "@/lib/layaways/percent";
 import {
   EVERY_CHANNEL,
   channelsFromDb,
@@ -2354,7 +2354,9 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
   const retenciones: Record<string, unknown>[] = [];
   const r = entrada.retencion;
   if (!r || !["ninguna", "porcentaje", "montos"].includes(r.tipo)) return fallo(ERRORES_DEL_APARTADO.falta_la_retencion, "retention_missing");
-  if (r.tipo === "porcentaje" && !(RETENTION_PRESETS as readonly number[]).includes(r.porcentaje)) {
+  // A preset or a typed one («Otro porcentaje», 2026-12-11): whole, from 1 to 100. It was «one of
+  // the presets» until then, when «Otro monto» was the way to agree anything else.
+  if (r.tipo === "porcentaje" && !isRetentionPercent(r.porcentaje)) {
     return fallo(ERRORES_DEL_APARTADO.retencion_no_valida, "retention_invalid");
   }
   for (const [currency, total] of totales) {

@@ -25,12 +25,13 @@
 //
 // «COMPARTIR», in every state, arrived on 2026-12-08 with stage 6 (the customer's link). It
 // waited on the owner's decision of 2026-12-04: a button that leads nowhere is worse than none
-// (CT-92). It is `CompartirApartado`, the same button as the success screen's.
+// (CT-92). Since 2026-12-11 it lives in the ⋮ menu, by the owner's request; it shares with
+// `shareLayaway`, the same function as the success screen's button.
 // ===========================================================================
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Info, MoreVertical } from "lucide-react";
+import { Info, MoreVertical, Share2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -71,7 +72,7 @@ import { dayInZone, zonaDelNegocio } from "@/lib/format";
 import { LAYAWAY_STATUS_LABEL, LAYAWAY_STATUS_TONE, type LayawayBookRow, type LayawayStatus } from "@/lib/layaways/book";
 import type { InstallmentRowStatus } from "@/lib/layaways/installment-status";
 import { layawayWords } from "@/lib/layaways/naming";
-import { CompartirApartado } from "@/components/dashboard/apartado-compartir";
+import { shareLayaway } from "@/components/dashboard/apartado-compartir";
 import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import { percentLabel } from "@/lib/layaways/percent";
 import { joinWithY, retentionPhrase } from "@/lib/layaways/retention-phrase";
@@ -387,14 +388,8 @@ export function ApartadoDetalle({
           </div>
         ) : null}
 
-        {/* «Compartir», last, in every state (frames 3, 4 and 18 to 21). */}
-        <CompartirApartado
-          layawayId={detalle.id}
-          code={detalle.code}
-          clientId={detalle.clientId}
-          clientName={detalle.clientName}
-          country={detalle.country}
-        />
+        {/* «Compartir» WAS HERE, last and in every state (frames 3, 4 and 18 to 21), until
+            2026-12-11. It is now the first item of the ⋮ menu: see `MenuDelApartado`. */}
       </div>
 
       {/* The sheets mount only while open (Radix), so each opens from the layaway as it is now. */}
@@ -492,6 +487,26 @@ function MenuDelApartado({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-[220px]">
+          {/* «COMPARTIR», FIRST AND IN EVERY STATE. Owner's request of 2026-12-11: «El botón
+              "Compartir" dentro del detalle de un apartado, debe ir dentro de botón "more"». It
+              displaces the frames' outlined button at the foot of the screen (3, 4, 18 to 21).
+              With the icon and at the top, as the transaction detail's menu draws its own. It
+              is outside `abierto` because a delivered or cancelled layaway is shared too: there
+              it was the only action on the screen. */}
+          <DropdownMenuItem
+            onSelect={() =>
+              void shareLayaway({
+                layawayId: detalle.id,
+                code: detalle.code,
+                clientId: detalle.clientId,
+                clientName: detalle.clientName,
+                country: detalle.country,
+              })
+            }
+          >
+            <Share2 className="size-4" aria-hidden="true" />
+            Compartir
+          </DropdownMenuItem>
           {abierto ? (
             <>
               <DropdownMenuItem onSelect={() => onHoja("fecha")}>Cambiar fecha límite</DropdownMenuItem>

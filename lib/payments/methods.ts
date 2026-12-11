@@ -7,7 +7,7 @@
 //
 // THE VALUES ARE ENGLISH, the labels Spanish. A value is stored in `sale_payments.payment_method`
 // and `movements.payment_method` (migration 214), which outlive the code, and the check
-// constraints (214, now 220) list exactly these. A new method is a migration first, then a line
+// constraints (214, now 252) list exactly these. A new method is a migration first, then a line
 // here: with the line and no migration, the database refuses the payment.
 //
 // THE LIST DEPENDS ON THE BOOK, not on a country lookup: a payment in the USD or EUR book is a
@@ -26,6 +26,8 @@ export const PAYMENT_METHODS = [
   "zelle",
   "paypal",
   "zinli",
+  // Migration 252, 2026-12-11. Venezuela only.
+  "cashea",
   "nequi",
   "qr",
   // «Otro», last in both lists (owner's request of 2026-11-26: «entre las opciones agrega la
@@ -48,6 +50,15 @@ const VENEZUELA: { value: PaymentMethod; label: string }[] = [
   { value: "zelle", label: "Zelle" },
   { value: "paypal", label: "Paypal" },
   { value: "zinli", label: "Zinli" },
+  // Owner's request of 2026-12-11: «En método de pago agrega la opción Cashea». He named no
+  // position, so it goes after the last named method and before «Otro», which stays last by his
+  // rule of 2026-11-26. Venezuela only: Cashea does not operate in Colombia. Migration 252 adds
+  // it to the five database checks; without it the save is refused.
+  //
+  // IT IS OFFERED WHEREVER THIS LIST IS, the return's «¿cómo devolviste el dinero?» included,
+  // because the list is one on purpose. A refund «por Cashea» makes little sense, and nothing
+  // stops it: flagged to the owner in the report of that day.
+  { value: "cashea", label: "Cashea" },
   { value: "other", label: "Otro" },
 ];
 

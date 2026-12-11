@@ -16,8 +16,9 @@
 // WHAT IS HERE AND NOT IN THE FRAMES
 //
 //   · Frame 8 draws one uncovered product and one secondary button («Entregar las medias sin
-//     completar el pago»). With several, there is one button per product, named by the product
-//     («Entregar Medias sin completar el pago»): the app cannot write «las medias» for any name.
+//     completar el pago»). Since 2026-12-11 it reads «Entregar sin completar pago», the owner's
+//     words. With several, there is one button per product, named by the product («Entregar
+//     Medias sin completar pago»): identical buttons could not be told apart.
 //   · Frame 9's notice says «Las medias se entregan sin estar pagadas», agreeing with the noun;
 //     here it is «Esto se entrega sin estar pagado: Medias (3)», for the same reason.
 
@@ -252,7 +253,11 @@ function Contenido({
                 setPaso("fiado");
               }}
             >
-              Entregar {l.name} sin completar el pago
+              {/* «Entregar sin completar pago» (owner's request of 2026-12-11: the label with the
+                  product's name ran to two lines, «es muy largo»). With ONE uncovered product
+                  the row right above already names it. With several there is one button per
+                  product and they cannot all read the same, so each keeps its product's name. */}
+              {sinCubrir.length === 1 ? "Entregar sin completar pago" : `Entregar ${l.name} sin completar pago`}
             </Button>
           ))
         : null}

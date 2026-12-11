@@ -53,7 +53,7 @@ import { formatCalendarDate } from "@/lib/format";
 import { addDays } from "@/lib/promotions/rules";
 import type { LayawayWords } from "@/lib/layaways/naming";
 import { formatExactAmount } from "@/lib/layaways/exact-amount";
-import { RETENTION_PRESETS, percentLabel, retentionAmountOfPercent } from "@/lib/layaways/percent";
+import { RETENTION_PRESETS, isRetentionPercent, percentLabel, retentionAmountOfPercent } from "@/lib/layaways/percent";
 import type { PaymentMethod } from "@/lib/payments/methods";
 import { FALTA_METODO, mostrarCampoDeMetodo } from "@/lib/payments/required-method";
 import {
@@ -131,7 +131,11 @@ type EleccionRetencion = "" | "ninguna" | `${number}` | typeof OTRO;
 function eleccionInicial(r: RetencionEntrada | undefined): EleccionRetencion {
   if (!r) return "";
   if (r.tipo === "ninguna") return "ninguna";
-  if (r.tipo === "porcentaje") return `${r.porcentaje}`;
+  // A typed percentage reopens under «Otro porcentaje», where it was typed: the select has no
+  // item for it.
+  if (r.tipo === "porcentaje") {
+    return (RETENTION_PRESETS as readonly number[]).includes(r.porcentaje) ? `${r.porcentaje}` : OTRO;
+  }
   return OTRO;
 }
 
@@ -250,35 +254,36 @@ export function LayawayPaymentFields({
   // replaced, so the options say «del total».
   const [retencion, setRetencion] = useState<EleccionRetencion>(eleccionInicial(inicial?.retencion));
   const [faltaRetencion, setFaltaRetencion] = useState(false);
-  // «Otro monto»: one per currency, typed in that currency or in bolívares (owner, 2026-12-03:
-  // «App debe permitir agregar moneda por separada, incluso en bolívares y hacer la conversión»).
-  const [otros, setOtros] = useState<Record<string, { texto: string; enBs: boolean }>>(() => {
+  // «OTRO PORCENTAJE»: ONE PERCENTAGE, TYPED, FOR EVERY CURRENCY OF THE LAYAWAY. Owner's request
+  // of 2026-12-11: «al seleccionar "otro monto", se debe mostrar input para establecer porcentaje
+  // customizado, no monto».
+  //
+  // IT DISPLACES HIS DECISION OF 2026-12-03, and both stay written: «App debe permitir agregar
+  // moneda por separada, incluso en bolívares y hacer la conversión». That was an AMOUNT per
+  // currency, typed in that currency or in bolívares. What goes with it: a retention fixed in
+  // money («me quedo con $5, sea cual sea el total») and one typed in bolívares. A layaway
+  // already saved that way keeps its amounts; `crearApartado` still accepts «montos», so
+  // bringing the field back is a change to this form only.
+  //
+  // Whole, from 1 to 100 (`isRetentionPercent` says why). Digits only: «12,5» cannot be typed.
+  const [otroPct, setOtroPct] = useState<string>(() => {
     const r = inicial?.retencion;
-    const base: Record<string, { texto: string; enBs: boolean }> = {};
-    for (const c of monedas) {
-      const m = r?.tipo === "montos" ? r.montos.find((x) => x.currency === c) : undefined;
-      base[c] = m
-        ? m.entryCurrency === "VES"
-          ? { texto: formatAmountForInput(m.entryAmount ?? 0, COMO_SE_ESCRIBE), enBs: true }
-          : { texto: formatAmountForInput(m.amount ?? 0, COMO_SE_ESCRIBE), enBs: false }
-        : { texto: "", enBs: false };
-    }
-    return base;
+    return r?.tipo === "porcentaje" && !(RETENTION_PRESETS as readonly number[]).includes(r.porcentaje)
+      ? String(r.porcentaje)
+      : "";
   });
-  // The amount kept in a currency's book, as the server will compute it (today's rate for
-  // bolívares, never the prevista: a retention is not a payment).
+  const otroPctNumero = otroPct === "" ? null : Number(otroPct);
+  const otroPctValido = isRetentionPercent(otroPctNumero);
+  // The percentage in force: the preset, the typed one, or null while there is none.
+  const porcentaje: number | null =
+    retencion === "" || retencion === "ninguna" ? null : retencion === OTRO ? (otroPctValido ? otroPctNumero : null) : Number(retencion);
+  // The amount kept in a currency's book, exact, with the same function `crearApartado` stores
+  // it with (2026-12-10).
   const retenidoEn = (c: PriceCurrency): number | null => {
-    if (retencion === "" ) return null;
+    if (retencion === "") return null;
     if (retencion === "ninguna") return 0;
-    // A preset is exact, the same function `crearApartado` stores it with (2026-12-10).
-    if (retencion !== OTRO) return retentionAmountOfPercent(totalDe(c), Number(retencion));
-    const o = otros[c];
-    const n = o ? parseAmount(o.texto) : null;
-    if (n == null || n < 0) return null;
-    const t = tasaDe(c);
-    return o.enBs ? (t ? r2(n / t) : null) : r2(n);
+    return porcentaje == null ? null : retentionAmountOfPercent(totalDe(c), porcentaje);
   };
-  const retencionDeMas = retencion === OTRO && monedas.some((c) => (retenidoEn(c) ?? 0) - totalDe(c) > 0.005);
   const [faltaOtro, setFaltaOtro] = useState(false);
 
   const [photoPath, setPhotoPath] = useState<string | null>(inicial?.photoPath ?? null);
@@ -290,10 +295,9 @@ export function LayawayPaymentFields({
     if (retencion === "" || retencion === "ninguna") return null;
     const partes = monedas.flatMap((c) => {
       const v = retenidoEn(c);
-      // A preset is the percentage the shopkeeper just tapped: it is written as chosen, never
-      // worked back from the rounded amount (`retentionPercentLabel`, the 10,2 % of 2026-12-10).
-      const pct = retencion === OTRO ? percentLabel(v ?? 0, totalDe(c)) : `${retencion} %`;
-      return v == null ? [] : [`${formatExactAmount(v, c)} (${v > 0 ? pct : "0 %"})`];
+      // The percentage is written as chosen or typed, never worked back from the amount
+      // (`retentionPercentLabel`, the 10,2 % of 2026-12-10).
+      return v == null ? [] : [`${formatExactAmount(v, c)} (${porcentaje} %)`];
     });
     if (partes.length === 0) return null;
     return `Retienes ${partes.length > 1 ? `${partes.slice(0, -1).join(", ")} y ${partes.at(-1)}` : partes[0]}.`;
@@ -319,7 +323,7 @@ export function LayawayPaymentFields({
       setFaltaRetencion(true);
       bloqueado = true;
     }
-    if (retencion === OTRO && monedas.some((c) => retenidoEn(c) == null)) {
+    if (retencion === OTRO && !otroPctValido) {
       setFaltaOtro(true);
       bloqueado = true;
     }
@@ -328,23 +332,13 @@ export function LayawayPaymentFields({
       mostrarCampoDeMetodo("apartado-metodo");
       bloqueado = true;
     }
-    if (bloqueado || !plazoValido || abonoDeMas || retencionDeMas) return;
+    if (bloqueado || !plazoValido || abonoDeMas) return;
 
     const retencionEntrada: RetencionEntrada =
       retencion === "ninguna"
         ? { tipo: "ninguna" }
-        : retencion !== OTRO
-          ? { tipo: "porcentaje", porcentaje: Number(retencion) }
-          : {
-              tipo: "montos",
-              montos: monedas.map((c) => {
-                const o = otros[c];
-                const n = parseAmount(o.texto) ?? 0;
-                return o.enBs
-                  ? { currency: c, entryCurrency: "VES" as const, entryAmount: n }
-                  : { currency: c, amount: r2(n), entryCurrency: null };
-              }),
-            };
+        : // A preset or the typed one: both are «porcentaje», and stored as agreed.
+          { tipo: "porcentaje", porcentaje: porcentaje as number };
 
     onGuardar({
       plazoDias,
@@ -370,7 +364,7 @@ export function LayawayPaymentFields({
   // ONE BUTTON, written once whether or not it is stuck to the bottom (the lesson of
   // `PagoCampos`'s `Pie`: two copies of a button that writes money drift apart).
   const boton = (
-    <Button type="button" className="h-10 w-full" disabled={abonoDeMas || retencionDeMas || !plazoValido} onClick={guardar}>
+    <Button type="button" className="h-10 w-full" disabled={abonoDeMas || !plazoValido} onClick={guardar}>
       {etiquetaBoton ?? words.verb}
     </Button>
   );
@@ -622,68 +616,47 @@ export function LayawayPaymentFields({
                 Retener el {p} % del total
               </SelectItem>
             ))}
-            <SelectItem value={OTRO}>Otro monto</SelectItem>
+            <SelectItem value={OTRO}>Otro porcentaje</SelectItem>
           </SelectContent>
         </Select>
         {faltaRetencion ? <p className="text-xs text-destructive">Elige qué pasa si el cliente cancela.</p> : null}
 
         {retencion === OTRO ? (
-          <div className="flex flex-col gap-3 pt-1">
-            {monedas.map((c) => {
-              const o = otros[c];
-              const t = tasaDe(c);
-              const v = retenidoEn(c);
-              const deMas = v != null && v - totalDe(c) > 0.005;
-              return (
-                <div key={c} className="flex flex-col gap-1.5">
-                  <Label htmlFor={`apartado-retencion-${c}`}>Retención en {nombre(c)}</Label>
-                  <div className="flex items-start gap-1">
-                    <MontoSimple
-                      id={`apartado-retencion-${c}`}
-                      value={o.texto}
-                      onChange={(texto) => {
-                        setOtros((xs) => ({ ...xs, [c]: { ...xs[c], texto } }));
-                        setFaltaOtro(false);
-                      }}
-                    />
-                    {t ? (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button type="button" variant="outline" className="h-9 shrink-0 gap-2" aria-label={`Moneda de la retención en ${nombre(c)}`}>
-                            <CurrencyFlagIcon currency={o.enBs ? "VES" : c} className="size-4 shrink-0" />
-                            <span className="text-xs">{o.enBs ? "Bolívares" : nombre(c)}</span>
-                            <ChevronDown className="size-4 shrink-0 opacity-60" aria-hidden="true" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          {[false, true].map((enBs) => (
-                            <DropdownMenuItem
-                              key={String(enBs)}
-                              onSelect={() => {
-                                if (enBs === o.enBs) return;
-                                const n = parseAmount(o.texto);
-                                const texto = n != null && n > 0 ? formatAmountForInput(enBs ? n * t : n / t, COMO_SE_ESCRIBE) : o.texto;
-                                setOtros((xs) => ({ ...xs, [c]: { texto, enBs } }));
-                              }}
-                            >
-                              <CurrencyFlagIcon currency={enBs ? "VES" : c} className="size-4 shrink-0" />
-                              {enBs ? "Bolívares" : nombre(c)}
-                            </DropdownMenuItem>
-                          ))}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    ) : null}
-                  </div>
-                  {deMas ? (
-                    <p className="text-xs text-destructive">
-                      No puede pasar de {formatPriceAmount(totalDe(c), c)}, el total en {nombre(c).toLowerCase()}.
-                    </p>
-                  ) : faltaOtro && v == null ? (
-                    <p className="text-xs text-destructive">Escribe cuánto retienes en {nombre(c).toLowerCase()}.</p>
-                  ) : null}
-                </div>
-              );
-            })}
+          <div className="flex flex-col gap-1.5 pt-1">
+            <Label htmlFor="apartado-retencion-otro">Porcentaje que retienes</Label>
+            <div className="flex items-center gap-2">
+              <Input
+                id="apartado-retencion-otro"
+                className="min-w-0 flex-1"
+                inputMode="numeric"
+                autoComplete="off"
+                value={otroPct}
+                // Digits only and three at most: «100» is the largest that can be agreed.
+                onChange={(e) => {
+                  setOtroPct(e.target.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 3));
+                  setFaltaOtro(false);
+                }}
+                placeholder="00"
+                aria-invalid={(otroPct !== "" && !otroPctValido) || faltaOtro ? true : undefined}
+                aria-describedby="apartado-retencion-otro-ayuda"
+              />
+              <span className="shrink-0 text-sm text-muted-foreground" aria-hidden="true">
+                % del total
+              </span>
+            </div>
+            {otroPct !== "" && !otroPctValido ? (
+              <p id="apartado-retencion-otro-ayuda" className="text-xs text-destructive">
+                No puede pasar de 100 %.
+              </p>
+            ) : faltaOtro ? (
+              <p id="apartado-retencion-otro-ayuda" className="text-xs text-destructive">
+                Escribe el porcentaje que retienes.
+              </p>
+            ) : (
+              <p id="apartado-retencion-otro-ayuda" className="text-xs text-muted-foreground">
+                Del 1 al 100, sin decimales.
+              </p>
+            )}
           </div>
         ) : null}
 
@@ -725,18 +698,3 @@ export function LayawayPaymentFields({
   );
 }
 
-// An amount field with thousands separators, for the «Otro monto» rows.
-function MontoSimple({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
-  const { ref, onChange: alTeclear } = useGroupedAmount(value, onChange, COMO_SE_ESCRIBE.maxDecimales);
-  return (
-    <Input
-      id={id}
-      ref={ref}
-      className="min-w-0 flex-1"
-      inputMode="decimal"
-      value={value}
-      onChange={alTeclear}
-      placeholder="00"
-    />
-  );
-}
