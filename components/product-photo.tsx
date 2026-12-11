@@ -23,6 +23,26 @@ import { getPublicProductPhotoUrl } from "@/lib/supabase/storage";
 // caller that still passes `object-cover` cannot win. `qa:fotos` 8d checks it stays last.
 export const PRODUCT_PHOTO_FIT = "object-contain bg-muted";
 
+// THE ONE EXCEPTION: THE PHOTO OF A CARD IN A GRID FILLS ITS BOX. Owner's decision of
+// 2026-12-09, with a capture of «Nueva venta» where a portrait photo sat between two grey
+// bands: *«Fotos en catálogo no ocupan el ancho total de la card del producto, ajústalas»*.
+// Asked with the 2026-11-15 decision above in front of him, he chose «Llena solo en
+// tarjetas» and «Igual en las dos caras».
+//
+// WHERE: only the cards of the four grids, through `ProductThumbnail fit="card"` --
+//   - the sale's and the order's product step (`paso-producto.tsx`),
+//   - the shopkeeper's catalogue (`catalog-table.tsx`),
+//   - the customer's catalogue (`app/c/[token]/page.tsx`),
+//   - the product strip of the customer's balance link (`catalog-strip.tsx`).
+// Everything else keeps `PRODUCT_PHOTO_FIT`: the large photo of a product (its page, its
+// sheet in the sale and the order, the «verify» step) and the small square thumbnails of
+// lists, reports, the cart and the scanner. `qa:fotos` 8e checks that list.
+//
+// WHAT IT COSTS, and the owner chose it knowing: in the card a tall or wide photo loses
+// its edges. A TV remote shot upright loses both tips; a tall bottle can keep only its
+// label. Opening the product still shows it whole, which is why the fill stops at the card.
+export const PRODUCT_CARD_FIT = "object-cover bg-muted";
+
 // THE BOX OF A LARGE PRODUCT PHOTO on the owner's side: the product page, the sale's product
 // sheet, the order sheets and the «verify» step of the product form. Owner's decisions of
 // 2026-11-15: «todo el mismo componente», then «componentes separados para web y mobile»,

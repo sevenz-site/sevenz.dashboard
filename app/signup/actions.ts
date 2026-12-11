@@ -7,6 +7,8 @@ import { LEAKED_PASSWORD_MESSAGE, validatePasswordComplexity } from "@/lib/passw
 import { TEXTO_AVISOS_WHATSAPP_REGISTRO_V2 } from "@/lib/whatsapp-opt-in";
 import { isReferralSource } from "@/lib/referral-source";
 import { mensajeDeError } from "@/lib/errores-legibles";
+import { cookies } from "next/headers";
+import { LOGIN_CALC_COOKIE, readLoginCalcId } from "@/lib/analytics/login-calculator";
 
 export type SignupFieldValues = {
   business_name: string;
@@ -169,10 +171,26 @@ export async function signup(_prevState: SignupState, formData: FormData): Promi
   // keep. On the server because the browser has no session yet, and `/api/track`
   // answers 307 here. Filed under the new owner's id.
   if (data.user) {
+    // Did this browser use the login screen's calculator first (2026-12-09)? The join
+    // between that anonymous use and this account; the whole design and its iPhone
+    // caveat: lib/analytics/login-calculator.ts. Read after the account exists, and
+    // nothing here may throw: a lost analytics field is fine, a lost signup is not.
+    let calcId: string | null = null;
+    try {
+      const jar = await cookies();
+      calcId = readLoginCalcId(jar.get(LOGIN_CALC_COOKIE)?.value);
+      // Deleted once joined, so a second business signed up later from the same
+      // browser is not credited to the calculator again.
+      if (calcId) jar.delete(LOGIN_CALC_COOKIE);
+    } catch (e) {
+      console.error("[signup] login calculator cookie:", e instanceof Error ? e.message : e);
+    }
     trackServer("Signup Completed", data.user.id, {
       country,
       referral_source: referralSource,
       email_confirmation_required: !data.session,
+      used_login_calculator: calcId !== null,
+      ...(calcId ? { login_calculator_id: calcId } : {}),
     });
   }
 

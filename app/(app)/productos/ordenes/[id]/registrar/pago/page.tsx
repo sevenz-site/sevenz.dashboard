@@ -7,6 +7,7 @@ import { unicaMonedaDelPedido } from "@/lib/orders/pasos-del-registro";
 import { OrderTotalCard } from "@/components/dashboard/order-total-card";
 import { findOrderClient } from "@/lib/orders/order-client-match";
 import { createClient } from "@/lib/supabase/server";
+import { readOwnerCountry } from "@/lib/owner-country";
 import type { PriceCurrency } from "@/lib/products/price";
 
 // STEP `3/4 Pago` — frame `1653:12718`, read with the desktop bridge on
@@ -52,6 +53,7 @@ export default async function PagoDeBloquePage({
   // pantalla del cliente llega con sus datos ya puestos o en blanco, y se
   // resuelve aquí porque la siguiente pantalla no debe volver a consultarlo.
   const supabase = await createClient();
+  const country = await readOwnerCountry(supabase, ownerId);
   const coincidencia = await findOrderClient(
     supabase,
     ownerId,
@@ -221,6 +223,8 @@ export default async function PagoDeBloquePage({
         // TODAS las emparejadas, no la primera: con varias, cuál se usa lo
         // decide el borrador, y eso solo lo sabe el navegador. Ver `PR-E3`.
         fichas={fichas}
+        // «Apartado» or «Plan separe», and the business's today (frame 14).
+        country={country}
       />
     </div>
   );

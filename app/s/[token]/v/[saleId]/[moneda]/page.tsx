@@ -18,6 +18,7 @@ import { Fecha } from "@/components/fecha";
 import { formatLedgerAmount, type LedgerDisplay } from "@/lib/exchange-rate/movement-display";
 import type { SharedVentaDeContado } from "@/components/public/movement-history-list";
 import type { SaleLineRow } from "@/lib/sale-lines";
+import { layawayDeliveredLabel } from "@/lib/layaways/naming";
 import type { ExchangeRateMode, LedgerCurrency, MovementCurrencyCode } from "@/lib/types";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { IconoVolver } from "@/components/dashboard/screen-chrome";
@@ -100,6 +101,16 @@ export default async function VentaDeContadoDelClientePage({
   );
   if (!venta) notFound();
 
+  // IS THIS SALE A LAYAWAY'S DELIVERY? Read from the client's own layaways (migration 244), the same
+  // list his history reads, so the row and this screen say the same. A failed read, or 244 not run,
+  // says «De contado», yesterday's screen.
+  const { data: apartados } = await supabase.rpc("get_shared_layaways", { p_token: token });
+  const esEntregaDeApartado =
+    Array.isArray(apartados) &&
+    (apartados as { sale_ids?: unknown }[]).some(
+      (a) => Array.isArray(a.sale_ids) && (a.sale_ids as unknown[]).map(String).includes(saleId),
+    );
+
   // ── LA TASA, armada igual que en la pantalla de la que se viene ──────
   const effectiveRate =
     shared.owner_country === "VE" && shared.current_bcv_usd != null && shared.current_bcv_eur != null
@@ -168,7 +179,7 @@ export default async function VentaDeContadoDelClientePage({
           {/* Under «Fecha», as on the owner's side: owner's decision of 2026-11-04. */}
           <Fila nombre="Tipo">
             <span className="inline-flex items-center gap-1.5">
-              De contado
+              {esEntregaDeApartado ? layawayDeliveredLabel(shared.owner_country) : "De contado"}
               {/* El visto verde, no la flecha del fiado. `emerald-700` y no el
                   `600`: medido contra blanco el 600 da 3,67:1 y el piso de
                   `DESIGN-SYSTEM.md` son 4,5. */}

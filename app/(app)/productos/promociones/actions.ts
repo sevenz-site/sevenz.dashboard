@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { storageFileExists } from "@/lib/storage-file-exists";
 import { mensajeDeError } from "@/lib/errores-legibles";
+import { puedeEscribir } from "@/lib/cuenta-pausada-server";
+import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
 import { readAllByIds } from "@/lib/supabase/read-all";
 import {
   businessToday,
@@ -26,6 +28,13 @@ import {
 //
 // THE WRITE IS ONE CALL, `save_promotion`, which runs as the owner (RLS applies) and writes
 // the header, its groups and their products in one transaction.
+//
+// A PAUSED ACCOUNT IS ASKED FIRST, in both actions. The policy of 228 is the lock, but each
+// write met it in a different way and none of them said why: a create came back as 42501
+// («Ese dato solo lo puede cambiar Sevenz»), an edit found no row it was allowed to update
+// («Esa promoción ya no existe») and «Finalizar» updated zero rows without an error («Esa
+// promoción ya había terminado», next to a badge reading «Activa»). Measured in dev,
+// 2026-12-03, as a paused owner.
 
 export type SavePromotionResult = { ok: true; id: string } | { ok: false; error: string; field?: string };
 
@@ -52,6 +61,7 @@ export async function savePromotion(raw: PromotionInput): Promise<SavePromotionR
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Tu sesión expiró. Vuelve a entrar." };
+  if (!(await puedeEscribir(supabase, user.id))) return { ok: false, error: MENSAJE_CUENTA_PAUSADA };
 
   const input: PromotionInput = {
     ...raw,
@@ -65,8 +75,10 @@ export async function savePromotion(raw: PromotionInput): Promise<SavePromotionR
     channels: {
       catalogCash: raw.channels?.catalogCash === true,
       catalogCredit: raw.channels?.catalogCredit === true,
+      catalogLayaway: raw.channels?.catalogLayaway === true,
       saleCash: raw.channels?.saleCash === true,
       saleCredit: raw.channels?.saleCredit === true,
+      saleLayaway: raw.channels?.saleLayaway === true,
     },
   };
   const check = checkPromotion(input);
@@ -162,6 +174,9 @@ export async function savePromotion(raw: PromotionInput): Promise<SavePromotionR
       catalog_credit: input.channels.catalogCredit,
       sale_cash: input.channels.saleCash,
       sale_credit: input.channels.saleCredit,
+      // Migration 238 (CT-186): the layaway channels.
+      catalog_layaway: input.channels.catalogLayaway,
+      sale_layaway: input.channels.saleLayaway,
     },
   });
   if (error) {
@@ -191,6 +206,7 @@ export async function endPromotion(id: string): Promise<{ ok: true } | { ok: fal
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Tu sesión expiró. Vuelve a entrar." };
+  if (!(await puedeEscribir(supabase, user.id))) return { ok: false, error: MENSAJE_CUENTA_PAUSADA };
   const { data, error } = await supabase
     .from("promotions")
     .update({ ended_at: new Date().toISOString() })

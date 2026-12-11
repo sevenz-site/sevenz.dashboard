@@ -3,23 +3,17 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
-import { track } from "@/lib/mixpanel";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { SearchField } from "@/components/dashboard/client-search-sheet";
 import { foldForSearch } from "@/lib/search/fold";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
 import { formatPriceAmount } from "@/lib/products/price";
 import { cn } from "@/lib/utils";
 import type { FilaDelDia } from "@/lib/reports/cierre-del-mes";
 
-// WHAT «VER TODO» OPENS IN «CIERRE DEL DÍA»: TODAY'S SALES, ONE ROW PER SALE.
+// WHAT «VER TODO» OPENED IN «CIERRE DEL DÍA»: TODAY'S SALES, ONE ROW PER SALE. Since 2026-12-09
+// the day card opens the close sheet (`reportes-cierres-sheet.tsx`), and this list sits there
+// under the day's figures; this file keeps the list and the decisions below.
 //
 // Owner's request of 2026-11-17 («Agregué nuevo botón "Ver todos" y al seleccionarlo abre
 // componente sheet con historial de productos vendidos»), and his answer to the shape the
@@ -34,51 +28,6 @@ import type { FilaDelDia } from "@/lib/reports/cierre-del-mes";
 // cambiar por el tipo de transacción», and the client «En la segunda línea»), with the type in
 // the colour its Facturación card already uses. And «Buscar cliente» over the list, his request
 // the same day, the same `foldForSearch` as every search box of the app.
-
-export function ReportesVentasDelDiaSheet({
-  filas,
-  etiqueta,
-  oculto,
-  children,
-}: {
-  filas: FilaDelDia[];
-  etiqueta: string;
-  oculto: boolean;
-  children: React.ReactNode;
-}) {
-  const [abierta, setAbierta] = useState(false);
-
-  return (
-    <Sheet
-      open={abierta}
-      onOpenChange={(abrir) => {
-        if (abrir) track("Report Sheet Opened", { hoja: "Cierre del día" });
-        setAbierta(abrir);
-      }}
-    >
-      <SheetTrigger asChild>{children}</SheetTrigger>
-      {/* `svh`, not `vh`: see the same note in `reportes-plazos-sheet.tsx` (iPhone toolbar). */}
-      <SheetContent side="bottom" className="flex max-h-[90svh] flex-col rounded-t-xl">
-        <SheetHeader>
-          <SheetTitle>Ventas de hoy</SheetTitle>
-          <p className="text-sm text-muted-foreground">{etiqueta}</p>
-        </SheetHeader>
-
-        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 pb-6">
-          <ListaDeTransacciones
-            filas={filas}
-            oculto={oculto}
-            onElegir={() => setAbierta(false)}
-            vacio={{
-              titulo: "Hoy no registraste nada",
-              subtitulo: "Aquí aparecerá cada venta, abono, fiado y devolución del día.",
-            }}
-          />
-        </div>
-      </SheetContent>
-    </Sheet>
-  );
-}
 
 /**
  * A day's transactions with «Buscar cliente» over them: «Ver todo» of today, and since
@@ -154,6 +103,9 @@ const COLOR_DEL_TIPO: Record<FilaDelDia["tipo"], string> = {
   Abono: "text-sky-600",
   Fiado: "text-destructive",
   Devolución: "text-warning",
+  // A layaway's delivery (CT-186, 2026-12-08). No Facturación card of its own: its money is in
+  // «Abonos». Not in any frame; said in the report.
+  Apartado: "text-foreground",
 };
 
 /** «9:11 a. m.», in the phone's own clock: the owner's phone is where the business is. */

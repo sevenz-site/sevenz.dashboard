@@ -24,6 +24,7 @@ import {
 import { formatPriceAmount } from "@/lib/products/price";
 import { cn } from "@/lib/utils";
 import type { FilaDeTramo } from "@/lib/reports/cierres-por-tramo";
+import type { FilaDelDia } from "@/lib/reports/cierre-del-mes";
 
 // THE SHEET BEHIND «VER SEMANAS» AND «VER DÍAS»: A CLOSE, OPENED INTO ITS PARTS.
 //
@@ -44,11 +45,22 @@ import type { FilaDeTramo } from "@/lib/reports/cierres-por-tramo";
 // ON THE WEB IT STILL RISES FROM THE BOTTOM, with its content centred at 640px (his answer of
 // 2026-12-07, «Desde abajo, centrada»). The close button sits inside that column, not at the
 // window's far edge, so it stays next to the title it closes.
+//
+// SINCE 2026-12-09 EVERY CLOSE CARD OPENS THIS SHEET, and its first level carries the figures the
+// card used to unfold (owner's request, frame 2560:21828: «al seleccionarlas abrirá sheet con las
+// métricas que actualmente se muestran en la card principal + las transacciones que ya se
+// muestran actualmente en el sheet debajo de las métricas»). The card passes them as `raiz`, so
+// the card and the top of its sheet are drawn from the same data and cannot disagree. Below
+// them, the list each card's button opened before: today's transactions («Ver todo»), the
+// week's days («Ver días»), the month's weeks («Ver semanas»). The levels further down are
+// unchanged.
 
 export type NivelDeCierre =
   | { tipo: "semanas"; year: number; month: number; titulo: string; subtitulo: string }
   | { tipo: "dias"; desde: string; hasta: string; titulo: string; subtitulo: string; conResumen: boolean }
-  | { tipo: "dia"; fecha: string; titulo: string; subtitulo: string };
+  | { tipo: "dia"; fecha: string; titulo: string; subtitulo: string }
+  // Today, from the day card: its transactions were already read with the page, so nothing loads.
+  | { tipo: "hoy"; filas: FilaDelDia[]; titulo: string; subtitulo: string };
 
 type Cargado =
   | { estado: "error"; error: string }
@@ -57,10 +69,16 @@ type Cargado =
   | Extract<Awaited<ReturnType<typeof cargarDiaDelCierre>>, { ok: true }>;
 
 function claveDe(n: NivelDeCierre): string {
-  return n.tipo === "semanas" ? `m:${n.year}-${n.month}` : n.tipo === "dias" ? `s:${n.desde}:${n.hasta}:${n.conResumen}` : `d:${n.fecha}`;
+  return n.tipo === "semanas"
+    ? `m:${n.year}-${n.month}`
+    : n.tipo === "dias"
+      ? `s:${n.desde}:${n.hasta}:${n.conResumen}`
+      : n.tipo === "dia"
+        ? `d:${n.fecha}`
+        : "hoy";
 }
 
-async function cargar(n: NivelDeCierre): Promise<Cargado> {
+async function cargar(n: Exclude<NivelDeCierre, { tipo: "hoy" }>): Promise<Cargado> {
   const r =
     n.tipo === "semanas"
       ? await cargarSemanasDelMes(n.year, n.month)
@@ -72,27 +90,40 @@ async function cargar(n: NivelDeCierre): Promise<Cargado> {
 
 export function ReportesCierresSheet({
   inicial,
+  raiz,
   hoja,
   country,
   oculto,
+  abiertaAlInicio = false,
+  onOpenChange,
   children,
 }: {
+  /** The first level. The month card swaps it when another month is picked in its selector. */
   inicial: NivelDeCierre;
+  /** What the first level draws above its list: the card's figures (and the month's selector). */
+  raiz: React.ReactNode;
   /** The `hoja` of «Report Sheet Opened», the name the other Reportes sheets already use. */
-  hoja: "Cierre del mes" | "Cierre de la semana";
+  hoja: "Cierre del día" | "Cierre de la semana" | "Cierre del mes";
   country: string | null;
   oculto: boolean;
+  /** A link landed on this close (the `cierre_mensual` WhatsApp lands on the month). */
+  abiertaAlInicio?: boolean;
+  onOpenChange?: (abierta: boolean) => void;
   children: React.ReactNode;
 }) {
-  const [abierta, setAbierta] = useState(false);
-  const [pila, setPila] = useState<NivelDeCierre[]>([inicial]);
+  const [abierta, setAbierta] = useState(abiertaAlInicio);
+  // The levels opened below the first. THE FIRST IS NOT KEPT HERE but read from `inicial`, so a
+  // month picked in the selector changes it without a second copy to keep in step.
+  const [bajadas, setBajadas] = useState<NivelDeCierre[]>([]);
+  const pila = [inicial, ...bajadas];
   const [cargados, setCargados] = useState<Record<string, Cargado>>({});
   const nivel = pila[pila.length - 1];
+  const esRaiz = bajadas.length === 0;
   const clave = claveDe(nivel);
   const datos = cargados[clave];
 
   useEffect(() => {
-    if (!abierta || datos) return;
+    if (!abierta || datos || nivel.tipo === "hoy") return;
     let vigente = true;
     cargar(nivel)
       .catch(() => ({ estado: "error", error: "No pudimos cargar este cierre. Inténtalo otra vez." }) as Cargado)
@@ -119,23 +150,32 @@ export function ReportesCierresSheet({
       source: n.tipo === "dias" ? "month_sheet" : "week_sheet",
       current: actual,
     });
-    setPila((p) => [...p, n]);
+    setBajadas((p) => [...p, n]);
   }
 
-  const cerrar = () => setAbierta(false);
+  function alternar(abrir: boolean) {
+    if (abrir) {
+      track("Report Sheet Opened", { hoja });
+      setBajadas([]);
+      setCargados({});
+    }
+    setAbierta(abrir);
+    onOpenChange?.(abrir);
+  }
+
+  const cerrar = () => alternar(false);
+
+  // The list under the first level's figures, or a whole lower level. A level that loads shows
+  // its skeleton or its error IN PLACE OF THE LIST: the figures above are already there.
+  const reintentar = () =>
+    setCargados((c) => {
+      const { [clave]: _fuera, ...resto } = c;
+      void _fuera;
+      return resto;
+    });
 
   return (
-    <Sheet
-      open={abierta}
-      onOpenChange={(abrir) => {
-        if (abrir) {
-          track("Report Sheet Opened", { hoja });
-          setPila([inicial]);
-          setCargados({});
-        }
-        setAbierta(abrir);
-      }}
-    >
+    <Sheet open={abierta} onOpenChange={alternar}>
       <SheetTrigger asChild>{children}</SheetTrigger>
       {/* `svh`, not `vh`: see the same note in `reportes-plazos-sheet.tsx` (iPhone toolbar). */}
       <SheetContent side="bottom" showCloseButton={false} className="flex max-h-[90svh] flex-col rounded-t-xl">
@@ -144,7 +184,7 @@ export function ReportesCierresSheet({
             {pila.length > 1 ? (
               <button
                 type="button"
-                onClick={() => setPila((p) => p.slice(0, -1))}
+                onClick={() => setBajadas((p) => p.slice(0, -1))}
                 className="-ml-1 flex w-fit items-center gap-0.5 text-xs text-muted-foreground"
               >
                 <ChevronLeft className="size-4" aria-hidden />
@@ -164,20 +204,32 @@ export function ReportesCierresSheet({
           </SheetHeader>
 
           <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 pb-6">
-            {!datos ? (
+            {esRaiz ? raiz : null}
+            {nivel.tipo === "hoy" ? (
+              // A day with nothing registered stops at the figures' «Hoy no registraste nada.»: an
+              // empty «Transacciones» under it would say the same thing twice.
+              nivel.filas.length === 0 ? null : (
+              <>
+                <Rotulo texto="Transacciones" />
+                <ListaDeTransacciones
+                  filas={nivel.filas}
+                  oculto={oculto}
+                  onElegir={cerrar}
+                  vacio={{
+                    titulo: "Hoy no registraste nada",
+                    subtitulo: "Aquí aparecerá cada venta, abono, fiado y devolución del día.",
+                  }}
+                />
+              </>
+              )
+            ) : !datos ? (
               <Cargando />
             ) : "estado" in datos ? (
               <div className="flex flex-col items-center gap-3">
                 <EmptyState title="No pudimos cargar este cierre" subtitle={datos.error} />
                 <button
                   type="button"
-                  onClick={() =>
-                    setCargados((c) => {
-                      const { [clave]: _fuera, ...resto } = c;
-                      void _fuera;
-                      return resto;
-                    })
-                  }
+                  onClick={reintentar}
                   className="text-sm font-medium underline underline-offset-4"
                 >
                   Reintentar

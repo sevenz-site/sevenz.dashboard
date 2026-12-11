@@ -175,7 +175,9 @@ export type TransactionKind = "contado" | "fiado" | "abono";
 export type TransactionRow = {
   kind: TransactionKind;
   // contado: venta · fiado: venta | deuda_antigua | libreta | manual ·
-  // abono: abono | al_vender. See the header of migration 169.
+  // abono: abono | al_vender | apartado | apartado_devuelto. See the header of
+  // migration 169, and 247 for the two layaway origins: `apartado_devuelto`
+  // is negative and carries tx_count 0.
   origin: string;
   currency: string;
   tx_count: number;
@@ -240,6 +242,61 @@ export async function getByOwnerMoney(f: MetricFilters): Promise<OwnerMoneyRow[]
   const { data, error } = await db.rpc("admin_metrics_by_owner_money", rpcArgs(f));
   if (error) throw new Error(`admin_metrics_by_owner_money: ${error.message}`);
   return (data ?? []) as OwnerMoneyRow[];
+}
+
+// ── THE PITCH DECK FIGURES (migration 233, owner's decision of 2026-12-03) ──
+//
+// «Toda cifra del deck tiene que ser la misma que muestra /admin». Active means
+// a contado sale, a fiado or an abono -- the rows of `admin_tx_rows`, the same
+// ones the Transacciones cards count -- so the two tabs cannot disagree about
+// what a transaction is.
+//
+// The dates follow his answers of that day: the 30-day window ENDS on «Hasta»
+// (today when empty) and «Desde» does not move it; «with a record» is about the
+// businesses registered up to «Hasta»; WhatsApp messages count inside the range.
+export type Adoption = {
+  registered: number;
+  with_activity: number;
+  active_30d: number;
+  whatsapp_sent: number;
+};
+
+export async function getAdoption(f: MetricFilters): Promise<Adoption> {
+  const db = createServiceClient();
+  const { data, error } = await db.rpc("admin_metrics_adoption", rpcArgs(f));
+  if (error) throw new Error(`admin_metrics_adoption: ${error.message}`);
+  const row = (Array.isArray(data) ? data[0] : data) as Adoption | undefined;
+  return {
+    registered: Number(row?.registered ?? 0),
+    with_activity: Number(row?.with_activity ?? 0),
+    active_30d: Number(row?.active_30d ?? 0),
+    whatsapp_sent: Number(row?.whatsapp_sent ?? 0),
+  };
+}
+
+// One row per (cohort, month since registration), month 0 up to the month in
+// course. A month with nobody active is an explicit 0; a month that has not
+// happened yet has no row, so the table can tell «nobody» from «not yet».
+export type CohortCell = {
+  cohort: string; // 'YYYY-MM-01', the registration month in the business's zone
+  cohort_size: number;
+  month_n: number;
+  active: number;
+  en_curso: boolean;
+};
+
+export async function getCohorts(f: MetricFilters): Promise<CohortCell[]> {
+  // At most (months since launch)² / 2 rows -- a few hundred for years to come,
+  // far from PostgREST's 1,000 ceiling, but paged anyway: a cut-off table would
+  // look like retention, not like truncation.
+  const rows = await rpcAll<CohortCell>("admin_metrics_cohorts", rpcArgs(f));
+  return rows.map((r) => ({
+    cohort: r.cohort,
+    cohort_size: Number(r.cohort_size),
+    month_n: Number(r.month_n),
+    active: Number(r.active),
+    en_curso: Boolean(r.en_curso),
+  }));
 }
 
 // Every read below goes through a SECURITY DEFINER function rather than

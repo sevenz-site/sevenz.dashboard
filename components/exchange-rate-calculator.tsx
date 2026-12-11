@@ -179,7 +179,12 @@ export function RateCalculator({
   rateStatus,
   rateFetchedAt,
   saldo,
+  onShared,
 }: {
+  // Where «Compartir» is counted, when not the default `track("Calculator Used")`. Added
+  // 2026-12-09 for the login screen: with no session `/api/track` drops the event, so that
+  // screen sends its own (`Login Calculator Used`). Every other caller leaves it unset.
+  onShared?: () => void;
   variant?: "owner" | "client";
   rate: { usd: number; eur: number };
   usdt: number | null;
@@ -432,7 +437,8 @@ export function RateCalculator({
   }
 
   async function handleShare() {
-    track("Calculator Used", { action: "shared" });
+    if (onShared) onShared();
+    else track("Calculator Used", { action: "shared" });
     // With nothing typed there is no conversion to send, but the rate itself is
     // still worth sharing — and it is the thing an owner is most often asked
     // for. Sharing "Bs. 0,00 = $0.00" instead, or disabling the button with no

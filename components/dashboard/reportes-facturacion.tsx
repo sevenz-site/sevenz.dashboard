@@ -32,6 +32,8 @@ import {
   type DesgloseDelCierre,
 } from "@/components/dashboard/reportes-cierre-del-mes";
 import type { CierreDelDia, CierreDelMes, FilaDelDia } from "@/lib/reports/cierre-del-mes";
+import type { PorLibro } from "@/lib/reports/abonos-a-apartados";
+import { layawayWords } from "@/lib/layaways/naming";
 import type { MesDelSelector, Tramo } from "@/lib/reports/cierres-por-tramo";
 import type {
   ClavePlazo,
@@ -44,8 +46,9 @@ import type {
 // LA PESTAÑA «FACTURACIÓN» — frame `1502:10283`
 //
 // Since the owner's frame of 2026-11-17 (2189:28237), in this order: the day's and the month's
-// close, Por cobrar, Ventas de contado, Métodos de pago (moved up on 2026-12-09), Transacciones,
-// Abonos, Fiados, Devoluciones, Pedidos, Plazos de pago and Mejores pagadores. Where each figure comes from, and the
+// close, Por cobrar, Ventas de contado, Métodos de pago (moved up on 2026-12-09), Abonos a
+// apartados (CT-186, 2026-12-06), Transacciones, Abonos, Fiados, Devoluciones, Pedidos, Plazos
+// de pago and Mejores pagadores. Where each figure comes from, and the
 // decisions the mock does not take, is in `lib/reports/facturacion.ts`.
 // ═══════════════════════════════════════════════════════════════════════
 
@@ -278,20 +281,27 @@ export function ReportesFacturacion({
   desgloseDeLaSemana,
   cierreAbierto,
   country,
+  abonosAApartados,
 }: {
   datos: Facturacion;
   /**
-   * Which close starts open (they are accordions since 2026-12-08): the day's, unless the page
-   * was reached through a close's own anchor, e.g. the `cierre_mensual` WhatsApp.
+   * «Abonos a apartados» for the period (`lib/reports/abonos-a-apartados.ts`). Null: not drawn --
+   * the read failed, or the business never set anything aside.
    */
-  cierreAbierto: "dia" | "semana" | "mes";
+  abonosAApartados: PorLibro | null;
+  /**
+   * Which close's sheet starts open: none, unless the page was reached through a close's own
+   * anchor, e.g. the `cierre_mensual` WhatsApp (cards with a sheet since 2026-12-09; until then
+   * accordions, and the day's started open).
+   */
+  cierreAbierto: "dia" | "semana" | "mes" | null;
   /** Today so far, and its sales (`lib/reports/cierre-del-mes.ts`). Null: not drawn. */
   cierreDelDia: CierreDelDia | null;
   /** The four types of each close (Facturación's own arithmetic over its span). */
   desgloseDelDia: DesgloseDelCierre | null;
   desgloseDelMes: DesgloseDelCierre | null;
   ventasDelDia: FilaDelDia[];
-  /** The month the card opens on (current, or the last closed from the WhatsApp). Null: not drawn. */
+  /** The current month's close, the month card's. Null: not drawn. */
   cierreDelMes: CierreDelMes | null;
   mesInicial: MesDelSelector;
   meses: MesDelSelector[];
@@ -401,9 +411,16 @@ export function ReportesFacturacion({
       {/* ══ LOS CIERRES — owner's request of 2026-11-17 (frame 2189:28187) ══════════════
           At the top, under the assistant: «Cierre del día» (today so far) and «Cierre de …»
           (the last closed month, moved here from Inventario). Each is null when it could not
-          be read or a client is picked; see `app/(app)/reportes/page.tsx`. */}
+          be read or a client is picked; see `app/(app)/reportes/page.tsx`.
+          SINCE 2026-12-09 (frame 2560:21828) they are three cards under a «Cierres» title that
+          carries the eye, and each opens its sheet. ON THE WEB, THE THREE IN A ROW (owner's
+          answer that day, «Tres en una fila»): they fit side by side and read at one glance. */}
+      {cierreDelDia || cierreDeLaSemana || cierreDelMes ? (
+        <TituloDeBloque texto="Cierres" accion={<BotonDelOjo oculto={oculto} onClick={alternarOculto} />} />
+      ) : null}
+      <div className="grid gap-3 md:grid-cols-3">
       {cierreDelDia ? (
-        <section id="cierre-del-dia" className="flex scroll-mt-28 flex-col pt-3">
+        <section id="cierre-del-dia" className="flex scroll-mt-28 flex-col">
           <ReportesCierreDelDia
             cierre={cierreDelDia}
             desglose={desgloseDelDia}
@@ -411,13 +428,12 @@ export function ReportesFacturacion({
             abiertaAlInicio={cierreAbierto === "dia"}
             country={country}
             oculto={oculto}
-            onAlternarOculto={alternarOculto}
           />
         </section>
       ) : null}
       {/* The week, between the day and the month (frame 1 of section 2510:1206, 2026-12-07). */}
       {cierreDeLaSemana ? (
-        <section id="cierre-de-la-semana" className="flex scroll-mt-28 flex-col pt-3">
+        <section id="cierre-de-la-semana" className="flex scroll-mt-28 flex-col">
           <ReportesCierreDeLaSemana
             cierre={cierreDeLaSemana}
             desglose={desgloseDeLaSemana}
@@ -425,12 +441,11 @@ export function ReportesFacturacion({
             abiertaAlInicio={cierreAbierto === "semana"}
             country={country}
             oculto={oculto}
-            onAlternarOculto={alternarOculto}
           />
         </section>
       ) : null}
       {cierreDelMes ? (
-        <section id="cierre-del-mes" className="flex scroll-mt-28 flex-col pt-3">
+        <section id="cierre-del-mes" className="flex scroll-mt-28 flex-col">
           <ReportesCierreDelMes
             cierre={cierreDelMes}
             desglose={desgloseDelMes}
@@ -440,10 +455,10 @@ export function ReportesFacturacion({
             abiertaAlInicio={cierreAbierto === "mes"}
             country={country}
             oculto={oculto}
-            onAlternarOculto={alternarOculto}
           />
         </section>
       ) : null}
+      </div>
 
       {/* ══ POR COBRAR ═══════════════════════════════════════════════════
           «Cartera» until 2026-11-17, renamed by the owner. THE ANCHOR STAYS `cartera`: the
@@ -562,9 +577,8 @@ export function ReportesFacturacion({
           ingreso?». See `MetodosDePago`.
           RIGHT AFTER «VENTAS DE CONTADO» since 2026-12-09, owner's request: «sube "Métodos de
           pago" arriba de la sección de "Abonos a apartados"». It sat after «Pedidos» until then.
-          release/v0.17.0 ships without layaways (owner's choice on 2026-12-09, «Solo Reportes»;
-          CT-186 goes in v0.18.0), so here it follows «Ventas de contado» and precedes
-          «Transacciones», exactly as dev draws it in a shop with no layaways. */}
+          In a shop with no layaways that block is not drawn, so this one follows «Ventas de
+          contado» and precedes «Transacciones». */}
       <section id="metodos-de-pago" className="flex scroll-mt-28 flex-col">
         <TituloDeBloque
           texto="Métodos de pago"
@@ -572,6 +586,54 @@ export function ReportesFacturacion({
         />
         <MetodosDePago libros={libros} porMetodo={datos.porMetodo} oculto={oculto} />
       </section>
+
+      {/* ══ ABONOS A APARTADOS — frames 23 (`2424:26862`) and 23w (`2429:32376`), CT-186 ══════
+          Money received in the period that the business still holds for layaways not yet
+          delivered; the definition and its worst case are in `lib/reports/abonos-a-apartados.ts`.
+          IT CHANGES WITH THE PERIOD, owner's answer of 2026-12-06.
+
+          AFTER «VENTAS DE CONTADO»: the frame is a fragment and does not place it. Placed on
+          2026-12-06, when its money moved to «Ventas» on delivery; since 2026-12-08 that money is in
+          «Abonos» the day it comes in, and the block stays where the owner has already seen it.
+
+          The cards are the frame's own (12px label, flag and 16px semibold amount, bolívares of
+          today), not `TarjetaDeMonto`; the title uses `TituloDeBloque`, the style the owner set
+          for every block of this tab on 2026-11-17 (the frame writes it 16 semibold). */}
+      {abonosAApartados ? (
+        <section id="abonos-a-apartados" className="flex scroll-mt-28 flex-col">
+          <TituloDeBloque
+            texto={`Abonos a ${layawayWords(country).plural.toLowerCase()}`}
+            subtitulo={`Dinero recibido por ${layawayWords(country).plural.toLowerCase()} que todavía no se entregan.`}
+          />
+          <div className="flex flex-col gap-3">
+            <div className="flex gap-2">
+              {libros.map((l) => (
+                <div key={l} className="flex min-w-0 flex-1 flex-col gap-1.5 rounded-xl border p-3">
+                  <span className="text-xs text-muted-foreground">
+                    {libros.length > 1 ? `En ${NOMBRE_EN_PLURAL[l]}` : "Total"}
+                  </span>
+                  <Monto
+                    valor={abonosAApartados[l] ?? 0}
+                    libro={l}
+                    oculto={oculto}
+                    className="gap-1.5 text-base leading-5 font-semibold"
+                  />
+                  <EnBolivares valor={abonosAApartados[l] ?? 0} libro={l} oculto={oculto} tasas={tasas} />
+                </div>
+              ))}
+            </div>
+            {/* THE NOTE CHANGED ON 2026-12-08, AND IT IS NOT THE FRAME'S. Frame 23 said «Pasan a
+                "Ventas" el día que se entregan», true until the owner decided that day that each
+                layaway payment is income in «Abonos» the day it comes in («En "Abonos"»). This
+                block now answers a different question: how much of that money is still for goods
+                not handed over. Said in the report; the frame is owed. */}
+            <p className="rounded-lg bg-neutral-100 p-3 text-xs leading-4 text-brand-primary">
+              Ya cuentan en «Abonos» el día que se pagan. Aquí queda lo que todavía no se entrega. Si el{" "}
+              {layawayWords(country).lower} se cancela, lo devuelto sale de aquí y lo retenido queda.
+            </p>
+          </div>
+        </section>
+      ) : null}
 
       {/* ══ TRANSACCIONES ════════════════════════════════════════════ */}
       <section id="transacciones" className="flex scroll-mt-28 flex-col">
@@ -629,9 +691,16 @@ export function ReportesFacturacion({
           </div>
           {/* WHAT WAS PAID WHEN LENDING COUNTS HERE TOO: a fiado with a first payment writes
               no abono movement, so without this that money was on no card of the screen. */}
+          {/* AND THE LAYAWAY PAYMENTS, since the owner's decision of 2026-12-08 («En "Abonos"»),
+              minus what went back when one was cancelled («Sí, se restan ese día»). Only said where
+              there are layaways, so a business that never set anything aside reads what it read. */}
           <p className="text-xs leading-4 text-muted-foreground">
             Lo que tus clientes pagaron de sus deudas, incluido lo que abonaron al momento de
-            fiar.
+            fiar
+            {abonosAApartados
+              ? `, y lo que abonaron a sus ${layawayWords(country).plural.toLowerCase()}, menos lo que devolviste al cancelarlos`
+              : ""}
+            .
           </p>
         </div>
       </section>

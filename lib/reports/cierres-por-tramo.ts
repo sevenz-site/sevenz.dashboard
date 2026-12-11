@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readAllByIds, readAllPages } from "@/lib/supabase/read-all";
+import { cargarDineroDeApartados } from "@/lib/reports/dinero-de-apartados";
 import {
   MONTHS,
   MONTHS_SHORT,
@@ -300,7 +301,7 @@ export async function leerTramo(
   desdeUtc: string,
   hastaExclusivoUtc: string,
 ): Promise<FilasDelTramo> {
-  const [ventas, devueltas, movimientos] = await Promise.all([
+  const [ventas, devueltas, movimientos, dineroApartados] = await Promise.all([
     readAllPages<{ id: string; created_at: string }>((from, to) =>
       supabase
         .from("sales")
@@ -335,6 +336,13 @@ export async function leerTramo(
         .order("id")
         .range(from, to),
     ),
+    // A day whose only income was a layaway payment (or a refund) had movement too (CT-186,
+    // 2026-12-08): without this it would read «Sin movimientos» with money in its «Abonos».
+    cargarDineroDeApartados(supabase, {
+      ownerId,
+      desdeIso: desdeUtc,
+      hastaIso: new Date(Date.parse(hastaExclusivoUtc) - 1).toISOString(),
+    }),
   ]);
 
   const cuandoDeVenta = new Map(ventas.map((v) => [v.id, Date.parse(v.created_at)]));
@@ -360,7 +368,10 @@ export async function leerTramo(
         | null;
       return { ...devolucionDesdeFila(d, linea?.unit_cost ?? null), cuando: Date.parse(d.created_at as string) };
     }),
-    movimientos: movimientos.map((m) => Date.parse(m.created_at)),
+    movimientos: [
+      ...movimientos.map((m) => Date.parse(m.created_at)),
+      ...dineroApartados.map((d) => Date.parse(d.createdAt)),
+    ],
   };
 }
 

@@ -17,7 +17,8 @@ import { isDocumentTypeFor } from "@/lib/document-id";
 import { DOCUMENT_SOURCE } from "@/lib/types";
 import { trackServer } from "@/lib/mixpanel-server";
 import { estaDescartado } from "@/lib/orders/catalog-orders";
-import { registrarVenta, type VentaEntrada } from "@/app/(app)/ventas/actions";
+import { crearApartado, registrarVenta, type VentaEntrada } from "@/app/(app)/ventas/actions";
+import type { LayawayDraft } from "@/components/dashboard/layaway-payment-fields";
 import { readAllPages } from "@/lib/supabase/read-all";
 
 // THE ONE WRITE IN D's READING HALF, and it is here for a reason worth
@@ -96,6 +97,11 @@ export type PagoDeMonedaEntrada = {
   // How the money arrived (migration 214). Optional for a draft saved before 2026-11-17;
   // `registrarVenta` checks it against the book.
   paymentMethod?: PaymentMethod | null;
+  // CT-186, frame 14: THIS CURRENCY IS SET ASIDE AS A LAYAWAY instead of sold. Owner's decision
+  // of 2026-12-04: «cada moneda es una operación independiente, al registrar los dólares puede
+  // ver la opción de apartado junto a de contado y fiado, también pasaría lo mismo al registrar
+  // los euros». When present, the fields above are ignored and `crearApartado` writes it.
+  apartado?: LayawayDraft | null;
 };
 
 export type RegistroDePedidoEntrada = {
@@ -130,7 +136,9 @@ export type RegistroDePedidoEntrada = {
 export type ResultadoRegistroDePedido =
   | {
       ok: true;
-      saleId: string;
+      // One of the two, never both: the sale written, or the layaway set aside (frame 14).
+      saleId: string | null;
+      layawayId: string | null;
       // THE CLIENT THIS SALE WENT TO. The second currency's call sends it back
       // as `cliente.fichaId` — the owner's decision of 2026-10-25 that the
       // ficha created at the end of the first sale is reused, not remade.
@@ -428,14 +436,54 @@ async function registrarElPedido(
   if (clientId == null)
     return { ok: false, error: "No pudimos resolver el cliente." };
 
-  const resultado = await registrarVenta({
-    clientId,
-    lineas,
-    pagos,
-    credito,
-    pedidoId: pedido.id,
-    analitica: entrada.analitica,
-  });
+  // ── A SALE, OR A LAYAWAY (frame 14) ─────────────────────────────────
+  //
+  // THE SAME LINES EITHER WAY, built above with their `orderItemId`, so the order's sealed prices
+  // and its edits apply to a layaway exactly as to a sale. Everything that is a layaway's own --
+  // the deadline, the installments, the retention, the initial payment -- is checked by
+  // `crearApartado`, the same action the sale wizard uses; this function only translates.
+  const apartado = entrada.pago.apartado ?? null;
+  type Escrito =
+    | { ok: true; saleId: string | null; layawayId: string | null }
+    | { ok: false; error: string };
+  let resultado: Escrito;
+  if (apartado) {
+    const a = apartado.abono;
+    const r = await crearApartado({
+      clientId,
+      lineas,
+      plazoDias: apartado.plazoDias,
+      cuotas: apartado.cuotas,
+      retencion: apartado.retencion,
+      // Only to THIS currency: the layaway has no other. `crearApartado` refuses anything else
+      // (`moneda_sin_productos`).
+      abonoInicial: a
+        ? {
+            currency: a.currency,
+            amount: a.amount,
+            entryCurrency: a.entryCurrency ?? a.currency,
+            entryAmount: a.entryAmount,
+            paymentMethod: a.paymentMethod,
+            usarPrevista: a.usarPrevista,
+          }
+        : null,
+      photoPath: apartado.photoPath,
+      descripcion: apartado.descripcion,
+      pedidoId: pedido.id,
+      analitica: entrada.analitica,
+    });
+    resultado = r.ok ? { ok: true, saleId: null, layawayId: r.layawayId } : { ok: false, error: r.error };
+  } else {
+    const r = await registrarVenta({
+      clientId,
+      lineas,
+      pagos,
+      credito,
+      pedidoId: pedido.id,
+      analitica: entrada.analitica,
+    });
+    resultado = r.ok ? { ok: true, saleId: r.saleId, layawayId: null } : { ok: false, error: r.error };
+  }
 
   if (!resultado.ok) {
     if (fichaReciencreada != null) {
@@ -514,6 +562,9 @@ async function registrarElPedido(
       ...flowContext(entrada.analitica),
       order_id: pedido.id,
       sale_id: resultado.saleId,
+      // Frame 14: a currency set aside instead of sold. See the event's workbook entry.
+      layaway_id: resultado.layawayId,
+      operation: resultado.layawayId ? "layaway" : "sale",
       currency: moneda,
       currencies_left: pendientes.length,
       // HOW OFTEN AN ORDER GROWS AT THE COUNTER. Business question, owner's
@@ -562,7 +613,14 @@ async function registrarElPedido(
   revalidatePath(`/productos/ordenes/${pedido.id}`);
   revalidatePath("/productos/ordenes");
 
-  return { ok: true, saleId: resultado.saleId, clientId, excluidas, pendientes };
+  return {
+    ok: true,
+    saleId: resultado.saleId,
+    layawayId: resultado.layawayId,
+    clientId,
+    excluidas,
+    pendientes,
+  };
 }
 
 // ══ ANALÍTICA: «Catalog Order Registered» ═════════════════════════════
@@ -615,9 +673,20 @@ async function registrarAnalitica(
       .eq("catalog_order_id", datos.pedidoId)
       .is("deleted_at", null);
     const ids = (ventas ?? []).map((v) => v.id as string);
-    if (ids.length === 0) return;
+    // AN ORDER SET ASIDE ENTIRELY HAS NO SALE (frame 14, 2026-12-04), and until then this returned
+    // here: the order closed and Mixpanel never heard of it. Its layaways count as what the order
+    // produced, their lines in the totals and `forma` = «apartado» when there is no sale at all.
+    const { data: apartados } = await supabase
+      .from("layaways")
+      .select("id, layaway_lines(currency, quantity, unit_price)")
+      .eq("catalog_order_id", datos.pedidoId)
+      .is("deleted_at", null);
+    const lineasApartadas = ((apartados ?? []) as {
+      layaway_lines: { currency: string | null; quantity: number; unit_price: number }[];
+    }[]).flatMap((a) => a.layaway_lines ?? []);
+    if (ids.length === 0 && (apartados ?? []).length === 0) return;
 
-    const [{ data: lineas }, { data: pagos }, { data: cargos }, { data: productos }] =
+    const [{ data: lineasVendidas }, { data: pagos }, { data: cargos }, { data: productos }] =
       await Promise.all([
         // bounded: the lines of ONE order's sales.
         supabase.from("sale_lines").select("currency, quantity, unit_price").in("sale_id", ids),
@@ -655,8 +724,9 @@ async function registrarAnalitica(
       return m;
     };
 
+    const lineas = [...(lineasVendidas ?? []), ...lineasApartadas];
     const totales = porMoneda(
-      (lineas ?? []).map((l) => ({
+      lineas.map((l) => ({
         currency: l.currency as string | null,
         valor: Number(l.quantity) * Number(l.unit_price),
       })),
@@ -674,7 +744,8 @@ async function registrarAnalitica(
     // escondería que el tendero sí cobró algo ese día.
     const hayCargo = (cargos ?? []).length > 0;
     const hayCobro = [...cobrado.values()].some((v) => v > 0);
-    const forma = hayCargo && hayCobro ? "mixto" : hayCargo ? "fiado" : "contado";
+    const forma =
+      ids.length === 0 ? "apartado" : hayCargo && hayCobro ? "mixto" : hayCargo ? "fiado" : "contado";
 
     const minutos = Math.max(
       0,
@@ -705,10 +776,12 @@ async function registrarAnalitica(
         order_id: datos.pedidoId,
         closed_by: "registered",
         ventas: ids.length,
+        // Since 2026-12-04: the currencies set aside instead of sold. Absent before that day.
+        layaways: (apartados ?? []).length,
         monedas: totales.size,
         forma,
-        lineas: (lineas ?? []).length,
-        unidades: (lineas ?? []).reduce((s, l) => s + Number(l.quantity), 0),
+        lineas: lineas.length,
+        unidades: lineas.reduce((s, l) => s + Number(l.quantity), 0),
         lineas_excluidas: datos.excluidas,
         total_usd: totales.get("USD") ?? 0,
         total_eur: totales.get("EUR") ?? 0,
@@ -903,13 +976,14 @@ export async function quitarLineaDelPedido(
     console.error("[pedido] lineas tras quitar:", errorTras.message);
     return { ok: true };
   }
-  const { pendientes, hayVentas } = await monedasPendientes(
+  const { pendientes, hayVentas, hayApartados } = await monedasPendientes(
     supabase,
     pedido.id,
     tras ?? [],
   );
   let pedidoCerrado = false;
-  if (hayVentas && pendientes.length === 0) {
+  // A currency set aside as a layaway counts as registered (frame 14).
+  if ((hayVentas || hayApartados) && pendientes.length === 0) {
     const { error: errorSello } = await supabase
       .from("catalog_orders")
       .update({ registered_at: new Date().toISOString(), status: "registered" })
@@ -1033,13 +1107,14 @@ export async function quitarMonedaDelPedido(
     return { ok: true };
   }
 
-  const { pendientes, hayVentas } = await monedasPendientes(
+  const { pendientes, hayVentas, hayApartados } = await monedasPendientes(
     supabase,
     pedido.id,
     tras ?? [],
   );
   let pedidoCerrado = false;
-  if (hayVentas && pendientes.length === 0) {
+  // A currency set aside as a layaway counts as registered (frame 14).
+  if ((hayVentas || hayApartados) && pendientes.length === 0) {
     const { error: errorSello } = await supabase
       .from("catalog_orders")
       .update({ registered_at: new Date().toISOString(), status: "registered" })

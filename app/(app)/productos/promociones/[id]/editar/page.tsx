@@ -15,6 +15,6 @@ export default async function EditarPromocionPage({ params }: { params: Promise<
   const promo = data?.rows.find((r) => r.id === id);
   if (!data || !promo) notFound();
   return (
-    <PromotionWizard ownerId={user.id} today={data.today} initial={promo} products={catalog.products} categories={catalog.categories} />
+    <PromotionWizard ownerId={user.id} today={data.today} country={data.country} initial={promo} products={catalog.products} categories={catalog.categories} />
   );
 }

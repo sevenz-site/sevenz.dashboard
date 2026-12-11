@@ -21,6 +21,7 @@ import { Fecha } from "@/components/fecha";
 import { formatLedgerAmount, type LedgerDisplay } from "@/lib/exchange-rate/movement-display";
 import { bookBalance, ceilingOfBook, lineasDe, otherFiadosOf } from "@/lib/returns/read";
 import { libroDeVenta } from "@/lib/ventas-de-contado";
+import { layawayDeliveredLabel } from "@/lib/layaways/naming";
 import type { ReturnMenuContext } from "@/components/dashboard/producto-mas-menu";
 import type { LedgerCurrency, MovementCurrencyCode } from "@/lib/types";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
@@ -77,7 +78,7 @@ export default async function VentaDeContadoPage({
   const { data: venta } = await supabase
     .from("sales")
     .select(
-      "id, owner_id, created_at, client_id, transaction_code, catalog_order_id, clients!inner(id, name, is_walk_in)",
+      "id, owner_id, created_at, client_id, transaction_code, catalog_order_id, layaway_id, clients!inner(id, name, is_walk_in)",
     )
     .eq("id", saleId)
     .maybeSingle();
@@ -273,7 +274,11 @@ export default async function VentaDeContadoPage({
           {/* Under «Fecha», as in every transaction: owner's decision of 2026-11-04. */}
           <Fila nombre="Tipo">
             <span className="inline-flex items-center gap-1.5">
-              De contado
+              {/* A layaway's delivery says so, as its history row does (owner's decision of
+                  2026-12-08). A business whose country could not be read gets «Apartado». */}
+              {venta.layaway_id
+                ? layawayDeliveredLabel(resultado.kind === "co" ? "CO" : "VE")
+                : "De contado"}
               {/* EL VISTO VERDE, no la flecha del fiado — frame `1487:9953`.
                   `emerald-700` y no el `600`: medido contra blanco, el 600 da
                   3,67:1 y el piso de `DESIGN-SYSTEM.md` son 4,5. Es la misma

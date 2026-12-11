@@ -70,6 +70,8 @@ export type VentaDeContado = {
   // ficha. Una venta pagada entera no escribe movimiento, así que su código
   // vive en `sales` y este es el único sitio por el que llega a la pantalla.
   transactionCode: string | null;
+  // Set when this paid sale is a layaway's delivery: the history titles it «Apartado entregado».
+  layawayId: string | null;
   lineas: SaleLineRow[];
 };
 
@@ -83,6 +85,9 @@ export type VentaCruda = {
   // de esta función construyen ventas a mano y no tienen por qué inventarse
   // uno; en la app siempre viene.
   transaction_code?: string | null;
+  // THE LAYAWAY ITS DELIVERY CAME FROM (`sales.layaway_id`, 237). Optional for the same reason
+  // as the code above. A delivery is titled «Apartado entregado», not «De contado» (2026-12-08).
+  layaway_id?: string | null;
 };
 export type PagoCrudo = {
   sale_id: string;
@@ -223,6 +228,7 @@ export function filasDeContado(
             ? roundBs(bsTecleados.get(clave)!)
             : null),
       transactionCode: venta.transaction_code ?? null,
+      layawayId: venta.layaway_id ?? null,
       lineas: lineasPorVentaYLibro.get(clave) ?? [],
     });
   }

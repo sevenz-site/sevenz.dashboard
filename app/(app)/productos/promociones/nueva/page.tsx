@@ -18,6 +18,7 @@ export default async function NuevaPromocionPage() {
     <PromotionWizard
       ownerId={user.id}
       today={businessToday((owner?.country as string | null) ?? null)}
+      country={(owner?.country as string | null) ?? null}
       initial={null}
       products={catalog.products}
       categories={catalog.categories}

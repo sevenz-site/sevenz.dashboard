@@ -92,6 +92,11 @@ export function AppHeader({ children }: { children: React.ReactNode }) {
     // ESTA LÍNEA SE ESCRIBIÓ ANTES QUE LA PANTALLA, que es lo que `CLAUDE.md`
     // pide desde la cuarta vez que esto pasó. No es criterio: es orden.
     pathname.startsWith("/transacciones") ||
+    // ── `/apartados`, 2026-12-04 (CT-186, stage 4) ──────────────────────
+    //
+    // The layaway's detail (frames 3, 4, 18 to 21) draws its own back arrow and ⋮, like a
+    // transaction's. Written BEFORE the screen, as CLAUDE.md asks.
+    pathname.startsWith("/apartados") ||
     // ── EL FLUJO DEL PRODUCTO, el 2026-10-20 ────────────────────────────
     //
     // `/productos/nuevo` y `/productos/<id>/editar`: el alta y la edición

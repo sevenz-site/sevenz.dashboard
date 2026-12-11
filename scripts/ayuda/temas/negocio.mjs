@@ -1,4 +1,4 @@
-import { go, click, shot, sleep, js } from "../lib.mjs";
+import { go, click, shot, sleep, js, waitFor } from "../lib.mjs";
 const S = "mi-negocio";
 await go(`/dashboard`, 4000);
 await click("Abrir menú", { wait: 1500 });
@@ -28,6 +28,9 @@ await shot(S, 7, NOTICES);
 // picture only: nothing is switched, so the demo owner keeps both as the seed left them.
 await click(NOTICES, { wait: 1200 });
 await shot(S, 8, "js:document.getElementById('consejos-sevenz').closest('div').parentElement", { pad: 4 });
+// v0.16.0 (CT-186): the third switch, «Notificaciones de apartado». Shown, never switched.
+await waitFor("!!document.getElementById('avisos-apartado')", 30000);
+await shot(S, 13, "js:document.getElementById('avisos-apartado').closest('div.flex.flex-col')", { pad: 4 });
 await click(NOTICES, { wait: 800 });
 await sleep(400);
 await shot(S, 9, "Cambiar contraseña");

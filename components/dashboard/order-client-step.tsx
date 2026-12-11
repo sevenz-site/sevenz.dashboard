@@ -326,7 +326,8 @@ export function OrderClientStep({
     // antes dejaría, ante un fallo de escritura, un pedido que sigue
     // diciendo «Registrar» y nada de lo que el tendero había tecleado.
     borrarBorrador(pedidoId);
-    router.push(`/ventas/${r.primeraVentaId}`);
+    // The first operation's success screen: a sale's summary, or the layaway's (frame 14).
+    router.push(r.destino);
   }
 
   return (

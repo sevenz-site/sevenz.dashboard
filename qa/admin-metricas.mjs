@@ -100,7 +100,7 @@ const { data: veOwner } = await admin.from("owners").select("country").eq("id", 
 if (veOwner.country !== "VE") throw new Error("El dueño del manifiesto no es venezolano");
 
 const PREFIJO = "QA Metricas ";
-const creados = { clientes: [], ventas: [], pedidos: [] };
+const creados = { clientes: [], ventas: [], pedidos: [], apartados: [] };
 
 async function cliente(owner, nombre) {
   const { data, error } = await admin.from("clients").insert({ owner_id: owner, name: PREFIJO + nombre }).select("id").single();
@@ -108,8 +108,8 @@ async function cliente(owner, nombre) {
   creados.clientes.push(data.id);
   return data.id;
 }
-async function venta(owner, clientId, { lineas, pagos = [], cargos = [], pedido = null, cuando = null, borrada = false }) {
-  const fila = { owner_id: owner, client_id: clientId, catalog_order_id: pedido };
+async function venta(owner, clientId, { lineas, pagos = [], cargos = [], pedido = null, cuando = null, borrada = false, apartado = null }) {
+  const fila = { owner_id: owner, client_id: clientId, catalog_order_id: pedido, layaway_id: apartado };
   if (cuando) fila.created_at = cuando;
   if (borrada) fila.deleted_at = new Date().toISOString();
   const { data: s, error } = await admin.from("sales").insert(fila).select("id").single();
@@ -133,6 +133,27 @@ async function venta(owner, clientId, { lineas, pagos = [], cargos = [], pedido 
 async function mov(owner, clientId, extra) {
   const { error } = await admin.from("movements").insert({ client_id: clientId, created_by: owner, source: "manual", ...extra });
   if (error) throw new Error(`movimiento: ${error.message}`);
+}
+// A layaway with one line per [quantity, price, currency] and no product, so it
+// takes no stock. Payments go in afterwards, while it is still open: the
+// trigger of migration 236 refuses money on a closed one.
+async function apartado(owner, clientId, lineas) {
+  const { data, error } = await admin
+    .from("layaways")
+    .insert({ owner_id: owner, client_id: clientId, deadline: menosUnDia("2099-01-02") })
+    .select("id")
+    .single();
+  if (error) throw new Error(`apartado: ${error.message}`);
+  creados.apartados.push(data.id);
+  for (const [cantidad, precio, moneda] of lineas) {
+    const { error: e } = await admin.from("layaway_lines").insert({ layaway_id: data.id, name: "QA", quantity: cantidad, unit_price: precio, currency: moneda });
+    if (e) throw new Error(`línea de apartado: ${e.message}`);
+  }
+  return data.id;
+}
+async function abonoApartado(layawayId, monto, moneda) {
+  const { error } = await admin.from("layaway_payments").insert({ layaway_id: layawayId, amount: monto, currency: moneda });
+  if (error) throw new Error(`abono a apartado: ${error.message}`);
 }
 async function pedido(owner, status, items) {
   const { data, error } = await admin
@@ -191,6 +212,25 @@ try {
   await venta(VE, c, { lineas: [[1, 99, "USD"]], pagos: [[99, "USD"]], borrada: true });            // 13 borrada
   // 14: 23:30 de AYER en Caracas = 03:30 UTC de hoy.
   await venta(VE, c, { lineas: [[1, 1, "USD"]], pagos: [[1, "USD"]], cuando: `${hoyVE}T03:30:00Z` });
+  // 15: an apartado of $10 with $6 paid today, then handed over. Its delivery
+  // sale carries $10 in `sale_payments`, which must NOT count as contado: the
+  // money was counted payment by payment (owner's rule of 2026-12-08,
+  // migration 247). Check 1 proves that by staying at $33.
+  const a15 = await apartado(VE, c, [[1, 10, "USD"]]);
+  await abonoApartado(a15, 6, "USD");
+  await venta(VE, c, { lineas: [[1, 10, "USD"]], pagos: [[10, "USD"]], apartado: a15 });
+  // 16: an apartado of €5 with €4 paid, cancelled: €1 goes back, €3 is kept.
+  // The €1 comes off «Abonos» and is not a transaction.
+  const a16 = await apartado(VE, c, [[1, 5, "EUR"]]);
+  await abonoApartado(a16, 4, "EUR");
+  {
+    const { error: e1 } = await admin.from("layaways")
+      .update({ status: "cancelled", cancelled_at: new Date().toISOString(), cancelled_by: "business" }).eq("id", a16);
+    if (e1) throw new Error(`cancelar apartado: ${e1.message}`);
+    const { error: e2 } = await admin.from("layaway_cancellations")
+      .insert({ layaway_id: a16, currency: "EUR", held: 4, refunded: 1, retained: 3 });
+    if (e2) throw new Error(`devolución de apartado: ${e2.message}`);
+  }
 
   const despuesVE = await transacciones(args(VE, hoyVE, hoyVE));
   const d = (k) => delta(antesVE, despuesVE, k);
@@ -210,6 +250,11 @@ try {
   check("7. fiado por origen: deuda antigua, libreta y manual, cada uno en su fila",
     igual(d("fiado|deuda_antigua|USD"), 1, 30) && igual(d("fiado|libreta|USD"), 1, 7) && igual(d("fiado|manual|EUR"), 1, 9),
     `${JSON.stringify(d("fiado|deuda_antigua|USD"))} ${JSON.stringify(d("fiado|libreta|USD"))} ${JSON.stringify(d("fiado|manual|EUR"))}`);
+  check("7b. cada abono a un apartado es un abono el día que entró, en su moneda",
+    igual(d("abono|apartado|USD"), 1, 6) && igual(d("abono|apartado|EUR"), 1, 4),
+    `${JSON.stringify(d("abono|apartado|USD"))} ${JSON.stringify(d("abono|apartado|EUR"))}`);
+  check("7c. lo devuelto al cancelar resta de Abonos y no cuenta como transacción",
+    igual(d("abono|apartado_devuelto|EUR"), 0, -1), JSON.stringify(d("abono|apartado_devuelto|EUR")));
 
   const despuesAyerVE = await transacciones(args(VE, ayerVE, ayerVE));
   check("8. una venta a las 23:30 de Caracas cae en SU día, no en el siguiente",
@@ -279,6 +324,8 @@ try {
   check("ERROR", false, e instanceof Error ? e.message : String(e));
 } finally {
   if (creados.ventas.length) await admin.from("sales").delete().in("id", creados.ventas);
+  // Cascades to their lines, payments and cancellations.
+  if (creados.apartados.length) await admin.from("layaways").delete().in("id", creados.apartados);
   if (creados.clientes.length) {
     await admin.from("movements").delete().in("client_id", creados.clientes);
     await admin.from("clients").delete().in("id", creados.clientes);

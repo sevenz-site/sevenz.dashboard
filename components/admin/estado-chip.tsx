@@ -1,6 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { CUENTA_BADGE_CLASS } from "@/lib/types";
 import type { Cuenta } from "@/lib/admin/subscriptions";
+import { isPaidPlan, planLabel } from "@/lib/plans";
 
 // El chip de estado de una cuenta.
 //
@@ -23,7 +24,8 @@ function claseDe(cuenta: Cuenta): string {
   if (cuenta.motivo_de_bloqueo) return CUENTA_BADGE_CLASS.bloqueada;
   if (cuenta.estado === "cancelada") return CUENTA_BADGE_CLASS.cancelada;
   if (cuenta.estado === "demo") return CUENTA_BADGE_CLASS.demo;
-  return cuenta.plan_code === "pro"
+  // Max wears Pro's colour: both are paid plans, and the label below names which.
+  return isPaidPlan(cuenta.plan_code)
     ? CUENTA_BADGE_CLASS.activa_pro
     : CUENTA_BADGE_CLASS.activa_free;
 }
@@ -42,7 +44,7 @@ function nombreDe(cuenta: Cuenta): string {
         : cuenta.estado === "bloqueada"
           ? "Bloqueada"
           : "Cancelada";
-  return `${estado} · ${cuenta.plan_code === "pro" ? "Pro" : "Free"}${cuenta.es_prueba ? " · Prueba" : ""}`;
+  return `${estado} · ${planLabel(cuenta.plan_code)}${cuenta.es_prueba ? " · Prueba" : ""}`;
 }
 
 // `eliminacion` (PL-48 step 1.3, 2026-11-28) comes from the deletion requests, not from the

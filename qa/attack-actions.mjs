@@ -485,11 +485,17 @@ try {
     ...[["actions.ts#getNotifications"], ["actions.ts#getUnreadNotificationCount"], ["actions.ts#completeOnboarding"], ["productos/actions.ts#getOrCreateCatalogLink"], ["ventas/actions.ts#resolverMostrador"],
         ["profile/actions.ts#registrarPreguntaAvisos"], ["profile/actions.ts#registrarAvisoDelResumen"],
         // v0.13.0: three reads of the caller's own business, with no argument.
-        ["reportes/actions.ts#getAssistantNoteUnread"], ["ventas/actions.ts#contextoParaMonto"], ["ventas/actions.ts#monedasDelNegocio"]].map(([k]) => ({
+        ["reportes/actions.ts#getAssistantNoteUnread"], ["ventas/actions.ts#contextoParaMonto"], ["ventas/actions.ts#monedasDelNegocio"],
+        // CT-186 (v0.18.0): the layaway notices' setting of the caller's own business.
+        ["apartados/actions.ts#leerAvisosDeApartado"]].map(([k]) => ({
       clave: P(k), fase: 2, ataques: [["un anónimo la llama", null, () => []]], control: [A.cookie, () => []],
     })),
     { clave: P("actions.ts#recordImportNotification"), fase: 2, ataques: [["un anónimo la llama", null, () => [{ fileName: "zz", status: "done", movementsCount: 1 }]]], control: [A.cookie, () => [{ fileName: "zz", status: "done", movementsCount: 1 }]] },
     { clave: P("profile/actions.ts#changePassword"), fase: 2, ataques: [["un anónimo la llama", null, () => [null, fd({ new_password: "zzZZ1234!x", confirm_password: "zzZZ1234!x" })]]], control: [A.cookie, () => [null, fd({ new_password: "zzZZ1234!x", confirm_password: "zzZZ1234!x" })]] },
+    // CT-186 (v0.18.0): the layaway notices' switch. It takes no id, so the attack that exists is
+    // calling it without a session; it emits «Layaway Notices Changed» when it works, so its control
+    // is its sibling reader, behind the same session check.
+    { clave: P("apartados/actions.ts#cambiarAvisosDeApartado"), fase: 2, ataques: [["un anónimo la llama", null, () => [false, "settings"]]], control: null, hermana: P("apartados/actions.ts#leerAvisosDeApartado"), sinControl: "manda un evento a Mixpanel al salir bien; su control es leerAvisosDeApartado (misma sesión)" },
     { clave: P("profile/actions.ts#guardarAvisosWhatsapp"), fase: 2, ataques: [["un anónimo la llama", null, () => [false, "zz"]]], control: [A.cookie, () => [false, "zz"]] },
     // «Consejos de Sevenz» (migration 217). The control runs with A's cookie, so a missing
     // column or grant shows up as a failed control.

@@ -56,7 +56,8 @@ export async function compartirTransaccion(compartir: DatosParaCompartir | null,
   if (!compartir) return;
   // WHICH KIND OF TRANSACTION IS SHARED, so the cash-sale door added on
   // 2026-11-09 does not silently inflate the series it joins.
-  const kind = rutaPublica.startsWith("v/") ? "cash_sale" : "movement";
+  // `a/<layawayId>`: a layaway's detail on the client's link (CT-186, 2026-12-08).
+  const kind = rutaPublica.startsWith("v/") ? "cash_sale" : rutaPublica.startsWith("a/") ? "layaway" : "movement";
   try {
     // El dueño no tiene el enlace a mano y hay que pedirlo. El cliente lo
     // tiene en la barra de direcciones — y además no podría pedirlo, porque
@@ -78,7 +79,7 @@ export async function compartirTransaccion(compartir: DatosParaCompartir | null,
     }
     const url = `${publicLinkBase()}/s/${token}/${rutaPublica}`;
 
-    const mensaje = mensajeDeTransaccion(compartir.clientName, compartir.transactionCode, url);
+    const mensaje = mensajeDeTransaccion(compartir.clientName, compartir.transactionCode, url, compartir.noun);
 
     // `navigator.share` no existe en el escritorio de casi nadie. Portapapeles
     // como respaldo, con el mensaje entero y no solo el enlace: lo que se pega

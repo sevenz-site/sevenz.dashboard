@@ -366,6 +366,7 @@ function ProductCard({
               path={product.photo_path}
               alt=""
               fill
+              fit="card"
               sizes="(min-width: 1024px) 25vw, (min-width: 640px) 33vw, 50vw"
             />
           ) : (

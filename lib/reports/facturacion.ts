@@ -5,6 +5,7 @@ import { diasDelRango, type Rango } from "@/lib/reports/rango";
 import { countUnregisteredOrders, pendingOrdersMoney } from "@/lib/orders/catalog-orders";
 import { claveDeFila, libroDeVenta } from "@/lib/ventas-de-contado";
 import { cargarDevoluciones } from "@/lib/reports/devoluciones";
+import { cargarDineroDeApartados } from "@/lib/reports/dinero-de-apartados";
 import { computeCreditScoresForClients } from "@/lib/credit-score-batch";
 import type { EffectiveRate } from "@/lib/exchange-rate/convert";
 import type { ClientStatus, ClientSummary } from "@/lib/types";
@@ -541,7 +542,7 @@ export async function cargarFacturacion({
     readAllPages<Record<string, unknown>>((from, to) => {
       let q = supabase
         .from("sales")
-        .select("id, created_at, catalog_order_id, client_id", { count: "exact" })
+        .select("id, created_at, catalog_order_id, client_id, layaway_id", { count: "exact" })
         .eq("owner_id", ownerId)
         .is("deleted_at", null)
         .gte("created_at", desdeIso)
@@ -656,6 +657,14 @@ export async function cargarFacturacion({
   );
   const cuandoSeVendio = new Map(
     (ventas ?? []).map((v) => [v.id as string, v.created_at as string]),
+  );
+  // THE DELIVERY OF A LAYAWAY IS A SALE WHOSE PAYMENTS ARE MONEY ALREADY COUNTED (CT-186, owner's
+  // decision of 2026-12-08): each layaway payment went to «Abonos» on the day it came in
+  // (`dinero-de-apartados.ts`). Its `sale_payments` are skipped below in every pass -- «Ventas»,
+  // «Abonos», the methods and the «De contado» count -- or Friday would add María's $60 again.
+  // Its lines still count where goods are counted (catálogo, the closes' «Total vendido»).
+  const deApartado = new Set(
+    (ventas ?? []).filter((v) => v.layaway_id).map((v) => v.id as string),
   );
 
   // `in()` con una lista vacía devuelve todo en PostgREST, así que se corta
@@ -829,6 +838,7 @@ export async function cargarFacturacion({
   for (const pg of pagos ?? []) {
     const libro = (pg.currency as Libro) ?? "COP";
     if (!libros.includes(libro)) continue;
+    if (deApartado.has(pg.sale_id as string)) continue;
     const cuando = cuandoSeVendio.get(pg.sale_id as string);
     const i = cuando ? cuboDe(cs, cuando) : -1;
     if (i < 0) continue;
@@ -885,6 +895,7 @@ export async function cargarFacturacion({
   for (const pg of pagos ?? []) {
     const clave = claveDeFila(pg.sale_id as string, libroDeVenta(pg.currency as string));
     if (librosFiados.has(clave) || contadoYaContado.has(clave)) continue;
+    if (deApartado.has(pg.sale_id as string)) continue;
     const cuando = cuandoSeVendio.get(pg.sale_id as string);
     const i = cuando ? cuboDe(cs, cuando) : -1;
     if (i < 0) continue;
@@ -913,6 +924,27 @@ export async function cargarFacturacion({
       serieTransacciones[i].fiado += 1;
       contar(libro, "fiado");
       fiadosPorLibro[libro] = (fiadosPorLibro[libro] ?? 0) + monto;
+    }
+  }
+
+  // ── THE LAYAWAY MONEY: IN «ABONOS» THE DAY IT CAME IN, OUT THE DAY IT WENT BACK ──
+  //
+  // Owner's decisions of 2026-12-08, at the top of `dinero-de-apartados.ts`. Each payment is one
+  // «abono» in the counts too, so the bar, the count and the card move together. A refund is NOT
+  // a «Devolución»: that card is goods coming back (`sale_returns`), and here nothing came back
+  // but money. It only comes off «Abonos» and off the method it was paid back by.
+  for (const d of await cargarDineroDeApartados(supabase, { ownerId, desdeIso, hastaIso, clientId })) {
+    const libro = d.currency as Libro;
+    const i = cuboDe(cs, d.createdAt);
+    if (!libros.includes(libro) || i < 0) continue;
+    if (d.kind === "payment") {
+      serieTransacciones[i].abono += 1;
+      contar(libro, "abono");
+      abonosPorLibro[libro] = (abonosPorLibro[libro] ?? 0) + d.amount;
+      sumarMetodo(libro, d.method, d.amount);
+    } else {
+      abonosPorLibro[libro] = (abonosPorLibro[libro] ?? 0) - d.amount;
+      sumarMetodo(libro, d.method, -d.amount);
     }
   }
 

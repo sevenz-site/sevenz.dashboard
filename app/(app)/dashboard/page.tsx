@@ -29,12 +29,12 @@ import { TrialEndingNotice } from "@/components/dashboard/trial-ending-notice";
 import { DeletionPendingCard } from "@/components/dashboard/delete-account-card";
 import { deletionDateText } from "@/lib/account-deletion-read";
 import { TRIAL_NOTICE_DAYS, trialDaysLeft } from "@/lib/subscription/trial";
-import { BalanceCard } from "@/components/dashboard/balance-card";
+import { loadLiveLayawayCards } from "@/lib/layaways/load-cards";
+import { layawayWords } from "@/lib/layaways/naming";
 import { HomeHeader } from "@/components/dashboard/home-header";
 import { ExchangeRateStrip } from "@/components/dashboard/exchange-rate-strip";
 import { ExchangeRateLegalDisclaimer } from "@/components/exchange-rate-legal-disclaimer";
 import type { MovementRateContext } from "@/lib/exchange-rate/convert";
-import { ledgerLabel, type LedgerDisplay } from "@/lib/exchange-rate/movement-display";
 import type { ClientSummary, OwnerCountry } from "@/lib/types";
 import { readAllPages } from "@/lib/supabase/read-all";
 
@@ -154,7 +154,6 @@ export default async function DashboardPage({
         rateFetchedAt: ownerRate.fetchedAt,
       }
     : null;
-  const ledger: LedgerDisplay | null = ownerRate ? { rate: ownerRate.effectiveRate } : null;
 
   // ── LA TARJETA «VENTAS» — frame `1500:9981` ─────────────────────────
   //
@@ -230,34 +229,37 @@ export default async function DashboardPage({
   // dialog above: that one is for owners who have not accepted, this one for those who have.
   const avisoDelResumen = owner !== null && !pedirAvisos && tocaAvisoDelResumen(owner);
 
-  // WHICH OF THE TWO LEDGERS GOES BIG. The screen decides because the screen is
-  // what holds both totals; the card only draws them. A tie goes to USD on
-  // purpose: the normal tie is the zero-zero of an owner who has just signed
-  // up, and in a Venezuelan business the dollar is the main ledger. An owner
-  // with no fiado yet has to see the currency they are about to work in.
-  const usdIsLarger = totalUsd >= totalEur;
+  // THE MAIN CURRENCY OF «POR COBRAR»: THE ONE WITH MORE DEBT TODAY, comparing both books at
+  // today's rate. Owner's decision of 2026-11-30 («La de más deuda», `../docs/APARTADO-PLAN.md`).
+  // It replaced «the larger raw figure» (`totalUsd >= totalEur`), which compared dollars with
+  // euros as if they were the same unit. The rate only PICKS the currency: the card shows the
+  // book's own figure, unconverted. A tie -- zero-zero for an owner who just signed up -- goes
+  // to USD, the main book of a Venezuelan business. The «habitual currency» (the last
+  // movement's) was discarded that day: it can show $5 to someone owed €500.
+  const eurWeighsMore =
+    ownerRate != null && totalEur * ownerRate.effectiveRate.eur > totalUsd * ownerRate.effectiveRate.usd;
+  const porCobrar = !rateContext
+    ? { amount: totalCop, currency: "COP" as const }
+    : eurWeighsMore
+      ? { amount: totalEur, currency: "EUR" as const }
+      : { amount: totalUsd, currency: "USD" as const };
+
+  // THE «APARTADOS» CARD (frame 22): live layaways and the paid ones waiting to be delivered,
+  // read with the same function as `/apartados`, so the card and the list's «Todos» and «Por
+  // entregar» are the same numbers. A failed read draws «—», never a zero: «0» would tell the
+  // owner nobody has anything set aside.
+  const apartados = await loadLiveLayawayCards(supabase, user!.id, { country: ownerCountry })
+    .then((cards) => ({
+      live: cards.length,
+      toDeliver: cards.filter((c) => c.status === "paid_to_deliver").length,
+    }))
+    .catch((e: unknown) => {
+      console.error("[inicio] layaways:", e instanceof Error ? e.message : e);
+      return null;
+    });
 
   const visibleRows = rows.filter((r) => !r.is_flagged);
   const scores = await computeCreditScoresForClients(supabase, visibleRows, ownerRate?.effectiveRate ?? null);
-
-  // The three ledgers, figure only. The charts that used to hang off these
-  // objects moved to `/reportes` with delivery 3; this page no longer reads a
-  // single movement to draw them.
-  //
-  // Built here and not in the JSX because down there the only thing that should
-  // be readable is which one goes big.
-  // THE LABEL NAMES THE BIG CURRENCY, also when there are two ledgers. From
-  // the Figma spec of 2026-10-04 plus the owner's call the same day: the figure
-  // underneath is formatted in that currency, so a label that does not say
-  // which one leaves the reader to infer it from a "$" that Colombia uses too.
-  // Lo construye `ledgerLabel`, el mismo que usa la línea pequeña de la
-  // tarjeta. Escrito a mano aquí, las dos convenciones se separaron en cuanto
-  // alguien tocó una sola — ver la nota en `balance-card.tsx`.
-  const mainLabel = !rateContext ? ledgerLabel(null) : ledgerLabel(usdIsLarger ? "USD" : "EUR");
-
-  const usdLedger = { balance: totalUsd, currency: "USD" as const };
-  const eurLedger = { balance: totalEur, currency: "EUR" as const };
-  const copLedger = { balance: totalCop, currency: null };
 
   // Both values ride along on work this page already does: first_name is one
   // more column on the owners query above, and last_sign_in_at is already in
@@ -411,61 +413,33 @@ export default async function DashboardPage({
         </div>
 
 
-        {/* THE CARD AND THE RATE STRIP ARE ONE SECTION, 14px apart, which is
-            the spec's "Summary Section" of 2026-10-04. They used to be split by
-            the install banner, which landed between the figure and the rate
-            that figure converts at — the two things on this screen that are
-            read together.
+        {/* THE CARDS AND THE RATE STRIP ARE ONE SECTION. They used to be split by the install
+            banner, which landed between the figure and the rate that figure converts at.
 
-            ONE SINGLE CARD since 2026-10-03, for a Venezuelan business too.
-            There used to be two — USD and Euro — side by side, and the problem
-            was not the room they took: two figures of the same size, with the
-            same label and the same colour, force you to read both to know what
-            your cartera is. Now the larger goes big and the smaller on a small
-            line below; which is which is decided by this screen, the one that
-            holds both totals. The full reasoning is in `balance-card.tsx`.
+            FOUR CARDS SINCE CT-186 STAGE 5 (frame 22, owner's adjustment of 2026-11-30): the big
+            «Capital por cobrar» card became the small «Por cobrar» one, next to «Ventas», with
+            «Apartados» and «Pedidos» below. What the big card did and what was kept is in the
+            header of `inicio-resumen-cards.tsx`.
 
-            Both move aside with "Agregar movimiento", under the same condition:
-            the match list lands right on top of them. */}
+            Gap 16 between the rows and before the calculator, from frame 22's «Cuerpo»; it was
+            14 from the spec of 2026-10-04.
+
+            They move aside with "Agregar movimiento", under the same condition: the match list
+            lands right on top of them. */}
         <HideWhileResults>
-          <div className="flex flex-col gap-3.5">
-            <BalanceCard
-              label={mainLabel}
-              ledger={ledger}
-              {...(rateContext
-                ? {
-                    main: usdIsLarger ? usdLedger : eurLedger,
-                    secondary: usdIsLarger ? eurLedger : usdLedger,
-                  }
-                : { main: copLedger, secondary: null })}
-            />
-            {/* PEDIDOS, BETWEEN THE MONEY AND THE CALCULATOR -- the owner's
-                placement, 2026-10-16, from frame `1360:6592`.
-
-                IT IS SHOWN EVEN AT ZERO, same reasoning as in Catálogo:
-                hiding it when empty would mean the one screen that answers
-                "has anybody ordered?" only appears once somebody has, so a
-                shopkeeper wondering could never check.
-
-                AND IT IS SHOWN TO EVERY OWNER, with or without a published
-                catalogue. An order can only exist if a link was shared, so
-                for most this reads as "0 sin atender" -- which is the honest
-                answer to a question the home screen could not answer at all
-                until today.
-
-                14px between the heading and the card, which is the frame's
-                own spacing and not this screen's usual 8px for a heading. */}
-            {/* ── DOS TARJETAS, SIN ENCABEZADO — frame `1500:9981` ──────
-                El `<h2>Pedidos</h2>` que vivia aqui se fue el 2026-10-28, y
-                no por estetica: el frame nuevo pone el titulo DENTRO de cada
-                tarjeta, que es la unica forma que funciona con dos lado a
-                lado -- un encabezado no puede encabezar dos cosas distintas.
-                Dejarlo habria escrito «Pedidos» dos veces seguidas y encima
-                de una tarjeta que dice «Ventas». */}
+          <div className="flex flex-col gap-4">
+            {/* PEDIDOS AND APARTADOS ARE SHOWN EVEN AT ZERO, to every owner: hiding them when
+                empty would mean the screen that answers "has anybody ordered / set anything
+                aside?" only appears once somebody has. Pedidos' placement is the owner's of
+                2026-10-16 (frame `1360:6592`); the titles live INSIDE each card since frame
+                `1500:9981` (2026-10-28), because one heading cannot head two cards. */}
             <InicioResumenCards
+              porCobrar={porCobrar}
               ventas={ventasDelLibro}
               libro={libroDeVentas}
               tasa={tasaDelLibroDeVentas}
+              apartados={apartados}
+              apartadosTitulo={layawayWords(ownerCountry).plural}
               sinAtender={ordenesSinAtender}
             />
 

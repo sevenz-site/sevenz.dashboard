@@ -316,7 +316,11 @@ function MobileNavBar({ onRegistrar }: { onRegistrar: () => void }) {
     // this bar would be.
     isCatalogBrandingRoute(pathname) ||
     // Promociones (CT-184), since 2026-11-27: full screens with their buttons pinned at the bottom.
-    isPromotionsRoute(pathname);
+    isPromotionsRoute(pathname) ||
+    // A layaway's detail and its abono receipt (CT-186, stage 4, 2026-12-04): the frames draw
+    // neither, and at 375px the floating «Registrar» and the scan button sat on top of the «Pagos»
+    // cards. Must match `enAsistenteDeVenta` in app-main.tsx.
+    pathname.startsWith("/apartados");
 
   // EL RESUMEN SÍ LLEVA EL FLOTANTE, desde el 2026-10-18 y a petición del
   // dueño: «en la pantalla final de transacción exitosa se debe ver el botón
@@ -529,7 +533,12 @@ function MobileNavBar({ onRegistrar }: { onRegistrar: () => void }) {
   // misma razón que `(?!nuevo)` en la línea de al lado: `/ventas/nueva` ya
   // sale por `enAsistenteDeVenta`, y excluirlo aquí deja la intención legible
   // sin ir a buscar la otra bandera.
-  const enVentaRegistrada = /^\/ventas\/(?!nueva$)[^/]+$/.test(pathname);
+  // THE LAYAWAY JUST SET ASIDE (`/ventas/apartado/<id>`, CT-186) is the same end of the same
+  // flow, so it follows the same rule. It needs its own clause because it has two segments
+  // and `[^/]+$` stops at one. Measured on 2026-12-04 at 375px, scrolled to the end: the scan
+  // button (584-640) sat on its last row, «Si cancela» (584-604).
+  const enVentaRegistrada =
+    /^\/ventas\/(?!nueva$)[^/]+$/.test(pathname) || /^\/ventas\/apartado\/[^/]+$/.test(pathname);
 
   // ── REPORTES SE QUEDA SIN FLOTANTE, DESDE EL 2026-10-29 ─────────────
   //

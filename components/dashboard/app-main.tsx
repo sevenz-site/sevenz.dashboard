@@ -73,7 +73,11 @@ export function AppMain({ children }: { children: React.ReactNode }) {
     // «Personalizar catálogo» (CT-170), since 2026-11-15.
     isCatalogBrandingRoute(pathname) ||
     // Promociones (CT-184), since 2026-11-27: full screens with their buttons pinned at the bottom.
-    isPromotionsRoute(pathname);
+    isPromotionsRoute(pathname) ||
+    // A layaway's detail and its abono receipt (CT-186, stage 4, 2026-12-04): frames 3 to 21 draw
+    // neither the bar nor the floating «Registrar», and the detail ends in its own Abonar /
+    // Entregar buttons. Must match `enAsistenteDeVenta` in mobile-nav.tsx.
+    pathname.startsWith("/apartados");
   // "/profile" since 2026-11-02: must match MobileNavBar, which stops drawing
   // the bar there (see `enMiNegocio` in mobile-nav.tsx).
   //
