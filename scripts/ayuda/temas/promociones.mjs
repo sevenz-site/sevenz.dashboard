@@ -1,12 +1,12 @@
 // «Hacer una promoción» (CT-184, v0.15.0), on the demo business, end to end: the catalogue's
-// menu, the three steps of the wizard, the customer's catalogue with the discount, and the
+// «Promociones» card, the three steps of the wizard, the customer's catalogue with the discount, and the
 // detail with «Finalizar promoción».
 //
 // WRITES in dev: step 6 activates a real campaign on the demo business, because steps 7 and 8
 // can only be photographed with one running. The `finally` deletes it BY ID, so the demo ends
 // with no campaign, as `seed-demo.mjs` left it. It refuses to start if the demo already has
 // one: only one can run at a time, and it would not be this script's to delete.
-import { go, click, type, shot, js, sleep, openMenu, escape, clearPopups, waitFor } from "../lib.mjs";
+import { go, click, type, shot, js, sleep, clearPopups, waitFor } from "../lib.mjs";
 import { M } from "./_m.mjs";
 import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
@@ -25,12 +25,10 @@ const NAME_INPUT = "document.querySelector(\"input[placeholder='Ej. Black Friday
 const PERCENT_INPUT = "document.querySelector(\"input[aria-label='Porcentaje de descuento']\")";
 let created = null;
 try {
-  // 1. The way in: the catalogue's ⋮ menu.
+  // 1. The way in: the purple «Promociones» card next to «Pedidos». It was an item of the
+  // catalogue's ⋮ menu until 2026-12-11, when the owner moved it to a card (frame 2607:22169).
   await go("/productos", 6000);
-  await openMenu("Más opciones");
-  await shot(S, 1, "Promociones", { blur: false });
-  await escape();
-  await sleep(400);
+  await shot(S, 1, `js:document.querySelector('a[href="/productos/promociones"]')`, { pad: 6 });
 
   // 2. The list, empty.
   await go("/productos/promociones", 6000);
