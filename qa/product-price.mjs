@@ -37,7 +37,7 @@ import {
   VE_PRICE_CURRENCIES,
   formatPriceAmount,
 } from "../lib/products/price.ts";
-import { margenesPorMoneda } from "../lib/products/margin-price.ts";
+import { costoDeLaFicha, margenesPorMoneda, preciosDelBloque, textoDeMargenes } from "../lib/products/margin-price.ts";
 
 const filas = [];
 function check(nombre, pasa, detalle) {
@@ -200,6 +200,24 @@ check(
 check(
   "6l. sin costo, ningún margen",
   margenesPorMoneda(null, "USD", { USD: 50, EUR: 55 }, TASAS).length === 0,
+);
+check(
+  "6m. el bloque cuenta la base y lo fijado de sus monedas; una moneda quitada no entra",
+  JSON.stringify(preciosDelBloque({ amount: 50, currency: "USD" }, { EUR: 55, COP: 9000 }, ["USD", "EUR"])) ===
+    JSON.stringify({ EUR: 55, USD: 50 }),
+  JSON.stringify(preciosDelBloque({ amount: 50, currency: "USD" }, { EUR: 55, COP: 9000 }, ["USD", "EUR"])),
+);
+check(
+  "6n. costo de la ficha: «otra moneda» o costo cero no dan margen",
+  costoDeLaFicha({ cost: 10, cost_currency: "OTHER" }) === null &&
+    costoDeLaFicha({ cost: 0, cost_currency: "USD" }) === null &&
+    JSON.stringify(costoDeLaFicha({ cost: "10.5", cost_currency: "EUR" })) ===
+      JSON.stringify({ amount: 10.5, currency: "EUR" }),
+);
+check(
+  "6o. la fila se escribe «400 % en $ · 450 % en €»",
+  textoDeMargenes([{ moneda: "USD", pct: 400 }, { moneda: "EUR", pct: 450 }], (n) => `${n} %`) ===
+    "400 % en $ · 450 % en €",
 );
 
 // ── 7. El parser de cantidades, que ya rompió el dinero una vez ──────────

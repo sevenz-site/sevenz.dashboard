@@ -1,5 +1,6 @@
 "use client";
 
+import { costoDeLaFicha } from "@/lib/products/margin-price";
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -274,6 +275,7 @@ export function ProductDetail({
         ) : null}
 
         <BloqueDePrecios
+          costo={costoDeLaFicha(product)}
           titulo="Venta al detal"
           margenLabel="Margen al detal"
           margen={product.margin_retail_pct == null ? null : Number(product.margin_retail_pct)}
@@ -289,6 +291,7 @@ export function ProductDetail({
             razón --repetir la etiqueta hace que los dos márgenes se lean como
             el mismo número puesto dos veces--. */}
         <BloqueDePrecios
+          costo={costoDeLaFicha(product)}
           titulo="Venta al mayor"
           margenLabel="Margen al mayor"
           margen={

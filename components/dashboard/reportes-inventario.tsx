@@ -1,5 +1,6 @@
 "use client";
 
+import { textoDeMargenes } from "@/lib/products/margin-price";
 import { forwardRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronRight, Package, PackageMinus, PackageX, TriangleAlert, Wallet } from "lucide-react";
@@ -332,7 +333,6 @@ function filasDeVendido(ds: { currency: string; amount: number }[]): FilaDeDiner
 }
 
 const pctDeMargen = (n: number) => `${n.toLocaleString("es-VE", { maximumFractionDigits: 1 })}%`;
-const SIMBOLO_DE_MONEDA: Record<string, string> = { USD: "$", EUR: "€", COP: "COP", VES: "Bs." };
 
 function GraficoDeProductos({
   filas,
@@ -850,11 +850,7 @@ export function ReportesInventario({
           // TWO PRICES, TWO PERCENTAGES on the same bar, cost's currency first: «400% en $ ·
           // 450% en €». Owner's choice of 2026-12-10. With one, the figure as it always read.
           detalle:
-            m.margenes.length > 1
-              ? m.margenes
-                  .map((x) => `${pctDeMargen(x.pct)} en ${SIMBOLO_DE_MONEDA[x.moneda] ?? x.moneda}`)
-                  .join(" · ")
-              : pctDeMargen(m.margenPct),
+            m.margenes.length > 1 ? textoDeMargenes(m.margenes, pctDeMargen) : pctDeMargen(m.margenPct),
         }))}
         sufijo=""
         vacio={
