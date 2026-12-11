@@ -380,7 +380,10 @@ try {
   const familiar = alNumero(TEL + "90")[0];
   const fichaDos = casos.find((x) => x.n === "familia dos");
   const { data: enlaceDos } = await admin.from("share_links").select("token").eq("client_id", fichaDos.id);
-  const tokenBoton = (familiar?.template?.components ?? []).find((c) => c.type === "button")?.parameters?.[0]?.text;
+  // Since MS-56 (2026-12-11) the button carries `<token>/w/<marker>`: the token is the part
+  // before the marker, and the marker has to be there or the bell never learns of the open.
+  const sufijoBoton = (familiar?.template?.components ?? []).find((c) => c.type === "button")?.parameters?.[0]?.text ?? "";
+  const tokenBoton = /\/w\/[A-Za-z0-9_-]{12}$/.test(sufijoBoton) ? sufijoBoton.split("/w/")[0] : null;
   check("B22b. ese único mensaje lleva el nombre, la cuota y el enlace de la ficha elegida, sin mezclar con la otra",
     params(familiar).client_name === PREFIJO + "familia dos" && params(familiar).days_overdue === "15" &&
       (enlaceDos ?? []).some((l) => l.token === tokenBoton),
