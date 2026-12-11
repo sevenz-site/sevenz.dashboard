@@ -83,6 +83,9 @@ export type PagoDeMoneda = {
   entryAmount: number | null;
   plazo: string;
   cuotas: string;
+  // The cuotas' dates typed by hand (owner's request of 2026-12-11, `lib/cuotas-dates.ts`).
+  // Optional: absent on drafts written before, which keeps the automatic dates.
+  cuotaDays?: number[] | null;
   usarPrevista: boolean;
   photoPath: string | null;
   description: string;

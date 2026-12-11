@@ -52,6 +52,7 @@ import {
   type EstadoDelPlazo,
   type LibroJuzgado,
 } from "@/lib/estado-del-plazo";
+import { cuotaDaysError } from "@/lib/cuotas-dates";
 import { telefonoLegible } from "@/lib/phone";
 import { mensajeDeError } from "@/lib/errores-legibles";
 import type { ClientSummary, LedgerCurrency, Movement } from "@/lib/types";
@@ -858,6 +859,7 @@ export async function cuentaDelCliente(clientId: string): Promise<CuentaDelClien
     pending: number;
     plazo_dias: number | null;
     cuotas: number | null;
+    cuota_days?: number[] | null;
   }[];
 
   const estadosDeFiado: Record<string, EstadoDelPlazo | null> = {};
@@ -872,6 +874,7 @@ export async function cuentaDelCliente(clientId: string): Promise<CuentaDelClien
       createdAt: m.created_at,
       plazoDias: m.plazo_dias,
       cuotas: m.cuotas,
+      cuotaDays: m.cuota_days ?? null,
       amount: Number(m.amount),
       pendiente,
     });
@@ -899,6 +902,7 @@ export async function cuentaDelCliente(clientId: string): Promise<CuentaDelClien
       pendiente: Number(c.pending),
       plazoDias: c.plazo_dias,
       cuotas: c.cuotas,
+      cuotaDays: c.cuota_days ?? null,
     })),
     daysSincePayment: resumen.days_since_payment ?? 0,
   });
@@ -1051,6 +1055,10 @@ export type CreditoDeVentaEntrada = {
   currency: PriceCurrency;
   plazoDias: number | null;
   cuotas: number | null;
+  // The cuotas' due days typed by hand (owner's request of 2026-12-11, `lib/cuotas-dates.ts`):
+  // one per cuota, whole days after the fiado, ascending, the last one equal to `plazoDias`.
+  // Absent or null: the automatic dates, as before.
+  cuotaDays?: number[] | null;
   // LA CASILLA «Aplicar tasa BCV prevista», y es una MARCA, no una cifra: el
   // navegador no manda ningún número, solo pide que se use la tasa que el
   // servidor ya tiene guardada. Si mandara el número, una petición hecha a
@@ -1829,6 +1837,17 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
         return rechazar("installments_invalid", "Para pactar cuotas hace falta un plazo que repartir.");
       }
     }
+    // Manual dates: the same rule the screen applies, and the term is the last one. Checked here
+    // and not only by the database's CHECK so the shopkeeper reads a sentence.
+    if (credito.cuotaDays != null) {
+      const dias = credito.cuotaDays;
+      const mal =
+        credito.cuotas == null
+          ? "Las fechas a mano son para un fiado en cuotas."
+          : (cuotaDaysError(dias, credito.cuotas) ??
+            (dias[dias.length - 1] !== credito.plazoDias ? "El plazo tiene que ser el de la última cuota." : null));
+      if (mal) return rechazar("installments_invalid", mal);
+    }
   }
 
   // ── LA ESCRITURA, Y SU ORDEN ────────────────────────────────────────
@@ -2001,6 +2020,9 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
         source: "manual",
         plazo_dias: credito?.plazoDias ?? null,
         cuotas: credito?.cuotas ?? null,
+        // ONLY WHEN THERE ARE MANUAL DATES: the column is migration 257's, and leaving the key out
+        // otherwise keeps every automatic fiado working on a database where 257 has not run.
+        ...(credito?.cuotaDays != null && credito.cuotas != null ? { cuota_days: credito.cuotaDays } : {}),
         sale_id: venta.id,
         paid_with_credit: cubiertoConSaldo(resto),
         rate_mode_used: sello.rateModeUsed,

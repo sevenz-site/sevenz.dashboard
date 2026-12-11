@@ -729,6 +729,9 @@ export function NuevaVenta({
             // Una sola cuota va como null: es lo mismo, y el `check` de la
             // migración `118` empieza en 2.
             cuotas: Number(k?.cuotas ?? "1") > 1 ? Number(k?.cuotas) : null,
+            // Dates typed by hand ride along only with cuotas (`PagoCampos` already sends the
+            // last one as the term).
+            cuotaDays: Number(k?.cuotas ?? "1") > 1 ? (k?.cuotaDays ?? null) : null,
             usarPrevista: k?.usarPrevista === true,
             photoPath: k?.photoPath ?? null,
             description: k?.description ?? "",

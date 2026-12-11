@@ -41,6 +41,7 @@ export type Movement = {
   // payment, and that is every row stored before 2026-10-16. Only a charge with
   // a plazo can carry it -- the check constraint refuses anything else.
   cuotas: number | null;
+  cuota_days?: number[] | null;
   // The old debt a new client is born with (migration `167`). Optional:
   // until that migration has run the column is absent, and the row is drawn
   // as an ordinary fiado.

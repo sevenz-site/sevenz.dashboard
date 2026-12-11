@@ -81,7 +81,7 @@ export default async function ConfirmarFiadoPage({
   const { data: mov } = await supabase
     .from("movements")
     .select(
-      "id, client_id, type, amount, currency, description, plazo_dias, cuotas, created_at, sale_id, photo_path, entry_currency, entry_amount, exchange_rate_used, transaction_code, clients!inner(id, name, owner_id)",
+      "id, client_id, type, amount, currency, description, plazo_dias, cuotas, cuota_days, created_at, sale_id, photo_path, entry_currency, entry_amount, exchange_rate_used, transaction_code, clients!inner(id, name, owner_id)",
     )
     .eq("id", movementId)
     .is("deleted_at", null)
@@ -279,6 +279,7 @@ export default async function ConfirmarFiadoPage({
             createdAt={mov.created_at as string}
             plazoDias={mov.plazo_dias as number}
             cuotas={mov.cuotas as number}
+            cuotaDays={(mov.cuota_days as number[] | null) ?? null}
             amount={Number(mov.amount)}
             // WHAT IS ALREADY PAID, so the cuotas this abono is about to pay are the ones still
             // open. Until 2026-11-22 nothing was passed and every cuota read unpaid.

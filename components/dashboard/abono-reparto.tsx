@@ -369,6 +369,7 @@ export function AbonoReparto({
         createdAt: f.fecha,
         plazoDias: f.plazoDias,
         cuotas: f.cuotas,
+        cuotaDays: f.cuotaDays ?? null,
         amount: f.amount,
         pendiente: f.pending,
         currency: (f.currency ?? null) as LedgerCurrency | null,

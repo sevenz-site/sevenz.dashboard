@@ -46,6 +46,7 @@ type SharedMovement = {
   needs_review: boolean;
   plazo_dias: number | null;
   cuotas: number | null;
+  cuota_days?: number[] | null;
   // A QUÉ FIADO SE DIRIGIÓ ESTE ABONO, `null` si no se dirigió a ninguno.
   // Lo manda `get_shared_balance` desde la `126`. Decide si la fila sale en
   // el historial: un abono dirigido vive dentro de su fiado.
@@ -243,6 +244,7 @@ export function MovementHistoryList({
                         createdAt: m.created_at,
                         plazoDias: m.plazo_dias,
                         cuotas: m.cuotas,
+                        cuotaDays: m.cuota_days ?? null,
                         amount: Number(m.amount),
                         pendiente: pendienteDelFiado,
                       })?.toISOString() ?? null,

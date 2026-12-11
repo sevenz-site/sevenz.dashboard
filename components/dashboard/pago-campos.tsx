@@ -36,13 +36,14 @@ import { AttachmentUploader } from "@/components/dashboard/attachment-uploader";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { conHoy } from "@/lib/exchange-rate/format";
 import { CuotasSelect } from "@/components/dashboard/cuotas-select";
+import { CuotasCalendario } from "@/components/dashboard/cuotas-calendario";
+import { cuotaDaysError } from "@/lib/cuotas-dates";
 import { PlazoPagoSelect } from "@/components/dashboard/plazo-pago-select";
 import { useGroupedAmount } from "@/hooks/use-grouped-amount";
 import { MetodoDePagoField } from "@/components/dashboard/metodo-de-pago-field";
 import type { PaymentMethod } from "@/lib/payments/methods";
 import { FALTA_METODO, mostrarCampoDeMetodo } from "@/lib/payments/required-method";
 import { formatCalendarDate } from "@/lib/format";
-import { Fecha } from "@/components/fecha";
 import { DEFAULT_PLAZO_PAGO } from "@/lib/types";
 import {
   formatAmountForInput,
@@ -120,6 +121,10 @@ export type Registro = {
   // pactar y el servidor los ignora porque no escribe ningún cargo.
   plazo: string;
   cuotas: string;
+  // The cuotas' due days typed by hand, as whole days after the fiado is written; the last is
+  // the term (owner's request of 2026-12-11, see `lib/cuotas-dates.ts`). Null or absent: the
+  // automatic dates. Optional so a draft saved before it reopens.
+  cuotaDays?: number[] | null;
   usarPrevista: boolean;
   // El comprobante. Va a `sale_payments.photo_path` si hubo cobro, y a
   // `movements.photo_path` del cargo si quedó deuda.
@@ -363,7 +368,13 @@ export function PagoCampos({
     inicial?.photoPath ?? null,
   );
   const [plazo, setPlazo] = useState(inicial?.plazo ?? DEFAULT_PLAZO_PAGO);
-  const [cuotas, setCuotas] = useState(inicial?.cuotas ?? "1");
+  const [cuotas, setCuotasElegidas] = useState(inicial?.cuotas ?? "1");
+  // Manual dates belong to one term and one number of cuotas: changing either drops them.
+  const [cuotaDays, setCuotaDays] = useState<number[] | null>(inicial?.cuotaDays ?? null);
+  const setCuotas = (v: string) => {
+    setCuotasElegidas(v);
+    setCuotaDays(null);
+  };
   const [descripcion, setDescripcion] = useState(inicial?.description ?? "");
   // THE METHOD THE SHOPKEEPER PICKED, or null while he has not touched the field. While null, the
   // field shows the default for the currency being typed: Pago móvil for bolívares, Efectivo for
@@ -462,7 +473,9 @@ export function PagoCampos({
   // `>= 0` Y NO SOLO `!deMas`: `parseAmount` devuelve el número tal cual, así
   // que un «-5» escrito a mano pasaría como un pago negativo. Esa puerta se
   // queda cerrada.
-  const listo = enElLibro >= 0 && !deMas && !fiadoSinDeuda;
+  // Dates typed by hand that cannot be saved hold the button; the table says why.
+  const fechasMal = !esContado && cuotaDays != null && cuotaDaysError(cuotaDays, Number(cuotas) || 1) != null;
+  const listo = enElLibro >= 0 && !deMas && !fiadoSinDeuda && !fechasMal;
 
   // NO MONEY TODAY, NO METHOD: a fiado with nothing paid has nothing that arrived.
   const hayCobro = enElLibro > 0;
@@ -489,6 +502,9 @@ export function PagoCampos({
   const calendario = esContado
     ? []
     : calendarioDeCuotas(debe, plazoDias, Number(cuotas) || 1);
+  // Manual dates only count while their table is on screen: a fiado with a term and more than
+  // one cuota. Anything else sends the automatic dates, as before.
+  const conFechasAMano = !esContado && plazoDias != null && calendario.length > 1 && cuotaDays != null;
 
   // TOCAR UN CHIP ES ESCRIBIR EN EL MONTO, porque el chip es la consecuencia.
   //
@@ -862,6 +878,7 @@ export function PagoCampos({
             value={plazo}
             onValueChange={(v) => {
               setPlazo(v);
+              setCuotaDays(null);
               // Sin plazo no hay nada que repartir, así que las cuotas
               // vuelven a pago único — el `check` de la `118` lo exige, y
               // si no, el campo se esconde con un número dentro que nadie
@@ -880,24 +897,15 @@ export function PagoCampos({
                   solo cuando hay plazo: sin fecha, una tabla de vencimientos
                   son tres rayas. */}
           {plazoDias != null && calendario.length > 1 ? (
-            <div className="flex flex-col gap-2 rounded-[10px] border p-3">
-              <div className="flex gap-2 text-sm">
-                <span className="w-4">#</span>
-                <span className="flex-1">Vence</span>
-                <span className="flex-1 text-right">Monto</span>
-              </div>
-              {calendario.map((c) => (
-                <div key={c.numero} className="flex items-center gap-2 text-xs">
-                  <span className="w-4 tabular-nums">{c.numero}</span>
-                  <span className="min-w-0 flex-1">
-                    {c.vence ? <Fecha iso={c.vence} /> : "—"}
-                  </span>
-                  <span className="flex-1 text-right tabular-nums">
-                    {formatPriceAmount(c.monto, moneda)}
-                  </span>
-                </div>
-              ))}
-            </div>
+            <CuotasCalendario
+              monto={debe}
+              moneda={moneda}
+              plazoDias={plazoDias}
+              cuotas={calendario.length}
+              dias={cuotaDays}
+              onDiasChange={setCuotaDays}
+              idPrefix={`pago-${moneda}`}
+            />
           ) : null}
         </>
       ) : null}
@@ -957,8 +965,11 @@ export function PagoCampos({
             // cuando no hay deuda que pactar, porque entonces no escribe
             // ningún cargo. Limpiarlos aquí según el chip obligaría a
             // volver a elegirlos si el tendero baja el monto y lo sube.
-            plazo,
+            // With dates typed by hand the term is the last one (owner: «el plazo pasa a ser el
+            // día 40»), and the days travel with it.
+            plazo: conFechasAMano && cuotaDays ? String(cuotaDays[cuotaDays.length - 1]) : plazo,
             cuotas,
+            cuotaDays: conFechasAMano ? cuotaDays : null,
             // ONLY WHILE THE BOX IS ON SCREEN. Ticked and then the currency switched back to the
             // book's, the box disappears but the state stays true; sent anyway, it would seal the
             // fiado left over at the prevista with nothing on screen saying so.

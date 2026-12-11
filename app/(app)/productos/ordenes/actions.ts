@@ -91,6 +91,8 @@ export type PagoDeMonedaEntrada = {
   entryAmount: number | null;
   plazo: string;
   cuotas: string;
+  // The cuotas' dates typed by hand, as `Registro.cuotaDays` (owner's request of 2026-12-11).
+  cuotaDays?: number[] | null;
   usarPrevista: boolean;
   photoPath: string | null;
   description: string;
@@ -348,6 +350,8 @@ async function registrarElPedido(
       currency: moneda as VentaEntrada["credito"][number]["currency"],
       plazoDias: plazoDias != null && Number.isFinite(plazoDias) ? plazoDias : null,
       cuotas: cuotas != null && Number.isFinite(cuotas) ? cuotas : null,
+      // Dates typed by hand (owner's request of 2026-12-11); `registrarVenta` checks them.
+      cuotaDays: cuotas != null ? (entrada.pago.cuotaDays ?? null) : null,
       usarPrevista: entrada.pago.usarPrevista,
       photoPath: entrada.pago.photoPath,
       description: entrada.pago.description || null,
