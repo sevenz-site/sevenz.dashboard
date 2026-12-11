@@ -467,6 +467,24 @@ export function ProductoFlujo({
     ),
   });
 
+  // A CURRENCY ADDED IN THIS VISIT CARRIES THE BASE'S NUMBER, not the base converted. Owner's
+  // request of 2026-12-10: typed $5 and added the euro, the app wrote €4,59, and he had to retype
+  // €5 on every product, «debería ser el mismo número para ambas» (the reason is written on
+  // `mismoNumero`, lib/products/price.ts).
+  //
+  // A MIRROR IS NEITHER PINNED NOR FOLLOWING THE RATE. It shows the base's text and moves with
+  // it while the base is typed, so changing $5 to $6 leaves €6 and not a stale €5. Typing in it
+  // pins it, as before; emptying a pinned one brings it back here rather than to the rate. On
+  // save it is written as a typed price (`fijosParaGuardar`), which is what makes the catalogue
+  // charge €5: a currency with no typed price is priced at the rate everywhere else.
+  //
+  // ONLY WHAT IS ADDED OR EMPTIED IN THIS VISIT. A product saved before keeps its euro following
+  // the rate until the owner types in it: owner's decision of 2026-12-10, «Se quedan como están».
+  const [espejo, setEspejo] = useState<Record<PriceTier, PriceCurrency[]>>({
+    retail: [],
+    wholesale: [],
+  });
+
   // UN PRODUCTO NUEVO NACE PUBLICADO EN LOS DOS ESCALONES. Decisión del dueño
   // el 2026-10-10, y va de la mano con que la tarjeta del cliente enseñe el
   // precio más bajo: el caso corriente es querer que se vea.
@@ -631,10 +649,24 @@ export function ProductoFlujo({
   // segunda dejó claro lo que quería — «un producto puede tener los tres
   // precios al detal pero solo uno al mayor».
   function agregarMoneda(tier: PriceTier, c: PriceCurrency) {
+    if (currencies[tier].includes(c)) return;
     setCurrencies((prev) =>
       prev[tier].includes(c) ? prev : { ...prev, [tier]: [...prev[tier], c] },
     );
+    // Same number as the base, not converted: see `espejo`.
+    setEspejo((e) => (e[tier].includes(c) ? e : { ...e, [tier]: [...e[tier], c] }));
   }
+
+  // What the save and the review read as typed: the pinned prices plus every mirror, written
+  // with the base's own text.
+  const fijosParaGuardar = (tier: PriceTier): Partial<Record<PriceCurrency, string>> => {
+    const precio = tier === "retail" ? priceRetail : priceWholesale;
+    const base = baseDe(tier);
+    const espejos = espejo[tier].filter(
+      (c) => c !== base && currencies[tier].includes(c) && !estaDesvinculada(fixed[tier], c),
+    );
+    return { ...fixed[tier], ...Object.fromEntries(espejos.map((c) => [c, precio])) };
+  };
 
   // QUITAR LA BASE NO PUEDE DEJAR EL NUMERO QUIETO, y esto es dinero.
   //
@@ -657,8 +689,10 @@ export function ProductoFlujo({
     if (c === baseActual) {
       const precio = tier === "retail" ? priceRetail : priceWholesale;
       const fijado = (fixed[tier][nuevaBase] ?? "").trim();
-      let trasladado = fijado;
-      if (trasladado === "") {
+      // A mirror already holds the base's number, so it is carried over as it is.
+      const esEspejo = espejo[tier].includes(nuevaBase) && !estaDesvinculada(fixed[tier], nuevaBase);
+      let trasladado = esEspejo ? precio : fijado;
+      if (trasladado === "" && !esEspejo) {
         const n = parseTypedAmount(precio);
         const conv =
           n == null || !rates
@@ -676,6 +710,10 @@ export function ProductoFlujo({
       if (c === baseActual) delete next[nuevaBase];
       return { ...f, [tier]: next };
     });
+    setEspejo((e) => ({
+      ...e,
+      [tier]: e[tier].filter((x) => x !== c && !(c === baseActual && x === nuevaBase)),
+    }));
     setCurrencies((prev) => ({ ...prev, [tier]: siguientes }));
   }
 
@@ -693,8 +731,8 @@ export function ProductoFlujo({
     // saliendo en el catálogo de mayorista con su precio de siempre.
     priceRetail: ventaRetail ? priceRetail || null : null,
     priceWholesale: ventaWholesale ? priceWholesale || null : null,
-    fixedRetail: ventaRetail ? fixed.retail : {},
-    fixedWholesale: ventaWholesale ? fixed.wholesale : {},
+    fixedRetail: ventaRetail ? fijosParaGuardar("retail") : {},
+    fixedWholesale: ventaWholesale ? fijosParaGuardar("wholesale") : {},
     cost: cost || null,
     costCurrency: cost.trim() === "" ? null : costCurrency,
     // Nada lo escribe desde el 2026-10-10. Ver la migración 089.
@@ -1071,6 +1109,10 @@ export function ProductoFlujo({
               onMarginChange={setMarginRetail}
               fixed={fixed.retail}
               onFixedChange={(next) => setFixed((f) => ({ ...f, retail: next }))}
+              espejo={espejo.retail}
+              onEspejo={(c) =>
+                setEspejo((e) => (e.retail.includes(c) ? e : { ...e, retail: [...e.retail, c] }))
+              }
               ultimaTecleada={ultimaTecleada.retail}
               onTyped={(c) => setUltimaTecleada((u) => (u.retail === c ? u : { ...u, retail: c }))}
             />
@@ -1091,6 +1133,10 @@ export function ProductoFlujo({
               onMarginChange={setMarginWholesale}
               fixed={fixed.wholesale}
               onFixedChange={(next) => setFixed((f) => ({ ...f, wholesale: next }))}
+              espejo={espejo.wholesale}
+              onEspejo={(c) =>
+                setEspejo((e) => (e.wholesale.includes(c) ? e : { ...e, wholesale: [...e.wholesale, c] }))
+              }
               ultimaTecleada={ultimaTecleada.wholesale}
               onTyped={(c) =>
                 setUltimaTecleada((u) => (u.wholesale === c ? u : { ...u, wholesale: c }))
@@ -1214,7 +1260,7 @@ export function ProductoFlujo({
           ventaRetail={ventaRetail}
           ventaWholesale={ventaWholesale}
           currencies={currencies}
-          fixed={fixed}
+          fixed={{ retail: fijosParaGuardar("retail"), wholesale: fijosParaGuardar("wholesale") }}
           priceRetail={priceRetail}
           priceWholesale={priceWholesale}
           // THE MARGIN COMES DOWN COMPUTED, not as the select's own value.
@@ -1602,6 +1648,8 @@ function TierSection({
   rates,
   fixed,
   onFixedChange,
+  espejo,
+  onEspejo,
   ultimaTecleada,
   onTyped,
   disabled,
@@ -1627,6 +1675,9 @@ function TierSection({
   rates: BolivarRates | null;
   fixed: Partial<Record<PriceCurrency, string>>;
   onFixedChange: (next: Partial<Record<PriceCurrency, string>>) => void;
+  // Currencies that carry the base's number (see `espejo` in the editor).
+  espejo: PriceCurrency[];
+  onEspejo: (c: PriceCurrency) => void;
   // Held by the parent so the review and the save read the same currency after this step
   // unmounts. `null` means none typed yet in this visit.
   ultimaTecleada: PriceCurrency | null;
@@ -1797,6 +1848,8 @@ function TierSection({
         rates={rates}
         fixed={fixed}
         onFixedChange={onFixedChange}
+        espejo={espejo}
+        onEspejo={onEspejo}
         onTyped={onTyped}
         disabled={disabled}
       />
@@ -1872,6 +1925,8 @@ function PriceRows({
   rates,
   fixed,
   onFixedChange,
+  espejo,
+  onEspejo,
   onTyped,
   disabled,
 }: {
@@ -1885,6 +1940,8 @@ function PriceRows({
   rates: BolivarRates | null;
   fixed: Partial<Record<PriceCurrency, string>>;
   onFixedChange: (next: Partial<Record<PriceCurrency, string>>) => void;
+  espejo: PriceCurrency[];
+  onEspejo: (c: PriceCurrency) => void;
   // Which currency was typed last, so the margin above can read its price.
   onTyped: (c: PriceCurrency) => void;
   disabled: boolean;
@@ -1933,7 +1990,10 @@ function PriceRows({
         // descarta los importes nulos o no positivos, así que una clave con el
         // texto vacío no guarda ninguna fila. No hacía falta tocarlo.
         const manual = estaDesvinculada(fixed, currency);
-        const calculado = calculadoDe(currency, base, basePrice, rates);
+        // A MIRROR SHOWS THE BASE'S OWN TEXT, the same number and not the base converted.
+        // Owner's request of 2026-12-10; see `espejo` in the editor.
+        const enEspejo = !esBase && !manual && espejo.includes(currency);
+        const calculado = enEspejo ? basePrice : calculadoDe(currency, base, basePrice, rates);
         const mostrado = manual ? parseTypedAmount(fixed[currency] ?? "") : calculado;
         const bs = enBolivares(mostrado, currency);
 
@@ -1974,7 +2034,9 @@ function PriceRows({
                 ? price
                 : manual
                   ? (fixed[currency] ?? "")
-                  : calculado == null
+                  : enEspejo
+                    ? price
+                    : calculado == null
                     ? ""
                     : formatAmountForInput(calculado, { miles: true })
             }
@@ -1993,6 +2055,9 @@ function PriceRows({
                     const next = { ...fixed };
                     delete next[currency];
                     onFixedChange(next);
+                    // EMPTIED, IT GOES BACK TO THE BASE'S NUMBER, not to the rate (2026-12-10):
+                    // relinking to the rate is what wrote the €4,59 the owner asked to stop.
+                    onEspejo(currency);
                   }
             }
             // LA EQUIVALENCIA VA DEBAJO DE CADA MONEDA, del frame 1192:4185.
