@@ -2,12 +2,17 @@
 
 import { trackServer } from "@/lib/mixpanel-server";
 import { flowContext, moneyProps, paymentForm, type FlowInput } from "@/lib/analytics/amounts";
-import type { DeleteRejectionReason, LayawayRejectionReason, SaleRejectionReason } from "@/lib/analytics/events";
+import type {
+  DeleteRejectionReason,
+  LayawayRejectionReason,
+  RestoreRejectionReason,
+  SaleRejectionReason,
+} from "@/lib/analytics/events";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { sendLayawayCreated } from "@/lib/whatsapp/layaway-notices";
 import { createClient } from "@/lib/supabase/server";
-import { recalcularSelloDelPedido } from "@/lib/orders/monedas-pendientes";
+import { recalcularSelloDelPedido, ventaChocaConElPedido } from "@/lib/orders/monedas-pendientes";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
 import { guardarPermisoDeclarado } from "@/lib/whatsapp/declared-consent";
 import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
@@ -2801,6 +2806,133 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
 }
 
 // ===========================================================================
+// RESTAURAR UNA VENTA ELIMINADA QUE NO DEJÓ MOVIMIENTOS
+// ===========================================================================
+//
+// CT-105, owner's request of 2026-12-10: «Ajústalo para que notifique», for a cash sale deleted
+// without a word in the bell. Its notice (`sale_deletions`, migration 252) carries «Restaurar», and
+// this is what that button runs. A sale that left a fiado comes back through `restoreMovement`.
+//
+// WHAT COMES BACK. The sale, which is one update: its lines and payments were never deleted. The
+// stock is taken off the shelf again by the trigger of migration 163, clamped at zero. If the sale
+// came from an order, the order is sealed again, the half that `restoreMovement` explains: without
+// it the order would read «pendiente» with its sale alive and could be charged twice.
+//
+// WHAT REFUSES IT, mirroring `restoreMovement`: a paused account, a client deleted or in the trash,
+// and an order registered again in the meantime (`ventaChocaConElPedido`).
+export async function restaurarVenta(
+  avisoId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
+
+  const rechazar = (reason: RestoreRejectionReason, error: string) => {
+    trackServer("Transaction Restore Rejected", user.id, { reason }, user.email);
+    return { ok: false as const, error };
+  };
+
+  if (!(await puedeEscribir(supabase, user.id))) return rechazar("paused_account", MENSAJE_CUENTA_PAUSADA);
+
+  // OWNERSHIP IN CODE, not only RLS: `avisoId` comes from the browser.
+  const { data: aviso } = await supabase
+    .from("sale_deletions")
+    .select("id, sale_id, restored_at")
+    .eq("id", avisoId)
+    .eq("owner_id", user.id)
+    .maybeSingle();
+  if (!aviso) return rechazar("not_found", "No encontramos esa venta eliminada.");
+
+  const { data: venta } = await supabase
+    .from("sales")
+    .select("id, client_id, catalog_order_id, deleted_at, clients!inner(trashed_at, deleted_at)")
+    .eq("id", aviso.sale_id as string)
+    .eq("owner_id", user.id)
+    .maybeSingle();
+  if (!venta) return rechazar("not_found", "No encontramos esa venta eliminada.");
+
+  // A SECOND TAP, or a restore from another tab: the sale is already alive. The notice is closed
+  // and the answer is success, because what the shopkeeper asked for is true.
+  if (aviso.restored_at || !venta.deleted_at) {
+    await supabase
+      .from("sale_deletions")
+      .update({ restored_at: new Date().toISOString() })
+      .eq("id", avisoId)
+      .is("restored_at", null);
+    return { ok: true };
+  }
+
+  const cliente = venta.clients as unknown as { trashed_at: string | null; deleted_at: string | null };
+  if (cliente.deleted_at) {
+    return rechazar("client_deleted", "Ese cliente se eliminó, así que esta venta no se puede restaurar.");
+  }
+  if (cliente.trashed_at) {
+    return rechazar(
+      "client_trashed",
+      "Este cliente está en la papelera. Restáuralo primero y vuelve a restaurar esta venta.",
+    );
+  }
+
+  if (
+    venta.catalog_order_id &&
+    (await ventaChocaConElPedido(supabase, venta.id as string, venta.catalog_order_id as string))
+  ) {
+    return rechazar(
+      "order_registered_again",
+      "Ese pedido ya se volvió a registrar, así que esta venta no se puede restaurar.",
+    );
+  }
+
+  // A FILTER THAT MATCHES NOTHING IS NOT A SUCCESS: `.select` says how many rows came back.
+  const { data: revividas, error: errorVenta } = await supabase
+    .from("sales")
+    .update({ deleted_at: null })
+    .eq("id", venta.id as string)
+    .eq("owner_id", user.id)
+    .not("deleted_at", "is", null)
+    .select("id");
+  if (errorVenta) return rechazar("db_error", mensajeDeError("restaurar la venta", errorVenta, "restaurarVenta"));
+  if (!revividas || revividas.length === 0) {
+    return rechazar("db_error", "No pudimos restaurar esa venta. Inténtalo de nuevo.");
+  }
+
+  if (venta.catalog_order_id) {
+    await recalcularSelloDelPedido(supabase, venta.catalog_order_id as string);
+    revalidatePath(`/productos/ordenes/${venta.catalog_order_id}`);
+    revalidatePath("/productos/ordenes");
+  }
+
+  await supabase
+    .from("sale_deletions")
+    .update({ restored_at: new Date().toISOString() })
+    .eq("id", avisoId)
+    .is("restored_at", null);
+
+  revalidatePath("/dashboard");
+  revalidatePath(`/clients/${venta.client_id}`);
+
+  // BUSINESS QUESTION (CT-105, 2026-12-11): «¿Los tenderos restauran las ventas de contado que
+  // eliminan?». Paired with `Sale Deleted` where `charges_deleted = 0`: if almost none come back,
+  // deleting is deliberate and the notice is mainly an audit trail (the reason it exists for
+  // employees, PL-52); if many come back, deleting by mistake is common and the delete
+  // confirmation needs to slow the shopkeeper down. Filed under the owner.
+  trackServer(
+    "Sale Restored",
+    user.id,
+    {
+      sale_id: venta.id as string,
+      client_id: venta.client_id as string,
+      from_order: Boolean(venta.catalog_order_id),
+      source: "notification",
+    },
+    user.email,
+  );
+  return { ok: true };
+}
+
+// ===========================================================================
 // ELIMINAR UNA VENTA
 // ===========================================================================
 //
@@ -2969,6 +3101,25 @@ export async function eliminarVenta(
     return rechazar("db_error", mensajeDeError("eliminar la venta", errorVenta, "eliminarVenta"));
   }
 
+  // A SALE THAT LEFT NO MOVEMENT LEAVES ITS OWN NOTICE (CT-105, migration 252). Owner's request of
+  // 2026-12-10, «Ajústalo para que notifique». Before this, deleting a cash sale left nothing in the
+  // bell and nothing to restore it from. A sale WITH movements is already noticed above, one row per
+  // movement, and that notice revives the sale; writing this one too would show the deletion twice.
+  //
+  // AFTER the sale update, because the table's insert policy only accepts a sale that is already
+  // deleted. And it does not fail the action, for the same reason as `movement_deletions` above: the
+  // sale is gone and the books are right; only the way back would be missing.
+  let avisoGuardado = false;
+  if ((movimientos ?? []).length === 0) {
+    const { error: errorAvisoVenta } = await supabase.from("sale_deletions").insert({
+      sale_id: saleId,
+      owner_id: user.id,
+      client_id: venta.client_id,
+    });
+    if (errorAvisoVenta) console.error("[venta] aviso de venta eliminada:", errorAvisoVenta.message);
+    else avisoGuardado = true;
+  }
+
   // UN RECÁLCULO FALLIDO TAMBIÉN DEVUELVE ERROR. Si esto no corre, el saldo
   // del cliente sigue contando lo que acaba de borrarse: la pantalla diría
   // que la venta se eliminó y el cliente seguiría debiendo por ella. Es el
@@ -3013,9 +3164,9 @@ export async function eliminarVenta(
   revalidatePath("/dashboard");
   revalidatePath(`/clients/${venta.client_id}`);
 
-  // HOW MANY SALES ARE DELETED, and how many of those cannot come back. A sale
-  // with no fiado leaves nothing to restore (`CT-105`), so `restorable` measures
-  // what closing that ficha is worth. Filed under the owner.
+  // HOW MANY SALES ARE DELETED, and how many of those cannot come back. Since CT-105 (2026-12-11)
+  // a sale with no fiado leaves its own notice, so `restorable` is false only when that notice
+  // failed to save: it now measures a fault, not a missing feature. Filed under the owner.
   const cuantos = (movimientos ?? []).length;
   trackServer(
     "Sale Deleted",
@@ -3025,7 +3176,7 @@ export async function eliminarVenta(
       client_id: venta.client_id as string,
       charges_deleted: cuantos,
       from_order: Boolean(venta.catalog_order_id),
-      restorable: cuantos > 0,
+      restorable: cuantos > 0 || avisoGuardado,
     },
     user.email,
   );

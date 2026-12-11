@@ -8,7 +8,7 @@ import type {
 } from "@/lib/analytics/events";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { recalcularSelloDelPedido } from "@/lib/orders/monedas-pendientes";
+import { recalcularSelloDelPedido, ventaChocaConElPedido } from "@/lib/orders/monedas-pendientes";
 import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
 import { mensajeDeError } from "@/lib/errores-legibles";
@@ -386,6 +386,30 @@ export async function restoreMovement(movementId: string): Promise<{ error: stri
       },
       user.email,
     );
+
+  // AN ORDER REGISTERED AGAIN BLOCKS THE REVIVAL OF ITS OLD SALE (CT-105, 2026-12-11). Found
+  // building the cash-sale restore: this door had the same hole. Deleting the sale of an order leaves
+  // it pending, the shopkeeper registers it again, and restoring the old fiado brought its sale back
+  // too: two live sales for one order, the customer charged twice. Asked only when the sale is
+  // deleted, since only then does this function revive it.
+  if (movement.type !== "return" && movement.sale_id) {
+    const { data: suVenta } = await supabase
+      .from("sales")
+      .select("catalog_order_id, deleted_at")
+      .eq("id", movement.sale_id)
+      .eq("owner_id", user.id)
+      .maybeSingle();
+    if (
+      suVenta?.deleted_at &&
+      suVenta.catalog_order_id &&
+      (await ventaChocaConElPedido(supabase, movement.sale_id as string, suVenta.catalog_order_id as string))
+    ) {
+      return rechazar(
+        "order_registered_again",
+        "Ese pedido ya se volvió a registrar, así que esta transacción no se puede restaurar.",
+      );
+    }
+  }
 
   if (movement.type === "return") {
     const { data, error } = await supabase.rpc("restaurar_devolucion", { p_movement_id: movementId });

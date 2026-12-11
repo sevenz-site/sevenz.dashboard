@@ -13,6 +13,7 @@ import { MovementDeletionDialog } from "@/components/dashboard/movement-deletion
 import type { NotificationItem } from "@/app/(app)/actions";
 import { restoreClient } from "@/app/(app)/clients/[id]/actions";
 import { restoreProduct } from "@/app/(app)/productos/actions";
+import { restaurarVenta } from "@/app/(app)/ventas/actions";
 import Link from "next/link";
 import { formatDisplayCurrency } from "@/lib/exchange-rate/format";
 import { formatCurrency, formatDocumentId } from "@/lib/format";
@@ -152,6 +153,8 @@ export function NotificationList({
                 </>
               ) : n.kind === "product_hidden" ? (
                 <ProductHideRow notification={n} />
+              ) : n.kind === "sale_deleted" ? (
+                <SaleDeletedRow notification={n} />
               ) : n.kind === "stock_alert" ? (
                 <>
                   {/* CT-162. The colours are the stock chip's: amber for «por
@@ -400,6 +403,74 @@ function ProductHideRow({
         <p className="font-medium">{label}</p>
         <p className="text-xs text-muted-foreground"><Fecha iso={n.occurredAt} formato="hora" /></p>
         {n.canRestore ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="mt-1.5 h-7"
+            disabled={busy}
+            onClick={() => void handleRestore()}
+          >
+            {busy ? "Restaurando…" : "Restaurar"}
+          </Button>
+        ) : null}
+      </div>
+    </>
+  );
+}
+
+// A DELETED SALE THAT LEFT NO MOVEMENT, CT-105 (owner's request of 2026-12-10, «Ajústalo para que
+// notifique»). Same shape as the movement notice above it, so the two read as one kind of thing:
+// red icon, «Se eliminó … de {cliente}», what it was and when. «Restaurar» is right on the row and
+// not behind «Ver», because a cash sale has nothing more to show than its total, and its detail
+// page does not open while the sale is deleted.
+//
+// Its own component for the same reason as `ProductHideRow`: it needs its own busy state.
+function SaleDeletedRow({
+  notification: n,
+}: {
+  notification: Extract<NotificationItem, { kind: "sale_deleted" }>;
+}) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [restored, setRestored] = useState(n.restored);
+
+  async function handleRestore() {
+    track("Notification Tapped", { notification_type: "sale_deleted", action: "restore" });
+    setBusy(true);
+    const result = await restaurarVenta(n.id);
+    setBusy(false);
+    if (!result.ok) {
+      if (avisarCuentaPausada(result.error)) return;
+      toast.error(result.error);
+      return;
+    }
+    setRestored(true);
+    toast.success("Venta restaurada");
+    router.refresh();
+  }
+
+  // One figure per ledger, never a sum across dollars and euros.
+  const montos = n.totals
+    .map((t) => (t.currency ? formatDisplayCurrency(t.amount, t.currency) : formatCurrency(t.amount)))
+    .join(" + ");
+
+  return (
+    <>
+      <RotateCcw
+        className={
+          restored
+            ? "mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+            : "mt-0.5 size-4 shrink-0 text-destructive"
+        }
+      />
+      <div className="min-w-0 flex-1">
+        <p className="font-medium">Se eliminó una venta de {n.clientName}</p>
+        <p className="text-xs text-muted-foreground">
+          De contado{montos ? ` · ${montos}` : ""} · <Fecha iso={n.occurredAt} formato="hora" />
+          {restored ? " · Restaurada" : ""}
+        </p>
+        {!restored && n.canRestore ? (
           <Button
             type="button"
             variant="outline"

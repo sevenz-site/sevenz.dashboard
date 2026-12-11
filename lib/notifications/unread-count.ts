@@ -33,6 +33,7 @@ export async function countUnreadNotifications(
     { data: productHides, error: productHideError },
     { data: unattendedOrders, error: ordersCountError },
     { data: unreadStockAlerts, error: stockAlertsCountError },
+    { data: saleDeletions, error: saleDeletionError },
   ] = await Promise.all([
     supabase.from("link_opens").select("id").is("read_at", null).limit(CAP),
     supabase
@@ -62,6 +63,8 @@ export async function countUnreadNotifications(
       .eq("status", "new")
       .limit(CAP),
     supabase.from("stock_alerts").select("id").eq("owner_id", ownerId).is("read_at", null).limit(CAP),
+    // CT-105, migration 252: a deleted sale that left no movement.
+    supabase.from("sale_deletions").select("id").eq("owner_id", ownerId).is("read_at", null).limit(CAP),
   ]);
 
   if (openError) console.error("getUnreadNotificationCount: link_opens query failed", openError);
@@ -74,6 +77,8 @@ export async function countUnreadNotifications(
     console.error("getUnreadNotificationCount: catalog_orders query failed", ordersCountError);
   if (stockAlertsCountError)
     console.error("getUnreadNotificationCount: stock_alerts query failed", stockAlertsCountError);
+  if (saleDeletionError)
+    console.error("getUnreadNotificationCount: sale_deletions query failed", saleDeletionError);
 
   return (
     (opens?.length ?? 0) +
@@ -82,6 +87,7 @@ export async function countUnreadNotifications(
     (hides?.length ?? 0) +
     (productHides?.length ?? 0) +
     (unattendedOrders?.length ?? 0) +
-    (unreadStockAlerts?.length ?? 0)
+    (unreadStockAlerts?.length ?? 0) +
+    (saleDeletions?.length ?? 0)
   );
 }

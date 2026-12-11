@@ -246,6 +246,8 @@ export const MANIFEST = {
     sale_lines: { via: "sale" },
     sale_payments: { via: "sale" },
     sales: { via: "owner" },
+    // 252 (CT-105): the bell notice of a deleted sale that left no movement.
+    sale_deletions: { via: "owner" },
     schema_migrations: { via: "none" },
     share_links: { via: "client" },
     subscription_events: { via: "owner" },
@@ -677,6 +679,9 @@ export const MANIFEST = {
     "app/(app)/ventas/actions.ts#registrarVenta": "cubierta: qa:venta-accion, fila 8a («cliente de OTRO dueño: rechazado»)",
     "app/(app)/ventas/actions.ts#resolverMostrador": "atacada",
     "app/(app)/ventas/actions.ts#resumenDeVenta": "atacada",
+    // CT-105: restores a deleted sale from its bell notice. The notice is read with
+    // `.eq("owner_id", user.id)` before anything moves.
+    "app/(app)/ventas/actions.ts#restaurarVenta": "cubierta: qa:venta-restaurar, fila 6 («el aviso de OTRO dueño: rechazado»)",
     "app/admin/actions.ts#runServiceChecks": "atacada",
     "app/admin/cuentas/actions.ts#accionBloquear": "atacada",
     "app/admin/cuentas/actions.ts#accionCambiarPlan": "atacada",

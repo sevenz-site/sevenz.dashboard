@@ -124,6 +124,8 @@ export type RestoreRejectionReason =
   | "already_returned"
   | "fiado_deleted"
   | "no_longer_fits"
+  // CT-105: the order this sale came from was registered again after the sale was deleted.
+  | "order_registered_again"
   | "db_error";
 
 // Every layaway door shares one list: the database answers them all with the same codes.
@@ -308,6 +310,14 @@ export type EventProps = {
     source: "notification";
   };
   "Transaction Restore Rejected": { reason: RestoreRejectionReason };
+  // CT-105: a sale with no fiado restored from its bell notice. Its business question is at the
+  // `trackServer` call in `restaurarVenta`.
+  "Sale Restored": {
+    sale_id: string;
+    client_id: string;
+    from_order: boolean;
+    source: "notification";
+  };
 
   // ── Layaways (CT-186, since 2026-12-04) ────────────────────────────────
   // Business question: the owner's request of 2026-11-04, «Todas las transacciones deben

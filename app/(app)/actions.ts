@@ -198,6 +198,21 @@ export type NotificationItem =
     }
   | {
       id: string;
+      kind: "sale_deleted";
+      occurredAt: string;
+      // CT-105, migration 252: a deleted sale that left no movement, so a cash sale.
+      saleId: string;
+      clientName: string;
+      // What was charged, one entry per ledger. A two-currency sale is two figures, never a sum.
+      // `currency` null is a Colombian business (`COP` in `sale_payments`).
+      totals: { currency: LedgerCurrency | null; amount: number }[];
+      restored: boolean;
+      // False once restored, and for a client deleted for good, which can never come back. A client
+      // in the trash keeps the button: the action answers «Restáuralo primero».
+      canRestore: boolean;
+    }
+  | {
+      id: string;
       kind: "stock_alert";
       occurredAt: string;
       productId: string;
@@ -233,6 +248,7 @@ export async function getNotifications(): Promise<NotificationItem[]> {
     { data: productHides, error: productHidesError },
     { data: orders, error: ordersError },
     { data: stockAlerts, error: stockAlertsError },
+    { data: saleDeletions, error: saleDeletionsError },
   ] = await Promise.all([
     supabase
       .from("link_opens")
@@ -312,6 +328,14 @@ export async function getNotifications(): Promise<NotificationItem[]> {
       .eq("owner_id", user.id)
       .order("created_at", { ascending: false })
       .limit(20),
+    // CT-105, migration 252. The payments ride along because the notice says how much was charged;
+    // `deleted_at` of the sale says whether «Restaurar» still means anything.
+    supabase
+      .from("sale_deletions")
+      .select("id, sale_id, client_id, deleted_at, restored_at, read_at, sales(deleted_at, sale_payments(currency, amount))")
+      .eq("owner_id", user.id)
+      .order("deleted_at", { ascending: false })
+      .limit(20),
   ]);
 
   if (opensError) console.error("getNotifications: link_opens query failed", opensError);
@@ -322,6 +346,7 @@ export async function getNotifications(): Promise<NotificationItem[]> {
     console.error("getNotifications: product_hides query failed", productHidesError);
   if (ordersError) console.error("getNotifications: catalog_orders query failed", ordersError);
   if (stockAlertsError) console.error("getNotifications: stock_alerts query failed", stockAlertsError);
+  if (saleDeletionsError) console.error("getNotifications: sale_deletions query failed", saleDeletionsError);
 
   const openRows = opens ?? [];
   const importRows = imports ?? [];
@@ -476,11 +501,23 @@ export async function getNotifications(): Promise<NotificationItem[]> {
     products: { name: string } | null;
   }[];
 
+  // Same cast as above: `sale_id` is a plain FK, so `sales` is one object.
+  const saleDeletionRows = (saleDeletions ?? []) as unknown as {
+    id: string;
+    sale_id: string;
+    client_id: string;
+    deleted_at: string;
+    restored_at: string | null;
+    read_at: string | null;
+    sales: { deleted_at: string | null; sale_payments: { currency: string; amount: number }[] | null } | null;
+  }[];
+
   const clientIds = [
     ...new Set([
       ...openRows.map((r) => r.client_id),
       ...deletionRows.map((r) => r.client_id),
       ...hideRows.map((r) => r.client_id),
+      ...saleDeletionRows.map((r) => r.client_id),
     ]),
   ];
   // Read from `clients`, not client_summary — a Papelera notification is about
@@ -526,6 +563,7 @@ export async function getNotifications(): Promise<NotificationItem[]> {
   const unreadHideIds = hideRows.filter((r) => !r.read_at).map((r) => r.id);
   const unreadProductHideIds = productHideRows.filter((r) => !r.read_at).map((r) => r.id);
   const unreadStockAlertIds = stockAlertRows.filter((r) => !r.read_at).map((r) => r.id);
+  const unreadSaleDeletionIds = saleDeletionRows.filter((r) => !r.read_at).map((r) => r.id);
   await Promise.all([
     unreadOpenIds.length > 0
       ? supabase.from("link_opens").update({ read_at: new Date().toISOString() }).in("id", unreadOpenIds)
@@ -556,6 +594,12 @@ export async function getNotifications(): Promise<NotificationItem[]> {
           .from("stock_alerts")
           .update({ read_at: new Date().toISOString() })
           .in("id", unreadStockAlertIds)
+      : null,
+    unreadSaleDeletionIds.length > 0
+      ? supabase
+          .from("sale_deletions")
+          .update({ read_at: new Date().toISOString() })
+          .in("id", unreadSaleDeletionIds)
       : null,
   ]);
 
@@ -709,6 +753,31 @@ export async function getNotifications(): Promise<NotificationItem[]> {
           quantity: Number(r.quantity),
         }),
       ),
+    // A notice whose sale row is gone (its client deleted, cascading) is skipped, same as a
+    // movement deletion with no movement left.
+    ...saleDeletionRows
+      .filter((r) => r.sales != null)
+      .map((r): NotificationItem => {
+        const client = clientById.get(r.client_id);
+        const porLibro = new Map<string, number>();
+        for (const p of r.sales!.sale_payments ?? []) {
+          porLibro.set(p.currency, (porLibro.get(p.currency) ?? 0) + Number(p.amount));
+        }
+        const restored = r.restored_at !== null || r.sales!.deleted_at === null;
+        return {
+          id: r.id,
+          kind: "sale_deleted",
+          occurredAt: r.deleted_at,
+          saleId: r.sale_id,
+          clientName: client?.name ?? "Cliente",
+          totals: [...porLibro].map(([currency, amount]) => ({
+            currency: currency === "USD" || currency === "EUR" ? currency : null,
+            amount: Math.round(amount * 100) / 100,
+          })),
+          restored,
+          canRestore: !restored && !client?.deleted_at,
+        };
+      }),
   ];
 
   return items

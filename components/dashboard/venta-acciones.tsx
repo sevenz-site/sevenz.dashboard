@@ -71,6 +71,11 @@ export function VentaAcciones({
   // después llega por la notificación del movimiento. Sin fiado no hay
   // movimiento, así que no hay notificación y no hay vuelta atrás desde la
   // app. Las dos cosas hay que decirlas antes, no después.
+  //
+  // Since CT-105 (2026-12-11) the second half is no longer true: a sale with no
+  // fiado leaves its own notice (`sale_deletions`, migration 252) and comes back
+  // from it. Both cases now say it can be restored; only the fiado case adds that
+  // the balance moves, because a cash sale does not touch it.
   const hayFiado = loQueSeLleva.some(
     (l) => l.toLowerCase().startsWith("fiado") || l.startsWith("Pagado con saldo a favor"),
   );
@@ -143,7 +148,7 @@ export function VentaAcciones({
           <p className="text-xs leading-relaxed text-muted-foreground">
             {hayFiado
               ? "El saldo de este cliente se recalcula. Podrás restaurarla después desde Notificaciones."
-              : "Esta venta no dejó ninguna deuda, así que no genera aviso para restaurarla: una vez eliminada no se puede recuperar desde la app."}
+              : "Podrás restaurarla después desde Notificaciones."}
           </p>
 
           <AlertDialogFooter>
