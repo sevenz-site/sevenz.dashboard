@@ -98,6 +98,9 @@ export default async function ReportesPage({
     tab?: string;
     // What a WhatsApp button carries instead of `#seccion` (see `ReportesAncla`).
     seccion?: string;
+    // `1` when a transaction's back arrow brings the owner back to the close he opened it from
+    // (`lib/transaction-origin.ts`): the sheet reopens at the level he left.
+    vuelta?: string;
     // Opens a sheet on arrival (the assistant's links). Read by the sheets, through
     // `useHojaDesdeLaUrl`; listed so the redirect below carries it.
     abrir?: string;
@@ -108,7 +111,7 @@ export default async function ReportesPage({
   }>;
 }) {
   const parametros = await searchParams;
-  const { periodo, desde, hasta, cliente, producto, proveedor, tab, seccion, export: exportado, motivo } =
+  const { periodo, desde, hasta, cliente, producto, proveedor, tab, seccion, vuelta, export: exportado, motivo } =
     parametros;
 
   // A WHATSAPP ADDRESS WHOSE BLOCK MOVED is sent on to where the block is now, with the rest of
@@ -501,6 +504,7 @@ export default async function ReportesPage({
           desgloseDeLaSemana={desgloseDeLaSemana}
           // The closes are cards that open a sheet (2026-12-09): none opens by itself, unless a
           // link landed on a close (the `cierre_mensual` WhatsApp lands on the month).
+          cierreDeVuelta={vuelta === "1"}
           cierreAbierto={
             seccion === "cierre-del-mes"
               ? "mes"

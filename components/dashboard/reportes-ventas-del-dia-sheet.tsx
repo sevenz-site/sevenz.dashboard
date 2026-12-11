@@ -10,6 +10,7 @@ import { foldForSearch } from "@/lib/search/fold";
 import { formatPriceAmount } from "@/lib/products/price";
 import { cn } from "@/lib/utils";
 import type { FilaDelDia } from "@/lib/reports/cierre-del-mes";
+import { withOrigin, type CierreDeVuelta } from "@/lib/transaction-origin";
 
 // WHAT «VER TODO» OPENED IN «CIERRE DEL DÍA»: TODAY'S SALES, ONE ROW PER SALE. Since 2026-12-09
 // the day card opens the close sheet (`reportes-cierres-sheet.tsx`), and this list sits there
@@ -39,8 +40,11 @@ export function ListaDeTransacciones({
   oculto,
   onElegir,
   vacio,
+  volver,
 }: {
   filas: FilaDelDia[];
+  /** The sheet this list is in, so the detail's back arrow returns to it (`lib/transaction-origin.ts`). */
+  volver?: CierreDeVuelta;
   oculto: boolean;
   /** Called when a row is tapped, before its detail opens: the sheet closes. */
   onElegir: () => void;
@@ -65,7 +69,8 @@ export function ListaDeTransacciones({
         visibles.map((f) => (
           <Link
             key={f.clave}
-            href={f.href}
+            // Only a transaction's detail reads `volver`; a layaway row keeps its own way back.
+            href={f.href.startsWith("/transacciones/") ? withOrigin(f.href, volver ?? null) : f.href}
             onClick={onElegir}
             className="flex items-center gap-3 rounded-[10px] border px-3 py-2.5 transition-colors active:bg-accent"
           >

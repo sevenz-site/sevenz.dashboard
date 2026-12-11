@@ -18,7 +18,7 @@ import {
   quitadasPorMoneda,
   unicaMonedaDelPedido,
 } from "@/lib/orders/pasos-del-registro";
-import { UserRound } from "lucide-react";
+import { DatosDelComprador, FilaDelComprador } from "@/components/dashboard/datos-del-comprador";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { WhatsappIcon } from "@/components/icons/whatsapp";
 import { readOwnerCountry } from "@/lib/owner-country";
@@ -51,21 +51,6 @@ import { PromoPrice } from "@/components/public/promo-price";
 // correcting the phone moves the WhatsApp consent, which is keyed by number
 // and not by client, and that decision is `CT-69` and still open. Showing them
 // already does what the shopkeeper needs today: know who to call.
-
-function Fila({
-  nombre,
-  children,
-}: {
-  nombre: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex items-baseline justify-between gap-3 py-1.5">
-      <span className="shrink-0 text-sm text-muted-foreground">{nombre}</span>
-      <span className="min-w-0 text-right text-sm font-medium">{children}</span>
-    </div>
-  );
-}
 
 export default async function OrdenPage({
   params,
@@ -354,29 +339,27 @@ export default async function OrdenPage({
           secas. Es la norma del 2026-10-25, escrita en `DESIGN-SYSTEM.md`
           después de que esto fallara tres veces: «V-21.054.832» y
           «E-21.054.832» son dos personas distintas. */}
-      <div className="flex flex-col rounded-[10px] border p-4">
-        <div className="flex items-center justify-between pb-2 pt-1">
-          <h2 className="text-base font-semibold">Datos del comprador</h2>
-          <UserRound className="size-5 shrink-0" aria-hidden="true" />
-        </div>
-        <Fila nombre="Nombre y apellido">{pedido.customer_name}</Fila>
-        <Fila nombre="Documento">
-          {pedido.customer_document
+      {/* THE SHARED CARD since 2026-12-11 (`datos-del-comprador.tsx`): the owner asked for the
+          transaction details to show the buyer with this card's look. Its two extra rows and the
+          match notice go inside it, as before. */}
+      <DatosDelComprador
+        nombre={pedido.customer_name}
+        documento={
+          pedido.customer_document
             ? formatDocumentId(pedido.customer_document, pedido.customer_document_type)
-            : "—"}
-        </Fila>
-        <Fila nombre="Teléfono">
-          {/* EL CRUDO, el que el cliente tecleó, igual que hacía la tarjeta
-              que había antes: el normalizado es dígitos pegados y lo usa
-              `wa.me`, no un ojo humano comparándolo con una agenda. */}
-          {pedido.customer_whatsapp_raw || pedido.customer_whatsapp || "—"}
-        </Fila>
-        <Fila nombre="Fecha de pedido">{cuando}</Fila>
+            : "—"
+        }
+        // EL CRUDO, el que el cliente tecleó, igual que hacía la tarjeta que había antes: el
+        // normalizado es dígitos pegados y lo usa `wa.me`, no un ojo humano comparándolo con una
+        // agenda.
+        telefono={pedido.customer_whatsapp_raw || pedido.customer_whatsapp || "—"}
+      >
+        <FilaDelComprador nombre="Fecha de pedido">{cuando}</FilaDelComprador>
         {/* "Notificaciones" and not "Avisos", "Aceptada" and not "Los
             aceptó": the owner's wording, 2026-10-16. */}
-        <Fila nombre="Notificaciones por WhatsApp">
+        <FilaDelComprador nombre="Notificaciones por WhatsApp">
           {pedido.wants_whatsapp_notices ? "Aceptada" : "Sin aceptar"}
-        </Fila>
+        </FilaDelComprador>
 
         {/* ── Y SI ESE COMPRADOR YA ESTÁ EN LA CUENTA, DENTRO ────────
             Frame `1704:14739`, leído el 2026-10-26: el aviso va DENTRO de la
@@ -397,7 +380,7 @@ export default async function OrdenPage({
             coincidencia={clienteDelPedido}
           />
         </div>
-      </div>
+      </DatosDelComprador>
 
       {/* CONTACTAR, right under "Datos del cliente" -- the owner's placement,
           2026-10-16. It is the action that section leads to: the shopkeeper

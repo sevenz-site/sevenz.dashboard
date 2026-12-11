@@ -78,6 +78,7 @@ import { percentLabel } from "@/lib/layaways/percent";
 import { joinWithY, retentionPhrase } from "@/lib/layaways/retention-phrase";
 import { formatPriceAmount, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
 import { dayLabel } from "@/lib/promotions/rules";
+import { withOrigin } from "@/lib/transaction-origin";
 
 export type LineaDelApartado = {
   id: string;
@@ -312,7 +313,8 @@ export function ApartadoDetalle({
               return (
                 <FilaMovimiento
                   key={e.saleId}
-                  href={`/transacciones/venta/${e.saleId}/${moneda.toLowerCase()}`}
+                  // Its back arrow returns to this layaway (2026-12-11, `lib/transaction-origin.ts`).
+                  href={withOrigin(`/transacciones/venta/${e.saleId}/${moneda.toLowerCase()}`, `apartado-${detalle.id}`)}
                   fecha={dia(e.createdAt)}
                   chip="Venta"
                   arriba={<span className="text-sm font-semibold">{e.label}</span>}

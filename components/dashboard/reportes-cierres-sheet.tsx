@@ -25,6 +25,8 @@ import { formatPriceAmount } from "@/lib/products/price";
 import { cn } from "@/lib/utils";
 import type { FilaDeTramo } from "@/lib/reports/cierres-por-tramo";
 import type { FilaDelDia } from "@/lib/reports/cierre-del-mes";
+import { guardarVueltaAlCierre, leerVueltaAlCierre } from "@/lib/reports/vuelta-al-cierre";
+import type { CierreDeVuelta } from "@/lib/transaction-origin";
 
 // THE SHEET BEHIND «VER SEMANAS» AND «VER DÍAS»: A CLOSE, OPENED INTO ITS PARTS.
 //
@@ -68,6 +70,12 @@ type Cargado =
   | Extract<Awaited<ReturnType<typeof cargarDiasDeLaSemana>>, { ok: true }>
   | Extract<Awaited<ReturnType<typeof cargarDiaDelCierre>>, { ok: true }>;
 
+const SECCION_DE_LA_HOJA: Record<"Cierre del día" | "Cierre de la semana" | "Cierre del mes", CierreDeVuelta> = {
+  "Cierre del día": "cierre-del-dia",
+  "Cierre de la semana": "cierre-de-la-semana",
+  "Cierre del mes": "cierre-del-mes",
+};
+
 function claveDe(n: NivelDeCierre): string {
   return n.tipo === "semanas"
     ? `m:${n.year}-${n.month}`
@@ -95,6 +103,8 @@ export function ReportesCierresSheet({
   country,
   oculto,
   abiertaAlInicio = false,
+  deVuelta = false,
+  onVuelta,
   onOpenChange,
   children,
 }: {
@@ -108,6 +118,10 @@ export function ReportesCierresSheet({
   oculto: boolean;
   /** A link landed on this close (the `cierre_mensual` WhatsApp lands on the month). */
   abiertaAlInicio?: boolean;
+  /** Back from a transaction opened here (`vuelta=1`): reopen at the level it was opened from. */
+  deVuelta?: boolean;
+  /** The month the sheet was on, for the month card's selector. */
+  onVuelta?: (mes: { year: number; month: number }) => void;
   onOpenChange?: (abierta: boolean) => void;
   children: React.ReactNode;
 }) {
@@ -115,6 +129,24 @@ export function ReportesCierresSheet({
   // The levels opened below the first. THE FIRST IS NOT KEPT HERE but read from `inicial`, so a
   // month picked in the selector changes it without a second copy to keep in step.
   const [bajadas, setBajadas] = useState<NivelDeCierre[]>([]);
+  // BACK FROM A TRANSACTION, the levels it was opened from (`lib/reports/vuelta-al-cierre.ts`).
+  // After mounting, because `sessionStorage` does not exist on the server: the first level shows
+  // for a moment, then the saved one with its skeleton while it loads.
+  useEffect(() => {
+    if (!abiertaAlInicio || !deVuelta) return;
+    const v = leerVueltaAlCierre(hoja);
+    if (!v) return;
+    if (v.mes) onVuelta?.(v.mes);
+    setBajadas(v.bajadas);
+    // Once, on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // A transaction tapped in the list: its detail's back arrow comes back to this sheet, here.
+  const volver = SECCION_DE_LA_HOJA[hoja];
+  const alElegir = () => {
+    guardarVueltaAlCierre(hoja, inicial, bajadas);
+    cerrar();
+  };
   const pila = [inicial, ...bajadas];
   const [cargados, setCargados] = useState<Record<string, Cargado>>({});
   const nivel = pila[pila.length - 1];
@@ -214,7 +246,8 @@ export function ReportesCierresSheet({
                 <ListaDeTransacciones
                   filas={nivel.filas}
                   oculto={oculto}
-                  onElegir={cerrar}
+                  onElegir={alElegir}
+                  volver={volver}
                   vacio={{
                     titulo: "Hoy no registraste nada",
                     subtitulo: "Aquí aparecerá cada venta, abono, fiado y devolución del día.",
@@ -300,7 +333,8 @@ export function ReportesCierresSheet({
                 <ListaDeTransacciones
                   filas={datos.filas}
                   oculto={oculto}
-                  onElegir={cerrar}
+                  onElegir={alElegir}
+                  volver={volver}
                   vacio={{
                     titulo: "Este día no registraste nada",
                     subtitulo: "Aquí aparece cada venta, abono, fiado y devolución del día.",
