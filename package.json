@@ -70,6 +70,8 @@
     "qa:puntaje-devoluciones": "node --experimental-strip-types --import ./analytics/register-hooks.mjs qa/puntaje-devoluciones.mjs",
     "qa:pedido-registro": "node --experimental-strip-types --import ./analytics/register-hooks.mjs qa/pedido-registro.mjs",
     "qa:cuotas": "node qa/cuotas.mjs",
+    "qa:cuotas-manuales": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/cuotas-manuales.mjs",
+    "qa:manual-cuota-days": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/manual-cuota-days.mjs",
     "qa:abono-dirigido": "node qa/abono-dirigido.mjs",
     "qa:venta": "node qa/sale-lines.mjs",
     "qa:venta-accion": "node qa/venta-accion.mjs",

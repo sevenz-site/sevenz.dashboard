@@ -82,6 +82,8 @@ export type CandidateRow = {
   ultimo_aviso: string | null;
   /** Normalized phone, the send gate's `recipient`. Absent on a database still on 218. */
   phone?: string | null;
+  /** The cuota dates set by hand, `movements.cuota_days`. Absent on a database before 257. */
+  cuota_days?: number[] | null;
 };
 
 export type NoticeKind = "soon" | "d7" | "d15";
@@ -171,6 +173,9 @@ export function planInstallmentNotices(rows: CandidateRow[], now: Date): PlanRes
       plazoDias: r.plazo_dias,
       cuotas: n,
       amount,
+      // Migration 257: a date set by hand is the date the notice counts from. A fiado with one
+      // payment has no list (the CHECK ties it to `cuotas`), so `n === 1` never reads one.
+      cuotaDays: n > 1 ? (r.cuota_days ?? null) : null,
       abonoInicial: pagadoDelFiado(amount, Number(r.pendiente ?? 0)),
       ahora: now,
     });
