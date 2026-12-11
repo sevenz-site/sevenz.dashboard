@@ -14,7 +14,12 @@ import { LINK_KIND_LABEL, checkExtraLink } from "@/lib/catalog/extra-link";
 // `hasCatalogBranding` is unchanged, so a business that only wants the button keeps the
 // header it had. The owner's «Ver cómo queda» draws it too, from the form.
 //
-// Stacked on a phone, in a row from `md` inside the header's 560px text column (frame 4).
+// IN ONE ROW ON A PHONE TOO since 2026-12-11 (layout A, frame «A · Cabecera compacta» of
+// section `2613:26053`, chosen by the owner): stacked, the two buttons took 88px of a header
+// that already pushed every product below the fold. Each takes half the row there, so the
+// WhatsApp one shortens its label when the extra link is beside it. On the web the pair sits
+// at the right of the header, each as wide as its label. Stacked from 2026-11-26 to
+// 2026-12-11 (frame 4 of `2291:25034`).
 //
 // THE LINK IS CHECKED AGAIN HERE, with the rule the owner's screen and the server action
 // use: a row written before a rule tightened, or edited by hand, draws no button rather
@@ -43,9 +48,15 @@ export function CatalogContactButtons({
   if (!whatsappHref && !link) return null;
 
   return (
-    <div className="mx-auto flex w-full max-w-[560px] flex-col gap-2 md:flex-row md:gap-3">
+    <div className="flex w-full flex-row gap-2 md:w-auto md:gap-3">
       {whatsappHref ? (
-        <ContactWhatsappLink href={whatsappHref} catalogToken={catalogToken} tone={tone} className="md:flex-1" />
+        <ContactWhatsappLink
+          href={whatsappHref}
+          catalogToken={catalogToken}
+          tone={tone}
+          shortLabel={Boolean(link)}
+          className="flex-1 md:w-auto md:flex-none"
+        />
       ) : null}
       {link ? (
         <a
@@ -57,7 +68,7 @@ export function CatalogContactButtons({
             PUBLIC_CONTACT_BUTTON,
             PUBLIC_CONTACT_TONE[tone],
             tone === "dark" ? "text-white" : "text-foreground",
-            "md:flex-1",
+            "flex-1 md:w-auto md:flex-none",
           )}
         >
           {LINK_KIND_LABEL[link.kind]}
