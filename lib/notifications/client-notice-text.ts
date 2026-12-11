@@ -37,7 +37,10 @@ export function clientNoticeSummary(template: string, p: ClientNoticeParams | nu
     case "overdue_debt_warning":
       if (all(params, ["installment", "installment_due", "days_overdue"])) {
         const days = params.days_overdue === "1" ? "1 día" : `${params.days_overdue} días`;
-        return `${capitalize(params.installment)} (${params.installment_due}) lleva ${days} vencida`;
+        // «pago» when the fiado has a single payment, «cuota N de M» otherwise: the adjective
+        // follows it («el pago vencido», «la cuota vencida»). Seen on screen 2026-12-11.
+        const overdue = params.installment.trim().toLowerCase().startsWith("pago") ? "vencido" : "vencida";
+        return `${capitalize(params.installment)} (${params.installment_due}) lleva ${days} ${overdue}`;
       }
       return "Aviso de una cuota vencida";
     case "layaway_created":

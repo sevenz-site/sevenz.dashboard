@@ -127,8 +127,11 @@ try {
   const { error: noteAsOwner } = await ownerClient.rpc("whatsapp_send_note", { p_id: sendId, p_open_code: code(), p_body_params: {} });
   check("2b. El dueño no puede escribir la marca (solo el servidor)", Boolean(noteAsOwner));
 
-  const { data: anonList, error: anonError } = await anon.rpc("owner_client_notices", { p_limit: 50 });
-  check("2c. Sin sesión no se lee nada", Boolean(anonError) || (anonList ?? []).length === 0);
+  // A FRESH client: `anon` above signed in through verifyOtp and now carries the owner's
+  // session, which made this check fail on its first run with the function correctly closed.
+  const noSession = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.NEXT_PUBLIC_SUPABASE_ANON_KEY, { auth: { persistSession: false } });
+  const { error: anonError } = await noSession.rpc("owner_client_notices", { p_limit: 50 });
+  check("2c. Sin sesión no se lee nada", anonError?.code === "42501", anonError?.code);
 
   const { data: others } = await admin.from("owners").select("id").neq("id", owner.id).limit(20);
   let otherEmail = null;
