@@ -181,6 +181,20 @@ try {
   const r4e = await rawFetch(`${BASE}/s/no-existe-zz`, { headers: { ...PAGE, "Sec-Fetch-Site": "cross-site" } });
   check("El enlace del cliente /s/ no rebota (no usa sesión)", !/http-equiv="refresh"/.test(await r4e.text()), `HTTP ${r4e.status}`);
 
+  // 4c. Opening the installed app from its icon (v0.18.1). Android sends that first request
+  // without the Strict cookie and with `Sec-Fetch-Site: none`, not `cross-site`; until
+  // 2026-12-11 it went straight to /login with the session alive.
+  const r4n = await rawFetch(`${BASE}/dashboard`, { headers: { ...PAGE, "Sec-Fetch-Site": "none" } });
+  check("Abrir la app desde el icono (none) sin cookie: una recarga, no el login", r4n.status === 200 && /http-equiv="refresh" content="0"/.test(await r4n.text()) && parseSetCookies(r4n).find((c) => c.name === "sz_reloaded")?.value === "1", `HTTP ${r4n.status}`);
+  const r4o = await rawFetch(`${BASE}/dashboard`, { headers: { ...PAGE, "Sec-Fetch-Site": "none", Cookie: fresh } });
+  check("none CON sesión (dirección escrita, marcador): entra sin recargar", r4o.status === 200 && !/http-equiv="refresh"/.test(await r4o.text()), `HTTP ${r4o.status}`);
+  const r4p = await rawFetch(`${BASE}/dashboard`, { headers: { ...PAGE, "Sec-Fetch-Site": "none", Cookie: "sz_reloaded=1" } });
+  check("none con la marca: va al login sin recargar, y la marca se queda", r4p.status === 307 && (r4p.headers.get("location") ?? "").includes("/login") && !parseSetCookies(r4p).some((c) => c.name === "sz_reloaded"), `HTTP ${r4p.status} → ${r4p.headers.get("location")}`);
+  const r4q = await rawFetch(`${BASE}/dashboard`, { headers: { ...PAGE, "Sec-Fetch-Site": "same-site" } });
+  check("same-site sin cookie (otro subdominio nuestro) no recarga: va al login", r4q.status === 307 && (r4q.headers.get("location") ?? "").includes("/login"), `HTTP ${r4q.status}`);
+  const r4r = await rawFetch(`${BASE}/dashboard`, { headers: { ...PAGE, "Sec-Fetch-Site": "none", Cookie: "sz_signed_in=1" } });
+  check("none sin sesión pero con el marcador: también recarga primero (el aviso sale después)", r4r.status === 200 && /http-equiv="refresh"/.test(await r4r.text()), `HTTP ${r4r.status}`);
+
   // 5. «Por seguridad, tu sesión se cerró».
   const r5 = await fetch(`${BASE}/dashboard`, { redirect: "manual", headers: { ...PAGE, Cookie: "sz_signed_in=1" } });
   const loc5 = r5.headers.get("location") ?? "";
