@@ -39,6 +39,15 @@
 -- defined this function -- checked by listing every definition and taking the
 -- highest-numbered, not the first one grep returned.
 --
+-- ── IT ALSO CARRIES 257's CUOTA DATES, AND THE ORDER DOES NOT MATTER ─────
+--
+-- Migration 257 (cuota dates set by hand, owner's request of 2026-12-11) redefines this same
+-- function from 232. Whichever of the two ran second used to erase the other's addition with
+-- nothing erroring. Both now carry both: 257 copies this file's two `photo_path` lines, and
+-- this file adds `cuota_days` reading it through `to_jsonb(<row>)`, which gives null on a
+-- database where 257 has not created the column instead of failing. Resolved 2026-12-11 at the
+-- owner's request («Soluciona el conflicto entre 249 y 257»).
+--
 -- Run in BOTH environments: dev branch (vzqppwrwnmlbrxizskdh) and production
 -- (rabmiyqodnvnrwiartuj). Production FIRST only for a live outage; this is new
 -- work, so dev first.
@@ -107,6 +116,8 @@ begin
       'transaction_code', m.transaction_code,
       'plazo_dias', m.plazo_dias,
       'cuotas', m.cuotas,
+      -- MIGRATION 257, read so that this file works before or after it (see the header).
+      'cuota_days', to_jsonb(m) -> 'cuota_days',
       'is_old_debt', m.is_old_debt,
       -- MIGRATION 185. Both are built field by field here, so a column this
       -- function does not name does not exist for the client.
@@ -278,6 +289,7 @@ begin
       'transaction_code', f.transaction_code,
       'plazo_dias', f.plazo_dias,
       'cuotas', f.cuotas,
+      'cuota_days', to_jsonb(f) -> 'cuota_days',
       'description', f.description
     ))
     into v_fiados
