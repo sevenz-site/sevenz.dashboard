@@ -165,6 +165,10 @@ export const MANIFEST = {
   tables: {
     applied_data_migrations: { via: "none" },
     bcv_exchange_rate_fetches: { via: "none", note: "public BCV rate; owners read it" },
+    // 262 (PL-52): an owner's team and job titles. Read-only for sessions (the
+    // owner reads the team, a member reads their own row); only the server writes.
+    business_job_titles: { via: "owner" },
+    business_members: { via: "owner" },
     catalog_order_items: { via: "order" },
     catalog_orders: { via: "owner" },
     catalog_share_links: { via: "owner" },
@@ -276,6 +280,15 @@ export const MANIFEST = {
   // A function whose exposure in SQL differs from this list fails
   // `qa:attack-coverage`: either the migration is wrong, or this review is.
   definers: {
+    // 262 (PL-52): who this session is for the business. Public on purpose:
+    // 91 policies of role public call them, so anon must be able to run them
+    // (and gets null/false). They only ever answer about the caller.
+    current_owner_id: "public",
+    is_business_owner: "public",
+    member_can: "public",
+    // 260 (PL-52): read-only listing of policies, functions and triggers for
+    // the qa suites. Server only.
+    security_inventory: "service",
     admin_asegura_suscripcion: "service",
     admin_bloquear: "service",
     admin_cambiar_plan: "service",

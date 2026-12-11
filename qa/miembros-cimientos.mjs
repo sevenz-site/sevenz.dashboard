@@ -4,7 +4,7 @@
 // the service role, because what 262 changes is exactly what the service role
 // skips: RLS policies (CLAUDE.md, "A qa/ script runs as the service role. The
 // owner does not."). What it proves:
-//   - an employee is created with no business of their own (handle_new_user);
+//   - an invited employee is tied to their team row and gets no business;
 //   - an active employee reads their owner's data and can write nothing;
 //   - a suspended employee reads nothing;
 //   - the owner reads and writes as before;
@@ -71,20 +71,40 @@ try {
 
   const A = await newUser("duena");
   const B = await newUser("otro");
-  const M = await newUser("cajero", { sevenz_member: "true" });
+
+  // The phase 1 order: the team row first, with no user yet, then the invite.
+  // generateLink 'invite' creates the user exactly as inviteUserByEmail does
+  // (invited_at set) without sending an email.
+  const mEmail = `zz-miembros-cajero-${stamp}@sevenz-qa.test`;
+  const { error: em } = await svc.from("business_members").insert({
+    owner_id: A.id, first_name: "Luis", last_name: "Herrera", email: mEmail, status: "invited",
+  });
+  check("La fila del equipo nace antes que el usuario", !em, em?.message ?? "");
+  const { data: inv, error: ei } = await svc.auth.admin.generateLink({ type: "invite", email: mEmail });
+  if (ei) throw ei;
+  const M = { id: inv.user.id, email: mEmail };
+  users.push(M.id);
+  writeFileSync(IDS, JSON.stringify(users));
 
   const { data: mOwner } = await svc.from("owners").select("id").eq("id", M.id);
   const { data: mSub } = await svc.from("subscriptions").select("owner_id").eq("owner_id", M.id);
   check("El empleado nace sin negocio propio", !mOwner?.length && !mSub?.length, `owners ${mOwner?.length ?? "?"}, subscriptions ${mSub?.length ?? "?"}`);
+  const { data: mRow } = await svc.from("business_members").select("user_id").eq("email", mEmail).single();
+  check("Y queda enlazado a su fila del equipo", mRow?.user_id === M.id);
   const { data: aOwner } = await svc.from("owners").select("id").eq("id", A.id);
   check("Un registro normal sigue creando su negocio", aOwner?.length === 1);
 
+  // An invite nobody is waiting for keeps creating a business, as before.
+  const { data: stray, error: es } = await svc.auth.admin.generateLink({ type: "invite", email: `zz-miembros-suelto-${stamp}@sevenz-qa.test` });
+  if (es) throw es;
+  users.push(stray.user.id);
+  writeFileSync(IDS, JSON.stringify(users));
+  const { data: sOwner } = await svc.from("owners").select("id").eq("id", stray.user.id);
+  check("Una invitación sin fila esperando sigue creando negocio", sOwner?.length === 1);
+
   const { data: cli, error: ec } = await svc.from("clients").insert({ owner_id: A.id, name: "ZZ Pedro" }).select("id").single();
   if (ec) throw ec;
-  const { error: em } = await svc.from("business_members").insert({
-    owner_id: A.id, user_id: M.id, first_name: "Luis", last_name: "Herrera", email: M.email, status: "active",
-  });
-  check("Agregar un empleado al equipo (servidor)", !em, em?.message ?? "");
+  await svc.from("business_members").update({ status: "active" }).eq("user_id", M.id);
 
   const { error: eb } = await svc.from("business_members").insert({
     owner_id: A.id, user_id: B.id, first_name: "Otro", last_name: "Dueño", email: B.email, status: "active",
@@ -159,8 +179,10 @@ try {
   check("Otro dueño: no ve el cliente", !bCli?.length);
   const { data: bTeam } = await sB.from("business_members").select("id");
   check("Otro dueño: no ve el equipo ajeno", !bTeam?.length);
+  // anon has no grant on clients at all (qa:grants watches it), so the
+  // answer is "permission denied", not an empty list. Either way: no rows.
   const { data: nCli, error: enCli } = await anon.from("clients").select("id").eq("id", cli.id);
-  check("Sin sesión: no ve nada y no da error", !enCli && !nCli?.length, enCli?.message ?? "");
+  check("Sin sesión: no ve el cliente", !nCli?.length, enCli ? enCli.code : "lista vacía");
   const { data: nRpc, error: enRpc } = await anon.rpc("current_owner_id");
   check("Sin sesión: current_owner_id es nulo", !enRpc && nRpc === null, enRpc?.message ?? "");
   const { data: nTeam } = await anon.from("business_members").select("id");

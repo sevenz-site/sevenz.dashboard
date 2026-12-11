@@ -13,7 +13,8 @@
 --      true, true. For an active employee: their owner's id, false, and
 --      whether the key is in their permissions. For anyone else: null,
 --      false, false.
---   3. handle_new_user() skips an employee (see the comment inside it).
+--   3. handle_new_user() ties an invited employee to their waiting team row
+--      instead of giving them a business (see the comment inside it).
 --   4. Every policy that used auth.uid() as "the owner" is rewritten from the
 --      live catalog (107 of 108 in DEV on 2026-12-11, 39 tables plus 13 on
 --      Storage; the 108th, the BCV rate, never had an owner):
@@ -208,13 +209,34 @@ declare
   v_texto text := new.raw_user_meta_data ->> 'whatsapp_opt_in_text';
   v_tiene_whatsapp boolean := coalesce(new.raw_user_meta_data ->> 'whatsapp', '') <> '';
 begin
-  -- 262 (PL-52): an employee is created by the server with this mark in
-  -- raw_app_meta_data, which only the service role can write. A user who
-  -- signs up on their own never has it, so this cannot be used to skip the
-  -- business. Without this line every employee would get a business of their
-  -- own and a 3-month trial.
-  if coalesce(new.raw_app_meta_data ->> 'sevenz_member', '') = 'true' then
-    return new;
+  -- 262 (PL-52): an employee gets no business of their own. The server
+  -- writes their business_members row first (user_id still null) and then
+  -- invites them; here the new user is tied to that row instead.
+  --
+  -- Two conditions, and both are server-only:
+  --   * invited_at is set only by Supabase's admin invite (inviteUserByEmail
+  --     or generateLink 'invite'); a public signup cannot set it, so nobody
+  --     can join a team by signing up with an invitee's address. Nothing in
+  --     the app used invitations before this (searched 2026-12-11), so no
+  --     existing signup takes this path.
+  --   * a row waiting for this email exists, and only the service role can
+  --     write business_members.
+  -- An invite with no waiting row falls through and creates a business, as
+  -- any invite from the Supabase dashboard always did.
+  --
+  -- Not raw_app_meta_data: the first version checked a mark there, and the
+  -- qa suite showed the employee still got a business. Supabase's admin
+  -- createUser inserts the user first and writes app_metadata after, so the
+  -- mark is not there when this trigger fires.
+  if new.invited_at is not null then
+    update public.business_members
+       set user_id = new.id
+     where user_id is null
+       and status = 'invited'
+       and lower(email) = lower(new.email);
+    if found then
+      return new;
+    end if;
   end if;
 
   insert into public.owners (
@@ -329,9 +351,9 @@ $$;
 insert into public.schema_migrations (key, description)
 values (
   '262_business_members_foundations',
-  'PL-52 fase 0: cimientos de empleados sin cambio visible para el dueño. Tablas business_members y business_job_titles (sin escrituras todavía), funciones current_owner_id(), is_business_owner() y member_can(), handle_new_user() ya no le crea negocio a un empleado, y las 107 políticas que usaban auth.uid() como dueño pasan a leer «el negocio de esta sesión» y a dejar las escrituras solo al dueño hasta la fase 2.'
+  'PL-52 fase 0: cimientos de empleados sin cambio visible para el dueño. Tablas business_members y business_job_titles (sin escrituras todavía), funciones current_owner_id(), is_business_owner() y member_can(), handle_new_user() enlaza al empleado invitado con su fila del equipo en vez de crearle un negocio, y las 107 políticas que usaban auth.uid() como dueño pasan a leer «el negocio de esta sesión» y a dejar las escrituras solo al dueño hasta la fase 2.'
 )
-on conflict (key) do nothing;
+on conflict (key) do update set description = excluded.description;
 
 commit;
 
@@ -343,5 +365,5 @@ commit;
 --   select count(*) from pg_policies
 --    where (coalesce(qual,'') || coalesce(with_check,'')) like '%current_owner_id%';
 --   -- 131: 107 rewritten, minus the 8 ALL policies, plus 4 for each of them
---   select position('sevenz_member' in prosrc) > 0 from pg_proc where proname = 'handle_new_user';
+--   select position('new.invited_at is not null' in prosrc) > 0 from pg_proc where proname = 'handle_new_user';
 --   -- true
