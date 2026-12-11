@@ -3,6 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { Bell, Store } from "lucide-react";
+import { ImportarCartera } from "@/components/dashboard/importar-cartera";
 import { NotificationsButton } from "@/components/dashboard/notifications-button";
 import { SidebarMenuTrigger } from "@/components/dashboard/sidebar-menu-trigger";
 import { useUnreadNotifications } from "@/components/dashboard/unread-notifications-context";
@@ -13,7 +14,7 @@ import { BADGE_MAX } from "@/lib/types";
 // THE INICIO HEADER — delivery 2 of the 2026-10-03 redesign
 //
 // One dark block that swallows the app bar on this screen: brand, menu,
-// notifications, greeting, business name, last sign-in and the search field. On
+// notifications, greeting, business name, «Subir libreta» and the search field. On
 // `/dashboard` the layout's `AppHeader` hides itself on purpose (see its own
 // note), because two stacked bars on a phone cost ~110px of the 667 there are.
 //
@@ -45,15 +46,10 @@ import { BADGE_MAX } from "@/lib/types";
 export function HomeHeader({
   firstName,
   businessName,
-  lastSignIn,
   children,
 }: {
   firstName: string | null;
   businessName: string;
-  // Already formatted on the server, in the owner's country's timezone: Vercel
-  // runs in UTC, and formatting here would show a Colombian owner 12:15 p. m.
-  // for a sign-in that happened at 7:15 a. m. their time.
-  lastSignIn: string | null;
   // The search field. It arrives as a child rather than being imported here
   // because it needs `ClientFilterProvider`'s state, which the page mounts: the
   // match list and the cartera at the bottom have to filter by the same thing.
@@ -162,17 +158,21 @@ export function HomeHeader({
               <span className="truncate">{businessName}</span>
             </p>
           </div>
-          {lastSignIn ? (
-            /* `shrink-0` and `whitespace-nowrap` together are what keep this at
-               two lines. As a plain flex child a long name squeezes it into
-               four: "Última conexión: / 12 sept. 2026, 11:45 p. / m." The
-               greeting wraps instead, and that reads fine. */
-            <p className="shrink-0 text-right text-xs leading-tight whitespace-nowrap text-white/70">
-              Última conexión:
-              <br />
-              {lastSignIn}
-            </p>
-          ) : null}
+          {/* «SUBIR LIBRETA» WHERE «ÚLTIMA CONEXIÓN» WAS. Owner's request of 2026-12-11: «Eliminar
+              el label "Por cobrar", el botón "Subir libreta" cambiarlo a donde está "Última
+              conexión con mismo estilo de color de la información a eliminar (verificar WCAG) y
+              eliminar esa información de "Última conexión"». The last sign-in is gone from the
+              screen at his request, not as a side effect; it was a two-line corner label
+              («Última conexión: / 12 sept. 2026, 11:45 p. m.») formatted in the owner's zone.
+
+              What moving it here costs: this row is the part of the header that hides on
+              scroll, so the button is reachable at the top of the page only. It was no better
+              before, where it scrolled away with the page; the sidebar keeps its own door.
+
+              `shrink-0` keeps it whole: a long first name wraps the greeting instead. */}
+          <div className="shrink-0">
+            <ImportarCartera variant="header" />
+          </div>
         </div>
       )}
 

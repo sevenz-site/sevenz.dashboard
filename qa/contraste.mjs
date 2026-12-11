@@ -184,7 +184,10 @@ console.log("── LA CABECERA DEL INICIO (Entrega 2), sobre --brand-primary #2
   };
 
   f("saludo en blanco, text-2xl", ratio(blanco, cab), AA_TEXTO);
-  f("negocio y ultima conexion, white/70", ratio(sobre(blanco, cab, 0.7), cab), AA_TEXTO);
+  f("negocio, white/70", ratio(sobre(blanco, cab, 0.7), cab), AA_TEXTO);
+  // «Subir libreta» took the corner the last sign-in had, in its colour (2026-12-11).
+  f("«Subir libreta» en la cabecera, texto white/70", ratio(sobre(blanco, cab, 0.7), cab), AA_TEXTO);
+  f("«Subir libreta» en la cabecera, icono white/70", ratio(sobre(blanco, cab, 0.7), cab), AA_NO_TEXTO);
   f("Notificaciones y menu, blanco", ratio(blanco, cab), AA_TEXTO);
   f("anillo de foco white/40 sobre la cabecera", ratio(sobre(blanco, cab, 0.4), cab), AA_NO_TEXTO,
     "el de los tres controles de la cabecera");

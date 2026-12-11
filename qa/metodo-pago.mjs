@@ -48,7 +48,7 @@ check("1c2. «Otro» vale en los dos países",
 check("1c3. Biopago vale en Venezuela y no en Colombia",
   M.isMethodForBook("biopago", "USD") && M.isMethodForBook("biopago", "EUR")
   && !M.isMethodForBook("biopago", null) && !M.isMethodForBook("biopago", "COP") && M.methodLabel("biopago", "USD") === "Biopago");
-// Cashea (owner's request of 2026-12-11, migration 252): Venezuela only, and before «Otro».
+// Cashea (owner's request of 2026-12-11, migration 255): Venezuela only, and before «Otro».
 check("1c4. Cashea vale en Venezuela y no en Colombia, y va justo antes de «Otro»",
   M.isMethodForBook("cashea", "USD") && M.isMethodForBook("cashea", "EUR")
   && !M.isMethodForBook("cashea", null) && !M.isMethodForBook("cashea", "COP") && M.methodLabel("cashea", "USD") === "Cashea"

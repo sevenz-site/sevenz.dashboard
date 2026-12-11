@@ -59,6 +59,7 @@
     "qa:apartados": "node qa/apartados.mjs",
     "qa:apartado-accion": "node qa/apartado-accion.mjs",
     "qa:retention-percent": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/retention-percent.mjs",
+    "qa:latest-published-rate": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/latest-published-rate.mjs",
     "qa:eliminar-cuenta": "node qa/eliminar-cuenta.mjs",
     "qa:eliminar-cuenta-borrado": "node qa/eliminar-cuenta-borrado.mjs",
     "qa:avisos-inventario": "node --experimental-strip-types --import ./analytics/register-hooks.mjs qa/avisos-inventario.mjs",

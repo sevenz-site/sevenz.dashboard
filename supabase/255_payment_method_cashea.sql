@@ -5,7 +5,7 @@
 -- Re-runnable: each constraint is dropped and added again.
 --
 -- ===========================================================================
--- 252: «CASHEA», ONE MORE PAYMENT METHOD, VENEZUELA ONLY
+-- 255: «CASHEA», ONE MORE PAYMENT METHOD, VENEZUELA ONLY
 --
 -- Owner's request of 2026-12-11: «En método de pago agrega la opción Cashea». Stored as 'cashea'
 -- (CLAUDE.md: stored values in English; a brand name has no translation). The app offers it in
@@ -61,7 +61,7 @@ alter table public.layaway_cancellations add constraint layaway_cancellations_re
 
 insert into public.schema_migrations (key, description)
 values (
-  '252_payment_method_cashea',
+  '255_payment_method_cashea',
   '«Cashea» como método de pago (pedido del dueño del 2026-12-11), solo en Venezuela en la app: entra en las cinco listas que guardan un método, los pagos de una venta, los abonos, cómo se devolvió el dinero de una devolución, los abonos de un apartado y cómo se devolvió el dinero de un apartado cancelado. No se reescribe ninguna fila.'
 )
 on conflict (key) do nothing;
