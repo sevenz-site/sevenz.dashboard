@@ -520,6 +520,8 @@ async function armarRepartoCruzandoLibros(
     createdAt: c.charge_at as string,
     plazoDias: (c.plazo_dias as number | null) ?? null,
     cuotas: (c.cuotas as number | null) ?? null,
+    // Dates set by hand (migration 257), so the split orders fiados by their real due dates.
+    cuotaDays: (c.cuota_days as number[] | null) ?? null,
     amount: Number(c.amount ?? 0),
     pendiente: Number(c.pending ?? 0),
     currency: ((c.currency as LedgerCurrency | null) ?? null) as LedgerCurrency | null,
@@ -791,6 +793,7 @@ export async function registrarAbonoRepartido(
       createdAt: c.charge_at as string,
       plazoDias: (c.plazo_dias as number | null) ?? null,
       cuotas: (c.cuotas as number | null) ?? null,
+      cuotaDays: (c.cuota_days as number[] | null) ?? null,
       amount: Number(c.amount ?? 0),
       pendiente: Number(c.pending ?? 0),
     }));

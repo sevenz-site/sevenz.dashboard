@@ -75,6 +75,7 @@ export type PaymentLine = {
     fecha: string;
     plazoDias: number | null;
     cuotas: number | null;
+    cuotaDays?: number[] | null;
     amount: number;
   } | null;
   fiadoDeleted: boolean;
@@ -96,6 +97,7 @@ function estadoDeLaLinea(l: PaymentLine, fechaDelAbono: string): EstadoDelPlazo 
       createdAt: l.fiado.fecha,
       plazoDias: l.fiado.plazoDias,
       cuotas: l.fiado.cuotas ?? 1,
+      cuotaDays: l.fiado.cuotaDays ?? null,
       amount: l.fiado.amount,
       abonos: [{ fecha: fechaDelAbono, amount: l.amount }],
     }).abonos[0] ?? null

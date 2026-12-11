@@ -54,7 +54,8 @@ export type SharedLayaway = {
   payments: SharedLayawayPayment[];
   book: LayawayBookRow[];
   installmentRows: InstallmentRowStatus[];
-  retentions: { currency: Currency; amount: number; entryCurrency: string | null; entryAmount: number | null }[];
+  // `percent`: the agreed one, null until `layaway_as_json` returns it (migration 248).
+  retentions: { currency: Currency; amount: number; percent: number | null; entryCurrency: string | null; entryAmount: number | null }[];
   // The sales its deliveries wrote (migration 244). Empty before 244: the history then reads
   // «De contado» for a delivery, which is yesterday's page, not an error.
   saleIds: string[];
@@ -136,6 +137,7 @@ export function parseSharedLayaways(data: unknown, today: string): SharedLayaway
       retentions: list(l.retentions).map((r) => ({
         currency: r.currency as Currency,
         amount: n(r.amount),
+        percent: nOrNull(r.percent),
         entryCurrency: sOrNull(r.entry_currency),
         entryAmount: nOrNull(r.entry_amount),
       })),
@@ -162,6 +164,21 @@ export function totalDelApartado(l: SharedLayaway, c: string): number {
     Math.round(
       l.lines
         .filter((x) => x.currency === c && (cancelado || !x.releasedAt))
+        .reduce((s, x) => s + Math.round(x.quantity * x.unitPrice * 100) / 100, 0) * 100,
+    ) / 100
+  );
+}
+
+/**
+ * What was never delivered of a currency, to the cent: the part an agreed retention still applies
+ * to after a partial delivery (`agreedRetentionStillSetAside`). The owner's detail computes the
+ * same in `apartado-detalle.tsx`.
+ */
+export function sinEntregarDelApartado(l: SharedLayaway, c: string): number {
+  return (
+    Math.round(
+      l.lines
+        .filter((x) => x.currency === c && !x.deliveredAt)
         .reduce((s, x) => s + Math.round(x.quantity * x.unitPrice * 100) / 100, 0) * 100,
     ) / 100
   );

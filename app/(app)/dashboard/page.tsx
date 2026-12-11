@@ -11,7 +11,6 @@ import {
   ClientFilterChipsRow,
   HideWhileResults,
 } from "@/components/dashboard/client-filter-context";
-import { ImportarCartera } from "@/components/dashboard/importar-cartera";
 import { InstallAppBanner } from "@/components/install-app";
 import { OwnerUnavailableDialog } from "@/components/owner-unavailable-dialog";
 import { PedirAvisosWhatsappDialog } from "@/components/dashboard/pedir-avisos-whatsapp-dialog";
@@ -261,29 +260,8 @@ export default async function DashboardPage({
   const visibleRows = rows.filter((r) => !r.is_flagged);
   const scores = await computeCreditScoresForClients(supabase, visibleRows, ownerRate?.effectiveRate ?? null);
 
-  // Both values ride along on work this page already does: first_name is one
-  // more column on the owners query above, and last_sign_in_at is already in
-  // the getUser() response. No extra round trip for either.
-  //
-  // The timezone is not cosmetic. Vercel runs its servers in UTC, so formatting
-  // without naming a zone would show a Colombian owner 12:15 p. m. for a sign-in
-  // that happened at 7:15 a. m. their time. The owner's own country is already
-  // loaded, so it decides the zone.
-  //
-  // es-VE for the format itself: it renders "2 sept. 2026", where es-CO gives
-  // the wordier "2 de sept de 2026" — the shorter one fits a two-line corner
-  // label better and matches the format asked for.
-  const lastSignIn = user!.last_sign_in_at
-    ? new Intl.DateTimeFormat("es-VE", {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-        hour12: true,
-        timeZone: owner?.country === "VE" ? "America/Caracas" : "America/Bogota",
-      }).format(new Date(user!.last_sign_in_at))
-    : null;
+  // `first_name` rides along on the owners query above. The last sign-in was formatted here
+  // too, for the corner of the header, until the owner had it removed on 2026-12-11.
 
   return (
     <div className="flex flex-1 flex-col gap-4">
@@ -298,7 +276,7 @@ export default async function DashboardPage({
           its `-mt-4` assumes. */}
       <ClientFilterProvider rows={visibleRows} rateContext={ownerRate}>
         {/* THE HEADER, PINNED AT THE TOP AND EDGE TO EDGE. It takes over the
-            greeting, the business name and the last sign-in, which until
+            greeting and the business name (and, since 2026-12-11, «Subir libreta»), which until
             2026-10-03 were one more row of the screen's body, and it keeps the
             search field inside it.
 
@@ -310,7 +288,6 @@ export default async function DashboardPage({
         <HomeHeader
           firstName={owner?.first_name ?? null}
           businessName={owner?.business_name || "Mi negocio"}
-          lastSignIn={lastSignIn}
         >
           <ClientSearchCartera />
         </HomeHeader>
@@ -368,25 +345,13 @@ export default async function DashboardPage({
             ignore, and on iPhone it never appears. */}
         <InstallAppBanner />
 
-        {/* 16px and not 20, from the Figma spec of 2026-10-04: both section
-            titles on this screen are the same size as body text, bold rather
-            than big. The screen already has one large figure and it is the
-            money — a 20px heading above it was competing with it. */}
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-base font-semibold">Por cobrar</h2>
+        {/* DESKTOP ONLY SINCE 2026-12-11, and it holds one thing: «Registrar». Owner's request
+            of that day removed the «Por cobrar» title that opened this row and moved «Subir
+            libreta» into the header. On a phone the row has nothing left (its «Registrar» is
+            the floating button), so it is not drawn there: an empty flex child would still
+            cost the column one more 16px gap. */}
+        <div className="hidden items-center justify-end gap-3 md:flex">
           <div className="flex shrink-0 items-center gap-2">
-            {/* Importar vive aquí, no solo en el menú lateral: es la forma de
-                cargar una cartera entera, y estaba escondida detrás de una
-                navegación que muchos dueños no abren nunca.
-
-                `responsive` y no `outline` desde el spec del 2026-10-04: ahí
-                "Subir libreta" es texto con su icono, sin recuadro. En teléfono
-                ya no lleva caja — compite menos con la cifra, que es lo único
-                grande que debería haber aquí — y de `sm:` en adelante la
-                conserva, que es lo que esta variante ya hacía en las otras tres
-                pantallas y lo que la versión web necesita. El spec solo cubre el
-                teléfono. */}
-            <ImportarCartera variant="responsive" />
             {/* Desktop only: beside the title, hugging its own width.
                 The breakpoint is `md` and not `sm` since delivery 3, so that it
                 lines up with the bottom bar's: below md the floating "Agregar"

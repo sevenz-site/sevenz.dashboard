@@ -30,7 +30,7 @@ import { CompartirApartado } from "@/components/dashboard/apartado-compartir";
 import { primerNombre } from "@/components/dashboard/apartado-detalle";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
-import { ScreenTitle } from "@/components/dashboard/screen-chrome";
+import { SuccessHeader } from "@/components/dashboard/success-header";
 import { NOMBRE } from "@/components/dashboard/pago-campos";
 import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 import { formatBs } from "@/lib/exchange-rate/format";
@@ -47,6 +47,8 @@ export type ApartadoResumen = {
   clientId: string;
   clientName: string;
   country: string | null;
+  /** When it was set aside, formatted on the server in the business's zone. */
+  fecha: string;
   deadline: string;
   installments: number;
   lineas: {
@@ -90,9 +92,10 @@ export function ApartadoRegistrado({
   const monedas = ORDEN.filter((c) => resumen.lineas.some((l) => l.currency === c));
 
   // «Retienes $6,00 (10 %) y €1,50 (10 %)», one function for this screen and the detail.
-  const siCancela = retentionPhrase(resumen.retenciones, (c) =>
-    r2(resumen.lineas.filter((l) => l.currency === c).reduce((s, l) => s + r2(l.quantity * l.unitPrice), 0)),
-  );
+  // Just set aside: nothing is delivered yet, so what is undelivered is the total.
+  const totalDe = (c: PriceCurrency) =>
+    r2(resumen.lineas.filter((l) => l.currency === c).reduce((s, l) => s + r2(l.quantity * l.unitPrice), 0));
+  const siCancela = retentionPhrase(resumen.retenciones, totalDe, totalDe);
 
   const cuotas = resumen.installments > 1 ? `${resumen.installments} cuotas` : "pago único";
 
@@ -104,7 +107,16 @@ export function ApartadoRegistrado({
           width, so without it a desktop would have no way out. */}
       <ScreenBackRow href="/dashboard" soloEnTelefono={false} />
 
-      <ScreenTitle>¡{words.noun} registrado con éxito!</ScreenTitle>
+      {/* THE SAME HEAD AS «¡Transacción registrada con éxito!» (owner's request of 2026-12-11:
+          «se debe ver el ícono de success verde con el check igual al registro de transacción»).
+          It was a plain `ScreenTitle`, as frame 2 draws it. `-mt-2`: the back row above already
+          gives the screen its top, and the column's gap would add to it. */}
+      <SuccessHeader
+        className="-mt-2 justify-center gap-3.5 pb-2"
+        title={`¡${words.noun} registrado con éxito!`}
+        when={resumen.fecha}
+        code={resumen.code}
+      />
 
       {monedas.map((c) => {
         const lineas = resumen.lineas.filter((l) => l.currency === c);
@@ -208,22 +220,35 @@ export function ApartadoRegistrado({
         </div>
       ) : null}
 
-      {/* Frame 2 (`2424:23920`): an outlined «Compartir» over the dark «Ver apartado». «Ver venta»
-          (frame 2b) goes first when a sale was saved in the same run. */}
-      <div className="flex flex-col gap-3">
+      {/* THE TRANSACTION SUCCESS SCREEN'S TWO BUTTONS, IN ITS ORDER AND WITH ITS CLASSES: an
+          outlined «Compartir» and, under it, «Ver ‹nombre›» to the client's account (owner's
+          request of 2026-12-11: «incluyendo mismos botones que transacción exitosa para ver el
+          perfil del cliente y compartir»). «Ver ‹nombre›» is new here.
+
+          «VER VENTA» AND «VER APARTADO» STAY, below them: they were here before and the request
+          did not ask them out (CLAUDE.md, «NUNCA SE ELIMINA UNA FUNCIÓN QUE YA EXISTE»). Frame 2
+          (`2424:23920`) drew «Compartir» over the dark «Ver apartado»; «Ver venta» (frame 2b)
+          shows when a sale was saved in the same run. The four share one height so the stack
+          reads as one group. */}
+      <div className="flex flex-col gap-4">
         <CompartirApartado
           layawayId={resumen.id}
           code={resumen.code}
           clientId={resumen.clientId}
           clientName={resumen.clientName}
           country={resumen.country}
+          className="w-full gap-2 text-base font-semibold"
+          iconClassName="size-5"
         />
+        <Button asChild variant="outline" className="w-full text-base font-semibold">
+          <Link href={`/clients/${resumen.clientId}`}>Ver {resumen.clientName}</Link>
+        </Button>
         {ventaId ? (
-          <Button asChild variant="outline" className="h-10 w-full text-base">
+          <Button asChild variant="outline" className="w-full text-base font-semibold">
             <Link href={`/ventas/${ventaId}`}>Ver venta</Link>
           </Button>
         ) : null}
-        <Button asChild className="h-10 w-full text-base">
+        <Button asChild className="w-full text-base font-semibold">
           <Link href={`/apartados/${resumen.id}`}>Ver {words.lower}</Link>
         </Button>
       </div>

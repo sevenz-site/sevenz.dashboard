@@ -194,7 +194,7 @@ export default async function TransaccionPage({
   if (m.type === "payment" && m.applies_to_movement_id) {
     const { data: f } = await supabase
       .from("movements")
-      .select("id, sale_id, created_at, currency, amount, plazo_dias, cuotas, description, transaction_code")
+      .select("id, sale_id, created_at, currency, amount, plazo_dias, cuotas, cuota_days, description, transaction_code")
       .eq("id", m.applies_to_movement_id)
       .eq("client_id", cliente.id)
       .is("deleted_at", null)
@@ -220,6 +220,7 @@ export default async function TransaccionPage({
         pending: abierto ? Number(abierto.pending) : 0,
         plazoDias: (f.plazo_dias as number | null) ?? null,
         cuotas: (f.cuotas as number | null) ?? null,
+        cuotaDays: (f.cuota_days as number[] | null) ?? null,
         productos: lineas.map((l) => l.name),
         descripcion: (f.description as string | null) ?? null,
         // Su código, para el pie de la tarjeta con el botón de copiar. Solo
@@ -458,11 +459,14 @@ export default async function TransaccionPage({
     const idsDeFiados = [
       ...new Set(lineas.map((l) => l.applies_to_movement_id as string | null).filter((x): x is string => !!x)),
     ];
-    const fiados = new Map<string, { created_at: string; plazo_dias: number | null; cuotas: number | null; amount: number }>();
+    const fiados = new Map<
+      string,
+      { created_at: string; plazo_dias: number | null; cuotas: number | null; cuota_days: number[] | null; amount: number }
+    >();
     if (idsDeFiados.length > 0) {
       const { data: fs } = await supabase
         .from("movements")
-        .select("id, created_at, plazo_dias, cuotas, amount")
+        .select("id, created_at, plazo_dias, cuotas, cuota_days, amount")
         .in("id", idsDeFiados)
         .eq("client_id", cliente.id)
         .is("deleted_at", null);
@@ -471,6 +475,7 @@ export default async function TransaccionPage({
           created_at: f.created_at as string,
           plazo_dias: (f.plazo_dias as number | null) ?? null,
           cuotas: (f.cuotas as number | null) ?? null,
+          cuota_days: (f.cuota_days as number[] | null) ?? null,
           amount: Number(f.amount),
         });
       }
@@ -486,7 +491,7 @@ export default async function TransaccionPage({
         entryAmount: l.entry_amount == null ? null : Number(l.entry_amount),
         exchangeRateUsed: l.exchange_rate_used == null ? null : Number(l.exchange_rate_used),
         fiado: f
-          ? { fecha: f.created_at, plazoDias: f.plazo_dias, cuotas: f.cuotas, amount: f.amount }
+          ? { fecha: f.created_at, plazoDias: f.plazo_dias, cuotas: f.cuotas, cuotaDays: f.cuota_days, amount: f.amount }
           : null,
         fiadoDeleted: aplicaA != null && f == null,
         hrefDelFiado: f && aplicaA ? `/transacciones/${aplicaA}` : null,
@@ -701,6 +706,7 @@ export default async function TransaccionPage({
         ownerNote={m.owner_note}
         plazoDias={m.plazo_dias}
         cuotas={m.cuotas}
+        cuotaDays={m.cuota_days ?? null}
         // Migration 167. `=== true` so a database without the column yet
         // draws an ordinary fiado instead of guessing.
         deudaAntigua={m.is_old_debt === true}

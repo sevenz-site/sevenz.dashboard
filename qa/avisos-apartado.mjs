@@ -136,6 +136,16 @@ console.log("\n── A. El texto y la decisión, sin base de datos ──\n");
     N.cancellationTerms(distinto) === "el negocio retiene $6,00 (10 %) y €3,00 (20 %) del total, nunca más de lo que hayas abonado",
     N.cancellationTerms(distinto),
   );
+  // The owner's case of 2026-12-10, in the message: $3,05 at 10 % keeps $0,31, which worked back
+  // from the amount is 10,2 %. With the percentage `layaway_as_json` returns from migration 248 on,
+  // the customer reads the 10 % that was agreed.
+  const gustavo = [linea("Harina", 1, 1.6), linea("Arroz", 1, 1.45)];
+  const acordado = parse(apartado({ lines: gustavo, retentions: [{ currency: "USD", amount: 0.31, percent: 10 }] }));
+  check(
+    "A7d. $0,31 de $3,05 acordado al 10 %: el mensaje dice «el 10 % del total», no 10,2 %",
+    N.cancellationTerms(acordado) === "el negocio retiene $0,31, el 10 % del total, nunca más de lo que hayas abonado",
+    N.cancellationTerms(acordado),
+  );
 }
 
 // A8-A10. The whole T1 and T3 parameter lists.

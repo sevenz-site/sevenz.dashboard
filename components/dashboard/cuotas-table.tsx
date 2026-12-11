@@ -28,11 +28,15 @@ export function CuotasTable({
   amount,
   formatearMonto,
   pagado,
+  cuotaDays = null,
 }: {
   createdAt: string;
   plazoDias: number;
   cuotas: number;
   amount: number;
+  // `movements.cuota_days` (migration 257): the dates set by hand when the fiado was agreed.
+  // Absent or null: the automatic dates.
+  cuotaDays?: readonly number[] | null;
   // LO ABONADO, para la columna «Estado» que pidió el dueño el 2026-10-20
   // (frame `1489:10209`, nodo `1488:10146`). Sin esto la tabla no puede
   // distinguir una cuota pagada de una vencida, que es justo lo que la
@@ -62,6 +66,7 @@ export function CuotasTable({
     plazoDias,
     cuotas,
     amount,
+    cuotaDays,
     // Only the total decides each cuota's state (paid when the running total passes its
     // threshold), so it travels as one amount and not as a list of payments.
     abonoInicial: pagado,

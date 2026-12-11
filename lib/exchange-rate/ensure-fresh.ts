@@ -1,5 +1,6 @@
 import { after } from "next/server";
 import { fetchAndStoreBcvRate } from "@/lib/exchange-rate/fetch-and-store";
+import { latestPublishedRate } from "@/lib/exchange-rate/latest-published";
 
 // How old the stored rate may be before a page load refreshes it. The BCV
 // publishes once per business day, so this isn't about tracking volatility —
@@ -142,5 +143,12 @@ export async function refreshBcvRateIfStale(
   // we are deliberately not using.
   if (!settled || settled.needs_review) return { status: "unconfirmed" };
 
-  return { status: "refreshed", usd: settled.usd, eur: settled.eur, rateDate: settled.rateDate };
+  // The latest PUBLISHED rate, not only the one in force (owner's decision of 2026-12-11, see
+  // `latest-published.ts`): this fetch never goes through `get_current_bcv_rate()`, which is
+  // where everything else gets that rule, so it is applied here with the same function.
+  const latest = latestPublishedRate(
+    { usd: settled.usd, eur: settled.eur, rateDate: settled.rateDate },
+    settled.prevista,
+  );
+  return { status: "refreshed", usd: latest.usd, eur: latest.eur, rateDate: latest.rateDate };
 }

@@ -25,12 +25,13 @@
 //
 // «COMPARTIR», in every state, arrived on 2026-12-08 with stage 6 (the customer's link). It
 // waited on the owner's decision of 2026-12-04: a button that leads nowhere is worse than none
-// (CT-92). It is `CompartirApartado`, the same button as the success screen's.
+// (CT-92). Since 2026-12-11 it lives in the ⋮ menu, by the owner's request; it shares with
+// `shareLayaway`, the same function as the success screen's button.
 // ===========================================================================
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Info, MoreVertical } from "lucide-react";
+import { Info, MoreVertical, Share2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -71,7 +72,8 @@ import { dayInZone, zonaDelNegocio } from "@/lib/format";
 import { LAYAWAY_STATUS_LABEL, LAYAWAY_STATUS_TONE, type LayawayBookRow, type LayawayStatus } from "@/lib/layaways/book";
 import type { InstallmentRowStatus } from "@/lib/layaways/installment-status";
 import { layawayWords } from "@/lib/layaways/naming";
-import { CompartirApartado } from "@/components/dashboard/apartado-compartir";
+import { shareLayaway } from "@/components/dashboard/apartado-compartir";
+import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import { percentLabel } from "@/lib/layaways/percent";
 import { joinWithY, retentionPhrase } from "@/lib/layaways/retention-phrase";
 import { formatPriceAmount, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
@@ -137,7 +139,7 @@ export type DetalleDeApartado = {
     toFiados: number;
     toCredit: number;
   }[];
-  retentions: { currency: PriceCurrency; amount: number; entryCurrency: string | null; entryAmount: number | null }[];
+  retentions: { currency: PriceCurrency; percent: number; amount: number; entryCurrency: string | null; entryAmount: number | null }[];
   deliveries: { saleId: string; createdAt: string; label: string }[];
   openFiados: FiadoAbiertoDelCliente[];
   rates: BolivarRates | null;
@@ -203,6 +205,9 @@ export function ApartadoDetalle({
     cancelado
       ? r2(detalle.lines.filter((l) => l.currency === c).reduce((sum, l) => sum + valorDeLinea(l), 0))
       : totalDeMoneda(detalle.lines, c);
+  // What was never delivered, per currency: the part an agreed retention still applies to.
+  const sinEntregarDe = (c: PriceCurrency) =>
+    r2(detalle.lines.filter((l) => l.currency === c && !l.deliveredAt).reduce((sum, l) => sum + valorDeLinea(l), 0));
   const nombreCorto = primerNombre(detalle.clientName);
 
   // ── THE NOTICE (frames 4, 18 and 21) ──────────────────────────────────
@@ -265,7 +270,7 @@ export function ApartadoDetalle({
             ) : null}
           </div>
           <FilaDato rotulo="Si cancela" alinearArriba>
-            {retentionPhrase(detalle.retentions, totalDe)}
+            {retentionPhrase(detalle.retentions, totalDe, sinEntregarDe)}
           </FilaDato>
         </div>
 
@@ -281,7 +286,13 @@ export function ApartadoDetalle({
         ))}
 
         {cancelado ? (
-          <QuePasoConLoAbonado cancellations={detalle.cancellations} totalDe={totalDe} voz="dueno" />
+          <QuePasoConLoAbonado
+            cancellations={detalle.cancellations}
+            retentions={detalle.retentions}
+            totalDe={totalDe}
+            sinEntregarDe={sinEntregarDe}
+            voz="dueno"
+          />
         ) : (
           <section className="flex flex-col gap-3">
             <h2 className="text-base font-semibold">Pagos</h2>
@@ -377,14 +388,8 @@ export function ApartadoDetalle({
           </div>
         ) : null}
 
-        {/* «Compartir», last, in every state (frames 3, 4 and 18 to 21). */}
-        <CompartirApartado
-          layawayId={detalle.id}
-          code={detalle.code}
-          clientId={detalle.clientId}
-          clientName={detalle.clientName}
-          country={detalle.country}
-        />
+        {/* «Compartir» WAS HERE, last and in every state (frames 3, 4 and 18 to 21), until
+            2026-12-11. It is now the first item of the ⋮ menu: see `MenuDelApartado`. */}
       </div>
 
       {/* The sheets mount only while open (Radix), so each opens from the layaway as it is now. */}
@@ -405,7 +410,7 @@ function textoDeCancelacion(d: DetalleDeApartado, dia: (iso: string) => string):
     joinWithY(
       ORDEN.flatMap((c) => {
         const x = d.cancellations.find((k) => k.currency === c);
-        return x && x[campo] > 0.005 ? [formatPriceAmount(x[campo], c)] : [];
+        return x && x[campo] > 0.00005 ? [formatExactAmount(x[campo], c)] : [];
       }),
     );
   const partes: string[] = [];
@@ -482,6 +487,26 @@ function MenuDelApartado({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-[220px]">
+          {/* «COMPARTIR», FIRST AND IN EVERY STATE. Owner's request of 2026-12-11: «El botón
+              "Compartir" dentro del detalle de un apartado, debe ir dentro de botón "more"». It
+              displaces the frames' outlined button at the foot of the screen (3, 4, 18 to 21).
+              With the icon and at the top, as the transaction detail's menu draws its own. It
+              is outside `abierto` because a delivered or cancelled layaway is shared too: there
+              it was the only action on the screen. */}
+          <DropdownMenuItem
+            onSelect={() =>
+              void shareLayaway({
+                layawayId: detalle.id,
+                code: detalle.code,
+                clientId: detalle.clientId,
+                clientName: detalle.clientName,
+                country: detalle.country,
+              })
+            }
+          >
+            <Share2 className="size-4" aria-hidden="true" />
+            Compartir
+          </DropdownMenuItem>
           {abierto ? (
             <>
               <DropdownMenuItem onSelect={() => onHoja("fecha")}>Cambiar fecha límite</DropdownMenuItem>

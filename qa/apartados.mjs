@@ -782,6 +782,43 @@ try {
     check("16l. entregada la mitad, retener $1,01 de $1 se rechaza", !part.error && refusedWith(r.error, "retencion_mayor_a_la_acordada"), part.error?.message ?? r.error?.message);
     r = await cancelD(1);
     check("16m. y $1 (la mitad de los $2 acordados) entra", !r.error, r.error?.message);
+
+    // THE EXACT RETENTION (migration 250; owner's decision of 2026-12-10, «Exacta, $0,145»).
+    // 10 % of $1,45 is kept as $0,145, and cancelling refunds $1,305. Before 250 the columns had
+    // two decimals and these three read $0,15 and $1,31: red until it has run, which is the point.
+    const cancelWith = (id, refunded, retained) =>
+      db.rpc("cancel_layaway", {
+        p_layaway_id: id, p_cancelled_by: "client", p_moved_to_other_product: false,
+        p_settlement: [{ currency: "USD", refunded, retained, refund_method: "cash" }],
+      });
+    const e = await simple([line(null, 1, 1.45)], { p_retentions: [{ currency: "USD", percent: 10, amount: 0.145 }] });
+    const { data: retE } = await db.from("layaway_retentions").select("amount, percent").eq("layaway_id", e);
+    check("16n. el 10 % de $1,45 se guarda como $0,145, sin redondear a céntimos (migración 250)",
+      Number(retE?.[0]?.amount) === 0.145 && Number(retE?.[0]?.percent) === 10, `guardado: ${retE?.[0]?.amount}`);
+    await pay(db, e, "USD", 1.45);
+    r = await cancelWith(e, 1.295, 0.155);
+    check("16o. con $0,145 acordados, retener $0,155 se rechaza", refusedWith(r.error, "retencion_mayor_a_la_acordada"), r.error?.message);
+    r = await cancelWith(e, 1.305, 0.145);
+    const { data: canE } = await db.from("layaway_cancellations").select("held, refunded, retained").eq("layaway_id", e);
+    check("16p. y al cancelar quedan $1,305 devueltos y $0,145 retenidos, que suman los $1,45 abonados",
+      !r.error && Number(canE?.[0]?.refunded) === 1.305 && Number(canE?.[0]?.retained) === 0.145 && Number(canE?.[0]?.held) === 1.45,
+      r.error?.message ?? `devuelto ${canE?.[0]?.refunded}, retenido ${canE?.[0]?.retained}, abonado ${canE?.[0]?.held}`);
+
+    // The same after a partial delivery: $1,60 + $1,45 at 15 % is $0,4575; with the $1,45 still
+    // set aside the ceiling is $0,2175, which is 15 % of $1,45 to the last digit.
+    const f = await simple([line(null, 1, 1.6), line(null, 1, 1.45)], { p_retentions: [{ currency: "USD", percent: 15, amount: 0.4575 }] });
+    await pay(db, f, "USD", 3);
+    const { data: linesF } = await admin.from("layaway_lines").select("id, unit_price").eq("layaway_id", f);
+    const partF = await deliver(db, f, [linesF.find((l) => Number(l.unit_price) === 1.6).id]);
+    remember(partF.data?.[0]?.sale_id, partF.data?.[0]?.charge_ids);
+    r = await cancelWith(f, 1.1725, 0.2275);
+    check("16q. entregada la harina, retener $0,2275 de los $0,2175 que tocan se rechaza",
+      !partF.error && refusedWith(r.error, "retencion_mayor_a_la_acordada"), partF.error?.message ?? r.error?.message);
+    r = await cancelWith(f, 1.1825, 0.2175);
+    const { data: canF } = await db.from("layaway_cancellations").select("held, refunded, retained").eq("layaway_id", f);
+    check("16r. y $0,2175 (el 15 % de lo que seguía apartado) entra y se guarda exacto",
+      !r.error && Number(canF?.[0]?.retained) === 0.2175 && Number(canF?.[0]?.refunded) === 1.1825 && Number(canF?.[0]?.held) === 1.4,
+      r.error?.message ?? `devuelto ${canF?.[0]?.refunded}, retenido ${canF?.[0]?.retained}, abonado ${canF?.[0]?.held}`);
   }
 
   // ── 17. Setting aside what is not there adds it; cancelling asks ───────

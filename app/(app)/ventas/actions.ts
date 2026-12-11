@@ -2,12 +2,17 @@
 
 import { trackServer } from "@/lib/mixpanel-server";
 import { flowContext, moneyProps, paymentForm, type FlowInput } from "@/lib/analytics/amounts";
-import type { DeleteRejectionReason, LayawayRejectionReason, SaleRejectionReason } from "@/lib/analytics/events";
+import type {
+  DeleteRejectionReason,
+  LayawayRejectionReason,
+  RestoreRejectionReason,
+  SaleRejectionReason,
+} from "@/lib/analytics/events";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { sendLayawayCreated } from "@/lib/whatsapp/layaway-notices";
 import { createClient } from "@/lib/supabase/server";
-import { recalcularSelloDelPedido } from "@/lib/orders/monedas-pendientes";
+import { recalcularSelloDelPedido, ventaChocaConElPedido } from "@/lib/orders/monedas-pendientes";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
 import { guardarPermisoDeclarado } from "@/lib/whatsapp/declared-consent";
 import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
@@ -24,7 +29,7 @@ import { costoParaCongelar } from "@/lib/reports/ganancia";
 import { applyPromotion } from "@/lib/promotions/pricing";
 import { addDays, businessToday } from "@/lib/promotions/rules";
 import { layawayInstallments } from "@/lib/layaways/installments";
-import { RETENTION_PRESETS, percentOfTotal } from "@/lib/layaways/percent";
+import { isRetentionPercent, percentOfTotal, retentionAmountOfPercent } from "@/lib/layaways/percent";
 import {
   EVERY_CHANNEL,
   channelsFromDb,
@@ -47,6 +52,7 @@ import {
   type EstadoDelPlazo,
   type LibroJuzgado,
 } from "@/lib/estado-del-plazo";
+import { cuotaDaysError } from "@/lib/cuotas-dates";
 import { telefonoLegible } from "@/lib/phone";
 import { mensajeDeError } from "@/lib/errores-legibles";
 import type { ClientSummary, LedgerCurrency, Movement } from "@/lib/types";
@@ -853,6 +859,7 @@ export async function cuentaDelCliente(clientId: string): Promise<CuentaDelClien
     pending: number;
     plazo_dias: number | null;
     cuotas: number | null;
+    cuota_days?: number[] | null;
   }[];
 
   const estadosDeFiado: Record<string, EstadoDelPlazo | null> = {};
@@ -867,6 +874,7 @@ export async function cuentaDelCliente(clientId: string): Promise<CuentaDelClien
       createdAt: m.created_at,
       plazoDias: m.plazo_dias,
       cuotas: m.cuotas,
+      cuotaDays: m.cuota_days ?? null,
       amount: Number(m.amount),
       pendiente,
     });
@@ -894,6 +902,7 @@ export async function cuentaDelCliente(clientId: string): Promise<CuentaDelClien
       pendiente: Number(c.pending),
       plazoDias: c.plazo_dias,
       cuotas: c.cuotas,
+      cuotaDays: c.cuota_days ?? null,
     })),
     daysSincePayment: resumen.days_since_payment ?? 0,
   });
@@ -1046,6 +1055,10 @@ export type CreditoDeVentaEntrada = {
   currency: PriceCurrency;
   plazoDias: number | null;
   cuotas: number | null;
+  // The cuotas' due days typed by hand (owner's request of 2026-12-11, `lib/cuotas-dates.ts`):
+  // one per cuota, whole days after the fiado, ascending, the last one equal to `plazoDias`.
+  // Absent or null: the automatic dates, as before.
+  cuotaDays?: number[] | null;
   // LA CASILLA «Aplicar tasa BCV prevista», y es una MARCA, no una cifra: el
   // navegador no manda ningún número, solo pide que se use la tasa que el
   // servidor ya tiene guardada. Si mandara el número, una petición hecha a
@@ -1824,6 +1837,17 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
         return rechazar("installments_invalid", "Para pactar cuotas hace falta un plazo que repartir.");
       }
     }
+    // Manual dates: the same rule the screen applies, and the term is the last one. Checked here
+    // and not only by the database's CHECK so the shopkeeper reads a sentence.
+    if (credito.cuotaDays != null) {
+      const dias = credito.cuotaDays;
+      const mal =
+        credito.cuotas == null
+          ? "Las fechas a mano son para un fiado en cuotas."
+          : (cuotaDaysError(dias, credito.cuotas) ??
+            (dias[dias.length - 1] !== credito.plazoDias ? "El plazo tiene que ser el de la última cuota." : null));
+      if (mal) return rechazar("installments_invalid", mal);
+    }
   }
 
   // ── LA ESCRITURA, Y SU ORDEN ────────────────────────────────────────
@@ -1996,6 +2020,9 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
         source: "manual",
         plazo_dias: credito?.plazoDias ?? null,
         cuotas: credito?.cuotas ?? null,
+        // ONLY WHEN THERE ARE MANUAL DATES: the column is migration 257's, and leaving the key out
+        // otherwise keeps every automatic fiado working on a database where 257 has not run.
+        ...(credito?.cuotaDays != null && credito.cuotas != null ? { cuota_days: credito.cuotaDays } : {}),
         sale_id: venta.id,
         paid_with_credit: cubiertoConSaldo(resto),
         rate_mode_used: sello.rateModeUsed,
@@ -2349,14 +2376,17 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
   const retenciones: Record<string, unknown>[] = [];
   const r = entrada.retencion;
   if (!r || !["ninguna", "porcentaje", "montos"].includes(r.tipo)) return fallo(ERRORES_DEL_APARTADO.falta_la_retencion, "retention_missing");
-  if (r.tipo === "porcentaje" && !(RETENTION_PRESETS as readonly number[]).includes(r.porcentaje)) {
+  // A preset or a typed one («Otro porcentaje», 2026-12-11): whole, from 1 to 100. It was «one of
+  // the presets» until then, when «Otro monto» was the way to agree anything else.
+  if (r.tipo === "porcentaje" && !isRetentionPercent(r.porcentaje)) {
     return fallo(ERRORES_DEL_APARTADO.retencion_no_valida, "retention_invalid");
   }
   for (const [currency, total] of totales) {
     if (r.tipo === "ninguna") {
       retenciones.push({ currency, percent: 0, amount: 0, entry_currency: null, entry_amount: null, rate_used: null });
     } else if (r.tipo === "porcentaje") {
-      retenciones.push({ currency, percent: r.porcentaje, amount: redondear((total * r.porcentaje) / 100), entry_currency: null, entry_amount: null, rate_used: null });
+      // Exact, never rounded to cents (owner's decision of 2026-12-10, `retentionAmountOfPercent`).
+      retenciones.push({ currency, percent: r.porcentaje, amount: retentionAmountOfPercent(total, r.porcentaje), entry_currency: null, entry_amount: null, rate_used: null });
     } else {
       const m = r.montos.find((x) => x.currency === currency);
       if (!m) return fallo(ERRORES_DEL_APARTADO.falta_la_retencion, "retention_missing");
@@ -2390,6 +2420,7 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
   // ── THE COST OF THE DAY, frozen on the line (CLAUDE.md, «UNA CIFRA DEL PASADO…»): delivering
   // the layaway copies it to the sale line, so Reportes reads the cost of the day it was set
   // aside. A failure here does not stop the layaway, like a sale.
+  // bounded: the products on the lines of ONE layaway.
   const { data: costos, error: errorCostos } = await supabase
     .from("products")
     .select("id, cost, cost_currency, supplier")
@@ -2799,6 +2830,133 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
 }
 
 // ===========================================================================
+// RESTAURAR UNA VENTA ELIMINADA QUE NO DEJÓ MOVIMIENTOS
+// ===========================================================================
+//
+// CT-105, owner's request of 2026-12-10: «Ajústalo para que notifique», for a cash sale deleted
+// without a word in the bell. Its notice (`sale_deletions`, migration 252) carries «Restaurar», and
+// this is what that button runs. A sale that left a fiado comes back through `restoreMovement`.
+//
+// WHAT COMES BACK. The sale, which is one update: its lines and payments were never deleted. The
+// stock is taken off the shelf again by the trigger of migration 163, clamped at zero. If the sale
+// came from an order, the order is sealed again, the half that `restoreMovement` explains: without
+// it the order would read «pendiente» with its sale alive and could be charged twice.
+//
+// WHAT REFUSES IT, mirroring `restoreMovement`: a paused account, a client deleted or in the trash,
+// and an order registered again in the meantime (`ventaChocaConElPedido`).
+export async function restaurarVenta(
+  avisoId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
+
+  const rechazar = (reason: RestoreRejectionReason, error: string) => {
+    trackServer("Transaction Restore Rejected", user.id, { reason }, user.email);
+    return { ok: false as const, error };
+  };
+
+  if (!(await puedeEscribir(supabase, user.id))) return rechazar("paused_account", MENSAJE_CUENTA_PAUSADA);
+
+  // OWNERSHIP IN CODE, not only RLS: `avisoId` comes from the browser.
+  const { data: aviso } = await supabase
+    .from("sale_deletions")
+    .select("id, sale_id, restored_at")
+    .eq("id", avisoId)
+    .eq("owner_id", user.id)
+    .maybeSingle();
+  if (!aviso) return rechazar("not_found", "No encontramos esa venta eliminada.");
+
+  const { data: venta } = await supabase
+    .from("sales")
+    .select("id, client_id, catalog_order_id, deleted_at, clients!inner(trashed_at, deleted_at)")
+    .eq("id", aviso.sale_id as string)
+    .eq("owner_id", user.id)
+    .maybeSingle();
+  if (!venta) return rechazar("not_found", "No encontramos esa venta eliminada.");
+
+  // A SECOND TAP, or a restore from another tab: the sale is already alive. The notice is closed
+  // and the answer is success, because what the shopkeeper asked for is true.
+  if (aviso.restored_at || !venta.deleted_at) {
+    await supabase
+      .from("sale_deletions")
+      .update({ restored_at: new Date().toISOString() })
+      .eq("id", avisoId)
+      .is("restored_at", null);
+    return { ok: true };
+  }
+
+  const cliente = venta.clients as unknown as { trashed_at: string | null; deleted_at: string | null };
+  if (cliente.deleted_at) {
+    return rechazar("client_deleted", "Ese cliente se eliminó, así que esta venta no se puede restaurar.");
+  }
+  if (cliente.trashed_at) {
+    return rechazar(
+      "client_trashed",
+      "Este cliente está en la papelera. Restáuralo primero y vuelve a restaurar esta venta.",
+    );
+  }
+
+  if (
+    venta.catalog_order_id &&
+    (await ventaChocaConElPedido(supabase, venta.id as string, venta.catalog_order_id as string))
+  ) {
+    return rechazar(
+      "order_registered_again",
+      "Ese pedido ya se volvió a registrar, así que esta venta no se puede restaurar.",
+    );
+  }
+
+  // A FILTER THAT MATCHES NOTHING IS NOT A SUCCESS: `.select` says how many rows came back.
+  const { data: revividas, error: errorVenta } = await supabase
+    .from("sales")
+    .update({ deleted_at: null })
+    .eq("id", venta.id as string)
+    .eq("owner_id", user.id)
+    .not("deleted_at", "is", null)
+    .select("id");
+  if (errorVenta) return rechazar("db_error", mensajeDeError("restaurar la venta", errorVenta, "restaurarVenta"));
+  if (!revividas || revividas.length === 0) {
+    return rechazar("db_error", "No pudimos restaurar esa venta. Inténtalo de nuevo.");
+  }
+
+  if (venta.catalog_order_id) {
+    await recalcularSelloDelPedido(supabase, venta.catalog_order_id as string);
+    revalidatePath(`/productos/ordenes/${venta.catalog_order_id}`);
+    revalidatePath("/productos/ordenes");
+  }
+
+  await supabase
+    .from("sale_deletions")
+    .update({ restored_at: new Date().toISOString() })
+    .eq("id", avisoId)
+    .is("restored_at", null);
+
+  revalidatePath("/dashboard");
+  revalidatePath(`/clients/${venta.client_id}`);
+
+  // BUSINESS QUESTION (CT-105, 2026-12-11): «¿Los tenderos restauran las ventas de contado que
+  // eliminan?». Paired with `Sale Deleted` where `charges_deleted = 0`: if almost none come back,
+  // deleting is deliberate and the notice is mainly an audit trail (the reason it exists for
+  // employees, PL-52); if many come back, deleting by mistake is common and the delete
+  // confirmation needs to slow the shopkeeper down. Filed under the owner.
+  trackServer(
+    "Sale Restored",
+    user.id,
+    {
+      sale_id: venta.id as string,
+      client_id: venta.client_id as string,
+      from_order: Boolean(venta.catalog_order_id),
+      source: "notification",
+    },
+    user.email,
+  );
+  return { ok: true };
+}
+
+// ===========================================================================
 // ELIMINAR UNA VENTA
 // ===========================================================================
 //
@@ -2967,6 +3125,25 @@ export async function eliminarVenta(
     return rechazar("db_error", mensajeDeError("eliminar la venta", errorVenta, "eliminarVenta"));
   }
 
+  // A SALE THAT LEFT NO MOVEMENT LEAVES ITS OWN NOTICE (CT-105, migration 252). Owner's request of
+  // 2026-12-10, «Ajústalo para que notifique». Before this, deleting a cash sale left nothing in the
+  // bell and nothing to restore it from. A sale WITH movements is already noticed above, one row per
+  // movement, and that notice revives the sale; writing this one too would show the deletion twice.
+  //
+  // AFTER the sale update, because the table's insert policy only accepts a sale that is already
+  // deleted. And it does not fail the action, for the same reason as `movement_deletions` above: the
+  // sale is gone and the books are right; only the way back would be missing.
+  let avisoGuardado = false;
+  if ((movimientos ?? []).length === 0) {
+    const { error: errorAvisoVenta } = await supabase.from("sale_deletions").insert({
+      sale_id: saleId,
+      owner_id: user.id,
+      client_id: venta.client_id,
+    });
+    if (errorAvisoVenta) console.error("[venta] aviso de venta eliminada:", errorAvisoVenta.message);
+    else avisoGuardado = true;
+  }
+
   // UN RECÁLCULO FALLIDO TAMBIÉN DEVUELVE ERROR. Si esto no corre, el saldo
   // del cliente sigue contando lo que acaba de borrarse: la pantalla diría
   // que la venta se eliminó y el cliente seguiría debiendo por ella. Es el
@@ -3011,9 +3188,9 @@ export async function eliminarVenta(
   revalidatePath("/dashboard");
   revalidatePath(`/clients/${venta.client_id}`);
 
-  // HOW MANY SALES ARE DELETED, and how many of those cannot come back. A sale
-  // with no fiado leaves nothing to restore (`CT-105`), so `restorable` measures
-  // what closing that ficha is worth. Filed under the owner.
+  // HOW MANY SALES ARE DELETED, and how many of those cannot come back. Since CT-105 (2026-12-11)
+  // a sale with no fiado leaves its own notice, so `restorable` is false only when that notice
+  // failed to save: it now measures a fault, not a missing feature. Filed under the owner.
   const cuantos = (movimientos ?? []).length;
   trackServer(
     "Sale Deleted",
@@ -3023,7 +3200,7 @@ export async function eliminarVenta(
       client_id: venta.client_id as string,
       charges_deleted: cuantos,
       from_order: Boolean(venta.catalog_order_id),
-      restorable: cuantos > 0,
+      restorable: cuantos > 0 || avisoGuardado,
     },
     user.email,
   );

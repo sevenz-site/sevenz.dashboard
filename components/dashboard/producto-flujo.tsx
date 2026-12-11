@@ -438,6 +438,14 @@ export function ProductoFlujo({
   // Decisión del dueño el 2026-10-10. Un producto nuevo nace con las dos
   // encendidas; uno que ya existe las deduce de si tiene ese precio.
   //
+  // SINCE 2026-12-11 A NEW PRODUCT IS BORN WITH «VENTA AL MAYOR» OFF. Owner's request of that
+  // day: «Al crear un producto, el toggle switch de precio al mayor debe estar apagado por
+  // defecto». It displaces the half of the 2026-10-10 decision above that said both start on;
+  // «Venta al detal» still starts on, and an existing product still reads its switch from
+  // whether it has that price. What it changes for the shopkeeper: a product saved without
+  // touching the switch has no wholesale price and is not published wholesale, where before it
+  // got one from the default margin without anybody deciding it.
+  //
   // NO HAY COLUMNA NUEVA, y es deliberado: «no lo vendo al mayor» y «no tiene
   // precio al mayor» son la misma cosa dicha dos veces, y un booleano aparte
   // podría acabar contradiciendo al precio — un producto marcado «sí se vende
@@ -447,7 +455,7 @@ export function ProductoFlujo({
     product == null ? true : product.price_retail != null,
   );
   const [ventaWholesale, setVentaWholesale] = useState(
-    product == null ? true : product.price_wholesale != null,
+    product == null ? false : product.price_wholesale != null,
   );
 
   // The currency whose price was typed last, per tier: the margin is read from it. See
@@ -494,7 +502,15 @@ export function ProductoFlujo({
   // Aquí lo decide el formulario, que es donde hay alguien decidiendo.
   const [pubRetail, setPubRetail] = useState(product?.published_retail ?? true);
   const [pubWholesale, setPubWholesale] = useState(product?.published_wholesale ?? true);
-  const publishOn = pubRetail || pubWholesale;
+  // WHAT IS ACTUALLY PUBLISHED: a tier that is not sold cannot be shown. The save already said
+  // so (`publishedWholesale: ventaWholesale && pubWholesale`), but the publish step and the
+  // review read the raw boxes. That only showed when somebody switched a tier off by hand;
+  // since 2026-12-11 a new product starts with «Venta al mayor» off, so EVERY new product drew
+  // a ticked «Mostrar precio al mayor» that did nothing, and a review card saying it was
+  // published wholesale. Found saving one in the browser that day.
+  const publishedRetail = ventaRetail && pubRetail;
+  const publishedWholesale = ventaWholesale && pubWholesale;
+  const publishOn = publishedRetail || publishedWholesale;
 
   // THE PHOTOS, COVER FIRST (CT-171). One list on screen; on save, the first one is the
   // cover (`photoPath`) and the rest are `extraPhotoPaths`.
@@ -739,9 +755,12 @@ export function ProductoFlujo({
     stockOpening: stock || null,
     supplier: supplier || null,
     categoryId,
-    wholesaleMinQuantity: minQty || null,
-    publishedRetail: ventaRetail && pubRetail,
-    publishedWholesale: ventaWholesale && pubWholesale,
+    // The minimum belongs to the wholesale price: with that tier off there is no price for it
+    // to gate, and a new product would otherwise be saved with the default «6» for a price it
+    // does not have.
+    wholesaleMinQuantity: ventaWholesale ? minQty || null : null,
+    publishedRetail,
+    publishedWholesale,
     photoPath,
     extraPhotoPaths: photos.slice(1),
     description: description || null,
@@ -1187,20 +1206,25 @@ export function ProductoFlujo({
 
               {publishOn ? (
                 <div className="flex flex-col gap-3 border-t pt-3">
-                  <PublishCheck
-                    id="pub_mayor"
-                    label="Mostrar precio al mayor"
-                    checked={pubWholesale}
-                    disabled={saving}
-                    onChange={setPubWholesale}
-                  />
-                  <PublishCheck
-                    id="pub_detal"
-                    label="Mostrar precio al detal"
-                    checked={pubRetail}
-                    disabled={saving}
-                    onChange={setPubRetail}
-                  />
+                  {/* One box per tier that is SOLD: see `publishedWholesale` above. */}
+                  {ventaWholesale ? (
+                    <PublishCheck
+                      id="pub_mayor"
+                      label="Mostrar precio al mayor"
+                      checked={pubWholesale}
+                      disabled={saving}
+                      onChange={setPubWholesale}
+                    />
+                  ) : null}
+                  {ventaRetail ? (
+                    <PublishCheck
+                      id="pub_detal"
+                      label="Mostrar precio al detal"
+                      checked={pubRetail}
+                      disabled={saving}
+                      onChange={setPubRetail}
+                    />
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -1238,8 +1262,8 @@ export function ProductoFlujo({
           description={description}
           photos={photos}
           photoCap={photoCap}
-          pubRetail={pubRetail}
-          pubWholesale={pubWholesale}
+          pubRetail={publishedRetail}
+          pubWholesale={publishedWholesale}
           ventaRetail={ventaRetail}
           ventaWholesale={ventaWholesale}
           currencies={currencies}

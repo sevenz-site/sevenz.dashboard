@@ -33,8 +33,8 @@ const check = (nombre, pasa, detalle = "") => {
 const M = await import("../lib/payments/methods.ts");
 
 // ── 1. PURE ───────────────────────────────────────────────────────────────
-check("1a. Venezuela: diez métodos, en el orden del dueño, con «Otro» al final",
-  M.methodsForBook("USD").map((m) => m.label).join("|") === "Pago móvil|Efectivo|Punto|Biopago|Transferencia|Binance / USDT|Zelle|Paypal|Zinli|Otro");
+check("1a. Venezuela: once métodos, en el orden del dueño, con «Otro» al final",
+  M.methodsForBook("USD").map((m) => m.label).join("|") === "Pago móvil|Efectivo|Punto|Biopago|Transferencia|Binance / USDT|Zelle|Paypal|Zinli|Cashea|Otro");
 check("1b. Colombia (COP o null): seis, Efectivo primero y «Otro» al final",
   M.methodsForBook("COP").map((m) => m.label).join("|") === "Efectivo|Nequi|QR|Punto de venta|Transferencia|Otro"
   && M.methodsForBook(null).length === 6);
@@ -48,6 +48,11 @@ check("1c2. «Otro» vale en los dos países",
 check("1c3. Biopago vale en Venezuela y no en Colombia",
   M.isMethodForBook("biopago", "USD") && M.isMethodForBook("biopago", "EUR")
   && !M.isMethodForBook("biopago", null) && !M.isMethodForBook("biopago", "COP") && M.methodLabel("biopago", "USD") === "Biopago");
+// Cashea (owner's request of 2026-12-11, migration 255): Venezuela only, and before «Otro».
+check("1c4. Cashea vale en Venezuela y no en Colombia, y va justo antes de «Otro»",
+  M.isMethodForBook("cashea", "USD") && M.isMethodForBook("cashea", "EUR")
+  && !M.isMethodForBook("cashea", null) && !M.isMethodForBook("cashea", "COP") && M.methodLabel("cashea", "USD") === "Cashea"
+  && M.methodsForBook("USD").at(-2)?.value === "cashea" && M.methodsForBook("USD").at(-1)?.value === "other");
 check("1d. Pago móvil se puede elegir cobrando en dólares (decisión del dueño)", M.isMethodForBook("mobile_payment", "USD"));
 check("1e. Zelle no vale en Colombia ni Nequi en Venezuela; un valor inventado tampoco",
   !M.isMethodForBook("zelle", null) && !M.isMethodForBook("nequi", "USD") && !M.isMethodForBook("bitcoin", "USD")

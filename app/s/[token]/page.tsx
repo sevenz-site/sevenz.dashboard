@@ -151,6 +151,7 @@ type SharedMovement = {
   // Arrives through migration `121`. It is null for everything stored before
   // 2026-10-16, and the card only draws the table when it is not.
   cuotas: number | null;
+  cuota_days?: number[] | null;
   // A QUÉ FIADO SE DIRIGIÓ ESTE ABONO, `null` si no se dirigió a ninguno.
   // Lo manda `get_shared_balance` desde la `126`. Decide si la fila sale en
   // el historial: un abono dirigido vive dentro de su fiado.
@@ -392,6 +393,7 @@ export default async function SharedBalancePage({
       pending: number;
       plazo_dias: number | null;
       cuotas: number | null;
+      cuota_days?: number[] | null;
     }[]).map((c) => ({
       createdAt: c.charge_at,
       currency: c.currency,
@@ -399,6 +401,7 @@ export default async function SharedBalancePage({
       pendiente: Number(c.pending),
       plazoDias: c.plazo_dias,
       cuotas: c.cuotas,
+      cuotaDays: c.cuota_days ?? null,
     }));
   })();
 
@@ -879,6 +882,9 @@ export default async function SharedBalancePage({
             shareToken={token}
             catalogToken={catalogo.catalog_token}
             products={catalogo.products}
+            // Owner's request of 2026-12-11: from here a card opens the catalogue, not its
+            // product. See `catalog-strip.tsx`.
+            cardsOpen="catalog"
           />
         ) : null}
 

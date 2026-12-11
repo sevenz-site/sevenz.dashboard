@@ -43,6 +43,7 @@ type SharedMovement = {
   running_balance: number;
   plazo_dias: number | null;
   cuotas: number | null;
+  cuota_days?: number[] | null;
   // Migration 167. Optional for the same reason as the others: while code
   // and database are out of step it is absent, and the fiado is drawn as an
   // ordinary one.
@@ -96,6 +97,7 @@ type FiadoAbonadoJson = {
   pending: number;
   plazo_dias: number | null;
   cuotas: number | null;
+  cuota_days?: number[] | null;
   description: string | null;
 };
 
@@ -271,6 +273,7 @@ export default async function DetalleDelClientePage({
         pending: Number(f.pending),
         plazoDias: f.plazo_dias,
         cuotas: f.cuotas,
+        cuotaDays: f.cuota_days ?? null,
         // Su código — migración `151`. Sin ella la tarjeta sale sin pie aquí
         // y con pie en la del tendero, que es la misma divergencia de siempre.
         transactionCode: f.transaction_code ?? null,
@@ -346,6 +349,7 @@ export default async function DetalleDelClientePage({
                   fecha: delMapa.fecha,
                   plazoDias: delMapa.plazo_dias,
                   cuotas: delMapa.cuotas,
+                  cuotaDays: delMapa.cuota_days ?? null,
                   amount: Number(delMapa.amount),
                 }
               : deLaLista
@@ -353,6 +357,7 @@ export default async function DetalleDelClientePage({
                     fecha: deLaLista.created_at,
                     plazoDias: deLaLista.plazo_dias,
                     cuotas: deLaLista.cuotas,
+                    cuotaDays: deLaLista.cuota_days ?? null,
                     amount: Number(deLaLista.amount),
                   }
                 : null;
@@ -510,6 +515,7 @@ export default async function DetalleDelClientePage({
         pagadoConSaldo={m.paid_with_credit === true}
         plazoDias={m.plazo_dias}
         cuotas={m.cuotas}
+        cuotaDays={m.cuota_days ?? null}
         deudaAntigua={m.is_old_debt === true}
         createdAt={m.created_at}
         // EL PENDIENTE DEL FIADO, NO EL SALDO CON EL QUE SE REGISTRÓ.

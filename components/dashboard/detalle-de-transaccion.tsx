@@ -70,6 +70,7 @@ export type DatosDelDetalle = {
   ownerNote?: string | null;
   plazoDias: number | null;
   cuotas: number | null;
+  cuotaDays?: number[] | null;
   // THE OLD DEBT A NEW CLIENT IS BORN WITH -- frame `1894:15287`, the
   // owner's request of 2026-10-31. Its type reads «Deuda antigua», it has no
   // products and no «Abonos relacionados». (Its «Cuotas —» row is no longer
@@ -202,6 +203,7 @@ export function DetalleDeTransaccion({
   ownerNote = null,
   plazoDias,
   cuotas,
+  cuotaDays = null,
   deudaAntigua = false,
   productos = [],
   devolucion = null,
@@ -301,6 +303,7 @@ export function DetalleDeTransaccion({
           createdAt: fiadoAplicado.fecha,
           plazoDias: fiadoAplicado.plazoDias,
           cuotas: fiadoAplicado.cuotas ?? 1,
+          cuotaDays: fiadoAplicado.cuotaDays ?? null,
           amount: fiadoAplicado.amount,
           abonos: [{ fecha: createdAt, amount }],
         }).abonos[0] ?? null)
@@ -315,6 +318,7 @@ export function DetalleDeTransaccion({
     ? {
         plazoDias: fiadoAplicado.plazoDias,
         cuotas: fiadoAplicado.cuotas,
+        cuotaDays: fiadoAplicado.cuotaDays ?? null,
         desde: fiadoAplicado.fecha,
         importe: fiadoAplicado.amount,
         // FROM AN ABONO, THE FIADO IT PAID, AS IT STANDS TODAY. Until 2026-11-22 this was zero
@@ -325,6 +329,7 @@ export function DetalleDeTransaccion({
     : {
         plazoDias,
         cuotas,
+        cuotaDays,
         desde: createdAt,
         importe: amount,
         // THE FIADO'S OWN STATE, from what it still owes (`pagadoDelFiado`, owner's decision of
@@ -374,6 +379,7 @@ export function DetalleDeTransaccion({
           createdAt,
           plazoDias,
           cuotas: cuotas ?? 1,
+          cuotaDays,
           amount,
           // WITHOUT the payment at the sale in front, since 2026-11-22: it pays no cuota (see
           // `pagadoDelFiado`), and putting it first pushed every abono's chip one cuota later.
@@ -840,6 +846,7 @@ export function DetalleDeTransaccion({
             createdAt={acuerdo.desde}
             plazoDias={acuerdo.plazoDias}
             cuotas={acuerdo.cuotas ?? 1}
+            cuotaDays={acuerdo.cuotaDays}
             amount={acuerdo.importe}
             formatearMonto={(n) => formatLedgerAmount(n, currency, ledger).primary}
             // LO ABONADO A ESTE FIADO, para la columna «Estado». Son las dos

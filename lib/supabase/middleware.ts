@@ -13,7 +13,7 @@ import {
 } from "@/lib/stock-alerts-day";
 import {
   RELOADED_COOKIE,
-  arrivedCrossSite,
+  arrivedFromOutside,
   needsSameSiteReload,
   sameSiteReloadResponse,
 } from "@/lib/auth/cross-site-bounce";
@@ -123,7 +123,8 @@ export async function updateSession(request: NextRequest) {
     return supabaseResponse;
   }
 
-  // A page opened from another site arrives without the Strict session cookie: reload it
+  // A page opened from another site, or the installed app opened from its icon, arrives
+  // without the Strict session cookie: reload it
   // once from our own origin before deciding anything. Why, and its limits, in
   // lib/auth/cross-site-bounce.ts. Before getUser on purpose: without the cookie, that
   // round trip to Supabase could only ever answer «nobody».
@@ -134,8 +135,8 @@ export async function updateSession(request: NextRequest) {
   }
   // The mark did its job when the reload arrives from our own origin: clear it, so the next
   // link opened from another site gets its own reload. Left alone when the guard tripped
-  // (still `cross-site`): the redirect to /login that follows must not be reloaded either.
-  const clearReloadMark = alreadyReloaded && !arrivedCrossSite(request);
+  // (still arriving from outside): the redirect to /login that follows must not be reloaded either.
+  const clearReloadMark = alreadyReloaded && !arrivedFromOutside(request);
   const done = (response: NextResponse) => {
     if (clearReloadMark) response.cookies.delete(RELOADED_COOKIE);
     return response;

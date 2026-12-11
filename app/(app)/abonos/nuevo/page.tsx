@@ -74,6 +74,7 @@ export default async function NuevoAbonoPage({
     pending: number;
     plazo_dias: number | null;
     cuotas: number | null;
+    cuota_days?: number[] | null;
     description: string | null;
   };
   const filas = (cargos ?? []) as FilaCargo[];
@@ -126,6 +127,7 @@ export default async function NuevoAbonoPage({
     pending: Number(f.pending),
     plazoDias: f.plazo_dias,
     cuotas: f.cuotas,
+    cuotaDays: f.cuota_days ?? null,
     // El nombre de la tarjeta, por orden de preferencia: los productos de la
     // venta, lo que el tendero escribió al registrarlo, y si no hay ninguno de
     // los dos la tarjeta se queda solo con «Fiado» — que sigue siendo cierto.

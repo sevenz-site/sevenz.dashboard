@@ -193,6 +193,7 @@ export function MovementDeletionDialog({
                 createdAt={notification.movementCreatedAt}
                 plazoDias={notification.plazoDias}
                 cuotas={notification.cuotas}
+                cuotaDays={notification.cuotaDays ?? null}
                 amount={notification.amount}
                 // A DELETED FIADO IS OUT OF THE LEDGER'S QUEUE, so nothing says what it had paid:
                 // the table describes what was agreed, as it did before `pagado` was required.

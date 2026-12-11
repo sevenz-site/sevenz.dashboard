@@ -44,9 +44,10 @@ import { alDiaDelPago, formatBs } from "@/lib/exchange-rate/format";
 import { dayInZone, zonaDelNegocio } from "@/lib/format";
 import { LAYAWAY_STATUS_LABEL, LAYAWAY_STATUS_TONE } from "@/lib/layaways/book";
 import { layawayWords } from "@/lib/layaways/naming";
+import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import { percentLabel } from "@/lib/layaways/percent";
 import { joinWithY, retentionPhraseForClient } from "@/lib/layaways/retention-phrase";
-import { parseSharedLayaways, totalDelApartado, type SharedLayaway } from "@/lib/layaways/shared";
+import { parseSharedLayaways, sinEntregarDelApartado, totalDelApartado, type SharedLayaway } from "@/lib/layaways/shared";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { dayLabel } from "@/lib/promotions/rules";
 import { createClient } from "@/lib/supabase/server";
@@ -94,6 +95,7 @@ export default async function ApartadoDelCliente({
   const abierto = s !== "delivered" && s !== "cancelled";
   const monedas = ORDEN_DE_MONEDAS.filter((c) => l.lines.some((x) => x.currency === c));
   const totalDe = (c: PriceCurrency) => totalDelApartado(l, c);
+  const sinEntregarDe = (c: PriceCurrency) => sinEntregarDelApartado(l, c);
   const aviso = avisoDelCliente(l, words.lower, dia);
 
   return (
@@ -140,7 +142,7 @@ export default async function ApartadoDelCliente({
             <FilaDato rotulo="Fecha límite">{dayLabel(l.deadline, true)}</FilaDato>
             {abierto ? (
               <FilaDato rotulo="Si cancelas" alinearArriba>
-                {retentionPhraseForClient(l.retentions, totalDe)}
+                {retentionPhraseForClient(l.retentions, totalDe, sinEntregarDe)}
               </FilaDato>
             ) : null}
           </div>
@@ -152,7 +154,13 @@ export default async function ApartadoDelCliente({
           ))}
 
           {s === "cancelled" ? (
-            <QuePasoConLoAbonado cancellations={l.cancellations} totalDe={totalDe} voz="cliente" />
+            <QuePasoConLoAbonado
+              cancellations={l.cancellations}
+              retentions={l.retentions}
+              totalDe={totalDe}
+              sinEntregarDe={sinEntregarDe}
+              voz="cliente"
+            />
           ) : (
             <section className="flex flex-col gap-3">
               <h2 className="text-base font-semibold">Pagos</h2>
@@ -228,7 +236,7 @@ function avisoDelCliente(
     joinWithY(
       ORDEN_DE_MONEDAS.flatMap((c) => {
         const x = l.cancellations.find((k) => k.currency === c);
-        return x && x[campo] > 0.005 ? [formatPriceAmount(x[campo], c)] : [];
+        return x && x[campo] > 0.00005 ? [formatExactAmount(x[campo], c)] : [];
       }),
     );
   const partes: string[] = [];

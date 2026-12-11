@@ -4,6 +4,7 @@ import type { ExchangeRateMode } from "@/lib/types";
 import { refreshBcvRateIfStale, type RefreshWait } from "@/lib/exchange-rate/ensure-fresh";
 import { getOwnerShellRow } from "@/lib/supabase/current-user";
 import { rateStatusFor, todayInCaracas, type RateStatus } from "@/lib/exchange-rate/rate-status";
+import { latestPublishedRate } from "@/lib/exchange-rate/latest-published";
 
 export type { RateStatus };
 
@@ -25,10 +26,17 @@ export type OwnerRateContext = {
   // what official_bcv_rate_at_time snapshots and what the CUSTOM badge
   // shows as "no es la tasa oficial BCV (X hoy)".
   officialRate: EffectiveRate;
-  // La próxima tasa publicada, si el proveedor ya la trae. Null entre semana,
-  // que es lo normal. Viaja hasta aquí para que el servidor pueda sellarla sin
-  // aceptar una cifra del navegador — ver supabase/053_tasa_prevista.sql.
+  // ALWAYS NULL SINCE 2026-12-11. It carried the next published rate so that a checkbox could
+  // ask the server to seal it (migration 053). By the owner's decision of that day the next
+  // rate IS the rate as soon as it is published (`latest-published.ts`), so there is nothing
+  // left to offer: `effectiveRate` and `officialRate` already are it. The field stays because
+  // every payment form still takes it; with null none of them draws the checkbox, and a
+  // hand-made request that asks for it is ignored (`resolve-movement-rate.ts`).
   prevista: { fecha: string; usd: number; eur: number } | null;
+  // The rate in use belongs to a day that has not arrived in Venezuela yet: the BCV published
+  // it this afternoon for tomorrow, or on Friday for Monday. Only for the audit trail
+  // (`rate_mode_used = 'BCV_PREVISTA'`); no screen branches on it.
+  rateIsForecast: boolean;
 };
 
 // Por qué no hay contexto de tasa. Son dos razones distintas que durante
@@ -134,10 +142,20 @@ export async function getOwnerRateContext(
   // same value, which is the whole point: an owner must never be shown one
   // rate and have another one recorded.
   const refresh = await refreshBcvRateIfStale(stored.fetched_at, options.refresh ?? "deadline");
+  // THE LATEST PUBLISHED RATE on both branches. A refreshed one already is it. The stored one
+  // is it too once migration 256 has run, because `get_current_bcv_rate()` applies the rule;
+  // applying it again here costs nothing (with the next rate already handed out, the
+  // `prevista_*` columns come back null and this is a no-op) and keeps the owner's screens
+  // right on a database where 256 has not run yet.
   const officialRate =
     refresh.status === "refreshed"
       ? { usd: refresh.usd, eur: refresh.eur, rateDate: refresh.rateDate }
-      : { usd: stored.usd, eur: stored.eur, rateDate: stored.rate_date };
+      : latestPublishedRate(
+          { usd: Number(stored.usd), eur: Number(stored.eur), rateDate: stored.rate_date },
+          stored.prevista_date && stored.prevista_usd != null && stored.prevista_eur != null
+            ? { fecha: stored.prevista_date, usd: Number(stored.prevista_usd), eur: Number(stored.prevista_eur) }
+            : null,
+        );
 
   // "fresh" counts as confirmed: it means the stored row was fetched inside
   // MAX_AGE_MS, so the provider agreed with us minutes ago.
@@ -161,11 +179,9 @@ export async function getOwnerRateContext(
     // there is one, otherwise the stored row's.
     rateDate: officialRate.rateDate,
     rateStatus,
-    // Las tres o ninguna: media prevista no sirve de nada y dejarla a medias
-    // haría que el servidor sellara una tasa sin fecha.
-    prevista:
-      stored.prevista_date && stored.prevista_usd != null && stored.prevista_eur != null
-        ? { fecha: stored.prevista_date, usd: stored.prevista_usd, eur: stored.prevista_eur }
-        : null,
+    prevista: null,
+    // Only the BCV's rate can be a forecast; an owner's own figure has no date.
+    rateIsForecast:
+      rateMode !== "CUSTOM" && officialRate.rateDate != null && officialRate.rateDate > todayInCaracas(),
   };
 }

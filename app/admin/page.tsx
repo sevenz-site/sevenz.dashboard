@@ -386,6 +386,7 @@ async function SeccionTransacciones({ filters, bucket }: { filters: Filters; buc
               <th className="px-3 py-2 text-left font-medium">Moneda</th>
               <th className={th}>Abonos</th>
               <th className={th}>Al vender a fiado</th>
+              <th className={th}>Apartados</th>
               <th className={th}>Total</th>
             </tr>
           </thead>
@@ -395,6 +396,12 @@ async function SeccionTransacciones({ filters, bucket }: { filters: Filters; buc
                 <td className="px-3 py-2 font-medium">{c}</td>
                 <td className={td}>{money(monto(c, "abono", "abono"))}</td>
                 <td className={td}>{money(monto(c, "abono", "al_vender"))}</td>
+                {/* Layaway payments net of what went back on cancelling
+                    (migration 247). Without this column the Total would not
+                    be the sum of the columns beside it. */}
+                <td className={td}>
+                  {money(monto(c, "abono", "apartado") + monto(c, "abono", "apartado_devuelto"))}
+                </td>
                 <td className={`${td} font-semibold`}>{money(monto(c, "abono"))}</td>
               </tr>
             ))}

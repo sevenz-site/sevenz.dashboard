@@ -5,6 +5,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { isFreshFetch } from "@/lib/exchange-rate/ensure-fresh";
 import { rateStatusFor, todayInCaracas } from "@/lib/exchange-rate/rate-status";
 import { LoginForm } from "./login-form";
+import { SessionResume } from "@/components/session-resume";
 
 // THE LOGIN SCREEN, as frame A1 draws it since 2026-12-09 (section «Propuesta ·
 // Calculadora sin cuenta en la pantalla de entrada», option A, adjusted by the owner in
@@ -104,6 +105,9 @@ export default async function LoginPage() {
             </div>
             {calculadora ? <LoginRateCalculator {...calculadora} /> : null}
             <LoginForm />
+            {/* Opening the installed app on Android can land here with the session alive:
+                this asks the server and moves on if so. Why, in the component. */}
+            <SessionResume />
           </div>
         </div>
       </div>

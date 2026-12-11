@@ -45,6 +45,7 @@ export type FiadoAbierto = {
   pending: number;
   plazoDias: number | null;
   cuotas: number | null;
+  cuotaDays?: number[] | null;
   productos: string[];
   descripcion: string | null;
   // EL CÓDIGO DE SU TRANSACCIÓN. **YA NO SE DIBUJA**: ver el comentario del

@@ -28,6 +28,7 @@ import type { LedgerCurrency } from "@/lib/types";
 import { recalcularSelloDelPedido } from "@/lib/orders/monedas-pendientes";
 import { trackServer } from "@/lib/mixpanel-server";
 import { moneyProps } from "@/lib/analytics/amounts";
+import { cuotaDaysError } from "@/lib/cuotas-dates";
 import type { EventProps, LayawayRejectionReason } from "@/lib/analytics/events";
 
 type Supabase = Awaited<ReturnType<typeof createClient>>;
@@ -36,6 +37,10 @@ type Currency = "USD" | "EUR" | "COP";
 export type ResultadoDeApartado = { ok: true } | { ok: false; error: string };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+// The retention and what it leaves to refund keep four decimals (owner's decision of 2026-12-10,
+// `retentionAmountOfPercent`): rounding them to cents here would turn «Devuelves $1,305. Retienes
+// $0,145.» into $1,31 and $0,15, a cent more than the business holds.
+const r4 = (n: number) => Math.round(n * 10_000) / 10_000;
 const bookOf = (c: string): LedgerCurrency | null => (c === "USD" || c === "EUR" ? c : null);
 
 // What the database answers, in the shopkeeper's words. Anything not in the map is a bug: it is
@@ -353,6 +358,9 @@ export type FiadoDeEntrega = {
   currency: Currency;
   plazoDias: number;
   cuotas: number;
+  // The cuotas' dates typed by hand (owner's request of 2026-12-11, `lib/cuotas-dates.ts`), the
+  // last one being `plazoDias`. Absent or null: the automatic dates.
+  cuotaDays?: number[] | null;
   usarPrevista?: boolean;
 };
 
@@ -414,6 +422,15 @@ async function entregar(entrada: EntregaDelApartado): Promise<ResultadoDeEntrega
     if (!Number.isInteger(cuotas) || cuotas < 1 || cuotas > 36 || cuotas > plazo) {
       return { ok: false, error: "Revisa las cuotas: no pueden ser más que los días del plazo." };
     }
+    // Manual dates, with the screen's own rule; the term must be the last one.
+    const dias = f.cuotaDays ?? null;
+    if (dias != null) {
+      const mal =
+        cuotas < 2
+          ? "Las fechas a mano son para un fiado en cuotas."
+          : (cuotaDaysError(dias, cuotas) ?? (dias[dias.length - 1] !== plazo ? "El plazo tiene que ser el de la última cuota." : null));
+      if (mal) return { ok: false, error: mal };
+    }
     // The fiado's rate snapshot, by the abono's own door (as `registrarVenta` does for its fiado).
     const sello = await resolveMovementRateSnapshot(supabase, c.userId, bookOf(currency), f.usarPrevista === true);
     if (!sello.ok) return { ok: false, error: sello.error };
@@ -426,6 +443,9 @@ async function entregar(entrada: EntregaDelApartado): Promise<ResultadoDeEntrega
       // the sheet's «Pago único» as 1, and every delivery that left a single-payment fiado was
       // refused by the database -- found walking the flow at 375px, not by any suite.
       cuotas: cuotas > 1 ? cuotas : null,
+      // Read by `deliver_layaway` from migration 257 on; only sent when there are manual dates, so
+      // an automatic delivery keeps working where 257 has not run.
+      ...(dias != null && cuotas > 1 ? { cuota_days: dias } : {}),
       description: null,
       photo_path: null,
       rate_mode_used: s.rateModeUsed,
@@ -504,8 +524,8 @@ async function cancelar(entrada: CancelacionDelApartado): Promise<ResultadoDeApa
 
   const reparto: Record<string, unknown>[] = [];
   for (const s of entrada.settlement ?? []) {
-    const refunded = r2(Number(s.refunded) || 0);
-    const retained = r2(Number(s.retained) || 0);
+    const refunded = r4(Number(s.refunded) || 0);
+    const retained = r4(Number(s.retained) || 0);
     const toCredit = r2(Number(s.toCredit) || 0);
     if ([refunded, retained, toCredit].some((n) => !Number.isFinite(n) || n < 0)) return { ok: false, error: ERRORES.monto_invalido };
     if (refunded > 0 && !isMethodForBook(s.refundMethod, bookOf(s.currency))) return { ok: false, error: ERRORES.falta_metodo };
