@@ -31,6 +31,7 @@ import { BolivarHint } from "@/components/dashboard/bolivar-hint";
 import type { BolivarRates } from "@/lib/products/price";
 import {
   currencyName,
+  formatAmountForInput,
   formatPriceAmount,
   marginFromPrice,
   parseTypedAmount,
@@ -80,6 +81,9 @@ export type DatosRapidos = {
   // The currency of that cost, its own since 2026-11-25. Absent on a line created before: that
   // cost was saved in the price's currency.
   costoMoneda?: PriceCurrency;
+  // «Cantidad en inventario» as typed (owner's request of 2026-12-11). Absent on a line created
+  // before the field existed: that product was saved with no quantity, and stays so.
+  inventario?: string | null;
 };
 
 // A product this sheet created, as «Editar» reopens it.
@@ -172,6 +176,23 @@ export function QuickProductSheet({
     (editando?.costo ? (editando.costoMoneda ?? editando.moneda) : editando?.costoMoneda) ?? monedasDeCosto[0],
   );
   const [costo, setCosto] = useState(editando?.costo ?? "");
+  // «CANTIDAD EN INVENTARIO», OPTIONAL, 1 BY DEFAULT. Owner's request of 2026-12-11: Reportes'
+  // «dinero en inventario» only counted products created in the catalogue, because this sheet
+  // saved every product with NO quantity (`stockOpening: null`), and a product nobody counted
+  // has no money to count. His words: «un campo opcional "Cantidad en inventario" en la hoja
+  // rápida. por defecto 1 que se descuenta con la venta del momento y quedaría en 0».
+  //
+  // It is the quantity BEFORE this sale: the sale takes its units off it (trigger of migration
+  // 163, clamped at zero), so 10 here and 2 sold leave 8, as in the full form. Emptied, the
+  // product is saved uncounted, exactly as before.
+  //
+  // WHAT THE DEFAULT COSTS, said to the owner: 1 here and 1 sold leave 0, and a product at 0
+  // reads «Agotado» wherever stock is shown (the catalogue the client sees included) until he
+  // writes a quantity. Before, it was «uncounted» and never read as sold out.
+  //
+  // Editing a product of this same sale reopens what was typed; a line from before the field
+  // reopens empty and is saved uncounted, so an edit never invents a 1 for it.
+  const [inventario, setInventario] = useState(editando ? (editando.inventario ?? "") : "1");
   const { ref: refCosto, onChange: alTeclearCosto } = useGroupedAmount(costo, setCosto);
   const [error, setError] = useState<string | null>(null);
   const [guardando, startTransition] = useTransition();
@@ -226,6 +247,16 @@ export function QuickProductSheet({
   // Null when empty or not a positive number: then no cost is saved at all.
   const costoParsed = parseTypedAmount(costo);
   const costoNumero = costoParsed != null && costoParsed > 0 ? costoParsed : null;
+  // Null when emptied: no quantity is saved. A catalogue product never sends it from here
+  // (`delCatalogo`): its stock is kept by `editarProductoDesdeVenta`.
+  //
+  // DIGITS AND A COMMA, read as the full form reads its own quantity: the comma is the
+  // decimal («2,5» kilos). It travels to the server through `formatAmountForInput`, as the
+  // catalogue editor sends it, because the server's reader takes a lone separator with three
+  // digits behind it for thousands: «1,125» kilos sent as typed would be saved as 1125.
+  const inventarioEscrito = inventario.trim();
+  const inventarioParsed = inventarioEscrito === "" ? null : parseTypedAmount(inventarioEscrito);
+  const inventarioMal = inventarioEscrito !== "" && (inventarioParsed == null || inventarioParsed < 0);
   // LOS MILES, MIENTRAS SE TECLEA.
   const { ref: refPrecio, onChange: alTeclearPrecio } = useGroupedAmount(precio, setPrecio);
   // La coma como separador decimal, igual que en la ficha pública: un tendero
@@ -279,6 +310,10 @@ export function QuickProductSheet({
 
   function guardar() {
     setError(null);
+    if (!delCatalogo && inventarioMal) {
+      setError("Escribe la cantidad en inventario con números, o deja el campo vacío.");
+      return;
+    }
     startTransition(async () => {
       // A DROPPED REQUEST THROWS instead of returning `{ error }`, and an error
       // thrown inside a transition reaches the page's error boundary: the whole
@@ -366,7 +401,7 @@ export function QuickProductSheet({
               ? (marginFromPrice(costoNumero, costoMoneda, unitario, moneda, rates)?.toString() ?? null)
               : null,
           marginWholesalePct: null,
-          stockOpening: null,
+          stockOpening: inventarioParsed != null ? formatAmountForInput(inventarioParsed) : null,
           supplier: null,
           wholesaleMinQuantity: null,
           publishedRetail: publicar,
@@ -398,7 +433,13 @@ export function QuickProductSheet({
         setError(r.error ?? "No pudimos guardar el producto. Intenta de nuevo.");
         return;
       }
-      const escrito = { publicar, descripcion: descripcion.trim() || null, costo: costoNumero != null ? costo : null, costoMoneda };
+      const escrito = {
+        publicar,
+        descripcion: descripcion.trim() || null,
+        costo: costoNumero != null ? costo : null,
+        costoMoneda,
+        inventario: inventarioParsed != null ? inventarioEscrito : null,
+      };
       if (editando) onEditado?.(editando.productId, unidades, escrito);
       else if (r.id) onCreado(r.id, unidades, escrito);
       onOpenChange(false);
@@ -598,6 +639,26 @@ export function QuickProductSheet({
               </Button>
             </div>
           </div>
+          )}
+
+          {/* Not on a catalogue product: its stock is edited in the catalogue, as the note at
+              the top of the sheet says. 16px text on a phone so iOS does not zoom on focus. */}
+          {delCatalogo ? null : (
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="qp-inventario">Cantidad en inventario (opcional)</Label>
+              <Input
+                id="qp-inventario"
+                value={inventario}
+                onChange={(e) => setInventario(e.target.value.replace(/[^0-9,]/g, "").slice(0, 12))}
+                inputMode="decimal"
+                placeholder="Sin contar"
+                aria-invalid={inventarioMal}
+                className="h-10 text-base md:text-sm"
+              />
+              <p className="text-xs text-muted-foreground">
+                Cuántas tienes antes de esta venta. Lo que vendas se descuenta de aquí.
+              </p>
+            </div>
           )}
 
           <label className="flex items-center justify-between gap-2 rounded-xl border px-3 py-3.5">

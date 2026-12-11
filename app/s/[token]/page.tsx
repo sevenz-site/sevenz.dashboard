@@ -879,6 +879,9 @@ export default async function SharedBalancePage({
             shareToken={token}
             catalogToken={catalogo.catalog_token}
             products={catalogo.products}
+            // Owner's request of 2026-12-11: from here a card opens the catalogue, not its
+            // product. See `catalog-strip.tsx`.
+            cardsOpen="catalog"
           />
         ) : null}
 

@@ -62,7 +62,6 @@ import {
   CONSENT_SHOWN_FIELD,
   textoPermisoDeclarado,
 } from "@/lib/whatsapp-opt-in";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ProductThumbnail } from "@/components/product-thumbnail";
 import { toast } from "sonner";
 import {
@@ -232,6 +231,10 @@ export function NuevaVenta({
 }) {
   const router = useRouter();
   const [paso, setPaso] = useState<1 | 2 | 3 | 4>(1);
+  // THE CURRENCY WHOSE PAYMENT IS BEING REGISTERED, inside step «Pago». Up here and not in
+  // `PasoPago` since 2026-12-11, when «Registrar pago» stopped being a sheet: it is a screen
+  // now, so this screen's back arrow has to close it instead of leaving the step.
+  const [cobrando, setCobrando] = useState<PriceCurrency | null>(null);
 
   // THE SALE FUNNEL. Owner's request of 2026-11-04: *«entender dónde ocurren los
   // drop-off de cada flujo»*. All four steps are `useState` in this one component,
@@ -880,7 +883,14 @@ export function NuevaVenta({
           corregir el carrito y perderlo entero. */}
       <ScreenBackRow
         soloEnTelefono={false}
-        onClick={() => (paso === 1 ? router.back() : setPaso((p) => (p - 1) as 1 | 2 | 3))}
+        onClick={() =>
+          paso === 1
+            ? router.back()
+            : // From «Registrar pago» the arrow goes back to the «Pago» cards, with nothing saved.
+              paso === 3 && cobrando
+              ? setCobrando(null)
+              : setPaso((p) => (p - 1) as 1 | 2 | 3)
+        }
         // ONLY WITH AN EMPTY CART: with products in it, skipping them would throw them away
         // without a word.
         acciones={
@@ -909,7 +919,12 @@ export function NuevaVenta({
       <div className="flex flex-col gap-2">
         <ScreenTitle>Nueva venta</ScreenTitle>
         <p className="text-sm text-muted-foreground">
-          {paso}/{pasos} {["Producto", sinProducto ? "Monto" : "Carrito", "Pago", "Información del cliente"][paso - 1]}
+          {paso}/{pasos}{" "}
+          {
+            ["Producto", sinProducto ? "Monto" : "Carrito", cobrando ? "Registrar pago" : "Pago", "Información del cliente"][
+              paso - 1
+            ]
+          }
         </p>
         {/* `aria-hidden` porque la línea de arriba ya dice «1/3 Producto» con
             palabras: repetirlo en el lector de pantalla sería ruido, no
@@ -1012,6 +1027,8 @@ export function NuevaVenta({
           debeAvisar={marcadaYFiando}
           // Asked already in «Monto», where it names the sale.
           pideDescripcion={!sinProducto}
+          cobrando={cobrando}
+          setCobrando={setCobrando}
           registros={registros}
           setRegistros={setRegistros}
           saldoDelElegido={saldoDelElegido}
@@ -1698,7 +1715,12 @@ function PasoPago({
   guardar,
   pideDescripcion = true,
   layaway = null,
+  cobrando,
+  setCobrando,
 }: {
+  // The currency whose payment is on screen, or null for the cards. Owned by the parent: see there.
+  cobrando: PriceCurrency | null;
+  setCobrando: (currency: PriceCurrency | null) => void;
   // CT-186: the «Apartado» chip and its draft. Null in a sale with no product.
   layaway?: LayawayEnPago | null;
   /** False when the description was asked before this step. */
@@ -1742,8 +1764,7 @@ function PasoPago({
   prevista: { fecha: string; usd: number; eur: number } | null;
   ownerId: string;
 }) {
-  const [cobrando, setCobrando] = useState<PriceCurrency | null>(null);
-  // WHICH FIELDS THE SHEET SHOWS: the sale's (`PagoCampos`) or the layaway's. A card opens on the
+  // WHICH FIELDS THE SCREEN SHOWS: the sale's (`PagoCampos`) or the layaway's. A card opens on the
   // layaway's when one is drafted, so the chevron reopens what is on the card.
   const [modo, setModo] = useState<"pago" | "apartado">("pago");
   // The chip touched to come back from the layaway's fields, so it is the one lit.
@@ -1785,6 +1806,107 @@ function PasoPago({
       }, 0)
     : null;
 
+
+  // ── «REGISTRAR PAGO» IS A SCREEN OF THE FLOW, NOT A SHEET ─────────────────────────────────
+  //
+  // Owner's request of 2026-12-11: «Paso de registrar pago debe ser un step más en el flujo, no
+  // un sheet», and, asked how with two currencies: «Una pantalla por moneda». Until then
+  // «Pagar» on a card opened these same fields in a bottom sheet over the cards.
+  //
+  // WHAT STAYS: the cards. They hold what no single currency's screen can -- the total in
+  // bolívares, the saldo a favor, the layaway's card, and the button that ends the step -- so
+  // «Pagar» still starts there and the back arrow returns there with nothing saved.
+  //
+  // WHAT IS NEW, AND MINE (no frame draws it; said to the owner): with more than one currency
+  // the screen says «Pago 1 de 2 · Dólares», and saving one goes STRAIGHT to the next currency
+  // still unregistered, so two currencies are two screens in a row and not two trips to the
+  // cards. After the last one, the cards.
+  //
+  // THE BUTTONS ARE PINNED THROUGH `StickyActions` (`botonPegadoAbajo`), as on the order's
+  // payment page, which mounts these same two components full-screen since 2026-10-27.
+  useEffect(() => {
+    // A new screen starts at its top: the cards may have been scrolled to reach «Pagar».
+    window.scrollTo({ top: 0 });
+  }, [cobrando]);
+
+  if (cobrando) {
+    const monedaEnPantalla = cobrando;
+    const orden = cuentas.map((c) => c.currency);
+    // The next currency with nothing registered, in the cards' order. `sinRegistrar` is read
+    // BEFORE this save lands, so the one on screen is left out by hand.
+    const siguiente = sinRegistrar.find((c) => c !== monedaEnPantalla) ?? null;
+    const seguir = () => (siguiente ? abrir(siguiente) : setCobrando(null));
+    return (
+      <div className="flex flex-1 flex-col gap-4">
+        <div className="flex flex-col gap-1">
+          {orden.length > 1 ? (
+            <p className="text-sm text-muted-foreground">
+              Pago {orden.indexOf(monedaEnPantalla) + 1} de {orden.length} · {NOMBRE[monedaEnPantalla] ?? monedaEnPantalla}
+            </p>
+          ) : null}
+          <h2 className="mt-1 text-xl font-semibold">Registrar pago</h2>
+        </div>
+        {/* The mode is in the key so switching chips, or moving on to the next currency, mounts
+            the fields fresh. */}
+        <div key={`${monedaEnPantalla}-${modo}`} className="flex flex-1 flex-col">
+          {modo === "apartado" && layaway ? (
+            <LayawayPaymentFields
+              words={layaway.words}
+              ownerId={ownerId}
+              // The layaway as it would be with this currency in it: the ones already set aside
+              // plus this one, in the cards' order. So the deadline and installments, shared by
+              // all of them (owner, «B · Un apartado»), are edited with every currency in view.
+              totales={layaway.totalesTodos.filter((t) => esApartada(t.currency) || t.currency === cobrando)}
+              rates={rates}
+              prevista={prevista}
+              today={layaway.today}
+              inicial={draft}
+              botonPegadoAbajo
+              onTipo={(tipo) => {
+                setTipoAlVolver(tipo);
+                setModo("pago");
+              }}
+              onGuardar={(d) => {
+                layaway.onGuardar(
+                  d,
+                  cuentas.map((c) => c.currency).filter((c) => esApartada(c) || c === cobrando),
+                );
+                seguir();
+              }}
+            />
+          ) : (
+            <PagoCampos
+              moneda={cobrando}
+              ownerId={ownerId}
+              // WHAT IS LEFT TO PAY, not the whole sale: the saldo already covered
+              // its part. De contado, and -- when a promotion makes them differ -- a fiado.
+              total={cuentas.find((x) => x.currency === cobrando)?.aPagarContado ?? 0}
+              totalAFiado={cuentas.find((x) => x.currency === cobrando)?.aPagarFiado}
+              avisoPromo={cuentas.find((x) => x.currency === cobrando)?.aviso ?? null}
+              rates={rates}
+              prevista={prevista}
+              pideDescripcion={pideDescripcion}
+              // Coming back from a currency set aside, nothing of it is registered.
+              inicial={esApartada(cobrando) ? null : (registros[cobrando] ?? null)}
+              tipoInicial={tipoAlVolver}
+              botonPegadoAbajo
+              apartado={layaway ? { texto: layaway.words.noun, onElegir: () => setModo("apartado") } : undefined}
+              onGuardar={(r) => {
+                const aPagar = cuentas.find((x) => x.currency === cobrando);
+                const falta = aPagar ? aPagar.aPagarContado : 0;
+                onPagoDecidido(cobrando, r.amount <= 0 ? "none" : r.amount >= falta - 0.005 ? "full" : "partial");
+                // A PAYMENT SAVED HERE TAKES THIS CURRENCY OUT OF THE LAYAWAY, and only this one:
+                // the other currencies set aside stay set aside.
+                if (esApartada(cobrando)) layaway?.onQuitarMoneda(cobrando);
+                setRegistros((xs) => ({ ...xs, [cobrando]: r }));
+                seguir();
+              }}
+            />
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-1 flex-col gap-2">
@@ -2129,67 +2251,6 @@ function PasoPago({
         )}
       </StickyActions>
 
-      {cobrando ? (
-        <PagoSheet
-          // The mode is in the key so switching chips mounts the other fields fresh.
-          key={`${cobrando}-${modo}`}
-          open
-          onOpenChange={(abierto: boolean) => !abierto && setCobrando(null)}
-        >
-          {modo === "apartado" && layaway ? (
-            <LayawayPaymentFields
-              words={layaway.words}
-              ownerId={ownerId}
-              // The layaway as it would be with this currency in it: the ones already set aside
-              // plus this one, in the cards' order. So the deadline and installments, shared by
-              // all of them (owner, «B · Un apartado»), are edited with every currency in view.
-              totales={layaway.totalesTodos.filter((t) => esApartada(t.currency) || t.currency === cobrando)}
-              rates={rates}
-              prevista={prevista}
-              today={layaway.today}
-              inicial={draft}
-              onTipo={(tipo) => {
-                setTipoAlVolver(tipo);
-                setModo("pago");
-              }}
-              onGuardar={(d) => {
-                layaway.onGuardar(
-                  d,
-                  cuentas.map((c) => c.currency).filter((c) => esApartada(c) || c === cobrando),
-                );
-                setCobrando(null);
-              }}
-            />
-          ) : (
-            <PagoCampos
-              moneda={cobrando}
-              ownerId={ownerId}
-              // WHAT IS LEFT TO PAY, not the whole sale: the saldo already covered
-              // its part. De contado, and -- when a promotion makes them differ -- a fiado.
-              total={cuentas.find((x) => x.currency === cobrando)?.aPagarContado ?? 0}
-              totalAFiado={cuentas.find((x) => x.currency === cobrando)?.aPagarFiado}
-              avisoPromo={cuentas.find((x) => x.currency === cobrando)?.aviso ?? null}
-              rates={rates}
-              prevista={prevista}
-              pideDescripcion={pideDescripcion}
-              // Coming back from a currency set aside, nothing of it is registered.
-              inicial={esApartada(cobrando) ? null : (registros[cobrando] ?? null)}
-              tipoInicial={tipoAlVolver}
-              apartado={layaway ? { texto: layaway.words.noun, onElegir: () => setModo("apartado") } : undefined}
-              onGuardar={(r) => {
-                const aPagar = cuentas.find((x) => x.currency === cobrando);
-                const falta = aPagar ? aPagar.aPagarContado : 0;
-                onPagoDecidido(cobrando, r.amount <= 0 ? "none" : r.amount >= falta - 0.005 ? "full" : "partial");
-                // A PAYMENT SAVED HERE TAKES THIS CURRENCY OUT OF THE LAYAWAY, and only this one:
-                // the other currencies set aside stay set aside.
-                if (esApartada(cobrando)) layaway?.onQuitarMoneda(cobrando);
-                setRegistros((xs) => ({ ...xs, [cobrando]: r }));
-                setCobrando(null);
-              }}
-            />
-          )}
-        </PagoSheet>
-      ) : null}
     </div>
   );
 }
@@ -2682,34 +2743,9 @@ function PasoCliente({
 }
 
 
-// THE PAYMENT SHEET: the fields of `PagoCampos` inside a bottom sheet.
-//
-// The fields moved to `components/dashboard/pago-campos.tsx` on 2026-10-24,
-// when the catalogue order's step 2/2 turned out to be the same screen. What
-// is left here is the frame, which is the only part the two do not share.
-//
-// Since CT-186 it takes its fields as children: `PagoCampos`, or `LayawayPaymentFields` when the
-// «Apartado» chip is chosen. Frame 1 keeps the title «Registrar pago» with either.
-function PagoSheet({
-  open,
-  onOpenChange,
-  children,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" className="max-h-[90dvh] overflow-y-auto rounded-t-xl">
-        <SheetHeader>
-          <SheetTitle className="text-xl font-medium">Registrar pago</SheetTitle>
-        </SheetHeader>
-        <div className="px-4 pb-6">{children}</div>
-      </SheetContent>
-    </Sheet>
-  );
-}
+// THE PAYMENT SHEET LIVED HERE (`PagoSheet`) until 2026-12-11: the fields of `PagoCampos`, or of
+// `LayawayPaymentFields`, inside a bottom sheet titled «Registrar pago». The owner had it made a
+// screen of the flow; see «REGISTRAR PAGO IS A SCREEN» in `PasoPago`.
 
 // ── WHAT THE PAY STEP NEEDS FOR A LAYAWAY (CT-186) ────────────────────────
 type LayawayEnPago = {
