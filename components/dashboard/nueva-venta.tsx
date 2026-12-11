@@ -267,7 +267,9 @@ export function NuevaVenta({
   // SE FIJA CON `inicial` Y NO CON `cliente`, que cambia. Si dependiera del
   // estado, elegir a alguien en el paso 4 convertiría el total en 3 y la
   // pantalla diría «4/3».
-  const pasos = inicial ? 3 : 4;
+  //
+  // Since 2026-12-11 the count is `nombresDePasos`, further down: one more step when «Pago»
+  // (the cards) is shown. The client part of it is still read from `inicial`.
   // El mismo `ledger` que arma la lista de Clientes, para que las dos tarjetas
   // enseñen la misma cifra del mismo modo.
   const ledger = rateContext ? { rate: rateContext.effectiveRate } : null;
@@ -546,6 +548,40 @@ export function NuevaVenta({
   // products stay in the shop until they are paid. `quedaFiadoEnLaVenta` reads only the sale's
   // part, so a fiado in euros next to a layaway in dollars still warns.
   const marcadaYFiando = cliente?.marcada === true && quedaFiadoEnLaVenta;
+
+  // ── «PAGO» (THE CARDS) EXISTS ONLY WHEN IT HAS SOMETHING TO OFFER ──────────────────────────
+  //
+  // Owner's report of 2026-12-11, with «3/4 Pago» and «3/4 Registrar pago» on screen: *«Cuando
+  // hay pago en una sola moneda el paso de "Pago" no debería existir y 3/4 es "Registrar pago",
+  // ese paso existe solo cuando hay pago en dólares y euros y "Registrar pago" es el paso 4/5»*.
+  //
+  // ONE EXCEPTION, HIS TOO, the same day: the cards are also the only place with «Usar saldo a
+  // favor», so with saldo a favor they stay even with one currency («Tarjetas solo si hay saldo
+  // a favor»). What one currency without saldo gives up, and he chose it knowing: the cards'
+  // summary «Debe (esta venta) · Deuda antigua · Deuda total» before closing the sale.
+  //
+  // WHILE THE CHOSEN CLIENT'S DATA IS STILL LOADING the saldo is unknown, so on the payment step
+  // the cards stay: a screen that flips from the cards to «Registrar pago» loses nothing typed; the
+  // other way round would hide the saldo a favor the shopkeeper came to use. Only there: before it
+  // the number is just a count, and counting long while loading made «1/4» flicker to «1/3» on
+  // every sale opened from a client's page (seen 2026-12-11).
+  //
+  // COUNTED FROM THE CART, so it can change while it is filled (owner, «Según lo que lleva el
+  // carrito»): an empty cart counts the short way, «1/4», and a product in the other currency
+  // makes it «1/5».
+  const saldoPorSaber = paso === 3 && clienteId != null && delElegido == null;
+  const conTarjetas = total.length > 1 || saldoPorSaber || cuentas.some((c) => c.saldoDisponible > 0.005);
+  const nombresDePasos = [
+    "Producto",
+    sinProducto ? "Monto" : "Carrito",
+    ...(conTarjetas ? ["Pago", "Registrar pago"] : ["Registrar pago"]),
+    ...(inicial ? [] : ["Información del cliente"]),
+  ];
+  const pasos = nombresDePasos.length;
+  // `paso` is the screen (1 to 4); this is the number it shows. Step 3 is two screens when there
+  // are cards: the cards, then «Registrar pago» of one currency (`cobrando`).
+  const pasoEnPantalla =
+    paso === 4 ? pasos : paso === 3 && conTarjetas && cobrando ? 4 : paso;
   const [avisando, setAvisando] = useState<Elegido | null>(null);
 
   // ── NO SE TERMINA UNA VENTA A MEDIO REGISTRAR ──────────────────────
@@ -890,9 +926,10 @@ export function NuevaVenta({
           paso === 1
             ? router.back()
             : // From «Registrar pago» the arrow goes back to the «Pago» cards, with nothing saved.
-              paso === 3 && cobrando
+              // Without cards, «Registrar pago» IS step 3 and the arrow goes to the cart.
+              paso === 3 && cobrando && conTarjetas
               ? setCobrando(null)
-              : setPaso((p) => (p - 1) as 1 | 2 | 3)
+              : (setCobrando(null), setPaso((p) => (p - 1) as 1 | 2 | 3))
         }
         // ONLY WITH AN EMPTY CART: with products in it, skipping them would throw them away
         // without a word.
@@ -922,12 +959,7 @@ export function NuevaVenta({
       <div className="flex flex-col gap-2">
         <ScreenTitle>Nueva venta</ScreenTitle>
         <p className="text-sm text-muted-foreground">
-          {paso}/{pasos}{" "}
-          {
-            ["Producto", sinProducto ? "Monto" : "Carrito", cobrando ? "Registrar pago" : "Pago", "Información del cliente"][
-              paso - 1
-            ]
-          }
+          {pasoEnPantalla}/{pasos} {nombresDePasos[pasoEnPantalla - 1]}
         </p>
         {/* `aria-hidden` porque la línea de arriba ya dice «1/3 Producto» con
             palabras: repetirlo en el lector de pantalla sería ruido, no
@@ -935,7 +967,7 @@ export function NuevaVenta({
         <div aria-hidden="true" className="h-1 w-full overflow-hidden rounded-full bg-muted">
           <div
             className="h-full rounded-full bg-foreground transition-all"
-            style={{ width: `${(paso / pasos) * 100}%` }}
+            style={{ width: `${(pasoEnPantalla / pasos) * 100}%` }}
           />
         </div>
       </div>
@@ -1026,6 +1058,9 @@ export function NuevaVenta({
 
       {paso === 3 ? (
         <PasoPago
+          directo={!conTarjetas}
+          ocupado={guardando}
+          malaPaga={cliente?.marcada === true}
           conCliente={inicial != null}
           debeAvisar={marcadaYFiando}
           // Asked already in «Monto», where it names the sale.
@@ -1720,7 +1755,18 @@ function PasoPago({
   layaway = null,
   cobrando,
   setCobrando,
+  directo = false,
+  ocupado = false,
+  malaPaga = false,
 }: {
+  // NO CARDS: one currency and no saldo a favor (owner, 2026-12-11; see `conTarjetas` in the
+  // parent). «Registrar pago» of that currency is the whole step, and its button ends it.
+  directo?: boolean;
+  // The sale is being saved: the button that ends the step is disabled meanwhile.
+  ocupado?: boolean;
+  // The client already chosen is marked mala paga. Only paints the button red on a fiado; the
+  // warning dialog is still opened by `guardar`.
+  malaPaga?: boolean;
   // The currency whose payment is on screen, or null for the cards. Owned by the parent: see there.
   cobrando: PriceCurrency | null;
   setCobrando: (currency: PriceCurrency | null) => void;
@@ -1767,15 +1813,20 @@ function PasoPago({
   prevista: { fecha: string; usd: number; eur: number } | null;
   ownerId: string;
 }) {
-  // WHICH FIELDS THE SCREEN SHOWS: the sale's (`PagoCampos`) or the layaway's. A card opens on the
-  // layaway's when one is drafted, so the chevron reopens what is on the card.
-  const [modo, setModo] = useState<"pago" | "apartado">("pago");
-  // The chip touched to come back from the layaway's fields, so it is the one lit.
-  const [tipoAlVolver, setTipoAlVolver] = useState<"contado" | "credito" | undefined>(undefined);
   const draft = layaway?.draft ?? null;
   // The currencies set aside (owner, 2026-12-04, «por moneda»); empty without a draft.
   const apartadas: PriceCurrency[] = draft && layaway ? layaway.monedas : [];
   const esApartada = (c: PriceCurrency) => apartadas.includes(c);
+  // Without cards, the one currency is always on screen.
+  const unica = directo ? (cuentas[0]?.currency ?? null) : null;
+  // WHICH FIELDS THE SCREEN SHOWS: the sale's (`PagoCampos`) or the layaway's. A card opens on the
+  // layaway's when one is drafted, so the chevron reopens what is on the card. Without cards there
+  // is no card to open it, so coming back to the step with a layaway drafted starts on it.
+  const [modo, setModo] = useState<"pago" | "apartado">(() =>
+    unica && draft && layaway?.monedas.includes(unica) ? "apartado" : "pago",
+  );
+  // The chip touched to come back from the layaway's fields, so it is the one lit.
+  const [tipoAlVolver, setTipoAlVolver] = useState<"contado" | "credito" | undefined>(undefined);
 
   function abrir(currency: PriceCurrency) {
     setModo(esApartada(currency) ? "apartado" : "pago");
@@ -1832,13 +1883,44 @@ function PasoPago({
     window.scrollTo({ top: 0 });
   }, [cobrando]);
 
-  if (cobrando) {
-    const monedaEnPantalla = cobrando;
+  // ── WITHOUT CARDS, SAVING THE PAYMENT ENDS THE STEP ──────────────────────────────────────
+  //
+  // What the cards' button did: «Finalizar» saves the sale, «Continuar» goes to the client. It
+  // cannot run in the save's own handler: `registros` is the parent's state, and `guardar` read
+  // there would still see the sale without this payment. So the handler raises a flag and this
+  // runs once the new `registros` has come back down as a prop. A payment the server would refuse
+  // -- a discount only a fiado, paid in full (`conflicto`) -- does not end the step: the screen
+  // stays, saying why, as the card said it.
+  const terminarAlGuardar = useRef(false);
+  useEffect(() => {
+    if (!terminarAlGuardar.current) return;
+    terminarAlGuardar.current = false;
+    if (!todoRegistrado) return;
+    if (conCliente) guardar();
+    else onContinuar();
+    // Only when what was registered changes; the callbacks are new on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [registros, draft]);
+
+  // A currency left open by an earlier visit counts only while it is still in the cart: the cards
+  // can vanish under an open «Registrar pago» (a saldo that loads as zero), and the cart can change
+  // after that.
+  const enPantalla = (cobrando && cuentas.some((c) => c.currency === cobrando) ? cobrando : null) ?? unica;
+  if (enPantalla) {
+    const monedaEnPantalla = enPantalla;
     const orden = cuentas.map((c) => c.currency);
     // The next currency with nothing registered, in the cards' order. `sinRegistrar` is read
     // BEFORE this save lands, so the one on screen is left out by hand.
     const siguiente = sinRegistrar.find((c) => c !== monedaEnPantalla) ?? null;
-    const seguir = () => (siguiente ? abrir(siguiente) : setCobrando(null));
+    const seguir = () => {
+      if (directo) terminarAlGuardar.current = true;
+      else if (siguiente) abrir(siguiente);
+      else setCobrando(null);
+    };
+    // The cards' button, moved here (owner, 2026-12-11: «Finalizar / Continuar»), with its rule:
+    // «Finalizar» when the sale already has its client, «Continuar» when the next step asks for one.
+    const etiquetaFinal = ocupado ? "Guardando…" : conCliente ? "Finalizar" : "Continuar";
+    const cuenta = cuentas.find((x) => x.currency === monedaEnPantalla);
     return (
       <div className="flex flex-1 flex-col gap-4">
         <div className="flex flex-col gap-1">
@@ -1848,6 +1930,15 @@ function PasoPago({
             </p>
           ) : null}
           <h2 className="mt-1 text-xl font-semibold">Registrar pago</h2>
+          {/* WHAT THE CARDS SAID, WITHOUT CARDS: why the payment did not end the step, and why the
+              sale was not saved. Up here, under the title, where it is read before anything else. */}
+          {directo && cuenta?.conflicto && !esApartada(monedaEnPantalla) ? (
+            <p className="text-xs text-destructive">
+              Ese descuento es solo para ventas a fiado: tiene que quedar algo por pagar. Si paga todo hoy, cobra el precio de
+              contado ({formatPriceAmount(cuenta.amountCash, monedaEnPantalla)}).
+            </p>
+          ) : null}
+          {directo && error ? <p className="text-sm text-destructive">{error}</p> : null}
         </div>
         {/* The mode is in the key so switching chips, or moving on to the next currency, mounts
             the fields fresh. */}
@@ -1859,12 +1950,14 @@ function PasoPago({
               // The layaway as it would be with this currency in it: the ones already set aside
               // plus this one, in the cards' order. So the deadline and installments, shared by
               // all of them (owner, «B · Un apartado»), are edited with every currency in view.
-              totales={layaway.totalesTodos.filter((t) => esApartada(t.currency) || t.currency === cobrando)}
+              totales={layaway.totalesTodos.filter((t) => esApartada(t.currency) || t.currency === monedaEnPantalla)}
               rates={rates}
               prevista={prevista}
               today={layaway.today}
               inicial={draft}
               botonPegadoAbajo
+              etiquetaBoton={directo ? (ocupado ? "Guardando…" : conCliente ? undefined : "Continuar") : undefined}
+              ocupado={directo && ocupado}
               onTipo={(tipo) => {
                 setTipoAlVolver(tipo);
                 setModo("pago");
@@ -1872,36 +1965,39 @@ function PasoPago({
               onGuardar={(d) => {
                 layaway.onGuardar(
                   d,
-                  cuentas.map((c) => c.currency).filter((c) => esApartada(c) || c === cobrando),
+                  cuentas.map((c) => c.currency).filter((c) => esApartada(c) || c === monedaEnPantalla),
                 );
                 seguir();
               }}
             />
           ) : (
             <PagoCampos
-              moneda={cobrando}
+              moneda={monedaEnPantalla}
               ownerId={ownerId}
               // WHAT IS LEFT TO PAY, not the whole sale: the saldo already covered
               // its part. De contado, and -- when a promotion makes them differ -- a fiado.
-              total={cuentas.find((x) => x.currency === cobrando)?.aPagarContado ?? 0}
-              totalAFiado={cuentas.find((x) => x.currency === cobrando)?.aPagarFiado}
-              avisoPromo={cuentas.find((x) => x.currency === cobrando)?.aviso ?? null}
+              total={cuentas.find((x) => x.currency === monedaEnPantalla)?.aPagarContado ?? 0}
+              totalAFiado={cuentas.find((x) => x.currency === monedaEnPantalla)?.aPagarFiado}
+              avisoPromo={cuentas.find((x) => x.currency === monedaEnPantalla)?.aviso ?? null}
               rates={rates}
               prevista={prevista}
               pideDescripcion={pideDescripcion}
               // Coming back from a currency set aside, nothing of it is registered.
-              inicial={esApartada(cobrando) ? null : (registros[cobrando] ?? null)}
+              inicial={esApartada(monedaEnPantalla) ? null : (registros[monedaEnPantalla] ?? null)}
               tipoInicial={tipoAlVolver}
               botonPegadoAbajo
+              etiquetaBoton={directo ? etiquetaFinal : undefined}
+              ocupado={directo && ocupado}
+              destructivoSiFiado={directo && conCliente && malaPaga}
               apartado={layaway ? { texto: layaway.words.noun, onElegir: () => setModo("apartado") } : undefined}
               onGuardar={(r) => {
-                const aPagar = cuentas.find((x) => x.currency === cobrando);
+                const aPagar = cuentas.find((x) => x.currency === monedaEnPantalla);
                 const falta = aPagar ? aPagar.aPagarContado : 0;
-                onPagoDecidido(cobrando, r.amount <= 0 ? "none" : r.amount >= falta - 0.005 ? "full" : "partial");
+                onPagoDecidido(monedaEnPantalla, r.amount <= 0 ? "none" : r.amount >= falta - 0.005 ? "full" : "partial");
                 // A PAYMENT SAVED HERE TAKES THIS CURRENCY OUT OF THE LAYAWAY, and only this one:
                 // the other currencies set aside stay set aside.
-                if (esApartada(cobrando)) layaway?.onQuitarMoneda(cobrando);
-                setRegistros((xs) => ({ ...xs, [cobrando]: r }));
+                if (esApartada(monedaEnPantalla)) layaway?.onQuitarMoneda(monedaEnPantalla);
+                setRegistros((xs) => ({ ...xs, [monedaEnPantalla]: r }));
                 seguir();
               }}
             />

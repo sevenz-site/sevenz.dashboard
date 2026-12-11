@@ -152,6 +152,7 @@ export function LayawayPaymentFields({
   botonPegadoAbajo = false,
   mostrarTotales = true,
   etiquetaBoton,
+  ocupado = false,
 }: {
   // THE CATALOGUE ORDER'S PAY STEP (frame 14, 2026-12-04) is a full screen, not a sheet: its
   // button sticks to the bottom and hides with the keyboard, like `PagoCampos`'s there
@@ -163,6 +164,9 @@ export function LayawayPaymentFields({
   mostrarTotales?: boolean;
   // The button's label; `words.verb` («Apartar» / «Separar») when absent.
   etiquetaBoton?: string;
+  // The button saves the whole sale and it is being saved: disabled meanwhile (the sale's
+  // «Registrar pago» without cards, 2026-12-11).
+  ocupado?: boolean;
   words: LayawayWords;
   ownerId: string;
   totales: LayawayTotal[];
@@ -364,7 +368,7 @@ export function LayawayPaymentFields({
   // ONE BUTTON, written once whether or not it is stuck to the bottom (the lesson of
   // `PagoCampos`'s `Pie`: two copies of a button that writes money drift apart).
   const boton = (
-    <Button type="button" className="h-10 w-full" disabled={abonoDeMas || !plazoValido} onClick={guardar}>
+    <Button type="button" className="h-10 w-full" disabled={abonoDeMas || !plazoValido || ocupado} onClick={guardar}>
       {etiquetaBoton ?? words.verb}
     </Button>
   );
