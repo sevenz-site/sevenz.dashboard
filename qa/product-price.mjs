@@ -139,61 +139,46 @@ check(
   marginFromPrice(null, "USD", 13, "USD", TASAS) === null,
 );
 
-// ── 6f-6i. EL MARGEN CRUZANDO MONEDAS ────────────────────────────────
+// ── 6f-6i. EL MARGEN ENTRE DÓLAR Y EURO: EL MISMO NÚMERO ─────────────
 //
-// Reportado por el dueño el 2026-10-22: *«seteo precio en dólares e intentó
-// agregar margen en euros, el dropdown no cambió el valor del porcentaje
-// seleccionado pero sí lo aplicó al precio en euros»*.
+// History: on 2026-10-22 the margin read back across currencies did not
+// convert, so a preset wrote a converted euro price and the dropdown then read
+// a margin that matched no preset. That was fixed by converting both ways.
 //
-// POR QUÉ NO SE VEÍA. `priceFromCost` --la que ESCRIBE el precio-- convierte el
-// costo a la moneda destino; `marginFromPrice` --la que LEE el margen de
-// vuelta-- no recibía monedas y dividía euros entre dólares. El precio salía
-// bien y el porcentaje no coincidía con ningún preajuste, así que el
-// desplegable se quedaba en lo de antes.
-//
-// Y NO ERA SOLO LA PANTALLA: ese mismo número se guarda en
-// `margin_retail_pct`, de donde sale el informe de ganancia.
-//
-// Con las tasas de arriba --Bs/USD 160, Bs/EUR 180-- un costo de $10 son
-// 1.600 Bs, que son €8,89. Un 30 % sobre 8,89 da 11,56.
+// Since 2026-12-10, owner's request, dollar and euro are NOT converted when a
+// price is built: «debería ser el mismo número para ambas». A $10 cost at 30 %
+// writes €13, and €13 reads back as 30 %. The euro is the credit price, not the
+// dollar converted (the reason is written on `mismoNumero` in lib/products/price.ts).
+// The bolívar still converts: Bs. 1.000 is not $1.000.
 check(
-  "6f. cruzando monedas, el margen de vuelta es 30 y no un número sin sentido",
-  (() => {
-    const precioEur = priceFromCost(10, "USD", 30, "EUR", TASAS);
-    const vuelta = marginFromPrice(10, "USD", precioEur, "EUR", TASAS);
-    // 30,03 Y NO 30 EXACTO, y está bien: el precio se redondea a dos
-    // decimales antes de leerlo de vuelta. Lo que importa es que caiga JUNTO a
-    // 30 y no en el 16 % que salía antes de convertir.
-    return precioEur === 11.56 && Math.abs(vuelta - 30) < 0.1;
-  })(),
-  `precio ${priceFromCost(10, "USD", 30, "EUR", TASAS)} · margen ${marginFromPrice(10, "USD", priceFromCost(10, "USD", 30, "EUR", TASAS), "EUR", TASAS)}`,
+  "6f. dólar y euro: un costo de $10 al 30 % escribe €13, el mismo número",
+  priceFromCost(10, "USD", 30, "EUR", TASAS) === 13,
+  String(priceFromCost(10, "USD", 30, "EUR", TASAS)),
 );
 check(
-  "6f2. y por eso el desplegable pregunta AL REVÉS: qué preajuste da este precio",
-  (() => {
-    // Lo mismo que hace `TierSection`: en vez de calcular el margen y buscarlo
-    // en la lista --que con 30,03 falla-- se compara el precio con el que cada
-    // preajuste escribiría. Esa comparación SÍ es exacta.
-    const precioEur = priceFromCost(10, "USD", 30, "EUR", TASAS);
-    const cuadra = [10, 15, 20, 30, 40, 50].find(
-      (m) => Math.abs(priceFromCost(10, "USD", m, "EUR", TASAS) - precioEur) < 0.005,
-    );
-    return cuadra === 30;
-  })(),
-  "si esto falla, el desplegable vuelve a decir «Otro» sobre un precio que él calculó",
+  "6f2. y €13 se lee de vuelta como 30 %, así que el desplegable encuentra su preajuste",
+  marginFromPrice(10, "USD", 13, "EUR", TASAS) === 30 &&
+    [10, 15, 20, 30, 40, 50].find(
+      (m) => Math.abs(priceFromCost(10, "USD", m, "EUR", TASAS) - 13) < 0.005,
+    ) === 30,
+  String(marginFromPrice(10, "USD", 13, "EUR", TASAS)),
 );
 check(
-  "6g. y el fallo que se arregló: dividir sin convertir daría otro número",
-  Math.round(((11.56 - 10) / 10) * 100) === 16,
-  "16 % es lo que salía antes, con euros divididos entre dólares",
+  "6g. al revés también: un costo de €10 al 30 % escribe $13",
+  priceFromCost(10, "EUR", 30, "USD", TASAS) === 13 && marginFromPrice(10, "EUR", 13, "USD", TASAS) === 30,
+);
+check(
+  "6g2. el bolívar SÍ convierte: Bs. 1.600 al 30 % no son $2.080",
+  priceFromCost(1600, "VES", 30, "USD", TASAS) === 13 && marginFromPrice(1600, "VES", 13, "USD", TASAS) === 30,
+  `precio ${priceFromCost(1600, "VES", 30, "USD", TASAS)} · margen ${marginFromPrice(1600, "VES", 13, "USD", TASAS)}`,
 );
 check(
   "6h. un costo en «Otro» no tiene margen: no hay tasa con que convertirlo",
   marginFromPrice(10, "OTHER", 13, "USD", TASAS) === null,
 );
 check(
-  "6i. sin tasas, cruzar monedas devuelve null en vez de un número inventado",
-  marginFromPrice(10, "USD", 13, "EUR", null) === null,
+  "6i. sin tasas, un costo en bolívares devuelve null en vez de un número inventado",
+  marginFromPrice(1600, "VES", 13, "USD", null) === null,
 );
 
 // ── 7. El parser de cantidades, que ya rompió el dinero una vez ──────────
