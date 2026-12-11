@@ -331,6 +331,9 @@ function filasDeVendido(ds: { currency: string; amount: number }[]): FilaDeDiner
   return [{ rotulo: "Total vendido", tarjetas: ds.slice(0, 2).map((d) => ({ rotulo: "Total vendido", dinero: d })) }];
 }
 
+const pctDeMargen = (n: number) => `${n.toLocaleString("es-VE", { maximumFractionDigits: 1 })}%`;
+const SIMBOLO_DE_MONEDA: Record<string, string> = { USD: "$", EUR: "€", COP: "COP", VES: "Bs." };
+
 function GraficoDeProductos({
   filas,
   sufijo,
@@ -844,7 +847,14 @@ export function ReportesInventario({
           id: m.id,
           nombre: m.nombre,
           valor: m.margenPct,
-          detalle: `${m.margenPct.toLocaleString("es-VE", { maximumFractionDigits: 1 })}%`,
+          // TWO PRICES, TWO PERCENTAGES on the same bar, cost's currency first: «400% en $ ·
+          // 450% en €». Owner's choice of 2026-12-10. With one, the figure as it always read.
+          detalle:
+            m.margenes.length > 1
+              ? m.margenes
+                  .map((x) => `${pctDeMargen(x.pct)} en ${SIMBOLO_DE_MONEDA[x.moneda] ?? x.moneda}`)
+                  .join(" · ")
+              : pctDeMargen(m.margenPct),
         }))}
         sufijo=""
         vacio={
