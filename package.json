@@ -86,6 +86,7 @@
     "qa:fechas-zona": "node --experimental-strip-types --import ./analytics/register-hooks.mjs qa/fechas-zona.mjs",
     "qa:reparto": "node --experimental-strip-types --import ./analytics/register-hooks.mjs qa/reparto.mjs",
     "qa:saldos": "node qa/saldos-cuadran.mjs",
+    "qa:escrituras-a-la-vez": "node qa/escrituras-a-la-vez.mjs",
     "qa:puntaje": "node --experimental-strip-types --import ./analytics/register-hooks.mjs qa/puntaje-reparte-igual.mjs",
     "qa:pedido-direccion": "node qa/pedido-con-direccion.mjs",
     "qa:agrupado": "node --experimental-strip-types --import ./analytics/register-hooks.mjs qa/monto-agrupado.mjs",
