@@ -8,6 +8,7 @@ import { zonaDelNegocio } from "@/lib/format";
 import { LayawayPaymentCard } from "@/components/layaways/layaway-payment-card";
 import { layawayWords } from "@/lib/layaways/naming";
 import type { PriceCurrency } from "@/lib/products/price";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export const metadata = { title: "Abono del apartado — Sevenz" };
 
@@ -25,7 +26,7 @@ export const metadata = { title: "Abono del apartado — Sevenz" };
 // NOT IN ANY FRAME: this screen was built without a design and is listed for a Figma frame before
 // the release goes out.
 //
-// OWNERSHIP IS EXPLICIT: the layaway is read with `.eq("owner_id", user.id)` and the payment only
+// OWNERSHIP IS EXPLICIT: the layaway is read with `.eq("owner_id", ctx.ownerId)` and the payment only
 // inside a layaway that passed it. A payment of someone else's layaway, or of one in the trash,
 // answers the same 404.
 export default async function AbonoDelApartadoPage({
@@ -42,12 +43,13 @@ export default async function AbonoDelApartadoPage({
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
 
   const { data: apartado } = await supabase
     .from("layaways")
     .select("id, status, clients(name), owners(country)")
     .eq("id", id)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .is("deleted_at", null)
     .maybeSingle();
   if (!apartado) notFound();

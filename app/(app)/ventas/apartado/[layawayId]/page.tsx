@@ -6,6 +6,7 @@ import { ApartadoRegistrado, type ApartadoResumen } from "@/components/dashboard
 import { formatReceiptDateTime } from "@/lib/format";
 import type { PriceCurrency } from "@/lib/products/price";
 import { layawayCreatedNoticeShown } from "@/lib/whatsapp/layaway-notices";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export const metadata = { title: "Apartado registrado — Sevenz" };
 
@@ -17,7 +18,7 @@ export const metadata = { title: "Apartado registrado — Sevenz" };
 // `app-header.tsx` already draws no app bar (it hides it for every `/ventas` route).
 //
 // THE OWNERSHIP CHECK IS EXPLICIT (CLAUDE.md, «Explicit ownership checks»): the id comes from the
-// address bar. `.eq("owner_id", user.id)` on the layaway, and the child tables are read only for
+// address bar. `.eq("owner_id", ctx.ownerId)` on the layaway, and the child tables are read only for
 // a layaway that passed it. RLS is the second layer. Not found and not yours answer the same 404.
 export default async function ApartadoRegistradoPage({
   params,
@@ -39,12 +40,13 @@ export default async function ApartadoRegistradoPage({
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
 
   const { data: apartado, error } = await supabase
     .from("layaways")
     .select("id, transaction_code, created_at, deadline, installments, client_id, clients(name), owners(country)")
     .eq("id", layawayId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .is("deleted_at", null)
     .maybeSingle();
   if (error) console.error("[ApartadoRegistrado] layaway:", error.message);
@@ -67,7 +69,7 @@ export default async function ApartadoRegistradoPage({
       .from("layaway_retentions")
       .select("currency, percent, amount, entry_currency, entry_amount")
       .eq("layaway_id", apartado.id),
-    layawayCreatedNoticeShown(apartado.id, user.id, apartado.created_at),
+    layawayCreatedNoticeShown(apartado.id, ctx.ownerId, apartado.created_at),
   ]);
   for (const r of [lineas, pagos, retenciones]) {
     if (r.error) console.error("[ApartadoRegistrado] read:", r.error.message);
@@ -81,7 +83,7 @@ export default async function ApartadoRegistradoPage({
       .from("sales")
       .select("id")
       .eq("id", venta)
-      .eq("owner_id", user.id)
+      .eq("owner_id", ctx.ownerId)
       .eq("client_id", apartado.client_id)
       .is("deleted_at", null)
       .maybeSingle();

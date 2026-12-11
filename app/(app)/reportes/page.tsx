@@ -1,4 +1,4 @@
-import { getCurrentUser, getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
+import { getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
 import { readAllPages } from "@/lib/supabase/read-all";
 import { OwnerUnavailableDialog } from "@/components/owner-unavailable-dialog";
 import { ScreenHeader } from "@/components/dashboard/screen-header";
@@ -43,6 +43,7 @@ import { ReportesProveedores } from "@/components/dashboard/reportes-proveedores
 import { getOwnerRateContext } from "@/lib/exchange-rate/owner-rate";
 import { readOwnerCountry } from "@/lib/owner-country";
 import type { OwnerCountry } from "@/lib/types";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 // ═══════════════════════════════════════════════════════════════════════
 // REPORTES — reescrita al frame `1502:10283` el 2026-10-27
@@ -129,14 +130,14 @@ export default async function ReportesPage({
   // estos parámetros van en una URL que el dueño puede compartir o teclear
   // mal, y un informe no vale una pantalla caída.
   const supabase = await getRequestClient();
-  const user = await getCurrentUser();
+  const ctx = await requirePageContext();
 
   // THE FIRST MOVEMENT OR SALE, read before the range: with no date chosen the
   // range runs from it (owner's decision of 2026-12-08, `lib/reports/rango.ts`).
   // The month selector of the closes reads the same answer further down. A
   // failure starts the total range today, which reads as an empty period and
   // not as a broken screen.
-  const primerInstante = await primerInstanteConMovimientos(supabase, user!.id).catch((e: Error) => {
+  const primerInstante = await primerInstanteConMovimientos(supabase, ctx.ownerId).catch((e: Error) => {
     console.error("[reportes] primer movimiento:", e.message);
     return null;
   });
@@ -159,7 +160,7 @@ export default async function ReportesPage({
         supabase
           .from("clients")
           .select("id, name, document_id, document_type", { count: "exact" })
-          .eq("owner_id", user!.id)
+          .eq("owner_id", ctx.ownerId)
           .is("trashed_at", null)
           .is("deleted_at", null)
           .order("name")
@@ -169,9 +170,9 @@ export default async function ReportesPage({
       console.error("[reportes] clients:", e instanceof Error ? e.message : e);
       return [];
     }),
-    getOwnerShellRow(supabase, user!.id),
+    getOwnerShellRow(supabase, ctx.ownerId),
     // Display only: never waits for the BCV fetch (RefreshWait in ensure-fresh.ts).
-    getOwnerRateContext(supabase, user!.id, { refresh: "background" }),
+    getOwnerRateContext(supabase, ctx.ownerId, { refresh: "background" }),
   ]);
 
   // La misma guarda que Inicio, y por la misma razón: no saber el país no es
@@ -179,7 +180,7 @@ export default async function ReportesPage({
   // informe colombiano -- que no es un mensaje de error, es un informe vacío
   // que parece «tuviste una semana floja».
   const ownerCountry =
-    (owner?.country as OwnerCountry | undefined) ?? (await readOwnerCountry(supabase, user!.id));
+    (owner?.country as OwnerCountry | undefined) ?? (await readOwnerCountry(supabase, ctx.ownerId));
   if (!ownerCountry) return <OwnerUnavailableDialog />;
 
   // Un id desconocido u oculto es simplemente «sin filtro». En silencio y a
@@ -194,7 +195,7 @@ export default async function ReportesPage({
     apartado === "facturacion"
       ? await cargarFacturacion({
           supabase,
-          ownerId: user!.id,
+          ownerId: ctx.ownerId,
           rango,
           dosLibros: ownerRate !== null,
           // PARA EL PUNTAJE de «Mejores pagadores», que necesita el saldo
@@ -238,7 +239,7 @@ export default async function ReportesPage({
           supabase
             .from("products")
             .select("id, name", { count: "exact" })
-            .eq("owner_id", user!.id)
+            .eq("owner_id", ctx.ownerId)
             .is("trashed_at", null)
             .order("name")
             .order("id")
@@ -253,7 +254,7 @@ export default async function ReportesPage({
     apartado === "inventario"
       ? await cargarInventario({
           supabase,
-          ownerId: user!.id,
+          ownerId: ctx.ownerId,
           rango,
           rates,
           productId: producto ?? null,
@@ -282,7 +283,7 @@ export default async function ReportesPage({
   const desgloseDe = (desdeUtc: string, hastaExclusivoUtc: string) =>
     cargarFacturacion({
       supabase,
-      ownerId: user!.id,
+      ownerId: ctx.ownerId,
       rango: { desde: new Date(desdeUtc), hasta: new Date(new Date(hastaExclusivoUtc).getTime() - 1) },
       dosLibros: ownerRate !== null,
       soloTransacciones: true,
@@ -307,13 +308,13 @@ export default async function ReportesPage({
     primerMovimiento,
   ] = conCierres
     ? await Promise.all([
-        cargarCierreDelMes(supabase, user!.id, ownerCountry, mesDelCierre).catch(fallaDelCierre("cierre del mes")),
-        cargarCierreDelDia(supabase, user!.id, ownerCountry, hoy).catch(fallaDelCierre("cierre del día")),
-        cargarVentasDelDia(supabase, user!.id, ownerCountry, hoy).catch(fallaDelCierre("ventas del día")),
+        cargarCierreDelMes(supabase, ctx.ownerId, ownerCountry, mesDelCierre).catch(fallaDelCierre("cierre del mes")),
+        cargarCierreDelDia(supabase, ctx.ownerId, ownerCountry, hoy).catch(fallaDelCierre("cierre del día")),
+        cargarVentasDelDia(supabase, ctx.ownerId, ownerCountry, hoy).catch(fallaDelCierre("ventas del día")),
         desgloseDe(mesDelCierre.desdeUtc, mesDelCierre.hastaExclusivoUtc).catch(fallaDelCierre("desglose del mes")),
         desgloseDe(hoy.desdeUtc, hoy.hastaExclusivoUtc).catch(fallaDelCierre("desglose del día")),
         // The loader only reads the span's bounds; the month fields are filled so the type holds.
-        cargarCierreDelMes(supabase, user!.id, ownerCountry, {
+        cargarCierreDelMes(supabase, ctx.ownerId, ownerCountry, {
           year: hoy.year,
           month: hoy.month,
           monthName: "",
@@ -331,7 +332,7 @@ export default async function ReportesPage({
   // Facturación block but the two closes. A failed read costs the block, never the tab.
   const abonosAApartados =
     apartado === "facturacion"
-      ? await cargarAbonosAApartados({ supabase, ownerId: user!.id, rango, clientId: selected?.id ?? null })
+      ? await cargarAbonosAApartados({ supabase, ownerId: ctx.ownerId, rango, clientId: selected?.id ?? null })
           .then((r) => (r.hayApartados ? r.porLibro : null))
           .catch((e: unknown) => {
             console.error("[reportes] abonos a apartados:", e instanceof Error ? e.message : e);
@@ -349,7 +350,7 @@ export default async function ReportesPage({
   // mismo rango, así que la segunda sale de la caché de `fetch` de Next.
   const proveedoresTodos =
     apartado === "proveedores"
-      ? await cargarProveedores({ supabase, ownerId: user!.id, rango, rates })
+      ? await cargarProveedores({ supabase, ownerId: ctx.ownerId, rango, rates })
       : null;
 
   // EL UMBRAL, SOLO PARA PROVEEDORES. Inventario ya trae el suyo dentro de
@@ -358,7 +359,7 @@ export default async function ReportesPage({
   // leen la MISMA columna, así que no pueden discrepar: lo que se evita con el
   // condicional es una consulta por una pestaña que no la va a usar.
   const umbralDeStock =
-    apartado === "proveedores" ? await loadLowStockThreshold(supabase, user!.id) : 0;
+    apartado === "proveedores" ? await loadLowStockThreshold(supabase, ctx.ownerId) : 0;
   const proveedores = proveedor
     ? (proveedoresTodos ?? []).filter((f) => f.clave === proveedor)
     : proveedoresTodos;

@@ -88,6 +88,7 @@
     "qa:saldos": "node qa/saldos-cuadran.mjs",
     "qa:escrituras-a-la-vez": "node qa/escrituras-a-la-vez.mjs",
     "qa:miembros-cimientos": "node qa/miembros-cimientos.mjs",
+    "qa:miembros-pantallas": "node qa/miembros-pantallas.mjs",
     "qa:puntaje": "node --experimental-strip-types --import ./analytics/register-hooks.mjs qa/puntaje-reparte-igual.mjs",
     "qa:pedido-direccion": "node qa/pedido-con-direccion.mjs",
     "qa:agrupado": "node --experimental-strip-types --import ./analytics/register-hooks.mjs qa/monto-agrupado.mjs",

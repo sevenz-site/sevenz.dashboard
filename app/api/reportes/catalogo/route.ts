@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getOwnerRateContext } from "@/lib/exchange-rate/owner-rate";
 import { deISO, rangoDe } from "@/lib/reports/rango";
 import { exportarInventario, exportarProveedores } from "@/lib/reports/exportar-inventario";
+import { getSessionContext } from "@/lib/auth/session-context";
 
 // ═══════════════════════════════════════════════════════════════════════
 // LA DESCARGA DE «INVENTARIO» Y «PROVEEDORES»
@@ -44,6 +45,10 @@ export async function GET(request: Request) {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return NextResponse.redirect(new URL("/login", request.url), 303);
+  // PL-52 (D32): owner-only until phase 2 gives this download its permission.
+  // An employee gets a plain 404, never another business's file.
+  const ctx = await getSessionContext();
+  if (!ctx?.isOwner) return NextResponse.json({ error: "No encontrado." }, { status: 404 });
 
   const url = new URL(request.url);
   const que = url.searchParams.get("que");
@@ -58,8 +63,8 @@ export async function GET(request: Request) {
   const rango = rangoDe({ desde: desde!, hasta: hasta! });
 
   const [{ data: owner }, ownerRate] = await Promise.all([
-    supabase.from("owners").select("business_name").eq("id", user.id).single(),
-    getOwnerRateContext(supabase, user.id),
+    supabase.from("owners").select("business_name").eq("id", ctx.ownerId).single(),
+    getOwnerRateContext(supabase, ctx.ownerId),
   ]);
 
   // Las mismas tasas que la pantalla arma, con `usdt: null` a propósito:
@@ -71,7 +76,7 @@ export async function GET(request: Request) {
 
   const comun = {
     supabase,
-    ownerId: user.id,
+    ownerId: ctx.ownerId,
     nombreDelNegocio: (owner?.business_name as string | undefined) ?? "Mi negocio",
     rango,
     rates,
@@ -81,7 +86,7 @@ export async function GET(request: Request) {
   if ("motivo" in r) {
     // HOW MANY DOWNLOADS FAIL. `Report Export Downloaded` fires on the tap, before
     // anyone knows, so this is what makes that number honest. Filed under the owner.
-    trackServer("Report Export Failed", user.id, { que: que, reason: r.motivo }, user.email);
+    trackServer("Report Export Failed", ctx.ownerId, { que: que, reason: r.motivo }, user.email);
     return alError(request, r.motivo);
   }
 

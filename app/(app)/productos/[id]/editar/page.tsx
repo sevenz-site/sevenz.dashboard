@@ -4,6 +4,7 @@ import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
 import { ProductoFlujo } from "@/components/dashboard/producto-flujo";
 import { cargarDatosDelFlujo, cargarProductoParaEditar } from "@/lib/products/datos-del-flujo";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export const metadata = { title: "Editar producto — Sevenz" };
 
@@ -26,10 +27,11 @@ export default async function EditarProductoPage({
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
 
   const [datos, delProducto] = await Promise.all([
-    cargarDatosDelFlujo(supabase, user.id),
-    cargarProductoParaEditar(supabase, user.id, id),
+    cargarDatosDelFlujo(supabase, ctx.ownerId),
+    cargarProductoParaEditar(supabase, ctx.ownerId, id),
   ]);
   // Un producto de otro negocio, o uno en la papelera, no existe para esta
   // pantalla. La comprobación de propiedad va en la consulta, en código.
@@ -38,7 +40,7 @@ export default async function EditarProductoPage({
   return (
     <ProductoFlujo
       product={delProducto.product}
-      ownerId={user.id}
+      ownerId={ctx.ownerId}
       rates={datos.rates}
       defaultCurrency={datos.defaultCurrency}
       overrides={delProducto.overrides}

@@ -1,7 +1,7 @@
 import { OrdersCard } from "@/components/dashboard/orders-card";
 import { PromotionsCard } from "@/components/dashboard/promotions-card";
 import { countRunningPromotions } from "@/lib/promotions/load";
-import { getCurrentUser, getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
+import { getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
 import { countUnregisteredOrders } from "@/lib/orders/catalog-orders";
 import { ScreenHeader } from "@/components/dashboard/screen-header";
 import { CatalogTable } from "@/components/dashboard/catalog-table";
@@ -29,6 +29,7 @@ import { ownerPreviewPriceInput, previewPriceLine } from "@/lib/products/preview
 import type { BolivarRates, PriceCurrency } from "@/lib/products/price";
 import { readAllByIds, readAllPages } from "@/lib/supabase/read-all";
 import { loadOwnerPromotion, ownerPercent } from "@/lib/promotions/owner";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 // EL CATÁLOGO. Primera pantalla de la etapa 1 de inventario.
 //
@@ -48,7 +49,7 @@ import { loadOwnerPromotion, ownerPercent } from "@/lib/promotions/owner";
 // alta en su propia ruta (`/productos/nuevo`), ese botón simplemente navega.
 export default async function ProductosPage() {
   const supabase = await getRequestClient();
-  const user = await getCurrentUser();
+  const ctx = await requirePageContext();
 
   const [
     { data: products, error: productsError },
@@ -67,7 +68,7 @@ export default async function ProductosPage() {
         supabase
           .from("products")
           .select(PRODUCT_COLUMNS, { count: "exact" })
-          .eq("owner_id", user!.id)
+          .eq("owner_id", ctx.ownerId)
           .is("trashed_at", null)
           .order("name")
           .order("id")
@@ -83,7 +84,7 @@ export default async function ProductosPage() {
       // para los dos diálogos que montaba. Desde el 2026-10-20 el alta y la
       // edición son rutas propias y cada una pide lo suyo, así que el
       // catálogo hace tres viajes menos por carga.
-      getOwnerShellRow(supabase, user!.id),
+      getOwnerShellRow(supabase, ctx.ownerId),
       // EL ENLACE QUE YA TIENE, LEIDO SIN CREARLO. Las dos razones son
       // distintas y las dos importan:
       //
@@ -97,20 +98,20 @@ export default async function ProductosPage() {
       supabase
         .from("catalog_share_links")
         .select("token")
-        .eq("owner_id", user!.id)
+        .eq("owner_id", ctx.ownerId)
         .maybeSingle(),
-      readOwnerCountry(supabase, user!.id),
+      readOwnerCountry(supabase, ctx.ownerId),
       // Display only: never waits for the BCV fetch (RefreshWait in ensure-fresh.ts).
-      getOwnerRateContext(supabase, user!.id, { refresh: "background" }),
+      getOwnerRateContext(supabase, ctx.ownerId, { refresh: "background" }),
       // IN THE SAME ROUND TRIP as everything else this screen needs. It is a
       // `head: true` count, so it costs a plan and no rows.
-      countUnregisteredOrders(supabase, user!.id),
+      countUnregisteredOrders(supabase, ctx.ownerId),
       // Migration 184: the owner's categories, for the «Categorías» section.
-      supabase.from("product_categories").select("id, name").eq("owner_id", user!.id),
+      supabase.from("product_categories").select("id, name").eq("owner_id", ctx.ownerId),
       // The logo's file, so the shared link changes with it (lib/catalog/link-version.ts).
-      supabase.from("owners").select("logo_path").eq("id", user!.id).maybeSingle(),
+      supabase.from("owners").select("logo_path").eq("id", ctx.ownerId).maybeSingle(),
       // The «Promociones» card's count (2026-12-11).
-      countRunningPromotions(supabase, user!.id),
+      countRunningPromotions(supabase, ctx.ownerId),
     ]);
 
   // Las equivalencias solo existen donde hay tasas. Un negocio colombiano

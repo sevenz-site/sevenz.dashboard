@@ -7,6 +7,7 @@ import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { loadLiveLayawayCards } from "@/lib/layaways/load-cards";
 import { readOwnerCountry } from "@/lib/owner-country";
 import type { LayawayCard } from "@/lib/layaways/cards";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export const metadata = { title: "Apartados — Sevenz" };
 
@@ -25,11 +26,12 @@ export default async function ApartadosPage() {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
 
-  const country = await readOwnerCountry(supabase, user.id);
+  const country = await readOwnerCountry(supabase, ctx.ownerId);
   let cards: LayawayCard[];
   try {
-    cards = await loadLiveLayawayCards(supabase, user.id, { country });
+    cards = await loadLiveLayawayCards(supabase, ctx.ownerId, { country });
   } catch (e) {
     console.error("[Apartados] load:", e instanceof Error ? e.message : e);
     return (

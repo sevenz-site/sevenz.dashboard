@@ -1,4 +1,4 @@
-import { getCurrentUser, getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
+import { getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
 import { readAllPages } from "@/lib/supabase/read-all";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { CarteraBackButton } from "@/components/dashboard/cartera-back-button";
@@ -7,10 +7,11 @@ import { OwnerUnavailableDialog } from "@/components/owner-unavailable-dialog";
 import { readOwnerCountry } from "@/lib/owner-country";
 import { getOwnerRateContext } from "@/lib/exchange-rate/owner-rate";
 import type { MovementRateContext } from "@/lib/exchange-rate/convert";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export default async function ImportPage() {
   const supabase = await getRequestClient();
-  const user = await getCurrentUser();
+  const ctx = await requirePageContext();
 
   // balance_usd/balance_eur alongside balance: the review table's running
   // total is per currency, so it needs the right starting point for each one.
@@ -41,16 +42,16 @@ export default async function ImportPage() {
           "client_id, name, balance, balance_usd, balance_eur, document_id, document_type, whatsapp, trashed_at, deleted_at",
           { count: "exact" },
         )
-        .eq("owner_id", user!.id)
+        .eq("owner_id", ctx.ownerId)
         .order("client_id")
         .range(from, to),
     ).catch((e: unknown) => {
       console.error("[importar] client_summary_all:", e instanceof Error ? e.message : e);
       return [] as Record<string, unknown>[];
     }),
-    getOwnerShellRow(supabase, user!.id),
+    getOwnerShellRow(supabase, ctx.ownerId),
     // Para la línea de bolívares del resumen de confirmación, nada más.
-    getOwnerRateContext(supabase, user!.id),
+    getOwnerRateContext(supabase, ctx.ownerId),
   ]);
 
   const rateContext: MovementRateContext | null = ownerRate
@@ -70,7 +71,7 @@ export default async function ImportPage() {
   // rendirse: un parpadeo de red no debería taparle la pantalla a nadie. Y si
   // tampoco así, deja constancia de que este aviso apareció.
   const ownerCountry =
-    (owner?.country as string | undefined) ?? (await readOwnerCountry(supabase, user!.id));
+    (owner?.country as string | undefined) ?? (await readOwnerCountry(supabase, ctx.ownerId));
 
   const existingClients = clients.map((c) => ({
     id: c.client_id as string,

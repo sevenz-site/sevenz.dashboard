@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { trackServer } from "@/lib/mixpanel-server";
 import { readOwnerCountry } from "@/lib/owner-country";
 import { exportarCierre } from "@/lib/reports/exportar-cierre";
+import { getSessionContext } from "@/lib/auth/session-context";
 
 // THE DAY'S AND THE MONTH'S CLOSE AS A FILE (owner's request of 2026-11-17). Same shape as
 // `/api/reportes/catalogo`: a GET that answers with an attachment, so the system's download
@@ -29,13 +30,17 @@ export async function GET(request: Request) {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return NextResponse.redirect(new URL("/login", request.url), 303);
+  // PL-52 (D32): owner-only until phase 2 gives this download its permission.
+  // An employee gets a plain 404, never another business's file.
+  const ctx = await getSessionContext();
+  if (!ctx?.isOwner) return NextResponse.json({ error: "No encontrado." }, { status: 404 });
 
   const que = new URL(request.url).searchParams.get("que");
   if (que !== "dia" && que !== "mes") return alError(request, "rango");
 
   const [{ data: owner }, country] = await Promise.all([
-    supabase.from("owners").select("business_name").eq("id", user.id).single(),
-    readOwnerCountry(supabase, user.id),
+    supabase.from("owners").select("business_name").eq("id", ctx.ownerId).single(),
+    readOwnerCountry(supabase, ctx.ownerId),
   ]);
   // Not knowing the country is not knowing it is Colombia (the same guard as the screen).
   if (!country) return alError(request, "pais");
@@ -44,7 +49,7 @@ export async function GET(request: Request) {
   try {
     r = await exportarCierre({
       supabase,
-      ownerId: user.id,
+      ownerId: ctx.ownerId,
       country,
       nombreDelNegocio: (owner?.business_name as string | undefined) ?? "Mi negocio",
       que,
@@ -53,7 +58,7 @@ export async function GET(request: Request) {
     console.error("[reportes/cierre]", e instanceof Error ? e.message : e);
     // «Did the closes' download fail, and how often?» -- the same question `Report Export
     // Failed` answers for the other files; `que` tells them apart.
-    trackServer("Report Export Failed", user.id, { que: `cierre_${que}`, reason: "lectura" }, user.email);
+    trackServer("Report Export Failed", ctx.ownerId, { que: `cierre_${que}`, reason: "lectura" }, user.email);
     return alError(request, "lectura");
   }
 

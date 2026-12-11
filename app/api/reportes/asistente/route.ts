@@ -9,6 +9,7 @@ import { buildFallbackNote, type AssistantNote } from "@/lib/reports/assistant/f
 import { generarNota } from "@/lib/reports/assistant/gemini";
 import { comoEnlace } from "@/lib/reports/assistant/links";
 import { assistantDay } from "@/lib/reports/assistant/day";
+import { getSessionContext } from "@/lib/auth/session-context";
 
 // ═══════════════════════════════════════════════════════════════════════
 // EL RESUMEN DEL DÍA
@@ -92,6 +93,10 @@ export async function GET() {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "No autenticado." }, { status: 401 });
+  // PL-52 (D32): owner-only until phase 2 gives this read its permission.
+  // An employee gets a plain 404, never another business's file.
+  const ctx = await getSessionContext();
+  if (!ctx?.isOwner) return NextResponse.json({ error: "No encontrado." }, { status: 404 });
 
   // Venezuela's date, not UTC's, since 2026-11-25: see `lib/reports/assistant/day.ts`.
   const hoy = assistantDay();
@@ -101,7 +106,7 @@ export async function GET() {
   const { data: guardada } = await supabase
     .from("report_assistant_notes")
     .select("summary, recommendations, recommendation_links, degraded, rating, model")
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .eq("day", hoy)
     .maybeSingle();
 
@@ -111,20 +116,20 @@ export async function GET() {
     return NextResponse.json(aRespuesta(guardada));
   }
 
-  if (!(await quedaIntento(service, user.id))) {
+  if (!(await quedaIntento(service, ctx.ownerId))) {
     return NextResponse.json(
-      guardada ? aRespuesta(guardada) : await notaDeRespaldo(supabase, service, user.id, hoy, "quota"),
+      guardada ? aRespuesta(guardada) : await notaDeRespaldo(supabase, service, ctx.ownerId, hoy, "quota"),
     );
   }
 
   // ── 2. LOS HECHOS ─────────────────────────────────────────────────
   let hechos;
   try {
-    const ownerRate = await getOwnerRateContext(supabase, user.id);
+    const ownerRate = await getOwnerRateContext(supabase, ctx.ownerId);
     const rates = ownerRate ? await getBolivarRates(ownerRate.effectiveRate) : null;
     hechos = await buildFacts({
       supabase,
-      ownerId: user.id,
+      ownerId: ctx.ownerId,
       dosLibros: ownerRate !== null,
       effectiveRate: ownerRate?.effectiveRate ?? null,
       rates,
@@ -142,20 +147,20 @@ export async function GET() {
   // una llamada en decirlo es gastar la cuota de otro.
   if (hechos.empty) {
     const note = buildFallbackNote(hechos);
-    await guardar(service, user.id, hoy, note, { degraded: false, modelo: null, motivo: null });
+    await guardar(service, ctx.ownerId, hoy, note, { degraded: false, modelo: null, motivo: null });
     return NextResponse.json({ ...note, degraded: false, rating: null, empty: true });
   }
 
   // ── 3. GEMINI ─────────────────────────────────────────────────────
   const r = await generarNota(hechos);
   if (r.ok) {
-    await guardar(service, user.id, hoy, r.note, { degraded: false, modelo: r.modelo, motivo: null });
+    await guardar(service, ctx.ownerId, hoy, r.note, { degraded: false, modelo: r.modelo, motivo: null });
     return NextResponse.json({ ...r.note, degraded: false, rating: null, empty: false });
   }
 
-  registrarCaida(user.id, r.motivo, r.detalle);
+  registrarCaida(ctx.ownerId, r.motivo, r.detalle);
   const note = buildFallbackNote(hechos);
-  await guardar(service, user.id, hoy, note, { degraded: true, modelo: null, motivo: r.motivo });
+  await guardar(service, ctx.ownerId, hoy, note, { degraded: true, modelo: null, motivo: r.motivo });
   return NextResponse.json({ ...note, degraded: true, rating: null, empty: false });
 }
 

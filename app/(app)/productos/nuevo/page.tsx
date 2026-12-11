@@ -5,6 +5,7 @@ import { SetupNotice } from "@/components/setup-notice";
 import { ProductoFlujo } from "@/components/dashboard/producto-flujo";
 import { cargarDatosDelFlujo } from "@/lib/products/datos-del-flujo";
 import { normalizeBarcode } from "@/lib/barcodes/normalize";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export const metadata = { title: "Crear producto — Sevenz" };
 
@@ -29,13 +30,14 @@ export default async function NuevoProductoPage({ searchParams }: { searchParams
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
 
-  const datos = await cargarDatosDelFlujo(supabase, user.id);
+  const datos = await cargarDatosDelFlujo(supabase, ctx.ownerId);
 
   return (
     <ProductoFlujo
       product={null}
-      ownerId={user.id}
+      ownerId={ctx.ownerId}
       rates={datos.rates}
       defaultCurrency={datos.defaultCurrency}
       overrides={{ retail: {}, wholesale: {} }}

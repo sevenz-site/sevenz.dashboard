@@ -8,19 +8,21 @@ import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { mySecondFactor } from "@/lib/security/second-factor";
 import { maskEmail } from "@/lib/security/code-text";
 import { deletionDateText } from "@/lib/account-deletion-read";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export default async function ProfilePage() {
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
+  const ctx = await requirePageContext();
 
   const [{ data: owner }, { data: paymentMethods }, secondFactor, deletionAt] = await Promise.all([
-    supabase.from("owners").select("*").eq("id", user!.id).single(),
+    supabase.from("owners").select("*").eq("id", ctx.ownerId).single(),
     // Migration 179. Oldest first, so a new method lands at the bottom of the
     // list where the owner just tapped "Agregar".
     supabase
       .from("owner_payment_methods")
       .select("id, body")
-      .eq("owner_id", user!.id)
+      .eq("owner_id", ctx.ownerId)
       .order("created_at", { ascending: true }),
     // C1 of PL-22: the session may ask one thing about its own factor, through my_second_factor.
     mySecondFactor(supabase),

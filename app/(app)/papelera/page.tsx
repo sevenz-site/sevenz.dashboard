@@ -1,4 +1,4 @@
-import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
+import { getRequestClient } from "@/lib/supabase/current-user";
 import { readAllPages } from "@/lib/supabase/read-all";
 import { PapeleraTable } from "@/components/dashboard/papelera-table";
 import { ScreenHeader } from "@/components/dashboard/screen-header";
@@ -8,10 +8,11 @@ import { getOwnerRateContext } from "@/lib/exchange-rate/owner-rate";
 import type { ClientSummaryAll } from "@/lib/types";
 import { PapeleraApartados, type ApartadoEnPapelera } from "@/components/dashboard/papelera-apartados";
 import type { PriceCurrency } from "@/lib/products/price";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export default async function PapeleraPage() {
   const supabase = await getRequestClient();
-  const user = await getCurrentUser();
+  const ctx = await requirePageContext();
 
   const [summaries, ownerRate] = await Promise.all([
     // One of the three places allowed to read the unfiltered view. Clients
@@ -23,7 +24,7 @@ export default async function PapeleraPage() {
       supabase
         .from("client_summary_all")
         .select("*", { count: "exact" })
-        .eq("owner_id", user!.id)
+        .eq("owner_id", ctx.ownerId)
         .not("trashed_at", "is", null)
         .is("deleted_at", null)
         .order("trashed_at", { ascending: false })
@@ -34,11 +35,11 @@ export default async function PapeleraPage() {
       return [] as ClientSummaryAll[];
     }),
     // Display only: never waits for the BCV fetch (RefreshWait in ensure-fresh.ts).
-    getOwnerRateContext(supabase, user!.id, { refresh: "background" }),
+    getOwnerRateContext(supabase, ctx.ownerId, { refresh: "background" }),
   ]);
 
   const rows = summaries;
-  const { apartados, country } = await trashedLayaways(supabase, user!.id);
+  const { apartados, country } = await trashedLayaways(supabase, ctx.ownerId);
 
   return (
     <div className="flex flex-1 flex-col gap-4">

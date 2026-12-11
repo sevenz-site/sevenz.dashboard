@@ -6,6 +6,7 @@ import { getOwnerRateContextResult } from "@/lib/exchange-rate/owner-rate";
 import { AbonoMonto } from "@/components/dashboard/abono-monto";
 import type { MovementRateContext } from "@/lib/exchange-rate/convert";
 import type { LedgerCurrency } from "@/lib/types";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export const metadata = { title: "Monto a abonar — Sevenz" };
 
@@ -58,6 +59,7 @@ export default async function MontoDelAbonoPage({
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
 
   const { data: fiado } = await supabase
     .from("movements")
@@ -72,7 +74,7 @@ export default async function MontoDelAbonoPage({
     whatsapp: string | null;
     owner_id: string;
   } | null;
-  if (!fiado || !cliente || cliente.owner_id !== user.id || fiado.type !== "charge") notFound();
+  if (!fiado || !cliente || cliente.owner_id !== ctx.ownerId || fiado.type !== "charge") notFound();
 
   // EL PENDIENTE SALE DE LA MISMA FUNCIÓN QUE EL TOPE DE LA ACCIÓN. Si esta
   // pantalla lo calculara por su cuenta, el tendero podría ver «Debe 70» y
@@ -100,7 +102,7 @@ export default async function MontoDelAbonoPage({
   // `clients/[id]/page.tsx`. Los componentes de monto que esta pantalla reusa
   // lo esperan, y con ello viene gratis la ventana de la tasa prevista: la
   // casilla sale cuando toca y no cuando simplemente hay una guardada.
-  const resultado = await getOwnerRateContextResult(supabase, user.id);
+  const resultado = await getOwnerRateContextResult(supabase, ctx.ownerId);
   const rateContext: MovementRateContext | null =
     resultado.kind === "ve"
       ? {
@@ -128,7 +130,7 @@ export default async function MontoDelAbonoPage({
 
   return (
     <AbonoMonto
-      ownerId={user.id}
+      ownerId={ctx.ownerId}
       fiadoId={fiado.id}
       clienteId={cliente.id}
       clienteNombre={cliente.name}

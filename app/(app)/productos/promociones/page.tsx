@@ -8,6 +8,7 @@ import { StickyActions } from "@/components/dashboard/sticky-actions";
 import { Button } from "@/components/ui/button";
 import { PromotionStatusChip } from "@/components/dashboard/promotion-status-chip";
 import { countOf, dayLabel, rangeLabel } from "@/lib/promotions/rules";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 // «PROMOCIONES» (CT-184), frames 1 and 2 of section `2300:21627`: the owner's promotions, most
 // recent first, each with its state, dates, %, products and code; or, with none, the empty
@@ -15,8 +16,9 @@ import { countOf, dayLabel, rangeLabel } from "@/lib/promotions/rules";
 export default async function PromocionesPage() {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
   const supabase = await getRequestClient();
-  const data = await loadPromotions(supabase, user.id);
+  const data = await loadPromotions(supabase, ctx.ownerId);
 
   return (
     <div className="flex min-h-full flex-col">

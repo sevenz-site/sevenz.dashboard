@@ -19,6 +19,7 @@ import { formatCantidad } from "@/lib/products/cantidad";
 import { formatPriceAmount, priceIn, type PriceCurrency } from "@/lib/products/price";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { lineaDelLibro } from "@/lib/sale-lines";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export const metadata = { title: "Detalle de transacción — Sevenz" };
 
@@ -74,6 +75,7 @@ export default async function ConfirmarFiadoPage({
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
 
   // EL MOVIMIENTO, Y LA PROPIEDAD COMPROBADA A TRAVÉS DEL CLIENTE. `movements`
   // no lleva `owner_id` —la RLS lo deriva por el cliente— así que el candado
@@ -88,7 +90,7 @@ export default async function ConfirmarFiadoPage({
     .maybeSingle();
 
   const cliente = mov?.clients as unknown as { id: string; name: string; owner_id: string } | null;
-  if (!mov || !cliente || cliente.owner_id !== user.id) notFound();
+  if (!mov || !cliente || cliente.owner_id !== ctx.ownerId) notFound();
 
   // SOLO SE ABONA A UN CARGO. Un abono no tiene a qué abonar, y llegar aquí con
   // el id de uno solo puede ser una dirección escrita a mano.
@@ -141,7 +143,7 @@ export default async function ConfirmarFiadoPage({
     | { amount: number; entry_currency: string | null; entry_amount: number | null }
     | undefined;
 
-  const resultado = await getOwnerRateContextResult(supabase, user.id);
+  const resultado = await getOwnerRateContextResult(supabase, ctx.ownerId);
   const rates = resultado.kind === "ve" ? await getBolivarRates(resultado.context.effectiveRate) : null;
   const pendienteEnBs =
     rates && mov.currency ? priceIn("VES", { amount: pendiente, currency: moneda }, rates)?.amount : null;

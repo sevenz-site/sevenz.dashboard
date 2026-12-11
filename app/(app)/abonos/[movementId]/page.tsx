@@ -15,6 +15,7 @@ import { formatBs, formatBsHoy, roundBs } from "@/lib/exchange-rate/format";
 import { formatDocumentId, formatReceiptDateTime } from "@/lib/format";
 import { telefonoLegible } from "@/lib/phone";
 import { formatPriceAmount, priceIn, type PriceCurrency } from "@/lib/products/price";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export const metadata = { title: "Abono registrado — Sevenz" };
 
@@ -47,6 +48,7 @@ export default async function AbonoRegistradoPage({
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
 
   const { data: abono } = await supabase
     .from("movements")
@@ -67,7 +69,7 @@ export default async function AbonoRegistradoPage({
     whatsapp: string | null;
     owner_id: string;
   } | null;
-  if (!abono || !cliente || cliente.owner_id !== user.id || abono.type !== "payment") notFound();
+  if (!abono || !cliente || cliente.owner_id !== ctx.ownerId || abono.type !== "payment") notFound();
 
 
   // ── SI ESTE ABONO ES PARTE DE UN REPARTO, EL RESUMEN ES DEL BILLETE ──
@@ -193,7 +195,7 @@ export default async function AbonoRegistradoPage({
       .filter((x) => x.pending > 0.005);
   })();
 
-  const resultado = await getOwnerRateContextResult(supabase, user.id);
+  const resultado = await getOwnerRateContextResult(supabase, ctx.ownerId);
   const rates = resultado.kind === "ve" ? await getBolivarRates(resultado.context.effectiveRate) : null;
 
   // ═══════════════════════════════════════════════════════════════════════

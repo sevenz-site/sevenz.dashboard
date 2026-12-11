@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { OrderClientStep } from "@/components/dashboard/order-client-step";
-import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
+import { getRequestClient } from "@/lib/supabase/current-user";
 import { readOwnerCountry } from "@/lib/owner-country";
 import { getOwnerRateContext } from "@/lib/exchange-rate/owner-rate";
 import {
@@ -20,6 +20,7 @@ import {
   unicaMonedaDelPedido,
 } from "@/lib/orders/pasos-del-registro";
 import type { PriceCurrency } from "@/lib/products/price";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 // WHO THE SALE GOES TO — step `4/4`, where «Pagar $00.00» lands.
 //
@@ -43,13 +44,13 @@ export default async function ClienteDelPedidoPage({
   const { id } = await params;
   const { nuevo, moneda, ficha: fichaElegida } = await searchParams;
   const supabase = await getRequestClient();
-  const user = await getCurrentUser();
+  const ctx = await requirePageContext();
 
   const { data: order, error } = await supabase
     .from("catalog_orders")
     .select(ORDER_COLUMNS)
     .eq("id", id)
-    .eq("owner_id", user!.id)
+    .eq("owner_id", ctx.ownerId)
     .maybeSingle();
 
   if (error) console.error("[orders] cliente del pedido:", error.message);
@@ -58,7 +59,7 @@ export default async function ClienteDelPedidoPage({
 
   // La tasa vigente, solo para la hoja de la cuenta del cliente: enseña
   // bolívares bajo cada cifra. `null` en un negocio colombiano.
-  const rateContext = await getOwnerRateContext(supabase, user!.id);
+  const rateContext = await getOwnerRateContext(supabase, ctx.ownerId);
 
   // LAS LÍNEAS, solo para saber qué monedas tiene el pedido. Agrupadas por la
   // moneda sellada, como en el paso 1/4: el servidor no ve el borrador.
@@ -83,10 +84,10 @@ export default async function ClienteDelPedidoPage({
   }
 
   const [country, coincidencia] = await Promise.all([
-    readOwnerCountry(supabase, user!.id),
+    readOwnerCountry(supabase, ctx.ownerId),
     findOrderClient(
       supabase,
-      user!.id,
+      ctx.ownerId,
       pedido.customer_document,
       pedido.customer_document_type,
     ),

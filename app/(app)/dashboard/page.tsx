@@ -36,6 +36,7 @@ import { ExchangeRateLegalDisclaimer } from "@/components/exchange-rate-legal-di
 import type { MovementRateContext } from "@/lib/exchange-rate/convert";
 import type { ClientSummary, OwnerCountry } from "@/lib/types";
 import { readAllPages } from "@/lib/supabase/read-all";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 type ClientOption = { id: string; name: string; document_id: string | null; document_type: string | null };
 
@@ -64,6 +65,7 @@ export default async function DashboardPage({
   const { nuevo, origen } = await searchParams;
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
+  const ctx = await requirePageContext();
 
   const [
     summaries,
@@ -80,7 +82,7 @@ export default async function DashboardPage({
       supabase
         .from("client_summary")
         .select("*", { count: "exact" })
-        .eq("owner_id", user!.id)
+        .eq("owner_id", ctx.ownerId)
         .order("days_since_payment", { ascending: false })
         .order("client_id")
         .range(from, to),
@@ -95,7 +97,7 @@ export default async function DashboardPage({
       supabase
         .from("clients")
         .select("id, name, document_id, document_type", { count: "exact" })
-        .eq("owner_id", user!.id)
+        .eq("owner_id", ctx.ownerId)
         .is("trashed_at", null)
         .is("deleted_at", null)
         .order("name")
@@ -110,14 +112,14 @@ export default async function DashboardPage({
       .select(
         "business_name, country, first_name, whatsapp, onboarding_completed_at, whatsapp_opt_in_at, whatsapp_opt_out_at, whatsapp_opt_in_text, whatsapp_scope_notice_at, whatsapp_prompt_last_at, whatsapp_prompt_count",
       )
-      .eq("id", user!.id)
+      .eq("id", ctx.ownerId)
       .single(),
     // Display only: never waits for the BCV fetch (RefreshWait in ensure-fresh.ts).
-    getOwnerRateContext(supabase, user!.id, { refresh: "background" }),
+    getOwnerRateContext(supabase, ctx.ownerId, { refresh: "background" }),
     // The red number on the Pedidos card. In the same batch and not after it:
     // it is a `head: true` count, and waiting for it in series would hold the
     // whole screen for a figure that decorates one line.
-    countUnregisteredOrders(supabase, user!.id),
+    countUnregisteredOrders(supabase, ctx.ownerId),
     // The trial end date, for the notice of its last days (migration 175).
     // An error -- this code running before 175 -- reads as «no trial» and the
     // notice simply does not appear; nothing else on the screen depends on it.
@@ -139,7 +141,7 @@ export default async function DashboardPage({
   // rendirse: un parpadeo de red no debería taparle la pantalla a nadie. Y si
   // tampoco así, deja constancia de que este aviso apareció.
   const ownerCountry =
-    (owner?.country as OwnerCountry | undefined) ?? (await readOwnerCountry(supabase, user!.id));
+    (owner?.country as OwnerCountry | undefined) ?? (await readOwnerCountry(supabase, ctx.ownerId));
   if (!ownerCountry) return <OwnerUnavailableDialog />;
 
   const rateContext: MovementRateContext | null = ownerRate
@@ -171,14 +173,14 @@ export default async function DashboardPage({
   // 2026-10-28; the reason that decision gave -- the card and the Reportes it
   // opens must show the same figure -- still holds, which is why both moved.
   // The total range starts at the first movement or sale, so it is read here.
-  const primerInstante = await primerInstanteConMovimientos(supabase, user!.id).catch((e: Error) => {
+  const primerInstante = await primerInstanteConMovimientos(supabase, ctx.ownerId).catch((e: Error) => {
     console.error("[inicio] primer movimiento:", e.message);
     return null;
   });
   const rangoDeVentas = rangoDe({}, new Date(), primerInstante);
   const ventasPorLibro = await ventasDelPeriodo({
     supabase,
-    ownerId: user!.id,
+    ownerId: ctx.ownerId,
     rango: rangoDeVentas,
   });
 
@@ -247,7 +249,7 @@ export default async function DashboardPage({
   // read with the same function as `/apartados`, so the card and the list's «Todos» and «Por
   // entregar» are the same numbers. A failed read draws «—», never a zero: «0» would tell the
   // owner nobody has anything set aside.
-  const apartados = await loadLiveLayawayCards(supabase, user!.id, { country: ownerCountry })
+  const apartados = await loadLiveLayawayCards(supabase, ctx.ownerId, { country: ownerCountry })
     .then((cards) => ({
       live: cards.length,
       toDeliver: cards.filter((c) => c.status === "paid_to_deliver").length,

@@ -12,13 +12,14 @@ import { installmentStatuses } from "@/lib/layaways/installment-status";
 import type { BolivarRates, PriceCurrency } from "@/lib/products/price";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { readAllByIds } from "@/lib/supabase/read-all";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export const metadata = { title: "Detalle del apartado — Sevenz" };
 
 // THE LAYAWAY'S DETAIL (CT-186, stage 4) -- frames 3, 4, 17, 18, 19, 20 and 21 of `2424:23647`.
 //
 // THE OWNERSHIP CHECK IS EXPLICIT (CLAUDE.md, «Explicit ownership checks»): the id comes from the
-// address bar, so the layaway is read with `.eq("owner_id", user.id)` and every child table only
+// address bar, so the layaway is read with `.eq("owner_id", ctx.ownerId)` and every child table only
 // for a layaway that passed it. RLS is the second layer. Not found and not yours answer the same
 // 404. A trashed one is a 404 too: it lives in the papelera, where it can be restored.
 //
@@ -44,6 +45,7 @@ export default async function ApartadoDetallePage({
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
 
   const { data: apartado, error } = await supabase
     .from("layaways")
@@ -51,7 +53,7 @@ export default async function ApartadoDetallePage({
       "id, transaction_code, created_at, deadline, installments, status, cancelled_at, cancelled_by, moved_to_other_product, client_id, clients(name), owners(country)",
     )
     .eq("id", id)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .is("deleted_at", null)
     .maybeSingle();
   if (error) console.error("[ApartadoDetalle] layaway:", error.message);
@@ -95,11 +97,11 @@ export default async function ApartadoDetallePage({
       .from("sales")
       .select("id, created_at")
       .eq("layaway_id", apartado.id)
-      .eq("owner_id", user.id)
+      .eq("owner_id", ctx.ownerId)
       .order("created_at"),
     supabase.rpc("get_open_charges_for_client", { p_client_id: apartado.client_id }),
-    puedeEscribir(supabase, user.id),
-    getOwnerRateContextResult(supabase, user.id),
+    puedeEscribir(supabase, ctx.ownerId),
+    getOwnerRateContextResult(supabase, ctx.ownerId),
   ]);
   for (const r of [lineas, pagos, cuotas, cambios, cancelaciones, retenciones, ventas, abiertos]) {
     if (r.error) console.error("[ApartadoDetalle] read:", r.error.message);
@@ -203,7 +205,7 @@ export default async function ApartadoDetallePage({
 
   const detalle: DetalleDeApartado = {
     id: apartado.id as string,
-    ownerId: user.id,
+    ownerId: ctx.ownerId,
     code: (apartado.transaction_code as string | null) ?? null,
     country,
     today,

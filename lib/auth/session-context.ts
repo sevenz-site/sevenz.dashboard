@@ -1,5 +1,6 @@
 import "server-only";
 import { cache } from "react";
+import { notFound, redirect } from "next/navigation";
 import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
 
 // WHO IS THIS SESSION, FOR THE BUSINESS (PL-52, employees and permissions;
@@ -77,4 +78,24 @@ export const getSessionContext = cache(async (): Promise<SessionContext | null> 
 // including what has no permission key at all.
 export function can(ctx: SessionContext, key: string): boolean {
   return ctx.isOwner || ctx.permissions.includes(key);
+}
+
+// THE DOOR OF EVERY SCREEN THAT READS THE BUSINESS (decision D32 of
+// 2026-12-11: screens move to ctx.ownerId in phase 0, actions in phase 2).
+//
+// Phase 0 lets ONLY THE OWNER through. Why, measured against the worst case:
+// a screen that reads with ctx.ownerId before its permission exists would
+// show Marta's costs to Luis the cashier the moment he typed its address,
+// whatever the menu hides. So the screen is ready for the business id and
+// still closed to every employee. Phase 2 replaces this, screen by screen,
+// with the screen's own permission; phase 1 replaces the employee's answer
+// with the screens the owner approved (frames 9c and 10 of PL-52).
+//
+// No session, or a session that belongs to no business: same as today, the
+// sign-in screen.
+export async function requirePageContext(): Promise<SessionContext> {
+  const ctx = await getSessionContext();
+  if (!ctx) redirect("/login");
+  if (!ctx.isOwner) notFound();
+  return ctx;
 }
