@@ -1336,6 +1336,34 @@ al cambiar de tamaño, o sea que apaga justo la condición que se quiere medir.
 La única prueba válida es un teléfono real, y hasta entonces la fila de QA dice
 «no probado», no «pasa». El detalle entero está en `DESIGN-SYSTEM.md`.
 
+## VOLVER REGRESA A DONDE SE ENTRÓ, Y NUNCA SACA DE UN FLUJO A MEDIAS
+
+**Regla del dueño, 2026-12-11**, a la segunda vez que lo pidió el mismo día. Primero, la flecha
+del detalle de transacción: *«debe regresarlo es a donde accedió desde reporte o desde clientes,
+o inicio según sea el caso desde donde haya accedido»*. Después, el atrás del teléfono en la
+venta: *«debería regresarlo al paso anterior pero no sacarlo del flujo»*. A la segunda: *«Sí,
+escríbelo como regla»*.
+
+**La regla, en dos mitades:**
+
+1. **Una pantalla a la que se llega desde varios sitios vuelve al sitio desde el que se abrió**,
+   no a uno fijo. Si se abrió desde un cierre de Reportes, vuelve a ese cierre, al mismo nivel;
+   desde Inicio, a Inicio; desde un cliente, a ese cliente. El origen viaja con la navegación
+   (`?volver=`, `lib/transaction-origin.ts` es el ejemplo) y lo que no se reconoce cae en el
+   destino de siempre.
+2. **Dentro de un flujo de varios pasos, atrás retrocede UN paso**: la flecha de la pantalla y el
+   atrás del teléfono, los dos. Salir del flujo entero es un botón propio («Cancelar») que
+   pregunta antes. `components/dashboard/nueva-venta.tsx` es el ejemplo: cada paso deja su
+   entrada en el historial del navegador.
+
+**Cómo se comprueba**: entrando por CADA puerta de la pantalla y tocando la flecha, y en un flujo,
+con `history.back()` paso a paso hasta salir. Una pantalla nueva con pasos en `useState` nace con
+el fallo, porque para el navegador es una sola página.
+
+**Por qué merece regla propia.** Un atrás que lleva a otro sitio no da error: el tendero aterriza
+en una pantalla que funciona, solo que no es la suya, y en un flujo pierde el carrito y los pagos
+que ya había anotado con el cliente delante.
+
 ## NUNCA añadas la cabecera de la app a una pantalla nueva
 
 **La barra oscura con el menú y el logo de Sevenz NO se pone nunca en una
