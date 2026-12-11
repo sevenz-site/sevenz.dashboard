@@ -72,15 +72,31 @@ try {
   const A = await newUser("duena");
   const B = await newUser("otro");
 
-  // The phase 1 order: the team row first, with no user yet, then the invite.
-  // generateLink 'invite' creates the user exactly as inviteUserByEmail does
-  // (invited_at set) without sending an email.
+  // The phase 1 order: the team row first (with its invite_key), then the
+  // invite carrying that key. generateLink 'invite' creates the user exactly
+  // as inviteUserByEmail does, without sending an email.
   const mEmail = `zz-miembros-cajero-${stamp}@sevenz-qa.test`;
-  const { error: em } = await svc.from("business_members").insert({
+  const { data: mInv, error: em } = await svc.from("business_members").insert({
     owner_id: A.id, first_name: "Luis", last_name: "Herrera", email: mEmail, status: "invited",
+  }).select("invite_key").single();
+  check("La fila del equipo nace antes que el usuario, con su llave", !em && !!mInv?.invite_key, em?.message ?? "");
+
+  // A stranger who signs up with the invitee's address but no key must NOT
+  // join the team. Done on a second waiting row so the real invite below
+  // still has a free address.
+  const intrusoEmail = `zz-miembros-intruso-${stamp}@sevenz-qa.test`;
+  await svc.from("business_members").insert({ owner_id: A.id, first_name: "Ana", last_name: "Rodríguez", email: intrusoEmail, status: "invited" });
+  const { data: intr, error: eIn } = await svc.auth.admin.createUser({
+    email: intrusoEmail, email_confirm: true, user_metadata: { business_name: "ZZ Intruso", sevenz_invite_key: "00000000-0000-0000-0000-000000000000" },
   });
-  check("La fila del equipo nace antes que el usuario", !em, em?.message ?? "");
-  const { data: inv, error: ei } = await svc.auth.admin.generateLink({ type: "invite", email: mEmail });
+  if (eIn) throw eIn;
+  users.push(intr.user.id);
+  writeFileSync(IDS, JSON.stringify(users));
+  const { data: intrRow } = await svc.from("business_members").select("user_id").eq("email", intrusoEmail).single();
+  const { data: intrOwner } = await svc.from("owners").select("id").eq("id", intr.user.id);
+  check("Registrarse con el correo de un invitado, sin su llave, no entra al equipo", intrRow?.user_id === null && intrOwner?.length === 1);
+
+  const { data: inv, error: ei } = await svc.auth.admin.generateLink({ type: "invite", email: mEmail, options: { data: { sevenz_invite_key: mInv.invite_key } } });
   if (ei) throw ei;
   const M = { id: inv.user.id, email: mEmail };
   users.push(M.id);
@@ -89,8 +105,8 @@ try {
   const { data: mOwner } = await svc.from("owners").select("id").eq("id", M.id);
   const { data: mSub } = await svc.from("subscriptions").select("owner_id").eq("owner_id", M.id);
   check("El empleado nace sin negocio propio", !mOwner?.length && !mSub?.length, `owners ${mOwner?.length ?? "?"}, subscriptions ${mSub?.length ?? "?"}`);
-  const { data: mRow } = await svc.from("business_members").select("user_id").eq("email", mEmail).single();
-  check("Y queda enlazado a su fila del equipo", mRow?.user_id === M.id);
+  const { data: mRow } = await svc.from("business_members").select("user_id, invite_key").eq("email", mEmail).single();
+  check("Y queda enlazado a su fila del equipo, con la llave gastada", mRow?.user_id === M.id && mRow?.invite_key === null);
   const { data: aOwner } = await svc.from("owners").select("id").eq("id", A.id);
   check("Un registro normal sigue creando su negocio", aOwner?.length === 1);
 
@@ -130,7 +146,7 @@ try {
   const { data: aCtx } = await sA.rpc("my_session_context");
   check("Dueña: my_session_context", aCtx?.length === 1 && aCtx[0].owner_id === A.id && aCtx[0].is_owner === true, JSON.stringify(aCtx?.[0] ?? null).slice(0, 80));
   const { data: aTeam } = await sA.from("business_members").select("user_id");
-  check("Dueña: ve a su equipo", aTeam?.length === 1 && aTeam[0].user_id === M.id);
+  check("Dueña: ve a su equipo", aTeam?.length === 2 && aTeam.some((t) => t.user_id === M.id), `${aTeam?.length ?? 0} filas`);
 
   // ── the active employee: reads the business, writes nothing ──
   const { data: mRpc } = await sM.rpc("current_owner_id");

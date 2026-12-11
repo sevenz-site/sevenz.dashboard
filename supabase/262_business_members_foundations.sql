@@ -90,6 +90,10 @@ create table if not exists public.business_members (
   -- invited: link sent, not used yet. active: can enter. suspended: kept
   -- with its permissions but cannot enter (D2, D9: the plan no longer covers
   -- them, the owner picks who stays). removed: out of the team, row kept.
+  -- The proof that a new auth user is THIS invitee (see handle_new_user):
+  -- random, known only to the server, sent in the invite's user_metadata,
+  -- and cleared the moment it is used.
+  invite_key uuid default gen_random_uuid(),
   status text not null default 'invited'
     check (status in ('invited', 'active', 'suspended', 'removed')),
   invited_at timestamptz not null default now(),
@@ -98,6 +102,8 @@ create table if not exists public.business_members (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+-- For a database that ran the first version of this file, before invite_key.
+alter table public.business_members add column if not exists invite_key uuid default gen_random_uuid();
 create index if not exists business_members_owner on public.business_members (owner_id);
 -- One email, one place on a team, at a time (D28 lets the owner change it).
 create unique index if not exists business_members_live_email
@@ -239,29 +245,27 @@ declare
   v_tiene_whatsapp boolean := coalesce(new.raw_user_meta_data ->> 'whatsapp', '') <> '';
 begin
   -- 262 (PL-52): an employee gets no business of their own. The server
-  -- writes their business_members row first (user_id still null) and then
-  -- invites them; here the new user is tied to that row instead.
+  -- writes their business_members row first (user_id still null, a random
+  -- invite_key) and then invites them, sending that key in user_metadata.
+  -- Here the new user is tied to the row instead of getting a business.
   --
-  -- Two conditions, and both are server-only:
-  --   * invited_at is set only by Supabase's admin invite (inviteUserByEmail
-  --     or generateLink 'invite'); a public signup cannot set it, so nobody
-  --     can join a team by signing up with an invitee's address. Nothing in
-  --     the app used invitations before this (searched 2026-12-11), so no
-  --     existing signup takes this path.
-  --   * a row waiting for this email exists, and only the service role can
-  --     write business_members.
-  -- An invite with no waiting row falls through and creates a business, as
-  -- any invite from the Supabase dashboard always did.
-  --
-  -- Not raw_app_meta_data: the first version checked a mark there, and the
-  -- qa suite showed the employee still got a business. Supabase's admin
-  -- createUser inserts the user first and writes app_metadata after, so the
-  -- mark is not there when this trigger fires.
-  if new.invited_at is not null then
+  -- Why a key, and why it took three tries (all in DEV, 2026-12-11):
+  --   * raw_app_meta_data, which only the server can write, is EMPTY when
+  --     this trigger fires: Supabase inserts the user and writes app_metadata
+  --     afterwards. The qa suite showed the employee still got a business.
+  --   * invited_at, the same: set by an update after the insert.
+  --   * raw_user_meta_data IS there at insert, but anyone can write it when
+  --     signing up. So it carries a secret only the server knows: the row's
+  --     invite_key. Someone who signs up with Luis's address and no key gets
+  --     a business of their own, like any signup, and never joins Marta's.
+  --   An email match alone would let exactly that stranger in.
+  if new.raw_user_meta_data ? 'sevenz_invite_key' then
     update public.business_members
-       set user_id = new.id
+       set user_id = new.id,
+           invite_key = null
      where user_id is null
        and status = 'invited'
+       and invite_key::text = new.raw_user_meta_data ->> 'sevenz_invite_key'
        and lower(email) = lower(new.email);
     if found then
       return new;
@@ -394,5 +398,5 @@ commit;
 --   select count(*) from pg_policies
 --    where (coalesce(qual,'') || coalesce(with_check,'')) like '%current_owner_id%';
 --   -- 131: 107 rewritten, minus the 8 ALL policies, plus 4 for each of them
---   select position('new.invited_at is not null' in prosrc) > 0 from pg_proc where proname = 'handle_new_user';
+--   select position('sevenz_invite_key' in prosrc) > 0 from pg_proc where proname = 'handle_new_user';
 --   -- true
