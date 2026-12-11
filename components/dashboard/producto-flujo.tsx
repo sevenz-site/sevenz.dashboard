@@ -37,7 +37,12 @@ import {
 } from "@/lib/products/price";
 import { useGroupedAmount } from "@/hooks/use-grouped-amount";
 import { MARGIN_PRESETS } from "@/lib/products/options";
-import { estaDesvinculada, precioDelMargen } from "@/lib/products/margin-price";
+import {
+  estaDesvinculada,
+  margenesPorMoneda,
+  precioDelMargen,
+  type MargenDeMoneda,
+} from "@/lib/products/margin-price";
 import { ProductPhotosInput } from "@/components/dashboard/product-photos-input";
 import { isPhotoHiddenFromCustomer, photosInOrder } from "@/lib/products/photos";
 import { HiddenProductPhoto } from "@/components/dashboard/hidden-product-photo";
@@ -1694,6 +1699,25 @@ function TierSection({
       ? marginFromPrice(cost, costCurrency, precioDeLaUltima, deLaUltima, rates)
       : null;
 
+  // ONE MARGIN PER TYPED PRICE (owner's request of 2026-12-10, see `margenesPorMoneda`). The
+  // base and a mirror carry the base's number; a pinned currency its own; one following the rate
+  // gives none. With a single figure the line below stays the sentence it always was.
+  const margenes = margenesPorMoneda(
+    cost,
+    costCurrency,
+    Object.fromEntries(
+      currencies.map((c) => [
+        c,
+        c === base || (!estaDesvinculada(fixed, c) && espejo.includes(c))
+          ? priceNumber
+          : estaDesvinculada(fixed, c)
+            ? parseTypedAmount(fixed[c] ?? "")
+            : null,
+      ]),
+    ),
+    rates,
+  );
+
   // EL DESPLEGABLE NO ENSEÑA UN PORCENTAJE SI DE AHI NO SALE NINGUN NUMERO.
   //
   // Reportado por el dueño el 2026-10-10: con la moneda del costo en «Otro»
@@ -1832,7 +1856,9 @@ function TierSection({
 
       {extra}
 
-      {!costUsable ? null : derived != null && derived < 0 ? (
+      {!costUsable ? null : margenes.length > 1 ? (
+        <GananciaPorMoneda margenes={margenes} />
+      ) : derived != null && derived < 0 ? (
         /* UNA PERDIDA SE LLAMA PERDIDA. «Tu ganancia es del -10 %» es una
            contradicción, y en una pantalla de dinero se lee como un fallo de
            cuentas en vez de como un aviso. No se bloquea: liquidar o mover
@@ -1850,6 +1876,46 @@ function TierSection({
       </>
       )}
     </div>
+  );
+}
+
+// THE MARGIN LINE WHEN THE TIER HAS TWO TYPED PRICES, the form the owner chose on 2026-12-10:
+// «A ese precio tu ganancia es del 400 % en dólares y del 450 % en euros». A loss keeps its own
+// words, as in the single-currency line («UNA PERDIDA SE LLAMA PERDIDA»), and paints the line red
+// even when only one currency loses: the other one gaining does not make that price safe.
+const EN_MONEDA: Partial<Record<PriceCurrency, string>> = {
+  USD: "dólares",
+  EUR: "euros",
+  COP: "pesos",
+  VES: "bolívares",
+};
+
+function enLista(partes: React.ReactNode[]): React.ReactNode[] {
+  return partes.flatMap((p, i) => (i === 0 ? [p] : [i === partes.length - 1 ? " y " : ", ", p]));
+}
+
+function GananciaPorMoneda({ margenes }: { margenes: MargenDeMoneda[] }) {
+  const gana = margenes.filter((m) => m.pct >= 0);
+  const pierde = margenes.filter((m) => m.pct < 0);
+  const cifra = (m: MargenDeMoneda, conDel: boolean) => (
+    <span key={m.moneda}>
+      {conDel ? "del " : ""}
+      <strong className={pierde.length ? undefined : "text-foreground"}>{formatPercent(Math.abs(m.pct))}</strong>{" "}
+      en {EN_MONEDA[m.moneda] ?? m.moneda}
+    </span>
+  );
+  if (!pierde.length) {
+    return (
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        A ese precio tu ganancia es {enLista(gana.map((m) => cifra(m, true)))}.
+      </p>
+    );
+  }
+  return (
+    <p className="text-xs leading-relaxed text-destructive">
+      {gana.length ? <>A ese precio tu ganancia es {enLista(gana.map((m) => cifra(m, true)))}, pero </> : "A ese precio "}
+      vendes <strong>por debajo de lo que te costó</strong>: pierdes {enLista(pierde.map((m) => cifra(m, false)))}.
+    </p>
   );
 }
 

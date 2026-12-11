@@ -37,6 +37,7 @@ import {
   VE_PRICE_CURRENCIES,
   formatPriceAmount,
 } from "../lib/products/price.ts";
+import { margenesPorMoneda } from "../lib/products/margin-price.ts";
 
 const filas = [];
 function check(nombre, pasa, detalle) {
@@ -179,6 +180,26 @@ check(
 check(
   "6i. sin tasas, un costo en bolívares devuelve null en vez de un número inventado",
   marginFromPrice(1600, "VES", 13, "USD", null) === null,
+);
+
+// ── 6j-6l. UN MARGEN POR MONEDA (2026-12-10) ─────────────────────────────
+//
+// «debe mostrar el margen en dólares y euros en caso tal que tenga ambos
+// precios». The product editor and Reportes both read `margenesPorMoneda`.
+check(
+  "6j. $10 de costo, $50 y €55: 400 % en dólares y 450 % en euros, el del costo primero",
+  JSON.stringify(margenesPorMoneda(10, "USD", { EUR: 55, USD: 50 }, TASAS)) ===
+    JSON.stringify([{ moneda: "USD", pct: 400 }, { moneda: "EUR", pct: 450 }]),
+  JSON.stringify(margenesPorMoneda(10, "USD", { EUR: 55, USD: 50 }, TASAS)),
+);
+check(
+  "6k. un precio sin escribir (null) no da margen: solo cuenta lo tecleado",
+  JSON.stringify(margenesPorMoneda(10, "EUR", { USD: 50, EUR: null }, TASAS)) ===
+    JSON.stringify([{ moneda: "USD", pct: 400 }]),
+);
+check(
+  "6l. sin costo, ningún margen",
+  margenesPorMoneda(null, "USD", { USD: 50, EUR: 55 }, TASAS).length === 0,
 );
 
 // ── 7. El parser de cantidades, que ya rompió el dinero una vez ──────────
