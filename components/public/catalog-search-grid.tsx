@@ -185,7 +185,14 @@ export function CatalogSearchGrid({
         ) : enPromo > 0 ? (
           <button
             type="button"
-            onClick={() => abrirPromo(true)}
+            onClick={() => {
+              abrirPromo(true);
+              // Once per tap on «Ver», never on render; the business question lives with
+              // `catalog_filtered` in lib/analytics/public-events.ts.
+              if (analyticsToken) {
+                sendPublicEvent(analyticsToken, "catalog_filtered", { filter: "promotion", results_count: enPromo });
+              }
+            }}
             aria-label={`Ver ${promo.name}: sus productos y el banner completo`}
             className="flex w-full items-center gap-3 rounded-xl bg-orange-50 py-2 pr-3 pl-2 text-foreground outline-none transition-colors hover:bg-orange-100 focus-visible:ring-3 focus-visible:ring-ring/50 md:max-w-[640px]"
           >
