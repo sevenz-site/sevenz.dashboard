@@ -40,11 +40,15 @@
 -- Each body is the latest one, copied verbatim, with only the lines this needs. The TypeScript
 -- side of the same rule is `calcularCuotas` in lib/cuotas.ts, which takes the same array.
 --
--- WHAT ELSE HAS TO CARRY BOTH CHANGES. `get_shared_balance` is redefined from 232, the latest
--- definition on `dev`. A migration written elsewhere that also redefines it from 232 (a `249`
--- adding a line's photo exists uncommitted) and runs AFTER this one would silently drop
--- `cuota_days` from the client's JSON; run before, this one would drop what it added. Whichever
--- runs second has to be rebuilt on top of the first.
+-- `get_shared_balance` CARRIES 249's PHOTO TOO. Migration 249 (the product's photo on the
+-- client's line, owner's request of 2026-12-10) also redefines it from 232. Two copies of one
+-- function cannot both win: whichever ran second used to erase what the other added, silently
+-- (the client's page lost its photos, or its cuota dates). So both files now carry both
+-- changes and the order no longer matters: this one adds 249's two `photo_path` lines verbatim
+-- (they read `products.photo_path`, which exists without 249), and 249 reads `cuota_days` in a
+-- way that gives null where this migration has not run. Resolved 2026-12-11 at the owner's
+-- request («Soluciona el conflicto entre 249 y 257»). A THIRD migration that redefines this
+-- function has to start from whichever of the two is higher, and keep both.
 --
 -- ORDER. This goes BEFORE the code that writes `cuota_days`. Code deployed before it would be
 -- refused the column; old code against this schema simply never writes it. Three functions gain
@@ -916,6 +920,9 @@ begin
               -- NEW IN 232: the promotion the line carried (migration 231), for the struck price.
               'list_price', sl.list_price,
               'promo_percent', sl.promo_percent,
+              -- MIGRATION 249: the product's cover, so the client's line draws the same square
+              -- the owner's does. Copied from 249 so the order of the two does not matter.
+              'photo_path', (select p.photo_path from public.products p where p.id = sl.product_id),
               -- MIGRATION 185: how many units came back, so the client's card
               -- marks the same line the owner's does.
               'devuelto', coalesce((
@@ -1107,6 +1114,8 @@ begin
               -- NEW IN 232: the promotion the line carried (migration 231), for the struck price.
               'list_price', sl.list_price,
               'promo_percent', sl.promo_percent,
+                -- MIGRATION 249: the product's cover. Same as the block above.
+                'photo_path', (select p.photo_path from public.products p where p.id = sl.product_id),
                 -- MIGRATION 186: the same mark a fiado's lines carry.
                 'devuelto', coalesce((
                   select sum(r.quantity)
