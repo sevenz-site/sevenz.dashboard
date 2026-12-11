@@ -34,12 +34,25 @@
 --     first writer's row. Advisory locks are re-entrant inside one
 --     transaction, so a payment that already took it in the guard, or a
 --     function that inserts several rows, does not block itself.
---   * If the row it chains onto is dated LATER than the new row, the new row
---     takes clock_timestamp(): the database's clock, still the database's date
---     (rule 2 of 180 is about the caller sending a date, and this trigger runs
---     after that guard). Rows of one transaction keep their shared now() unless
---     another transaction committed in between, so the multi-insert functions
---     behave as before and still recalculate at the end.
+--   * If the row it chains onto is dated the SAME as the new row or later, the
+--     new row takes clock_timestamp(): the database's clock, still the
+--     database's date (rule 2 of 180 is about the caller sending a date, and
+--     this trigger runs after that guard).
+--
+--     "The same", not only "later", and that was measured: the first version
+--     of this file bumped only on a strictly later date, and the probe still
+--     broke 2 links of 81 in two scenarios. Two transactions had started in
+--     the same microsecond (two rows at .409728, two at .581886), so the tie
+--     fell to the random uuid, which put them opposite to the chain.
+--
+--     Side effect, checked before choosing it: rows written by one
+--     transaction no longer share one created_at; each gets the clock when it
+--     was written, so their date order is their insertion order instead of a
+--     uuid coin toss. Nothing matches movements by an exact created_at
+--     (searched in the app and in every live function of DEV on 2026-12-11);
+--     two screens use it only to sort, with the id as tie-break. The
+--     multi-insert functions still recalculate at the end, and now get the
+--     same order they wrote in.
 --   * recalc_client_running_balance takes the same lock before it rewrites the
 --     chain, so a delete or restore cannot interleave with a new write.
 --
@@ -48,8 +61,9 @@
 -- wrote on two clients in opposite orders in two sessions could deadlock;
 -- none does today (every ledger function writes on one client).
 --
--- Nothing changes for an owner writing alone: the lock is free when nobody
--- else holds it, and the date only moves when another transaction got in.
+-- For an owner writing alone the balance is the same as before: the lock is
+-- free when nobody else holds it. What changes is milliseconds in created_at
+-- of rows written together, as described above.
 -- Safe to re-run: same signatures, create or replace.
 
 begin;
@@ -74,9 +88,10 @@ begin
   order by created_at desc, id desc
   limit 1;
 
-  -- Another transaction that started after this one committed first: keep the
-  -- date order equal to the chain order.
-  if v_prev_at is not null and v_prev_at > new.created_at then
+  -- The row this one chains onto must sort before it. A later date means a
+  -- transaction that started after this one committed first; an equal date
+  -- is a tie the random id would break, sometimes backwards (see header).
+  if v_prev_at is not null and v_prev_at >= new.created_at then
     new.created_at := clock_timestamp();
   end if;
 
@@ -126,9 +141,9 @@ grant execute on function public.recalc_client_running_balance(uuid) to authenti
 insert into public.schema_migrations (key, description)
 values (
   '261_serialize_client_ledger_writes',
-  'PL-52 fase 0: dos escrituras a la vez sobre el mismo cliente ya no rompen su saldo. El cálculo del saldo y el recálculo esperan a que termine la otra escritura de ese cliente, y si la otra empezó después pero terminó antes, la fila nueva toma la hora del reloj para que el orden por fecha sea el del saldo. Para un dueño que escribe solo no cambia nada.'
+  'PL-52 fase 0: dos escrituras a la vez sobre el mismo cliente ya no rompen su saldo. El cálculo del saldo y el recálculo esperan a que termine la otra escritura de ese cliente, y si la fila anterior tiene la misma hora o una más nueva, la fila nueva toma la hora del reloj para que el orden por fecha sea el del saldo. Las filas de una misma venta pasan a tener horas crecientes en el orden en que se escribieron.'
 )
-on conflict (key) do nothing;
+on conflict (key) do update set description = excluded.description;
 
 commit;
 
@@ -136,3 +151,6 @@ commit;
 --   select position('pg_advisory_xact_lock' in prosrc) > 0
 --     from pg_proc where proname in ('set_movement_running_balance', 'recalc_client_running_balance');
 --   -- two rows, both true
+--   select position('v_prev_at >= new.created_at' in prosrc) > 0
+--     from pg_proc where proname = 'set_movement_running_balance';
+--   -- true: the corrected version of 2026-12-11

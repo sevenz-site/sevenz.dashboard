@@ -91,7 +91,18 @@ async function measure(client) {
   });
   const { data: sum } = await svc.from("client_summary").select("balance_usd").eq("client_id", client).maybeSingle();
   const shown = sum ? Number(sum.balance_usd) : NaN;
-  return { rows: rows.length, truth: +truth.toFixed(4), shown, broken, sameParent, inverted };
+  // Each broken link with its neighbours, to tell a tie on created_at from a
+  // missing wait.
+  const detail = [];
+  let p2 = 0;
+  rows.forEach((r, i) => {
+    const delta = r.type === "charge" ? Number(r.amount) : -Number(r.amount);
+    if (Math.abs(Number(r.running_balance) - (p2 + delta)) > 0.0001) {
+      detail.push(rows.slice(Math.max(0, i - 2), i + 2).map((x) => `${x.created_at} ${x.id.slice(0, 6)} ${x.type} ${x.running_balance}`).join("\n   "));
+    }
+    p2 = Number(r.running_balance);
+  });
+  return { rows: rows.length, truth: +truth.toFixed(4), shown, broken, sameParent, inverted, detail };
 }
 
 // Each round fires its whole burst at once: separate HTTP requests are separate
@@ -118,6 +129,7 @@ try {
   for (const r of out) {
     console.log(`${r.ok ? "✅" : "❌"} ${r.label}: ${r.rows} filas, ${r.broken} eslabones rotos, saldo real ${r.truth}, la app enseña ${r.shown}` +
       (r.errorCount ? ` · ${r.errorCount} escrituras rechazadas: ${r.errors.join(" | ")}` : ""));
+    if (!r.ok && process.env.QA_DETALLE) console.log(`   mismo padre ${r.sameParent}, invertidos ${r.inverted}\n   ` + r.detail.join("\n   ---\n   "));
   }
   process.exitCode = out.every((r) => r.ok) ? 0 : 1;
 } finally {
