@@ -18,6 +18,7 @@ import { PublicHeader } from "@/components/public/public-header";
 import { CatalogBrandHeader, hasCatalogBranding } from "@/components/public/catalog-brand-header";
 import { BackToBalance } from "@/components/public/back-to-balance";
 import { CatalogSearchGrid } from "@/components/public/catalog-search-grid";
+import { CatalogPromoFocusProvider, HiddenWhilePromoOpen } from "@/components/public/catalog-promo-focus";
 import { ProductShareButton } from "@/components/dashboard/product-share-button";
 import { previewPriceLine } from "@/lib/products/preview-price";
 import { EmptyState } from "@/components/dashboard/empty-state";
@@ -422,6 +423,10 @@ export default async function CatalogoPublicoPage({
     // «se registra el color de la marca pero de momento no se aplica en ningún lugar». The
     // header is white (CatalogBrandHeader) and every button and chip keeps its usual colour.
     <main className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col md:max-w-none">
+      {/* THE OPEN PROMOTION HIDES THE HEADER (owner's request of 2026-12-11): the provider
+          carries that state from the grid, which opens it, up to the header, which hides.
+          Everything else is in `components/public/catalog-promo-focus.tsx`. */}
+      <CatalogPromoFocusProvider>
       {/* The shopkeeper's own preview is not a visit. */}
       {esVistaPrevia ? null : <CatalogOpenedEvent token={token} />}
       {/* LA CABECERA DEL FRAME `1190:5748`.
@@ -450,6 +455,7 @@ export default async function CatalogoPublicoPage({
           below, unchanged, when he did not. The reasons are in
           `components/public/catalog-brand-header.tsx`; both take the same back link, the
           same `BackToBalance` and the same note about bolívares. */}
+      <HiddenWhilePromoOpen>
       {hasCatalogBranding(shared) ? (
         <CatalogBrandHeader
           logoUrl={logoUrl}
@@ -511,6 +517,7 @@ export default async function CatalogoPublicoPage({
         {hayContacto ? contacto : null}
       </PublicHeader>
       )}
+      </HiddenWhilePromoOpen>
 
       {/* 4px on top: the header's own 12 / 16 below it make the frame's 16. The promotion
           is no longer here: since layout A (2026-12-11) it is a strip inside
@@ -773,6 +780,7 @@ export default async function CatalogoPublicoPage({
           Pagos y abonos deben hacerse directamente con el dueño del comercio.
         </p>
       </div>
+      </CatalogPromoFocusProvider>
     </main>
   );
 }
