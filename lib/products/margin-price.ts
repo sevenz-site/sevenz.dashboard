@@ -108,3 +108,43 @@ export function margenesPorMoneda(
   }
   return out;
 }
+
+// HOW TWO MARGINS ARE WRITTEN IN A ROW: «400 % en $ · 450 % en €», cost's currency first. One
+// writer for every screen that lists them (Reportes, the editor's review, the product page and
+// the order sheet), owner's request of 2026-12-10; each passes its own percent formatter, so
+// the row keeps the number style of the screen it sits in. The editor's step 2/4 writes a
+// sentence instead («…del 400 % en dólares y del 450 % en euros»), which is not a row.
+export const SIMBOLO_DE_MONEDA: Record<string, string> = { USD: "$", EUR: "€", COP: "COP", VES: "Bs." };
+
+export function textoDeMargenes(margenes: MargenDeMoneda[], pct: (n: number) => string): string {
+  return margenes.map((m) => `${pct(m.pct)} en ${SIMBOLO_DE_MONEDA[m.moneda] ?? m.moneda}`).join(" · ");
+}
+
+// THE PRICES OF ONE TIER THAT CARRY A MARGIN: the base and the ones typed by hand, limited to the
+// currencies the tier still has. A currency that follows the rate is left out on purpose: its
+// price is a conversion of the base, so its «margin» would only repeat the base's, and with the
+// flat dollar/euro cost (`mismoNumero`) it would even read a converted €4,59 against a $10 cost as
+// a loss. Same rule as the editor's step 2/4 and Reportes.
+export function preciosDelBloque(
+  base: { amount: number; currency: PriceCurrency } | null,
+  pinned: Partial<Record<PriceCurrency, number | null>>,
+  monedas?: PriceCurrency[],
+): Partial<Record<PriceCurrency, number | null>> {
+  const out: Partial<Record<PriceCurrency, number | null>> = {};
+  for (const c of Object.keys(pinned) as PriceCurrency[]) {
+    if (!monedas || monedas.includes(c)) out[c] = pinned[c] ?? null;
+  }
+  if (base) out[base.currency] = base.amount;
+  return out;
+}
+
+// A product row's cost as the margin functions take it, or null when there is none to compare
+// against: no cost, or a cost in «otra moneda» (OTHER), which has no rate.
+export function costoDeLaFicha(p: { cost: number | string | null; cost_currency: string | null }):
+  | { amount: number; currency: CostCurrency }
+  | null {
+  if (p.cost == null || !(Number(p.cost) > 0)) return null;
+  return ORDEN_DE_MONEDAS.includes(p.cost_currency as PriceCurrency)
+    ? { amount: Number(p.cost), currency: p.cost_currency as CostCurrency }
+    : null;
+}

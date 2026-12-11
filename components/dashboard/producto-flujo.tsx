@@ -41,6 +41,8 @@ import {
   estaDesvinculada,
   margenesPorMoneda,
   precioDelMargen,
+  preciosDelBloque,
+  textoDeMargenes,
   type MargenDeMoneda,
 } from "@/lib/products/margin-price";
 import { ProductPhotosInput } from "@/components/dashboard/product-photos-input";
@@ -2355,6 +2357,8 @@ function BloqueDeVenta({
   fijos,
   rates,
   minimo,
+  costo,
+  monedaDelCosto,
 }: {
   titulo: string;
   etiquetaDelMargen: string;
@@ -2365,7 +2369,23 @@ function BloqueDeVenta({
   fijos: Partial<Record<PriceCurrency, string>>;
   rates: BolivarRates | null;
   minimo?: string;
+  costo: number | null;
+  monedaDelCosto: CostCurrency | null;
 }) {
+  // ONE MARGIN PER TYPED PRICE when there are two or more: «400 % en $ · 450 % en €», owner's
+  // request of 2026-12-10. With a single price the row is the stored margin, as before.
+  const margenes = margenesPorMoneda(
+    costo,
+    monedaDelCosto,
+    preciosDelBloque(
+      precioBase == null ? null : { amount: precioBase, currency: base },
+      Object.fromEntries(
+        (Object.keys(fijos) as PriceCurrency[]).map((c) => [c, parseTypedAmount(fijos[c])]),
+      ),
+      monedas,
+    ),
+    rates,
+  );
   return (
     <div className="flex flex-col gap-2">
       <p className="text-sm leading-5">{titulo}</p>
@@ -2379,7 +2399,10 @@ function BloqueDeVenta({
             registrado» would accuse him of skipping a field that does not
             exist. Cost itself is already on this screen saying so. */}
         {margen == null ? null : (
-          <FilaDeRepaso nombre={etiquetaDelMargen} valor={formatPercent(margen)} />
+          <FilaDeRepaso
+            nombre={etiquetaDelMargen}
+            valor={margenes.length > 1 ? textoDeMargenes(margenes, formatPercent) : formatPercent(margen)}
+          />
         )}
         {/* EVERY CURRENCY THE TIER CARRIES, with the price actually in force —
             which is the bug the owner reported on 2026-10-20: *«el frame para
@@ -2594,6 +2617,8 @@ function Verifica({
           precioBase={parseTypedAmount(priceRetail)}
           fijos={fixed.retail}
           rates={rates}
+          costo={parseTypedAmount(cost)}
+          monedaDelCosto={(costCurrency || null) as CostCurrency | null}
         />
       ) : null}
       {ventaWholesale ? (
@@ -2612,6 +2637,8 @@ function Verifica({
           fijos={fixed.wholesale}
           rates={rates}
           minimo={minQty.trim() || undefined}
+          costo={parseTypedAmount(cost)}
+          monedaDelCosto={(costCurrency || null) as CostCurrency | null}
         />
       ) : null}
       {promoLines && promoLines.length > 0 ? (
