@@ -23,7 +23,7 @@ import { previewPriceLine } from "@/lib/products/preview-price";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { CatalogContactButtons } from "@/components/public/catalog-contact-buttons";
 import { catalogWhatsappHref, checkExtraLink } from "@/lib/catalog/extra-link";
-import { PromotionBanner } from "@/components/public/promotion-banner";
+import { PromotionBanner, PromotionSummary } from "@/components/public/promotion-banner";
 import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 import { applyPromotion, promotionPercentFor, type SharedPromotion } from "@/lib/promotions/pricing";
 import {
@@ -460,7 +460,6 @@ export default async function CatalogoPublicoPage({
           address={shared.catalog_address}
           back={esVistaPrevia ? { href: "/productos", label: "Volver al catálogo" } : undefined}
           backSlot={<BackToBalance />}
-          note={hayCalculadas ? NOTA_DE_LA_TASA : undefined}
           actions={hayContacto ? contacto : undefined}
         />
       ) : (
@@ -502,7 +501,10 @@ export default async function CatalogoPublicoPage({
            venía del aviso que esto sustituye, al pie de la página, y casi se
            pierde al subirlo: la primera versión miraba solo si el negocio es
            venezolano, y el aviso salía arriba Y abajo a la vez. */
-        subtitle={hayCalculadas ? NOTA_DE_LA_TASA : undefined}
+        // LAYOUT A HERE TOO, owner's answer of 2026-12-11: «aplica este layout también para
+        // el catálogo sin personalizar». So the note above no longer rides in the band: it
+        // is drawn at the end of the product list, with the same `hayCalculadas` condition.
+        compact
       >
         {/* Migration 225, frame `2291:25099`: under the note, in the band's own
             `children` slot, the same place the balance page puts its WhatsApp button. */}
@@ -510,8 +512,10 @@ export default async function CatalogoPublicoPage({
       </PublicHeader>
       )}
 
-      <div className="flex flex-col gap-6 px-4 py-6 md:px-12">
-        {promo && shared.products.length > 0 ? <PromotionBanner promo={promo} country={shared.owner_country ?? null} /> : null}
+      {/* 4px on top: the header's own 12 / 16 below it make the frame's 16. The promotion
+          is no longer here: since layout A (2026-12-11) it is a strip inside
+          `CatalogSearchGrid`, which owns the filter its «Ver» opens. */}
+      <div className="flex flex-col gap-6 px-4 pt-1 pb-6 md:px-12 md:pt-2">
         {shared.products.length === 0 ? (
           <EmptyState
             title="Todavía no hay productos publicados"
@@ -525,6 +529,16 @@ export default async function CatalogoPublicoPage({
           <CatalogSearchGrid
             analyticsToken={esVistaPrevia ? null : token}
             categorias={shared.categories ?? []}
+            promo={
+              promo
+                ? {
+                    name: promo.name,
+                    summary: <PromotionSummary promo={promo} country={shared.owner_country ?? null} />,
+                    banner: <PromotionBanner promo={promo} country={shared.owner_country ?? null} />,
+                    hasImage: Boolean(promo.banner_path),
+                  }
+                : null
+            }
             items={shared.products.map((p) => {
               // CT-184: the tier this card shows, at the promotion's % if it has one.
               const pct = promotionPercentFor(promo, p.id, p.tier);
@@ -533,6 +547,8 @@ export default async function CatalogoPublicoPage({
                 id: p.id,
                 name: p.name,
                 categoryId: p.category_id ?? null,
+                // The promotion's «Ver» lists exactly the cards that show its discount.
+                inPromo: pct != null,
                 card: (
                   <li key={p.id} className="relative flex">
                     {/* ── «COMPARTIR», TAMBIÉN AQUÍ — encargo del dueño el
@@ -710,6 +726,13 @@ export default async function CatalogoPublicoPage({
             })}
           />
         )}
+
+        {/* THE NOTE ABOUT THE RATE, AT THE END OF THE LIST since 2026-12-11: the owner's
+            answer with layout A, «Al final de la lista», knowing that a customer who does not
+            scroll down will not read it. It lived in the header from 2026-10-15 (below). */}
+        {hayCalculadas && shared.products.length > 0 ? (
+          <p className="text-center text-xs leading-[17px] text-muted-foreground">{NOTA_DE_LA_TASA}</p>
+        ) : null}
 
         {/* EL AVISO DE LA TASA SUBIÓ A LA CABECERA con el frame `1190:5748`
           (2026-10-15), y ahí sigue.

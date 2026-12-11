@@ -41,3 +41,39 @@ export function PromotionBanner({ promo, country }: { promo: SharedPromotion; co
     </section>
   );
 }
+
+// THE PROMOTION AS A STRIP (layout A of section `2613:26053`, owner's choice of 2026-12-11):
+// what the catalogue shows above the search until the customer taps it. The banner above
+// took 169px of a phone before the first product; the strip takes 64. Its contents only:
+// `CatalogSearchGrid` wraps it in the button that opens the full banner and filters the
+// products, because that state lives there. Same name, % and closing words as the banner,
+// from the same functions, so the two cannot disagree.
+export function PromotionSummary({ promo, country }: { promo: SharedPromotion; country: string | null }) {
+  const pct = maxPercent(promo);
+  const mode = catalogModeNote(promo, layawayWords(country).gerund);
+  return (
+    <span className="flex min-w-0 flex-1 items-center gap-3">
+      {promo.banner_path ? (
+        <span className="relative size-12 shrink-0 overflow-hidden rounded-lg bg-muted">
+          <Image src={getPublicLogoUrl(promo.banner_path)} alt="" fill unoptimized sizes="48px" className="object-cover" />
+        </span>
+      ) : null}
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
+        <span className="line-clamp-2 text-[15px] leading-5 font-semibold">
+          {promo.name}
+          {pct > 0 ? ` · hasta ${pct}% menos` : ""}
+        </span>
+        {promo.extended ? (
+          <span className="text-[13px] leading-[18px] font-medium text-orange-700">
+            ¡Extendida hasta el {dayLabel(promo.last_day)}!{mode ? ` · ${mode}` : ""}
+          </span>
+        ) : (
+          <span className="text-[13px] leading-[18px] text-muted-foreground">
+            Termina el {dayLabel(customerEndDay(promo))}
+            {mode ? ` · ${mode}` : ""}
+          </span>
+        )}
+      </span>
+    </span>
+  );
+}
