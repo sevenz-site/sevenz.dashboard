@@ -11,7 +11,7 @@ import { SetupNotice } from "@/components/setup-notice";
 import { Button } from "@/components/ui/button";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { FilaDeTotal } from "@/components/dashboard/fila-de-total";
-import { Fila, Grupo, NOMBRE_DE_MONEDA, TARJETA } from "@/components/dashboard/detail-rows";
+import { Fila, Grupo, NOMBRE_DE_MONEDA, TARJETA, TITULO_DE_SECCION } from "@/components/dashboard/detail-rows";
 import { ProductosDelMovimiento } from "@/components/dashboard/productos-del-movimiento";
 import { alDiaDelPago, formatBs } from "@/lib/exchange-rate/format";
 import { Fecha } from "@/components/fecha";
@@ -189,7 +189,9 @@ export default async function VentaDeContadoDelClientePage({
             se separen sin que nadie lo note. Fecha y tipo entran aquí, bajo el
             título, como en la ficha del fiado. */}
         <div className={`${TARJETA} gap-1.5`}>
-          <p className="pb-1.5 text-base">
+          {/* TÍTULO DE SECCIÓN, 16 semibold como en la cara del dueño -- regla del
+              dueño el 2026-12-11. Estaba en 16 regular. Ver `TITULO_DE_SECCION`. */}
+          <p className={`pb-1.5 ${TITULO_DE_SECCION}`}>
             Resumen de compra{moneda ? ` en ${NOMBRE_DE_MONEDA[moneda]}` : ""}
           </p>
 

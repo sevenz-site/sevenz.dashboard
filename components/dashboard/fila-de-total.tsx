@@ -26,6 +26,7 @@ export function FilaDeTotal({
   moneda = null,
   tono = "neutro",
   aFavor = false,
+  sinLinea = false,
 }: {
   rotulo: string;
   /** Already formatted, in the book's currency. */
@@ -38,10 +39,19 @@ export function FilaDeTotal({
   /** A credit balance is written without a minus and explained by the «A
    *  favor» chip under the bolivars (owner's rule of 2026-10-23). */
   aFavor?: boolean;
+  /**
+   * Sin la línea de arriba, para cuando esta fila ABRE su tarjeta.
+   *
+   * La línea separa el total de lo que tiene encima -- los productos, los
+   * repartos -- y ahí es lo correcto. Pero cuando «Total por cobrar» es lo
+   * primero de su tarjeta no separa nada: queda una raya flotando bajo el
+   * borde. Lo reportó el dueño el 2026-12-11 con la captura señalada.
+   */
+  sinLinea?: boolean;
 }) {
   const color = tono === "debe" ? "text-destructive" : tono === "a_favor" ? "text-money-in" : "";
   return (
-    <div className="flex items-center justify-between gap-4 border-t pt-3">
+    <div className={`flex items-center justify-between gap-4 ${sinLinea ? "" : "border-t pt-3"}`}>
       <span className="text-base font-semibold">{rotulo}</span>
       <span className="flex items-center gap-2">
         <span className="flex flex-col items-end">

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ChipDeEstado } from "@/components/dashboard/chip-de-estado";
-import { TARJETA } from "@/components/dashboard/detail-rows";
+import { TARJETA, TITULO_DE_SECCION } from "@/components/dashboard/detail-rows";
 import { NOMBRE_DE_MONEDA } from "@/components/dashboard/detail-rows";
 import { formatBs, conHoy, roundBs } from "@/lib/exchange-rate/format";
 import { formatLedgerAmount, type LedgerDisplay } from "@/lib/exchange-rate/movement-display";
@@ -204,7 +204,10 @@ export function PaymentSummary({
 
       {/* «FIADOS A LOS QUE ABONÓ», EN SU PROPIA TARJETA -- frame `2625:26525`. */}
       <div className={`${TARJETA} gap-1.5`}>
-      <p className="py-2 text-xs leading-4 text-muted-foreground">Fiados a los que abonó</p>
+      {/* TÍTULO DE SECCIÓN, en 16 semibold desde el 2026-12-11. Era el rótulo
+          pequeño y gris de un dato; el dueño lo señaló como lo que es: el
+          título de la tarjeta que lista los fiados. Ver `TITULO_DE_SECCION`. */}
+      <p className={`py-2 ${TITULO_DE_SECCION}`}>Fiados a los que abonó</p>
       <ul className="flex flex-col">
         {lines.map((l, i) => {
           const estado = estadoDeLaLinea(l, createdAt);

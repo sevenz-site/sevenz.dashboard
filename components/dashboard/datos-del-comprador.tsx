@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { UserRound } from "lucide-react";
+import { TITULO_DE_SECCION } from "@/components/dashboard/detail-rows";
 
 // «DATOS DEL COMPRADOR», ONE CARD FOR EVERY OWNER SCREEN THAT SAYS WHO BOUGHT.
 //
@@ -37,7 +38,7 @@ export function DatosDelComprador({
   return (
     <section className="flex flex-col rounded-[10px] border p-4">
       <div className="flex items-center justify-between pt-1 pb-2">
-        <h2 className="text-base font-semibold">Datos del comprador</h2>
+        <h2 className={TITULO_DE_SECCION}>Datos del comprador</h2>
         <UserRound className="size-5 shrink-0" aria-hidden="true" />
       </div>
       <FilaDelComprador nombre="Nombre y apellido">{nombre}</FilaDelComprador>

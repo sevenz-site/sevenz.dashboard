@@ -16,6 +16,21 @@ import type { MovementCurrencyCode } from "@/lib/types";
 // filas. Lo que se comparte es lo que TIENE que medir igual.
 export const TARJETA = "flex flex-col rounded-[10px] border p-4";
 
+// EL TÍTULO DE UNA SECCIÓN DE LA FICHA, en 16 semibold. Regla del dueño el
+// 2026-12-11, con las capturas delante: *«es un título de sección, por lo tanto
+// debe llevar mismo estilo de "Datos del comprador"»*, dicho de «Fiados a los
+// que abonó», «Abonos relacionados» y «Resumen de devolución en Euros».
+//
+// QUÉ DESPLAZA, para que nadie lo devuelva sin saberlo: «Abonos relacionados»
+// estaba EN 14 REGULAR por el frame `1510:9784` y un encargo suyo del
+// 2026-10-23, y «Resumen de compra en X» igual. Los dos eran deliberados; esto
+// es posterior y los sustituye.
+//
+// Y SE APLICA A TODOS los que abren una tarjeta, no solo a los tres que nombró:
+// con la mitad en 16 y la otra mitad en 14, la segunda tarjeta de una ficha
+// tendría el título más grande que la primera.
+export const TITULO_DE_SECCION = "text-base font-semibold";
+
 // Las piezas con las que se dibuja la ficha de un movimiento.
 //
 // POR QUÉ VIVEN APARTE. Habia dos fichas —la que se abre desde el historial y

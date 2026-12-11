@@ -6,7 +6,7 @@ import { EyeOff, ImageOff } from "lucide-react";
 import { IconoDeAbono, IconoDeFiado } from "@/components/dashboard/iconos-de-movimiento";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ChipDeEstado } from "@/components/dashboard/chip-de-estado";
-import { Fila, Grupo, NOMBRE_DE_MONEDA, TARJETA } from "@/components/dashboard/detail-rows";
+import { Fila, Grupo, NOMBRE_DE_MONEDA, TARJETA, TITULO_DE_SECCION } from "@/components/dashboard/detail-rows";
 import { CuotasTable, FilaDeCuotas } from "@/components/dashboard/cuotas-table";
 import {
   ProductosDelMovimiento,
@@ -465,7 +465,7 @@ export function DetalleDeTransaccion({
           es un fiado. */
       <>
       <div className={`${TARJETA} gap-1.5`}>
-        <p className="py-2 text-sm leading-5">
+        <p className={`py-2 ${TITULO_DE_SECCION}`}>
           {/* LOS DOS NOMBRAN SU LIBRO desde el 2026-10-24 — frame
               `1580:11677` dice «Resumen de abono en Dólares». Con dos libros
               abiertos, «Resumen de abono» a secas no dice de cuál habla, y es
@@ -615,7 +615,9 @@ export function DetalleDeTransaccion({
                 Antes decía «Abonos», y antes de eso «Abonó», que es el rótulo
                 de la FILA de un fiado sin abonos dirigidos. Las tres son
                 cosas distintas y conviene que se llamen distinto. */}
-            <dt className="py-1 text-sm leading-5">Abonos relacionados</dt>
+            {/* EN 16 SEMIBOLD desde el 2026-12-11, no en 14 regular: el dueño
+                lo señaló como título de sección. Ver `TITULO_DE_SECCION`. */}
+            <dt className={`py-1 ${TITULO_DE_SECCION}`}>Abonos relacionados</dt>
             {/* SIN `gap`: las filas se separan con su propia línea de arriba
                 —frame `1599:11697`— y un hueco además dejaría la línea
                 flotando en medio de la nada. */}
@@ -822,6 +824,7 @@ export function DetalleDeTransaccion({
             «por cobrar» en verde sobre una cuenta que no debe nada es un dato
             sin explicación. Lo dibuja `FilaDeTotal`. */}
         <FilaDeTotal
+          sinLinea
           rotulo={balanceLabel}
           cifra={balance.primary}
           bolivares={balance.secondary ? conHoy(balance.secondary) : null}

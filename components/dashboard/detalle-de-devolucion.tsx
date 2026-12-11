@@ -3,7 +3,7 @@ import Link from "next/link";
 import { methodLabel } from "@/lib/payments/methods";
 import { ChevronRight, Undo2 } from "lucide-react";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
-import { Fila, Grupo, NOMBRE_DE_MONEDA } from "@/components/dashboard/detail-rows";
+import { Fila, Grupo, NOMBRE_DE_MONEDA, TARJETA, TITULO_DE_SECCION } from "@/components/dashboard/detail-rows";
 import { FilaDeTotal } from "@/components/dashboard/fila-de-total";
 import { Fecha } from "@/components/fecha";
 import { formatLedgerAmount, type LedgerDisplay } from "@/lib/exchange-rate/movement-display";
@@ -51,20 +51,31 @@ export function DetalleDeDevolucion({
 
   return (
     <dl className="flex flex-col gap-4">
-      <Grupo>
-        <Fila nombre="Fecha"><Fecha iso={createdAt} /></Fila>
-        <Fila nombre="Tipo">
-          <span className="inline-flex items-center gap-1.5">
-            Devolución
-            <Undo2 className="size-4 text-muted-foreground" aria-hidden="true" />
-          </span>
-        </Fila>
-      </Grupo>
-
-      <div className="flex flex-col gap-1.5 rounded-[10px] border p-2.5">
-        <p className="py-2 text-sm leading-5">
+      {/* LA MISMA TARJETA QUE EL RESTO DE LAS FICHAS desde el 2026-12-11 --
+          frame `2625:26365` y las correcciones del dueño ese día. Tenía su
+          propio recuadro con padding 10; ahora sale de `TARJETA`, como el
+          fiado, el abono y la venta de contado, que es lo que impide que las
+          cuatro se separen sin que nadie lo note. */}
+      <div className={`${TARJETA} gap-1.5`}>
+        {/* TÍTULO DE SECCIÓN, en 16 semibold: *«El label "Resumen de devolución
+            en Euro" es un título de sección»*. Ver `TITULO_DE_SECCION`. */}
+        <p className={`py-2 ${TITULO_DE_SECCION}`}>
           {`Resumen de devolución${currency ? ` en ${NOMBRE_DE_MONEDA[currency]}` : ""}`}
         </p>
+
+        {/* FECHA Y TIPO, DENTRO DE LA TARJETA, bajo el título y encima del
+            producto devuelto -- encargo del dueño el 2026-12-11. Estaban
+            sueltos por encima del recuadro, que es como quedaban las demás
+            fichas antes de segmentarlas. */}
+        <Grupo>
+          <Fila nombre="Fecha"><Fecha iso={createdAt} /></Fila>
+          <Fila nombre="Tipo">
+            <span className="inline-flex items-center gap-1.5">
+              Devolución
+              <Undo2 className="size-4 text-muted-foreground" aria-hidden="true" />
+            </span>
+          </Fila>
+        </Grupo>
 
         <div className="flex items-baseline justify-between gap-4 py-1">
           <span className="min-w-0 break-words text-xs leading-4 text-muted-foreground">
