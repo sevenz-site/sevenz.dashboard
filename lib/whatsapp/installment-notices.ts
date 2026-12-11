@@ -4,6 +4,7 @@ import { formatDisplayCurrency } from "@/lib/exchange-rate/format";
 import { formatBalanceSummaryOfBooks } from "@/lib/exchange-rate/movement-display";
 import { estadosDelFiado, pagadoDelFiado } from "@/lib/estado-del-plazo";
 import { enviarPlantilla } from "@/lib/whatsapp/kapso";
+import { buttonSuffix, stampClientNotice } from "@/lib/whatsapp/client-notice-marker";
 
 // THE CLIENT'S NOTICES PER CUOTA: `installment_due_soon` and `overdue_debt_warning`.
 //
@@ -401,13 +402,16 @@ export async function sendInstallmentNotices(now: Date = new Date()): Promise<In
             { nombre: "amount_due", texto: n.params.amount_due },
           ];
 
+    // MS-56: the marker that tells the bell this client opened his balance from THIS notice.
+    const marker = await stampClientNotice(supabase, r.id, body);
+
     const sent = await enviarPlantilla({
       audience: "client",
       ownerId: n.ownerId,
       to: target.phone,
       plantilla: n.template,
       parametrosCuerpo: body,
-      parametroBoton: { nombre: "share_token", texto: token },
+      parametroBoton: { nombre: "share_token", texto: buttonSuffix(token, marker) },
     });
 
     await supabase.rpc("whatsapp_send_finish", {

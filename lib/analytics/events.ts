@@ -602,7 +602,17 @@ export type EventProps = {
   // `anonymous-calc-<id>`; why, and how it joins the signup: lib/analytics/login-calculator.ts.
   "Login Calculator Used": { action: "opened" | "shared"; known_device: boolean };
   "Notifications Opened": { items_count: number };
-  "Notification Tapped": { notification_type: string; action: "view" | "view_product" | "view_order" | "restore" };
+  // `client_notice` and `view_client` since 2026-12-11 (MS-56), with `delivered` and `opened`
+  // on that row only. «¿Qué notificaciones llevan a una acción y cuáles se ignoran?»: on a red
+  // row (`delivered: false`) a tap is the owner going to fix a number; if nobody taps them,
+  // the red row informs but does not help, and that is what decides whether it should say
+  // more. A floor, sent from the browser.
+  "Notification Tapped": {
+    notification_type: string;
+    action: "view" | "view_product" | "view_order" | "restore" | "view_client";
+    delivered?: boolean;
+    opened?: boolean;
+  };
   "Install Banner Shown": { mode: "prompt" | "steps" };
   "Install Prompt Result": { outcome: "accepted" | "dismissed" };
   "Install Steps Opened": { entry_point: "banner" | "sidebar" };

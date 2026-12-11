@@ -19,6 +19,8 @@ import { formatDisplayCurrency } from "@/lib/exchange-rate/format";
 import { formatCurrency, formatDocumentId } from "@/lib/format";
 import { Fecha } from "@/components/fecha";
 import { formatCantidad } from "@/lib/products/cantidad";
+import { WhatsappIcon } from "@/components/icons/whatsapp";
+import { clientNoticeSummary } from "@/lib/notifications/client-notice-text";
 
 // The notification rows themselves, shared by the desktop header's popover
 // and the phone's own /notificaciones page — the two differ in how they fetch
@@ -189,6 +191,8 @@ export function NotificationList({
                     </Button>
                   </div>
                 </>
+              ) : n.kind === "client_notice" ? (
+                <ClientNoticeRow notification={n} />
               ) : n.kind === "catalog_order" ? (
                 <>
                   {/* ── EL MISMO ICONO QUE LA TARJETA «PEDIDOS» DE INICIO ──
@@ -278,6 +282,64 @@ export function NotificationList({
           setItems((prev) => (prev ? prev.map((item) => (item.id === id ? { ...item, restored: true } : item)) : prev))
         }
       />
+    </>
+  );
+}
+
+// AN AUTOMATIC WHATSAPP TO A CLIENT (MS-56). Owner's request of 2026-12-11: the client's
+// name, when it went out, what it told him, and whether he opened his balance from it.
+//
+// ONE ROW THAT CHANGES, never a second one: «✓ Abrió su saldo desde el aviso» appears under
+// the same notice when the client taps its button (owner's decision of 2026-12-11), and the
+// row climbs back to the top because its `occurredAt` becomes the open.
+//
+// RED WHEN META REFUSED IT (same decision): the owner thinks his client was told, and was
+// not. No reason is printed, because the provider's error is raw text that only the server
+// log keeps (CLAUDE.md, «Mask raw errors»), and a guessed reason would be a promise.
+function ClientNoticeRow({
+  notification: n,
+}: {
+  notification: Extract<NotificationItem, { kind: "client_notice" }>;
+}) {
+  return (
+    <>
+      <WhatsappIcon
+        className={
+          n.ok
+            ? "mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+            : "mt-0.5 size-4 shrink-0 text-destructive"
+        }
+      />
+      <div className="min-w-0 flex-1">
+        <p className={n.ok ? "font-medium" : "font-medium text-destructive"}>
+          {n.ok ? `Le avisamos a ${n.clientName} por WhatsApp` : `No le llegó el aviso a ${n.clientName}`}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          {clientNoticeSummary(n.template, n.params)} · <Fecha iso={n.sentAt} formato="hora" />
+        </p>
+        {n.ok && n.openedAt ? (
+          <p className="mt-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+            ✓ Abrió su saldo desde el aviso · <Fecha iso={n.openedAt} formato="hora" />
+          </p>
+        ) : null}
+        {n.clientId ? (
+          <Button asChild type="button" variant="outline" size="sm" className="mt-1.5 h-7">
+            <Link
+              href={`/clients/${n.clientId}`}
+              onClick={() =>
+                track("Notification Tapped", {
+                  notification_type: "client_notice",
+                  action: "view_client",
+                  delivered: n.ok,
+                  opened: n.openedAt !== null,
+                })
+              }
+            >
+              Ver cliente
+            </Link>
+          </Button>
+        ) : null}
+      </div>
     </>
   );
 }

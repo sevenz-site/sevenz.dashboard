@@ -9,6 +9,7 @@ import { percentLabel, retentionPercentLabel } from "@/lib/layaways/percent";
 import { parseSharedLayaways, type SharedLayaway } from "@/lib/layaways/shared";
 import { daysBefore } from "@/lib/whatsapp/installment-notices";
 import { enviarPlantilla } from "@/lib/whatsapp/kapso";
+import { buttonSuffix, stampClientNotice } from "@/lib/whatsapp/client-notice-marker";
 
 // THE LAYAWAY'S WHATSAPP NOTICES TO THE CLIENT (CT-186, stage 7). Owner's first version of
 // 2026-11-30: T1, T3 and T4. All three approved by Meta and compared with
@@ -258,13 +259,16 @@ async function sendOne(
   const r = reservation as { id?: string; skip?: string };
   if (r.skip) return { estado: "omitido", motivo: r.skip };
 
+  // MS-56: the marker that tells the bell this client opened his balance from THIS notice.
+  const marker = await stampClientNotice(supabase, r.id, body);
+
   const sent = await enviarPlantilla({
     audience: "client",
     ownerId: t.owner_id,
     to: t.phone,
     plantilla: template,
     parametrosCuerpo: body,
-    parametroBoton: { nombre: "share_token", texto: token },
+    parametroBoton: { nombre: "share_token", texto: buttonSuffix(token, marker) },
   });
 
   await supabase.rpc("whatsapp_send_finish", {

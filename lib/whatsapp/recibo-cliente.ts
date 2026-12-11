@@ -2,6 +2,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { formatCurrency } from "@/lib/format";
 import { formatDisplayCurrency } from "@/lib/exchange-rate/format";
 import { enviarPlantilla } from "@/lib/whatsapp/kapso";
+import { buttonSuffix, stampClientNotice } from "@/lib/whatsapp/client-notice-marker";
 
 // EL RECIBO DEL CLIENTE: `abono_confirmation_v3`.
 //
@@ -182,25 +183,30 @@ async function enviarRecibo(
   // es -$20,00» no significa nada para quien lo lee, y «$0,00» sí.
   const saldo = Math.max(0, Number(objetivo.new_balance));
 
+  const cuerpo = [
+    { nombre: "client_name", texto: objetivo.client_name },
+    // EL TOTAL DEL REPARTO, NO EL DE UNA LÍNEA. El cliente entregó un
+    // billete; decirle que pagó los $10 de su último fiado cuando entregó
+    // $60 es peor que no mandarle nada, porque le da un número que él sabe
+    // que es falso.
+    {
+      nombre: "payment_amount",
+      texto: formatear(grupo ? grupo.total : Number(objetivo.amount), objetivo.currency),
+    },
+    { nombre: "business_display", texto: objetivo.business_display },
+    { nombre: "new_balance", texto: formatear(saldo, objetivo.currency) },
+  ];
+
+  // MS-56: the marker that tells the bell this client opened his balance from THIS receipt.
+  const marca = await stampClientNotice(supabase, r.id, cuerpo);
+
   const envio = await enviarPlantilla({
     audience: "client",
     ownerId: objetivo.owner_id,
     to: objetivo.phone,
     plantilla: "abono_confirmation_v3",
-    parametrosCuerpo: [
-      { nombre: "client_name", texto: objetivo.client_name },
-      // EL TOTAL DEL REPARTO, NO EL DE UNA LÍNEA. El cliente entregó un
-      // billete; decirle que pagó los $10 de su último fiado cuando entregó
-      // $60 es peor que no mandarle nada, porque le da un número que él sabe
-      // que es falso.
-      {
-        nombre: "payment_amount",
-        texto: formatear(grupo ? grupo.total : Number(objetivo.amount), objetivo.currency),
-      },
-      { nombre: "business_display", texto: objetivo.business_display },
-      { nombre: "new_balance", texto: formatear(saldo, objetivo.currency) },
-    ],
-    parametroBoton: { nombre: "share_token", texto: token },
+    parametrosCuerpo: cuerpo,
+    parametroBoton: { nombre: "share_token", texto: buttonSuffix(token, marca) },
   });
 
   await supabase.rpc("whatsapp_send_finish", {
