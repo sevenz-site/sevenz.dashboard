@@ -8,7 +8,11 @@ import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ChipDeEstado } from "@/components/dashboard/chip-de-estado";
 import { Fila, Grupo, NOMBRE_DE_MONEDA } from "@/components/dashboard/detail-rows";
 import { CuotasTable } from "@/components/dashboard/cuotas-table";
-import { ProductosDelMovimiento } from "@/components/dashboard/productos-del-movimiento";
+import {
+  ProductosDelMovimiento,
+  type NumerosDeLinea,
+} from "@/components/dashboard/productos-del-movimiento";
+import type { ProductoDeLaLinea } from "@/components/dashboard/foto-de-la-linea";
 import type { FiadoAbierto } from "@/components/dashboard/tarjeta-de-fiado";
 import { TarjetaDeAbono, type AbonoDirigido } from "@/components/dashboard/tarjeta-de-abono";
 import { PaymentSummary, type PaymentLine } from "@/components/dashboard/payment-summary";
@@ -77,6 +81,19 @@ export type DatosDelDetalle = {
   // THE «⋮» OF EACH PRODUCT (migration 185). Only the owner's page passes it,
   // and only for a fiado that came from a sale.
   devolucion?: ReturnMenuContext | null;
+  // ── EL COSTO, LA GANANCIA Y LA HOJA DEL PRODUCTO ──────────────────
+  //
+  // Encargo del dueño del 2026-12-10. SOLO LAS PASA SU CARA: este componente
+  // lo monta también la del cliente, y sin estas props el costo no existe de
+  // ese lado -- ni en la carga RSC, que es donde se leería aunque no se
+  // pintara. El peor caso si se relaja: el cliente abre su enlace y ve el
+  // margen del negocio, sin que nada se vea raro.
+  numerosDeLinea?: Record<string, NumerosDeLinea> | null;
+  fichasDeProducto?: Record<string, ProductoDeLaLinea> | null;
+  // De la VENTA ENTERA y por moneda, no del libro que esta ficha enseña: lo
+  // eligió el dueño ese día (*«ambas monedas si la venta incluyó ambas
+  // monedas»*). Ya formateadas, una por moneda presente.
+  gananciaTotal?: { moneda: LedgerCurrency | null; cifra: string; incompleta: boolean }[] | null;
   // The part of a sale settled with saldo a favor: nothing is owed on it, and
   // the row says why.
   pagadoConSaldo?: boolean;
@@ -188,6 +205,9 @@ export function DetalleDeTransaccion({
   deudaAntigua = false,
   productos = [],
   devolucion = null,
+  numerosDeLinea = null,
+  fichasDeProducto = null,
+  gananciaTotal = null,
   pagadoConSaldo = false,
   createdAt,
   runningBalance,
@@ -446,8 +466,50 @@ export function DetalleDeTransaccion({
             productos={productos}
             formatearMonto={(n) => formatLedgerAmount(n, currency, ledger).primary}
             devolucion={devolucion}
+            numeros={numerosDeLinea}
+            fichas={fichasDeProducto}
           />
         ) : null}
+
+        {/* ── «GANANCIA» DE LA VENTA, POR MONEDA ───────────────────────
+            Encargo del dueño del 2026-12-10, y su decisión sobre el alcance:
+            *«Ganancia total de la venta entera por libro/moneda. Muestra solo
+            la moneda de la venta, ambas monedas si la venta incluyó ambas
+            monedas»*.
+
+            VA DEBAJO DE LOS PRODUCTOS Y ANTES DE «TOTAL», porque es la suma
+            de lo que está justo encima. «Total» habla de lo que el cliente
+            debe; esto, de lo que le quedó al negocio: dos cifras distintas
+            que no se pueden confundir si están rotuladas y seguidas.
+
+            UNA FILA POR MONEDA Y NUNCA UNA SUMA: dólares y euros son dos
+            libros, la regla de toda la app.
+
+            CONSECUENCIA QUE EL DUEÑO ELIGIÓ SABIÉNDOLA: en un fiado en euros
+            nacido de una venta mixta, aquí sale también la fila en dólares,
+            que no es del libro que esta ficha enseña. */}
+        {gananciaTotal && gananciaTotal.length > 0
+          ? gananciaTotal.map((g) => (
+              <FilaDeTotal
+                key={g.moneda ?? "libro"}
+                rotulo={
+                  // CON DOS LIBROS SE DICE CUÁL, y con el nombre que usa el
+                  // resto de la ficha («Dólares»), no el código ISO: es el
+                  // mismo rótulo que «Resumen de compra en Dólares».
+                  gananciaTotal.length > 1 && g.moneda
+                    ? `Ganancia en ${NOMBRE_DE_MONEDA[g.moneda]}`
+                    : "Ganancia de la venta"
+                }
+                cifra={g.cifra}
+                // SE DICE QUE LA CIFRA ESTÁ INCOMPLETA en vez de enseñarla a
+                // secas: una línea sin costo no suma ganancia, así que el
+                // total sale más bajo de lo real y nada lo delataría.
+                bolivares={g.incompleta ? "Sin algunos costos" : null}
+                moneda={g.moneda}
+                tono="neutro"
+              />
+            ))
+          : null}
 
         {/* «TOTAL», RIGHT UNDER THE PRODUCTS -- owner's request of
             2026-11-03: what this fiado still owes, which «Total por cobrar»

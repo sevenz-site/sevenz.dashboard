@@ -13,6 +13,9 @@ import { DetalleAcciones, DetalleBotones } from "@/components/dashboard/detalle-
 import { VentaAcciones } from "@/components/dashboard/venta-acciones";
 import { libroDeVenta } from "@/lib/ventas-de-contado";
 import { formatLedgerAmount } from "@/lib/exchange-rate/movement-display";
+import { getBolivarRates } from "@/lib/products/catalog";
+import { DEFAULT_LOW_STOCK_THRESHOLD } from "@/lib/products/availability";
+import { gananciaDeLaTransaccion } from "@/lib/reports/transaction-profit";
 import { DetalleDeDevolucion } from "@/components/dashboard/detalle-de-devolucion";
 import { bookBalance, bookSegment, ceilingOfBook, lineasDe, otherFiadosOf, withReturns } from "@/lib/returns/read";
 import type { ReturnMenuContext } from "@/components/dashboard/producto-mas-menu";
@@ -112,7 +115,53 @@ export default async function TransaccionPage({
   }
 
   // ── QUÉ SE LLEVÓ EL CLIENTE, si este movimiento nació de una venta ───
-  const productos = await lineasDe(supabase, m.sale_id, m.currency);
+  //
+  // `conCosto` PORQUE ESTA ES LA CARA DEL DUEÑO. La del cliente monta el mismo
+  // componente y no lo pide, así que de su lado el costo no existe ni en la
+  // carga RSC. Ver `lineasDe` y `SaleLineRow`.
+  const productos = await lineasDe(supabase, m.sale_id, m.currency, { conCosto: true });
+
+  // ── EL COSTO, LA GANANCIA Y LA FICHA DE CADA PRODUCTO ────────────────
+  //
+  // Encargo del dueño del 2026-12-10. Las tres decisiones que fijan las cifras
+  // --devoluciones descontadas, total de la venta entera por moneda, y la
+  // aritmética saliendo de `cuentasPorProducto`-- están escritas en
+  // `lib/reports/transaction-profit.ts`.
+  //
+  // El umbral viaja con el nombre del negocio en vez de pedir su propia
+  // consulta, igual que hace la ficha de un producto.
+  const { data: duenoDelUmbral } = await supabase
+    .from("owners")
+    .select("low_stock_threshold")
+    .eq("id", user.id)
+    .maybeSingle();
+  const umbralDeStock = duenoDelUmbral?.low_stock_threshold ?? DEFAULT_LOW_STOCK_THRESHOLD;
+  // La tasa solo hace falta para valorar una línea SIN costo congelado, cuyo
+  // producto guarda su costo en otra moneda. Con el costo del día no se usa.
+  const ratesParaCosto = ledger ? await getBolivarRates(ledger.rate) : null;
+  const ganancia = await gananciaDeLaTransaccion(
+    supabase,
+    m.sale_id,
+    m.currency,
+    ratesParaCosto,
+    umbralDeStock,
+  );
+  const numerosDeLinea = Object.fromEntries(
+    Object.entries(ganancia.porLinea).map(([id, c]) => [
+      id,
+      {
+        costo:
+          c.costoUnitario == null
+            ? null
+            : formatLedgerAmount(c.costoUnitario, libroDeVenta(c.currency), ledger).primary,
+        ganancia:
+          c.ganancia == null
+            ? null
+            : formatLedgerAmount(c.ganancia, libroDeVenta(c.currency), ledger).primary,
+        costoDeHoy: c.costoDeHoy,
+      },
+    ]),
+  );
 
   // ── EL PEDIDO DEL QUE NACIÓ ESTE FIADO, SI NACIÓ DE UNO ─────────────
   //
@@ -657,6 +706,13 @@ export default async function TransaccionPage({
         deudaAntigua={m.is_old_debt === true}
         productos={productos}
         devolucion={contextoDeDevolucion}
+        numerosDeLinea={numerosDeLinea}
+        fichasDeProducto={ganancia.fichas}
+        gananciaTotal={ganancia.totales.map((t) => ({
+          moneda: libroDeVenta(t.currency),
+          cifra: formatLedgerAmount(t.ganancia, libroDeVenta(t.currency), ledger).primary,
+          incompleta: t.lineasSinCosto > 0,
+        }))}
         pagadoConSaldo={m.paid_with_credit === true}
         createdAt={m.created_at}
         runningBalance={saldoTrasElAbono ?? Number(m.running_balance)}

@@ -82,7 +82,7 @@ export type SharedVentaDeContado = {
   currency: LedgerCurrency | null;
   amount: number;
   // `list_price` and `promo_percent` since migration 232 (absent before it).
-  lineas: { name: string; quantity: number; unit_price: number; devuelto?: number; list_price?: number | null; promo_percent?: number | null }[];
+  lineas: { name: string; quantity: number; unit_price: number; devuelto?: number; list_price?: number | null; promo_percent?: number | null; /* 249 */ photo_path?: string | null; }[];
   // Lo que el cliente entregó y en qué, más la tasa sellada el día del pago y
   // la nota. La lista no los usa --los usa el detalle, que lee el mismo
   // payload-- y van en el tipo para que haya UN solo contrato con la `131`.

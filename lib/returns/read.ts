@@ -154,19 +154,59 @@ export async function lineasDe(
   supabase: SupabaseClient,
   saleId: string | null,
   moneda: LedgerCurrency | null,
+  // ── EL COSTO SE PIDE, NO SE TRAE SIEMPRE ────────────────────────────
+  //
+  // `unit_cost` es lo que le costó al negocio, y de ahí sale su margen. Hoy
+  // esta función la importan dos páginas y las dos son del dueño
+  // (`/transacciones/[movementId]` y `/transacciones/venta/...`), así que
+  // traerlo siempre sería seguro HOY.
+  //
+  // Va opt-in igual, y es deliberado: el componente que pinta estas líneas
+  // --`ProductosDelMovimiento`-- lo monta también la cara del cliente. El día
+  // que alguien monte esta función en una pantalla de `/s/`, el costo viajaría
+  // en la carga RSC aunque nadie lo pintara, y eso no da error ni se ve: se
+  // descubre abriendo el enlace de un cliente. Con el parámetro, ese fallo no
+  // se puede cometer por descuido, sólo a propósito.
+  //
+  // Es la misma regla de `CLAUDE.md` para las acciones de servidor: la RLS es
+  // el respaldo, no la única defensa.
+  // `todasLasMonedas` IGNORA EL LIBRO y devuelve la venta entera. Lo pide el
+  // total de ganancia de la ficha, que el dueño quiso «de la venta entera por
+  // libro/moneda» (2026-12-10); todo lo demás sigue leyendo un solo libro,
+  // porque una ficha de fiado habla de uno.
+  opciones: { conCosto?: boolean; todasLasMonedas?: boolean } = {},
 ): Promise<SaleLineRow[]> {
   if (!saleId) return [];
   const { data } = await supabase
     .from("sale_lines")
     // `id` AND THE SHELF, for the «⋮» of each product (migration 185).
     // `list_price` and `promo_percent` (migration 231): the struck price and chip of the line.
-    .select("id, name, quantity, unit_price, currency, list_price, promo_percent, products(stock_opening)")
+    // `product_id` and the photo (2026-12-10): the square to the left of the name, and what
+    // the sheet opens. The photo travels to BOTH faces; `unit_cost` only when asked for.
+    // UNA SOLA CADENA LITERAL, Y EL COSTO SE DESCARTA AL DEVOLVER, NO AQUÍ.
+    //
+    // El parser de tipos de supabase-js lee esta cadena en tiempo de
+    // compilación: interpolada con `${}` --o incluso un ternario de dos
+    // literales, que le llega como unión-- se convierte en `ParserError`. Eso
+    // deja `data` sin tipo y, de paso, APAGA los errores de todo lo que lo
+    // lea: así `photo_path` y la moneda del libro pasaron un `tsc` limpio
+    // estando mal. Encontrado el 2026-12-10.
+    //
+    // Así que `unit_cost` se pide siempre y la que decide es la salida: sin
+    // `conCosto` no entra en el objeto devuelto, y lo devuelto es lo único
+    // que viaja en la carga RSC a la cara del cliente. La garantía no se
+    // pierde -- cambia de sitio, del `select` al `return`.
+    .select(
+      "id, name, quantity, unit_price, currency, list_price, promo_percent, product_id, unit_cost, products(stock_opening, photo_path)",
+    )
     .eq("sale_id", saleId);
   // NORMALISED: `sale_lines` spells the Colombian book 'COP' and `movements`
   // spells it NULL, so comparing the raw columns found no line at all for a
   // Colombian fiado, which the «⋮» depends on. The rule lives in
   // `lib/sale-lines.ts` since 2026-11-13, shared with every screen that names a fiado.
-  const lineas = (data ?? []).filter((l) => lineaDelLibro(l.currency as string | null, moneda));
+  const lineas = (data ?? []).filter(
+    (l) => opciones.todasLasMonedas || lineaDelLibro(l.currency as string | null, moneda),
+  );
   const devueltas = await returnedByLine(
     supabase,
     lineas.map((l) => l.id as string),
@@ -182,5 +222,19 @@ export async function lineasDe(
     devueltoValor: devueltas.get(l.id as string)?.value ?? 0,
     stockCounted:
       (l.products as unknown as { stock_opening: number | null } | null)?.stock_opening != null,
+    productId: (l.product_id as string | null) ?? null,
+    // The line's book. Needed by whoever groups by currency; see `SaleLineRow`.
+    currency: (l.currency as string | null) ?? null,
+    // The product's cover. `null` on a line whose product was deleted, and on one
+    // that never had a photo: the square draws its empty state, not a broken image.
+    photoPath:
+      (l.products as unknown as { photo_path: string | null } | null)?.photo_path ?? null,
+    // `undefined` when it was not asked for, so the client's face cannot carry it even
+    // by accident; `null` when the sale is older than migrations `194`/`195`.
+    unitCost: opciones.conCosto
+      ? ((l as { unit_cost?: number | string | null }).unit_cost == null
+          ? null
+          : Number((l as { unit_cost?: number | string | null }).unit_cost))
+      : undefined,
   }));
 }

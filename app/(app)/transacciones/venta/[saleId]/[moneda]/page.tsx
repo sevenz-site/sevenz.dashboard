@@ -21,6 +21,9 @@ import { Fecha } from "@/components/fecha";
 import { formatLedgerAmount, type LedgerDisplay } from "@/lib/exchange-rate/movement-display";
 import { bookBalance, ceilingOfBook, lineasDe, otherFiadosOf } from "@/lib/returns/read";
 import { libroDeVenta } from "@/lib/ventas-de-contado";
+import { getBolivarRates } from "@/lib/products/catalog";
+import { DEFAULT_LOW_STOCK_THRESHOLD } from "@/lib/products/availability";
+import { gananciaDeLaTransaccion } from "@/lib/reports/transaction-profit";
 import { layawayDeliveredLabel } from "@/lib/layaways/naming";
 import type { ReturnMenuContext } from "@/components/dashboard/producto-mas-menu";
 import type { LedgerCurrency, MovementCurrencyCode } from "@/lib/types";
@@ -87,7 +90,8 @@ export default async function VentaDeContadoPage({
   if (!venta || !cliente || venta.owner_id !== user.id) notFound();
 
   const [lineas, { data: pagosCrudos }] = await Promise.all([
-    lineasDe(supabase, saleId, moneda),
+    // `conCosto` PORQUE ESTA ES LA CARA DEL DUEÑO. Ver `lineasDe`.
+    lineasDe(supabase, saleId, moneda, { conCosto: true }),
     supabase
       .from("sale_payments")
       .select("amount, currency, entry_currency, entry_amount, rate_used, description, payment_method")
@@ -149,6 +153,44 @@ export default async function VentaDeContadoPage({
   const ledger: LedgerDisplay | null =
     resultado.kind === "ve" ? { rate: resultado.context.effectiveRate } : null;
   const formatear = (n: number) => formatLedgerAmount(n, moneda, ledger).primary;
+
+  // ── EL COSTO, LA GANANCIA Y LA FICHA DE CADA PRODUCTO ────────────────
+  //
+  // La MISMA puerta que la ficha de un fiado (`/transacciones/[movementId]`).
+  // Las dos son del dueño y las dos montan la misma lista, así que un campo
+  // puesto sólo en una se guarda y se enseña a medias -- el fallo que la regla
+  // «un campo nuevo entra por TODAS las puertas de su acción» describe, y que
+  // no da ningún error.
+  const { data: duenoDelUmbral } = await supabase
+    .from("owners")
+    .select("low_stock_threshold")
+    .eq("id", user.id)
+    .maybeSingle();
+  const umbralDeStock = duenoDelUmbral?.low_stock_threshold ?? DEFAULT_LOW_STOCK_THRESHOLD;
+  const ratesParaCosto = ledger ? await getBolivarRates(ledger.rate) : null;
+  const ganancia = await gananciaDeLaTransaccion(
+    supabase,
+    saleId,
+    moneda,
+    ratesParaCosto,
+    umbralDeStock,
+  );
+  const numerosDeLinea = Object.fromEntries(
+    Object.entries(ganancia.porLinea).map(([id, c]) => [
+      id,
+      {
+        costo:
+          c.costoUnitario == null
+            ? null
+            : formatLedgerAmount(c.costoUnitario, libroDeVenta(c.currency), ledger).primary,
+        ganancia:
+          c.ganancia == null
+            ? null
+            : formatLedgerAmount(c.ganancia, libroDeVenta(c.currency), ledger).primary,
+        costoDeHoy: c.costoDeHoy,
+      },
+    ]),
+  );
 
   const descripcion = pagos.map((p) => p.description).find((d) => d != null && d !== "") ?? null;
   // How it was paid (migration 214): one method for every payment of this book, or none.
@@ -300,6 +342,8 @@ export default async function VentaDeContadoPage({
               productos={lineas}
               formatearMonto={formatear}
               devolucion={contextoDeDevolucion}
+              numeros={numerosDeLinea}
+              fichas={ganancia.fichas}
             />
           ) : null}
 

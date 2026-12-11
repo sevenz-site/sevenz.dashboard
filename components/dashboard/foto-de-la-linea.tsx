@@ -1,0 +1,149 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { ImageOff } from "lucide-react";
+import { ProductThumbnail } from "@/components/product-thumbnail";
+import { StockBadge } from "@/components/stock-badge";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Button } from "@/components/ui/button";
+
+// LA FOTO DEL PRODUCTO EN UNA LÍNEA DE LA FICHA, y la hoja que abre.
+//
+// Encargo del dueño el 2026-12-10: *«los productos en el detalle de transacción
+// en la vista del dueño debe mostrar su foto al lado izquierdo del nombre en
+// tamaño cuadrado, al seleccionarla llevan al producto en componente sheet para
+// no sacar al usuario de la interfaz del detalle»*. Y, preguntado por la cara
+// del cliente: *«Las fotos también la ve el cliente, pero sin abrir el detalle
+// del producto»*.
+//
+// POR ESO EL CUADRADO SE DIBUJA SIEMPRE Y LA HOJA SOLO CON `producto`. No es un
+// `if` de permisos dentro de la hoja: sin ese dato la hoja no existe, y la cara
+// del cliente no lo recibe nunca -- ni en la carga RSC. Ver `SaleLineRow`.
+//
+// UNA ISLA DE CLIENTE POR LÍNEA, y es lo que permite que `ProductosDelMovimiento`
+// siga siendo un componente de servidor: la hoja necesita estado y el resto de la
+// lista no. Pasar una función desde la página no era posible por eso.
+//
+// `ProductThumbnail` Y NO UN `<img>`, que es obligatorio aquí: una foto subida
+// antes de que existieran las miniaturas no tiene `.thumb.jpg`, y un `<img>`
+// directo a esa URL enseña la imagen rota. Ese componente cae a la foto original
+// cuando la miniatura falta -- lo dice `lib/supabase/storage.ts` con todas las
+// letras.
+export type ProductoDeLaLinea = {
+  id: string;
+  name: string;
+  unit: string | null;
+  description: string | null;
+  stock: number | null;
+  photoPath: string | null;
+  umbralDeStock: number;
+};
+
+const LADO = "size-10 shrink-0 overflow-hidden rounded-[8px] border bg-muted/40";
+
+function Cuadrado({ photoPath, alt }: { photoPath: string | null; alt: string }) {
+  if (!photoPath) {
+    // EL HUECO DIBUJADO Y NO UN ESPACIO EN BLANCO, la misma decisión que la
+    // foto de un movimiento: un vacío se lee como que la pantalla se rompió, y
+    // el recuadro dice «este producto no tiene foto».
+    return (
+      <span className={`${LADO} flex items-center justify-center text-muted-foreground`}>
+        <ImageOff className="size-4" aria-hidden />
+      </span>
+    );
+  }
+  return (
+    <ProductThumbnail
+      path={photoPath}
+      alt={alt}
+      width={40}
+      height={40}
+      className={LADO}
+    />
+  );
+}
+
+export function FotoDeLaLinea({
+  photoPath,
+  nombre,
+  producto = null,
+}: {
+  photoPath: string | null;
+  nombre: string;
+  /** Solo la cara del dueño. `null` en la del cliente: el cuadrado no se pulsa. */
+  producto?: ProductoDeLaLinea | null;
+}) {
+  const [abierta, setAbierta] = useState(false);
+
+  if (!producto) return <Cuadrado photoPath={photoPath} alt={nombre} />;
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setAbierta(true)}
+        className="shrink-0 rounded-[8px] transition-opacity active:opacity-70"
+        aria-label={`Ver ${nombre}`}
+      >
+        <Cuadrado photoPath={photoPath} alt={nombre} />
+      </button>
+
+      <Sheet open={abierta} onOpenChange={setAbierta}>
+        <SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto">
+          <SheetHeader>
+            <SheetTitle>{producto.name}</SheetTitle>
+          </SheetHeader>
+
+          <div className="flex flex-col gap-4 px-4 pb-6">
+            {producto.photoPath ? (
+              <ProductThumbnail
+                path={producto.photoPath}
+                alt={producto.name}
+                width={640}
+                height={360}
+                className="h-44 w-full rounded-[12px] border"
+              />
+            ) : null}
+
+            <dl className="flex flex-col gap-1.5">
+              {producto.unit ? (
+                <div className="flex items-baseline justify-between gap-4 py-1">
+                  <dt className="text-xs leading-4 text-muted-foreground">Unidad</dt>
+                  <dd className="text-sm leading-5">{producto.unit}</dd>
+                </div>
+              ) : null}
+              <div className="flex items-baseline justify-between gap-4 py-1">
+                <dt className="text-xs leading-4 text-muted-foreground">Disponible</dt>
+                <dd className="text-sm leading-5">
+                  {/* `StockBadge` Y NO UN CHIP PROPIO: ya decide el texto y el
+                      tono de cada estado, y distingue «sin contar» de cero --
+                      un producto cuyo inventario nunca se abrió no está
+                      agotado. Copiarlo aquí es justo lo que la regla de los
+                      valores visuales compartidos existe para evitar. */}
+                  <StockBadge quantity={producto.stock} threshold={producto.umbralDeStock} />
+                </dd>
+              </div>
+            </dl>
+
+            {producto.description ? (
+              <div className="flex flex-col gap-1">
+                <p className="text-xs leading-4 text-muted-foreground">Descripción</p>
+                <p className="text-sm leading-5 break-words">{producto.description}</p>
+              </div>
+            ) : null}
+
+            {/* LA SALIDA A LA FICHA ENTERA. La hoja enseña lo que se mira de un
+                vistazo --qué es y si queda-- y no los precios por moneda ni las
+                promociones, que son otra pantalla. Quien quiera eso tiene el
+                botón, y entonces SÍ sale del detalle, que es lo que el dueño
+                pidió evitar en el caso corriente. */}
+            <Button asChild variant="outline" className="h-10 w-full">
+              <Link href={`/productos/${producto.id}`}>Ver ficha del producto</Link>
+            </Button>
+          </div>
+        </SheetContent>
+      </Sheet>
+    </>
+  );
+}

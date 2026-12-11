@@ -71,7 +71,7 @@ type SharedMovement = {
   // el código y la base no coinciden; ausente cae en `[]` y la tabla no se
   // dibuja, que es exactamente como estaba antes.
   // `list_price` and `promo_percent` since migration 232 (absent before it).
-  productos?: { name: string; quantity: number; unit_price: number; devuelto?: number; list_price?: number | null; promo_percent?: number | null }[] | null;
+  productos?: { name: string; quantity: number; unit_price: number; devuelto?: number; list_price?: number | null; promo_percent?: number | null; /* 249 */ photo_path?: string | null; }[] | null;
 };
 
 // LA TARJETA DE UN FIADO, tal y como la entrega la migración `128`: todo lo
@@ -497,6 +497,15 @@ export default async function DetalleDelClientePage({
           listPrice: l.list_price == null ? null : Number(l.list_price),
           promoPercent: l.promo_percent == null ? null : Number(l.promo_percent),
           devuelto: Number(l.devuelto ?? 0),
+          // LA FOTO, TAMBIÉN EN LA CARA DEL CLIENTE -- decisión del dueño el
+          // 2026-12-10: *«Las fotos también la ve el cliente, pero sin abrir
+          // el detalle del producto»*. Por eso viaja la foto y NO la ficha:
+          // sin ella el cuadrado no se puede pulsar (ver `FotoDeLaLinea`).
+          //
+          // LLEGA `undefined` HASTA QUE CORRA LA MIGRACIÓN `249`, que es la
+          // que añade este campo al JSON de `get_shared_balance`. Mientras
+          // tanto el cuadrado dibuja su hueco: no hay error ni imagen rota.
+          photoPath: l.photo_path ?? null,
         }))}
         pagadoConSaldo={m.paid_with_credit === true}
         plazoDias={m.plazo_dias}

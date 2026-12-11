@@ -128,6 +128,15 @@ export default async function VentaDeContadoDelClientePage({
     listPrice: l.list_price == null ? null : Number(l.list_price),
     promoPercent: l.promo_percent == null ? null : Number(l.promo_percent),
     devuelto: Number(l.devuelto ?? 0),
+    // LA FOTO, TAMBIÉN EN LA CARA DEL CLIENTE -- decisión del dueño el
+    // 2026-12-10: *«Las fotos también la ve el cliente, pero sin abrir
+    // el detalle del producto»*. Por eso viaja la foto y NO la ficha:
+    // sin ella el cuadrado no se puede pulsar (ver `FotoDeLaLinea`).
+    //
+    // LLEGA `undefined` HASTA QUE CORRA LA MIGRACIÓN `249`, que es la
+    // que añade este campo al JSON de `get_shared_balance`. Mientras
+    // tanto el cuadrado dibuja su hueco: no hay error ni imagen rota.
+    photoPath: l.photo_path ?? null,
   }));
 
   const total = Number(venta.amount);

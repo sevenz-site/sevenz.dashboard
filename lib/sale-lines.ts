@@ -72,6 +72,45 @@ export type SaleLineRow = {
   // sale. Absent or null on a line without one, and on every sale before 231.
   listPrice?: number | null;
   promoPercent?: number | null;
+  // ── LO QUE SE AÑADIÓ EL 2026-12-10, Y POR QUÉ DOS SON OPCIONALES ─────
+  //
+  // El dueño pidió ese día que su ficha de transacción enseñe «costo del
+  // producto y ganancia por producto y ganancia total», y que la línea lleve
+  // la foto del producto a la izquierda del nombre.
+  //
+  // `ProductosDelMovimiento` LO DIBUJAN LAS DOS CARAS -- la del tendero y la
+  // del cliente (`/s/[token]/v/...` y `/s/[token]/t/...`) -- así que el costo
+  // no puede vivir en una fila que el cliente reciba. No se esconde con un
+  // `if` en el componente: SIMPLEMENTE NO VIAJA. Las páginas del dueño lo
+  // piden (`lineasDe(..., { conCosto: true })`) y las del cliente no, así que
+  // del lado del cliente el campo no existe ni en la carga RSC.
+  //
+  // El peor caso si esto se relaja: el cliente abre su enlace y lee cuánto le
+  // gana el tendero en cada cosa que compró. No da error, no se ve raro, y
+  // sólo se descubre mirando el enlace de un cliente.
+  /** `sale_lines.product_id`: para la foto y para abrir la hoja del producto. */
+  productId?: string | null;
+  /**
+   * `sale_lines.currency`: el LIBRO de esta línea.
+   *
+   * Hacía falta y no estaba, y su ausencia no daba error: quien la necesitaba
+   * caía a `"COP"`, que `libroDeVenta` convierte en `null`, y entonces el
+   * importe se formatea sin libro --«$ 1,15» en vez de «$1,15»-- y, peor, la
+   * ganancia de una venta mixta se agrupaba entera bajo una sola moneda
+   * inventada en vez de una fila por libro. Encontrado el 2026-12-10 probando
+   * la pantalla, no leyendo el código: las cifras por línea salían correctas
+   * porque la clave equivocada era la misma al escribir y al leer.
+   */
+  currency?: string | null;
+  /** `products.photo_path`. LAS DOS CARAS: el dueño y el cliente (decisión del dueño, 2026-12-10). */
+  photoPath?: string | null;
+  /**
+   * `sale_lines.unit_cost`: lo que costó UNA unidad el día que se vendió.
+   *
+   * SOLO LA CARA DEL DUEÑO. `undefined` donde no se pidió; `null` donde la
+   * venta es anterior a las migraciones `194`/`195` y no congeló nada.
+   */
+  unitCost?: number | null;
 };
 
 // WHICH LINES OF A SALE BELONG TO ONE BOOK. A sale can be paid in two currencies: the
