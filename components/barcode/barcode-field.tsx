@@ -50,10 +50,18 @@ export function BarcodeField({
             // form's inputs measure (32px in the quick sheet, more in the catalogue's).
             <div key={i} className="flex items-stretch gap-2">
               <div className="relative flex min-w-0 flex-1 items-center">
+                {/* LETTERS TOO (owner's report of 2026-12-10: «hay códigos de barras que tienen
+                    letras»). `inputMode="numeric"` showed only digits on a phone, so a Code 128
+                    label like «AB-1234» could not be typed. The stored form keeps digits and
+                    letters (lib/barcodes/normalize.ts, migration 219). Capitals because that is
+                    how it is saved, and no autocorrect so a phone does not «fix» a code. */}
                 <Input
                   id={`${idPrefix}-${i}`}
                   data-barcode-input=""
-                  inputMode="numeric"
+                  inputMode="text"
+                  autoCapitalize="characters"
+                  autoCorrect="off"
+                  spellCheck={false}
                   autoComplete="off"
                   className={value !== "" || canRemove ? "pr-9" : undefined}
                   placeholder="Escanea o escribe el código"
