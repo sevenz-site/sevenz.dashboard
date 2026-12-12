@@ -73,6 +73,11 @@ export function LayawayPaymentCard({
           </ChipConTono>
         </Fila>
       ) : null}
+      {/* LA LÍNEA QUE SEPARA CUÁNDO FUE DE CUÁNTO FUE, pedida por el dueño el 2026-12-12 con la
+          pantalla delante. Arriba quedan la fecha y el tipo; debajo, el dinero. Va antes de
+          «Abonó» y no después de «Tipo», porque «Tipo» solo sale en el pago del momento de
+          apartar: colgada de él, en los demás abonos no habría línea. */}
+      <SeparadorDeTarjeta />
       <Fila rotulo="Abonó">
         <span className="flex flex-col items-end">
           <span className="font-semibold tabular-nums">
@@ -110,12 +115,15 @@ export function LayawayPaymentCard({
               separación (`mt-1 mb-2`), y por eso las dos pantallas separaban distinto: ahora
               es el componente, medido contra el frame `2641:23087`. */}
           <SeparadorDeTarjeta />
-          <div className="flex flex-col gap-3">{filas}</div>
+          {/* SIN `gap` AQUÍ: cada fila pone su relleno, igual que las del comprador. Con una
+              separación del padre, los 12px se sumaban al margen del separador por debajo y no
+              por encima, y la línea quedaba a 8px de «Teléfono» y a 2px de «Fecha». */}
+          <div className="flex flex-col">{filas}</div>
         </DatosDelComprador>
       ) : (
         /* SIN COMPRADOR, LA CAJA DE ANTES. Ninguna pantalla la usa hoy, pero quitarla sería
            cambiar lo que este componente hace para quien lo monte mañana sin esos datos. */
-        <div className="flex flex-col gap-3 rounded-[14px] border p-4">
+        <div className="flex flex-col rounded-[14px] border p-4">
           {filas}
         </div>
       )}
@@ -152,7 +160,7 @@ function Fila({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex items-start justify-between gap-3">
+    <div className="flex items-start justify-between gap-3 py-1.5">
       <span className="shrink-0 text-xs leading-5 text-muted-foreground">
         {rotulo}
       </span>
