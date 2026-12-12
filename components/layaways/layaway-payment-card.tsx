@@ -13,7 +13,7 @@
 import Image from "next/image";
 import { ImageOff } from "lucide-react";
 import { ChipConTono } from "@/components/dashboard/chip-de-estado";
-import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
+import { DatosDelComprador, SeparadorDeTarjeta } from "@/components/dashboard/datos-del-comprador";
 import { alDiaDelPago, formatBs } from "@/lib/exchange-rate/format";
 import { formatDateTime } from "@/lib/format";
 import { percentLabel } from "@/lib/layaways/percent";
@@ -105,11 +105,11 @@ export function LayawayPaymentCard({
           documento={comprador.documento}
           telefono={comprador.telefono}
         >
-          {/* LA LÍNEA QUE SEPARA AL COMPRADOR DE LO QUE PAGÓ, igual que en el frame base
-              `2424:23921`, donde la tarjeta lleva un separador entre el teléfono y «Fecha».
-              `mt-1` y no un `gap`: la tarjeta junta sus filas sin separación y cada una pone
-              la suya con `py-1.5`. */}
-          <div className="mt-1 mb-2 border-t" />
+          {/* LA LÍNEA QUE SEPARA AL COMPRADOR DE LO QUE PAGÓ, la misma que la ficha del
+              apartado usa entre el teléfono y «Fecha». Esto era una copia a mano con otra
+              separación (`mt-1 mb-2`), y por eso las dos pantallas separaban distinto: ahora
+              es el componente, medido contra el frame `2641:23087`. */}
+          <SeparadorDeTarjeta />
           <div className="flex flex-col gap-3">{filas}</div>
         </DatosDelComprador>
       ) : (
