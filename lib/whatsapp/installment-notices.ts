@@ -4,6 +4,7 @@ import { formatDisplayCurrency } from "@/lib/exchange-rate/format";
 import { formatBalanceSummaryOfBooks } from "@/lib/exchange-rate/movement-display";
 import { estadosDelFiado, pagadoDelFiado } from "@/lib/estado-del-plazo";
 import { enviarPlantilla } from "@/lib/whatsapp/kapso";
+import { pushFailedClientNotice } from "@/lib/push/notices";
 import { buttonSuffix, stampClientNotice } from "@/lib/whatsapp/client-notice-marker";
 
 // THE CLIENT'S NOTICES PER CUOTA: `installment_due_soon` and `overdue_debt_warning`.
@@ -424,6 +425,8 @@ export async function sendInstallmentNotices(now: Date = new Date()): Promise<In
 
     if (!sent.ok) {
       console.error(`[avisos de cuota] falló para ${n.clientId}:`, sent.error);
+      // MS-5: same as the receipt's (lib/whatsapp/recibo-cliente.ts).
+      if (marker) await pushFailedClientNotice(n.ownerId, "installment", target.client_name);
       summary.fallidos++;
       continue;
     }

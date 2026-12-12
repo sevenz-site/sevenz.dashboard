@@ -9,6 +9,7 @@ import { percentLabel, retentionPercentLabel } from "@/lib/layaways/percent";
 import { parseSharedLayaways, type SharedLayaway } from "@/lib/layaways/shared";
 import { daysBefore } from "@/lib/whatsapp/installment-notices";
 import { enviarPlantilla } from "@/lib/whatsapp/kapso";
+import { pushFailedClientNotice } from "@/lib/push/notices";
 import { buttonSuffix, stampClientNotice } from "@/lib/whatsapp/client-notice-marker";
 
 // THE LAYAWAY'S WHATSAPP NOTICES TO THE CLIENT (CT-186, stage 7). Owner's first version of
@@ -281,6 +282,8 @@ async function sendOne(
 
   if (!sent.ok) {
     console.error(`[aviso de apartado] ${template} falló para ${layawayId}:`, sent.error);
+    // MS-5: same as the receipt's (lib/whatsapp/recibo-cliente.ts).
+    if (marker) await pushFailedClientNotice(t.owner_id, "layaway", t.client_name);
     return { estado: "fallido", error: sent.error };
   }
   return { estado: "enviado", messageId: sent.messageId };
