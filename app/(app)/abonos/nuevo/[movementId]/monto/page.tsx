@@ -1,4 +1,5 @@
 import { redirect, notFound } from "next/navigation";
+import { paymentOriginFrom, paymentOriginSuffix } from "@/lib/payment-origin";
 import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
@@ -54,7 +55,8 @@ export default async function MontoDelAbonoPage({
   // `?desde=cliente` LO ARRASTRA EL REPARTO cuando el tendero entró al flujo
   // por la ficha del cliente, para que la flecha de la 1/2 sepa volver allí al
   // regresar de aquí. Ver `desde` en `abono-reparto.tsx`.
-  const sufijoDelOrigen = desde === "cliente" ? "&desde=cliente" : "";
+  // Since 2026-12-11 any origin of `lib/payment-origin.ts`, not only the ficha.
+  const sufijoDelOrigen = desde === "detalle" ? "" : paymentOriginSuffix(paymentOriginFrom(desde));
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
   if (!user) redirect("/login");

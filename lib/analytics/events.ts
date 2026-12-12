@@ -37,7 +37,9 @@ export type EntryPoint =
   | "sale_step_client"
   | "order_step_client"
   // CT-182, 2026-11-23: a sale started from the scanner's «Vender» or «Guardar y vender».
-  | "scanner";
+  | "scanner"
+  // 2026-12-11: «Registrar fiado» / «Registrar abono» in the long-press menu of a client list.
+  | "client_list_menu";
 
 // Ties the steps of one attempt together, so a funnel can hold it constant.
 export type FlowContext = { flow_id?: string; entry_point?: EntryPoint };
@@ -187,6 +189,8 @@ export type NewClientRejectionReason =
   | "paused_account"
   | "name_missing"
   | "document_missing"
+  // Since 2026-12-11 (migration 263): the optional email did not look like one.
+  | "invalid_email"
   | "duplicate_document"
   | "invalid_debt"
   | "db_error";
@@ -702,7 +706,7 @@ export type EventProps = {
   "Share Link Opened": {
     client_id: string;
     method: "native" | "copy" | "whatsapp";
-    control: "whatsapp_wide" | "whatsapp_icon" | "menu_share" | "table_share" | "table_reminder";
+    control: "whatsapp_wide" | "whatsapp_icon" | "menu_share" | "table_share" | "table_reminder" | "long_press_menu";
     screen: string;
   };
 };

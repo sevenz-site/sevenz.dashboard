@@ -19,9 +19,8 @@ import { usePantallaVacia } from "@/components/dashboard/pantalla-vacia";
 import { UnreadReportDot } from "@/components/dashboard/unread-report-context";
 
 // The four places the bar navigates to, in order, before Menú. Exact pathname
-// matching, not startsWith: a client's own screen replaces this whole bar
-// anyway (see onClientDetail below), so there is no case where a child route
-// should light up its parent here.
+// matching, not startsWith, with ONE exception since 2026-12-11: a client's ficha
+// (`/clients/<id>`) now shows the bar, and lights «Clientes» (see `enFichaDeCliente`).
 //
 // NOTIFICACIONES LEFT THIS BAR on 2026-10-03, with delivery 3 of the redesign.
 // It is not gone: it moved to the Inicio header, where it sits with its own
@@ -255,11 +254,23 @@ function MobileNavBar({ onRegistrar }: { onRegistrar: () => void }) {
   const [isPending, startTransition] = useTransition();
   const [goingTo, setGoingTo] = useState<string | null>(null);
 
-  // The bar does not render at all on a client's own screen — see below.
-  // Note the trailing slash: /clients (the list) keeps its bar, only
-  // /clients/<id> loses it. Eso cubre tambien `/clients/nuevo`, que es un
-  // flujo de pantalla completa y por tanto quiere lo mismo.
-  const onClientDetail = pathname.startsWith("/clients/");
+  // THE CLIENT'S FICHA HAS THE BAR AGAIN, WITHOUT THE FLOATING BUTTONS, since 2026-12-11.
+  // Owner's request that day, with a screenshot of Aristóteles' ficha: «Agregar navbar en
+  // el perfil del cliente, en la vista del dueño». Asked whether «Registrar» comes with it,
+  // he chose «Barra sin flotante»: the ficha already has «Agregar abono» and «Venta o
+  // fiado» for THIS client, a floating «Registrar» would open a generic sale that is not
+  // his, and it would sit over «Marcar como mala paga» at the end of the ficha.
+  //
+  // THIS DISPLACES the decision of 2026-09-02/04 (commits a038b21 and 4f91fb0), when the
+  // bar's «Agregar» was scoped to the client and then moved into the page, and the bar
+  // stopped rendering here. The page kept its two actions; what comes back is only the
+  // navigation.
+  //
+  // `/clients/nuevo` STILL HAS NO BAR: it is a two-step full-screen flow with its own back
+  // row and «Continuar» pinned at the bottom.
+  const enAltaDeCliente = pathname.startsWith("/clients/nuevo");
+  const enFichaDeCliente = !enAltaDeCliente && /^\/clients\/[^/]+$/.test(pathname);
+  const onClientDetail = enAltaDeCliente;
 
   // NI BARRA NI FLOTANTE EN EL ASISTENTE DE VENTA. El frame `1389:8329` dibuja
   // una pantalla limpia: flecha, titulo, progreso y la cuadricula, y nada mas.
@@ -759,7 +770,7 @@ function MobileNavBar({ onRegistrar }: { onRegistrar: () => void }) {
           accepted by the owner («La tarjeta de pedidos es clickeable entera»), and on the
           catalogue it covers more of the right column's share buttons than `CT-150`
           already measured. A list scrolls out from under it. */}
-      {scanner.enabled && !enSubirLibreta && !enMiNegocio && !enPedidos && !pantallaVacia && !enAbonoRegistrado && !enVentaRegistrada && !enReportes && (
+      {scanner.enabled && !enSubirLibreta && !enMiNegocio && !enPedidos && !pantallaVacia && !enAbonoRegistrado && !enVentaRegistrada && !enReportes && !enFichaDeCliente && (
         <button
           type="button"
           aria-label="Escanear código"
@@ -777,7 +788,7 @@ function MobileNavBar({ onRegistrar }: { onRegistrar: () => void }) {
           <ScanBarcode className="size-6" aria-hidden="true" />
         </button>
       )}
-      {!enSubirLibreta && !enMiNegocio && !enPedidos && !pantallaVacia && !enAbonoRegistrado && !enVentaRegistrada && !enReportes && (
+      {!enSubirLibreta && !enMiNegocio && !enPedidos && !pantallaVacia && !enAbonoRegistrado && !enVentaRegistrada && !enReportes && !enFichaDeCliente && (
       <button
         type="button"
         // Its own marker, not the one the page CTA uses. The tour finds its
@@ -856,7 +867,10 @@ function MobileNavBar({ onRegistrar }: { onRegistrar: () => void }) {
               onClick={(e) => navigate(e, item.href)}
               className="flex flex-1"
             >
-              <NavItem active={pathname === item.href} className="w-full">
+              <NavItem
+                active={pathname === item.href || (item.href === "/clients" && enFichaDeCliente)}
+                className="w-full"
+              >
                 {/* The red dot of an unread assistant analysis (2026-11-25), on the
                     icon's corner like the notifications badge. Only Reportes has one. */}
                 <span className="relative flex">

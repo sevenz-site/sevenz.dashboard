@@ -23,6 +23,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { ShareActions } from "@/components/dashboard/share-actions";
+import { ClientQuickMenu } from "@/components/dashboard/client-quick-menu";
+import type { LongPressMenuState } from "@/components/dashboard/long-press-menu";
 import {
   ClientCardBody,
   CLIENT_CARD_ROW,
@@ -166,6 +168,27 @@ export function ClientTable({
     </div>
   );
 
+  // HOLD A CARD (phone) OR RIGHT-CLICK IT (web) for its menu, on the three layouts (owner's
+  // request of 2026-12-11; see `client-quick-menu.tsx`). The key moves to the wrapper, which is
+  // what the list maps now.
+  const conMenu = (
+    row: (typeof sortedRows)[number],
+    render: (menu: LongPressMenuState) => React.ReactNode,
+  ) => (
+    <ClientQuickMenu
+      key={row.client_id}
+      clientId={row.client_id}
+      clientName={row.name}
+      whatsapp={row.whatsapp}
+      balanceText={formatBalanceSummary(row.balance, row.balance_usd, row.balance_eur, ledger)}
+      owesMoney={ownerCountry === "VE" ? row.balance_usd > 0 || row.balance_eur > 0 : row.balance > 0}
+      ownerCountry={ownerCountry}
+      source={source}
+    >
+      {render}
+    </ClientQuickMenu>
+  );
+
   if (rows.length === 0 && !tourDemoActive) {
     return (
       <EmptyState className="flex-1" title={emptyMessage} />
@@ -202,10 +225,10 @@ export function ClientTable({
                 // del mismo sitio, para que el chip y la cifra de al lado no
                 // puedan hablar de libros distintos.
                 const { status, currency, overdueCount } = estadoDe(row);
-                return (
+                return conMenu(row, (menu) => (
                   <button
-                    key={row.client_id}
                     type="button"
+                    {...menu.triggerProps}
                     onClick={() => {
                       track("Client Details Opened", { client_id: row.client_id, source });
                       router.push(clientHref(row.client_id, source));
@@ -233,7 +256,7 @@ export function ClientTable({
                     />
                     </div>
                   </button>
-                );
+                ));
               })}
             </div>
 
@@ -247,8 +270,8 @@ export function ClientTable({
             <div className="hidden flex-col gap-3 md:flex lg:hidden">
               {pagedRows.map((row) => {
                 const { status, currency, overdueCount } = estadoDe(row);
-                return (
-                  <div key={row.client_id} className={clientCardShell(status)}>
+                return conMenu(row, (menu) => (
+                  <div className={clientCardShell(status)} {...menu.triggerProps}>
                     <div className={cn(CLIENT_CARD_INNER, "flex items-center")}>
                       <button
                         type="button"
@@ -277,7 +300,7 @@ export function ClientTable({
                       <div className="shrink-0 pr-2">{acciones(row)}</div>
                     </div>
                   </div>
-                );
+                ));
               })}
             </div>
 
@@ -366,9 +389,9 @@ export function ClientTable({
                   {pagedRows.map((row) => {
                     const { status, overdueCount } = estadoDe(row);
                     const score = scores?.[row.client_id];
-                    return (
+                    return conMenu(row, (menu) => (
                       <TableRow
-                        key={row.client_id}
+                        {...menu.triggerProps}
                         className="cursor-pointer"
                         onClick={() => {
                           track("Client Details Opened", { client_id: row.client_id, source });
@@ -450,7 +473,7 @@ export function ClientTable({
                           {acciones(row)}
                         </TableCell>
                       </TableRow>
-                    );
+                    ));
                   })}
                 </TableBody>
               </Table>

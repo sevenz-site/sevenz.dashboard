@@ -1,5 +1,6 @@
 "use server";
 
+import { normalizeClientEmail } from "@/lib/clients/email";
 import { trackServer } from "@/lib/mixpanel-server";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
@@ -7,7 +8,7 @@ import { readAllPages } from "@/lib/supabase/read-all";
 import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
 import { isDocumentTypeFor } from "@/lib/document-id";
-import { DOCUMENT_SOURCE } from "@/lib/types";
+import { DOCUMENT_SOURCE, type Client } from "@/lib/types";
 import { mensajeDeError } from "@/lib/errores-legibles";
 import { textoPermisoDeclarado } from "@/lib/whatsapp-opt-in";
 import { normalizeDocumentId } from "@/lib/format";
@@ -75,8 +76,13 @@ export async function updateClient(
   // este mismo formulario. Ver `createClientWithMovement`, que lo lee igual.
   const documentTypeRaw = String(formData.get("document_type") ?? "").trim();
   const address = String(formData.get("address") ?? "").trim();
+  // `null` when the form did not send the field at all (a tab opened before 2026-12-11):
+  // then the update leaves the stored email alone instead of erasing it.
+  const emailSent = formData.has("email");
+  const correo = normalizeClientEmail(formData.get("email"));
 
   if (!clientId) return { error: "Cliente inválido.", success: false };
+  if (!correo.ok) return { error: correo.error, success: false };
   if (!name) return { error: "El nombre no puede quedar vacío.", success: false };
   // El documento sigue siendo obligatorio en todas las altas, así que editar
   // no puede ser la puerta de atrás para vaciarlo.
@@ -239,6 +245,7 @@ export async function updateClient(
           : null,
       ...(documentChanged ? { document_source: DOCUMENT_SOURCE.OWNER } : {}),
       address: address || null,
+      ...(emailSent ? { email: correo.email } : {}),
     })
     .eq("id", clientId)
     .eq("owner_id", user.id);
@@ -717,4 +724,40 @@ export async function setClientWhatsappNotices(
   trackServer("Client Notices Changed", user.id, { client_id: clientId, enabled: activar }, user.email);
   revalidatePath(`/clients/${clientId}`);
   return { error: null };
+}
+
+// ── WHAT THE LONG-PRESS MENU OF A CLIENT LIST NEEDS (2026-12-11) ─────────
+//
+// The list rows come from `client_summary`, which has neither the ficha's editable fields
+// (address, email, document country) nor whether the phone accepts notices, nor whether the
+// client has any movement. The menu asks for them when it opens, so «Editar», «Notificaciones»
+// and «Mover a papelera» show exactly what the ficha shows, with no extra reads per row on a
+// list of hundreds.
+//
+// Read-only, but the id comes from the browser: `.eq("owner_id")` explicitly (CLAUDE.md,
+// «Explicit ownership checks in server actions»), and `client_accepts_whatsapp` checks the
+// owner itself (migration 095).
+export type ClientMenuData =
+  | { ok: true; client: Client; aceptaAvisos: boolean; hasMovements: boolean }
+  | { ok: false; error: string };
+
+export async function clientMenuData(clientId: string): Promise<ClientMenuData> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
+
+  const [{ data: client, error }, { data: aceptaAvisos }, { count }] = await Promise.all([
+    supabase.from("clients").select("*").eq("id", clientId).eq("owner_id", user.id).maybeSingle(),
+    supabase.rpc("client_accepts_whatsapp", { p_client_id: clientId }),
+    supabase
+      .from("movements")
+      .select("id", { count: "exact", head: true })
+      .eq("client_id", clientId)
+      .is("deleted_at", null),
+  ]);
+  if (error) return { ok: false, error: mensajeDeError("abrir el cliente", error, "clientMenuData") };
+  if (!client) return { ok: false, error: "No encontramos ese cliente." };
+  return { ok: true, client: client as Client, aceptaAvisos: aceptaAvisos === true, hasMovements: (count ?? 0) > 0 };
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { paymentBack, paymentOriginSuffix, type PaymentOrigin } from "@/lib/payment-origin";
 import { track } from "@/lib/mixpanel";
 import { claimPaymentFlow, finishPaymentFlow } from "@/lib/analytics/flow-client";
 import { useSearchEvent } from "@/lib/analytics/use-search-event";
@@ -108,12 +109,19 @@ export function AbonoReparto({
   //
   // Por eso `abono-monto.tsx` lo arrastra en sus dos vueltas: si se perdiera
   // ahí, la flecha funcionaría hasta el primer reparto y luego no.
-  desde: "cliente" | "buscar";
+  // Since 2026-12-11 also the three client lists, from their long-press menu
+  // (`lib/payment-origin.ts`).
+  desde: PaymentOrigin;
 }) {
   // THE PAYMENT FUNNEL. Owner's request of 2026-11-04: *«entender dónde ocurren los
   // drop-off de cada flujo»*. Started in the client search or here, on a profile.
   // Comes back here from the amount screen with the same flow, and sends nothing.
-  const entrada: EntryPoint = desde === "cliente" ? "client_profile" : "register";
+  const entrada: EntryPoint =
+    desde === "cliente"
+      ? "client_profile"
+      : desde === "buscar"
+        ? "register"
+        : "client_list_menu";
   const flujoDelAbono = useCallback(() => {
     const { flow, isNew } = claimPaymentFlow(clienteId, entrada);
     const contexto = { flow_id: flow.id, entry_point: flow.entry };
@@ -566,7 +574,7 @@ export function AbonoReparto({
 
   // Ver `desde` arriba. Se calcula aquí y no en la fila para que el destino y
   // la etiqueta no puedan separarse.
-  const desdeLaFicha = desde === "cliente";
+  const volver = paymentBack(desde, { id: clienteId, name: clienteNombre });
 
   const asignado = new Map(reparto.lineas.map((l) => [l.movementId, l.asignado]));
 
@@ -931,7 +939,7 @@ export function AbonoReparto({
               // el producto y lo que debe. Era un toque para confirmar lo que
               // el tendero acababa de elegir.
               router.push(
-                `/abonos/nuevo/${f.movementId}/monto?reparto=1${desdeLaFicha ? "&desde=cliente" : ""}`,
+                `/abonos/nuevo/${f.movementId}/monto?reparto=1${paymentOriginSuffix(desde)}`,
               );
             }}
           >
@@ -1122,8 +1130,8 @@ export function AbonoReparto({
           y abre directa en el buscador con el propósito «abono», que es lo
           que hace que al elegir cliente vuelva aquí. */}
       <ScreenBackRow
-        href={desdeLaFicha ? `/clients/${clienteId}` : "/dashboard?nuevo=abono"}
-        label={desdeLaFicha ? `Volver a ${clienteNombre}` : "Buscar otro cliente"}
+        href={volver.href}
+        label={volver.label}
         soloEnTelefono={false}
       />
 

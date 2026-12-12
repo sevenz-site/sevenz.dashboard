@@ -8,6 +8,80 @@ import { getOrCreateCatalogLink } from "@/app/(app)/productos/actions";
 import { productShareMessage } from "@/lib/products/preview-price";
 import { publicLinkBase } from "@/lib/public-link";
 
+// THE SHARING, WITHOUT ITS BUTTON, since 2026-12-11: the long-press menu of a catalogue card
+// offers «Compartir» and must send exactly what the disc on the photo sends.
+export function useProductShare({
+  productId,
+  productName,
+  priceLine,
+  initialToken,
+  sinServidor = false,
+}: {
+  productId: string;
+  productName: string;
+  priceLine: string | null;
+  initialToken: string | null;
+  sinServidor?: boolean;
+}) {
+  const [token, setToken] = useState(initialToken);
+  const [, startTransition] = useTransition();
+
+  function conseguirToken(): Promise<string | null> {
+    if (token) return Promise.resolve(token);
+    // La puerta del modo público: sin token y sin servidor no hay nada que
+    // pedir, así que se contesta `null` y el botón no hace nada en vez de
+    // llamar a una acción que exige sesión.
+    if (sinServidor) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      startTransition(async () => {
+        const r = await getOrCreateCatalogLink();
+        if ("error" in r) {
+          toast.error(r.error);
+          resolve(null);
+          return;
+        }
+        setToken(r.token);
+        resolve(r.token);
+      });
+    });
+  }
+
+  async function compartir() {
+    const t = await conseguirToken();
+    if (!t) return;
+
+    const url = `${publicLinkBase()}/c/${t}/${productId}`;
+    // NAME AND PRICE, since 2026-11-09 — the owner's request that day: the text
+    // beside the link carries «Nombre + precio (puede tener precio en USD y/o
+    // EUR)». It replaced «<producto> en <negocio>: <url>»; the business name
+    // went with it because the request lists what the text carries, and it is
+    // not on that list. Confirmed by the owner the same day («sin nombre del
+    // negocio»), told what it costs: a customer who forwards the link to a
+    // friend sends no shop name with it.
+    const mensaje = productShareMessage(productName, priceLine, url);
+
+    // WHOLE CATALOGUE OR SINGLE PRODUCTS? `sinServidor` is the customer's own screen,
+    // which has no session to send this with. Filed under the owner.
+    if (!sinServidor) track("Product Link Shared", { product_id: productId });
+
+    if (navigator.share) {
+      try {
+        await navigator.share({ text: mensaje });
+      } catch {
+        // Cerrar la hoja la rechaza, y eso es el tendero decidiendo no
+        // mandarlo. No es un error que haya que contarle.
+      }
+      return;
+    }
+
+    // Un escritorio sin `navigator.share` cae al portapapeles.
+    await navigator.clipboard.writeText(mensaje);
+    toast.success("Enlace copiado");
+  }
+
+  return compartir;
+}
+
 // COMPARTIR UN PRODUCTO SUELTO — frames `1175:5758` (la tarjeta) y
 // `1730:14329` (el detalle).
 //
@@ -80,65 +154,13 @@ export function ProductShareButton({
   // diciendo «Sesión expirada» a alguien que nunca inició una.
   sinServidor?: boolean;
 }) {
-  const [token, setToken] = useState(initialToken);
-  const [, startTransition] = useTransition();
-
-  function conseguirToken(): Promise<string | null> {
-    if (token) return Promise.resolve(token);
-    // La puerta del modo público: sin token y sin servidor no hay nada que
-    // pedir, así que se contesta `null` y el botón no hace nada en vez de
-    // llamar a una acción que exige sesión.
-    if (sinServidor) return Promise.resolve(null);
-    return new Promise((resolve) => {
-      startTransition(async () => {
-        const r = await getOrCreateCatalogLink();
-        if ("error" in r) {
-          toast.error(r.error);
-          resolve(null);
-          return;
-        }
-        setToken(r.token);
-        resolve(r.token);
-      });
-    });
-  }
-
-  async function compartir(e: React.MouseEvent) {
+  const share = useProductShare({ productId, productName, priceLine, initialToken, sinServidor });
+  function compartir(e: React.MouseEvent) {
     // LA TARJETA ENTERA ES UN BOTÓN que abre el producto, y este vive encima.
     // Sin esto, compartir abriría además la ficha por debajo.
     e.preventDefault();
     e.stopPropagation();
-
-    const t = await conseguirToken();
-    if (!t) return;
-
-    const url = `${publicLinkBase()}/c/${t}/${productId}`;
-    // NAME AND PRICE, since 2026-11-09 — the owner's request that day: the text
-    // beside the link carries «Nombre + precio (puede tener precio en USD y/o
-    // EUR)». It replaced «<producto> en <negocio>: <url>»; the business name
-    // went with it because the request lists what the text carries, and it is
-    // not on that list. Confirmed by the owner the same day («sin nombre del
-    // negocio»), told what it costs: a customer who forwards the link to a
-    // friend sends no shop name with it.
-    const mensaje = productShareMessage(productName, priceLine, url);
-
-    // WHOLE CATALOGUE OR SINGLE PRODUCTS? `sinServidor` is the customer's own screen,
-    // which has no session to send this with. Filed under the owner.
-    if (!sinServidor) track("Product Link Shared", { product_id: productId });
-
-    if (navigator.share) {
-      try {
-        await navigator.share({ text: mensaje });
-      } catch {
-        // Cerrar la hoja la rechaza, y eso es el tendero decidiendo no
-        // mandarlo. No es un error que haya que contarle.
-      }
-      return;
-    }
-
-    // Un escritorio sin `navigator.share` cae al portapapeles.
-    await navigator.clipboard.writeText(mensaje);
-    toast.success("Enlace copiado");
+    void share();
   }
 
   // EL DISCO BLANCO AL 72%, arriba a la derecha de la foto, 32px con el icono

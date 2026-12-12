@@ -1,23 +1,11 @@
 "use client";
 
 import { costoDeLaFicha } from "@/lib/products/margin-price";
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
-import { toast } from "sonner";
-import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
 import { Button } from "@/components/ui/button";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import {
   BloqueDePrecios,
   Fila,
@@ -29,7 +17,7 @@ import { DescriptionText } from "@/components/description-text";
 import { ProductGallery } from "@/components/product-gallery";
 import { PRODUCT_PHOTO_BOX } from "@/components/product-photo";
 import { photosInOrder } from "@/lib/products/photos";
-import { trashProduct } from "@/app/(app)/productos/actions";
+import { TrashProductDialog } from "@/components/dashboard/trash-product-dialog";
 import type { ProductRow } from "@/lib/products/catalog";
 import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 import { applyPromotion } from "@/lib/promotions/pricing";
@@ -110,7 +98,7 @@ export function ProductDetail({
 }) {
   const router = useRouter();
   const [confirmarBorrado, setConfirmarBorrado] = useState(false);
-  const [borrando, startTransition] = useTransition();
+  const [borrando, setBorrando] = useState(false);
 
 
   const baseDetal =
@@ -341,47 +329,20 @@ export function ProductDetail({
         </Button>
       </div>
 
-      {/* DELETING ASKS FIRST, owner's request of 2026-10-10: the button used to
-          delete on the first tap, a badly placed finger away. This is the only
-          door since 2026-11-03, when the edit flow lost its own «Eliminar
-          producto» at the owner's request.
-
-          NO DICE «esta acción no se puede deshacer», porque sí se puede: el
-          producto va a la papelera y la notificación trae su botón de
-          restaurar (migración 090). */}
-      <AlertDialog open={confirmarBorrado} onOpenChange={setConfirmarBorrado}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>¿Eliminar {product.name}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Sale de tu catálogo y deja de verse en los enlaces que hayas compartido. Si te
-              arrepientes, puedes restaurarlo desde tus notificaciones.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancelar</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() =>
-                startTransition(async () => {
-                  const r = await trashProduct(product.id);
-                  if (r.error) {
-                    if (avisarCuentaPausada(r.error)) return;
-                    toast.error(r.error);
-                    return;
-                  }
-                  // SALE DE LA FICHA: quedarse en la ficha de un producto que
-                  // acaba de irse a la papelera enseñaría datos de algo que ya
-                  // no está en el catálogo.
-                  router.push("/productos");
-                  toast.success("Producto eliminado.");
-                })
-              }
-            >
-              Eliminar
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {/* DELETING ASKS FIRST (owner's request of 2026-10-10). This is the only door on the ficha
+          since 2026-11-03, when the edit flow lost its own «Eliminar producto» at the owner's
+          request; the catalogue card's long-press menu is the other since 2026-12-11, through
+          the same dialog. */}
+      <TrashProductDialog
+        open={confirmarBorrado}
+        onOpenChange={setConfirmarBorrado}
+        productId={product.id}
+        productName={product.name}
+        onPendingChange={setBorrando}
+        // SALE DE LA FICHA: quedarse en la ficha de un producto que acaba de irse a la
+        // papelera enseñaría datos de algo que ya no está en el catálogo.
+        onTrashed={() => router.push("/productos")}
+      />
     </div>
   );
 }

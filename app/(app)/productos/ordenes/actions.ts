@@ -1,5 +1,6 @@
 "use server";
 
+import { normalizeClientEmail } from "@/lib/clients/email";
 import { flowContext, type FlowInput } from "@/lib/analytics/amounts";
 import type { PaymentMethod } from "@/lib/payments/methods";
 import { revalidatePath } from "next/cache";
@@ -131,6 +132,9 @@ export type RegistroDePedidoEntrada = {
     documentType: string | null;
     whatsapp: string;
     address: string;
+    // Optional (migration 263). Only read when a NEW ficha is created; a tab opened before
+    // 2026-12-11 sends none.
+    email?: string;
     consienteWhatsapp: boolean;
   };
 };
@@ -211,7 +215,7 @@ async function registrarElPedido(
     .from("catalog_orders")
     // `status` SE LEE desde el 2026-10-26: es lo que dice si el pedido está
     // descartado, y hasta ese día esta consulta no lo pedía.
-    .select("id, created_at, status")
+    .select("id, created_at, status, customer_email")
     .eq("id", entrada.pedidoId)
     .eq("owner_id", user.id)
     .maybeSingle();
@@ -392,6 +396,8 @@ async function registrarElPedido(
       return { ok: false, error: "Escribe el nombre del cliente." };
     const documentId = entrada.cliente.documentId.replace(/\D/g, "");
     const tipo = (entrada.cliente.documentType ?? "").trim().toUpperCase();
+    const correo = normalizeClientEmail(entrada.cliente.email);
+    if (!correo.ok) return { ok: false, error: correo.error };
 
     const { data: nuevo, error: errorCliente } = await supabase
       .from("clients")
@@ -403,6 +409,7 @@ async function registrarElPedido(
         // that client would never get one again.
         whatsapp: entrada.cliente.whatsapp || null,
         address: entrada.cliente.address.trim() || null,
+        email: correo.email,
         document_id: documentId || null,
         // Migration 125: a type that does not belong to the country is
         // dropped rather than stored.
@@ -431,6 +438,18 @@ async function registrarElPedido(
     }
     clientId = nuevo.id;
     fichaReciencreada = nuevo.id;
+  } else if (pedido.customer_email) {
+    // THE ORDER'S EMAIL FILLS AN EMPTY FICHA, AND NEVER OVERWRITES ONE. Owner's decision of
+    // 2026-12-11 («El correo del pedido pasa a su ficha al registrarlo»). An email the
+    // shopkeeper already keeps on the ficha is his and wins over whatever the customer typed
+    // today. Best effort: a failure here must not cost the sale, so it is only logged.
+    const { error: errorCorreo } = await supabase
+      .from("clients")
+      .update({ email: pedido.customer_email })
+      .eq("id", clientId)
+      .eq("owner_id", user.id)
+      .is("email", null);
+    if (errorCorreo) console.error("registrarPedidoComoVenta correo:", errorCorreo.message);
   }
 
   // `clientId` IS A STRING BY NOW — either the matched ficha's or the one
