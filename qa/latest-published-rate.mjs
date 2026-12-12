@@ -11,7 +11,7 @@
 // ships the code without the migration leaves the client's link on the old rate.
 import { readFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
-import { latestPublishedRate, NEXT_RATE_TOLERANCE } from "../lib/exchange-rate/latest-published.ts";
+import { latestPublishedRate } from "../lib/exchange-rate/latest-published.ts";
 
 const env = Object.fromEntries(
   readFileSync(".env.local", "utf8").split(/\r?\n/).filter((l) => l.includes("=") && !l.startsWith("#"))
@@ -39,10 +39,15 @@ const CASES = [
   ["5. la siguiente con fecha anterior: se ignora", HOY, { fecha: "2026-12-09", usd: 930, eur: 1010 }, { ...HOY, fromNext: false }],
   ["6. la siguiente BAJA: también se aplica (es la última publicada)", HOY, { fecha: "2026-12-11", usd: 936, eur: 1019 }, { usd: 936, eur: 1019, rateDate: "2026-12-11", fromNext: true }],
   ["7. lectura rota (euro 1,006 por 1.006): se queda la vigente", HOY, { fecha: "2026-12-11", usd: 943.1, eur: 1.006 }, { ...HOY, fromNext: false }],
-  ["8. dólar a más de 5 % de la vigente: se queda la vigente", HOY, { fecha: "2026-12-11", usd: 990, eur: 1026.3 }, { ...HOY, fromNext: false }],
+  // NO CAP since the owner's decision of 2026-12-12 («sin tope»): cases 8 and 9c used to hold
+  // the rate in force; they now apply the next one. A broken reading is still refused (7, 7b, 7c).
+  ["7b. dólar roto (1,002 por 1.002, el punto leído como decimal): se queda la vigente", HOY, { fecha: "2026-12-11", usd: 1.002, eur: 1.12 }, { ...HOY, fromNext: false }],
+  ["7c. euro que no cuadra con el dólar (2,5 dólares por euro): se queda la vigente", HOY, { fecha: "2026-12-11", usd: 943.1, eur: 2400 }, { ...HOY, fromNext: false }],
+  ["8. dólar a 5,5 % de la vigente: SE APLICA, sin tope", HOY, { fecha: "2026-12-11", usd: 990, eur: 1026.3 }, { usd: 990, eur: 1026.3, rateDate: "2026-12-11", fromNext: true }],
+  ["8b. devaluación del 20 % de un día a otro: se aplica", HOY, { fecha: "2026-12-11", usd: 1126.08, eur: 1225.74 }, { usd: 1126.08, eur: 1225.74, rateDate: "2026-12-11", fromNext: true }],
   ["9. justo dentro del 5 %: se aplica", { usd: 1000, eur: 1100, rateDate: "2026-12-10" }, { fecha: "2026-12-11", usd: 1049, eur: 1154 }, { usd: 1049, eur: 1154, rateDate: "2026-12-11", fromNext: true }],
   ["9b. EXACTAMENTE 5 %: se aplica, y la base tiene que decir lo mismo", { usd: 100, eur: 100, rateDate: "2026-12-10" }, { fecha: "2026-12-11", usd: 105, eur: 95 }, { usd: 105, eur: 95, rateDate: "2026-12-11", fromNext: true }],
-  ["9c. 5,1 %: se queda la vigente", { usd: 100, eur: 100, rateDate: "2026-12-10" }, { fecha: "2026-12-11", usd: 105.1, eur: 100 }, { usd: 100, eur: 100, rateDate: "2026-12-10", fromNext: false }],
+  ["9c. 5,1 %: se aplica, sin tope", { usd: 100, eur: 100, rateDate: "2026-12-10" }, { fecha: "2026-12-11", usd: 105.1, eur: 100 }, { usd: 105.1, eur: 100, rateDate: "2026-12-11", fromNext: true }],
   ["10. siguiente en cero: se queda la vigente", HOY, { fecha: "2026-12-11", usd: 0, eur: 1026.3 }, { ...HOY, fromNext: false }],
   ["11. vigente sin fecha (proveedor de respaldo): la siguiente fechada es más nueva", { usd: 938.4037, eur: 1021.4524, rateDate: null }, { fecha: "2026-12-11", usd: 943.1, eur: 1026.3 }, { usd: 943.1, eur: 1026.3, rateDate: "2026-12-11", fromNext: true }],
   ["12. la siguiente ya entró en vigor y la fila no se ha refrescado: sigue siendo la siguiente", { ...HOY, rateDate: "2026-12-04" }, { fecha: "2026-12-07", usd: 940, eur: 1023 }, { usd: 940, eur: 1023, rateDate: "2026-12-07", fromNext: true }],
@@ -56,7 +61,6 @@ for (const [nombre, inForce, next, esperado] of CASES) {
   const r = latestPublishedRate(inForce, next);
   check(nombre, same(r, esperado), JSON.stringify(r));
 }
-check("13. la banda es de 5 %", NEXT_RATE_TOLERANCE === 0.05);
 
 console.log("\n── La misma regla en la base (migración 256), con los mismos casos");
 let enLaBase = true;

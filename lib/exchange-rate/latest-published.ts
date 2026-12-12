@@ -18,12 +18,15 @@
 // midnight on any screen that reads a row nobody has refreshed (the client's link never
 // refreshes), and climb again at the next fetch.
 //
-// THE BAND IS NOT THE OWNER'S, IT IS A SAFETY NET. A next rate more than 5 % away from the one
-// in force is not applied. With the checkbox, a broken reading (2026-11-05: a euro of 1,006
-// where it was 1.006,xx) needed a person to tick it while looking at the figure; applied
-// automatically it would price every sale. The official rate moves well under 1 % a day, so
-// the band never touches a real one, and the day it does, the app keeps today's rate until the
-// new one comes into force through the resolver, which has its own witnesses.
+// NO CAP ON HOW FAR IT MOVES. Owner's decision of 2026-12-12: «sin tope». Until then a next
+// rate more than 5 % away from the one in force was not applied (a safety net of ours, never his
+// rule). Its cost, put to him with a named case: a real devaluation of more than 5 % overnight
+// would have been priced at the old rate until the new one came into force. What it guarded
+// against, a broken reading, is refused here by what it is, not by how far it moved: the same
+// test the resolver applies before storing a reading (`rate-guard.ts`, 2026-11-05: a euro of
+// 1,006 where it was 1.006,xx). Here it catches a broken row an older deploy may have stored.
+// The owner asked that day to confirm that fix still holds; `qa:tasa-euro` and cases 7 and 23
+// of `qa:latest-published-rate` are the proof.
 //
 // THE SAME RULE IS WRITTEN IN SQL, in `public.latest_published_rate` (migration 256), which
 // `get_current_bcv_rate()` calls: every database function and the client's pages read the rate
@@ -31,7 +34,7 @@
 // fetched during the request (`ensure-fresh.ts`), and `qa:latest-published-rate` holds the two
 // to the same answers.
 
-export const NEXT_RATE_TOLERANCE = 0.05;
+import { eurIsPlausible, usdIsPlausible } from "@/lib/exchange-rate/rate-guard";
 
 export type RateInForce = { usd: number; eur: number; rateDate: string | null };
 export type NextRate = { fecha: string; usd: number; eur: number };
@@ -41,11 +44,10 @@ export type LatestPublished = RateInForce & {
   fromNext: boolean;
 };
 
-// Rounded to nine decimals before comparing: `105 / 100 - 1` is 0.050000000000000044 in floating
-// point, so a jump of exactly 5 % was refused here and accepted by the SQL copy, which works in
-// exact decimals. Found on 2026-12-11 by the border case of the suite.
-function within(next: number, inForce: number): boolean {
-  return Math.round(Math.abs(next / inForce - 1) * 1e9) / 1e9 <= NEXT_RATE_TOLERANCE;
+// A reading is believable when the dollar is above the floor and the euro keeps a sane ratio to
+// it. The SQL copy writes the same two numbers out (100, and 0.7 to 1.6).
+function believable(usd: number, eur: number): boolean {
+  return usdIsPlausible(usd) && eurIsPlausible(usd, eur);
 }
 
 export function latestPublishedRate(inForce: RateInForce, next: NextRate | null | undefined): LatestPublished {
@@ -60,6 +62,6 @@ export function latestPublishedRate(inForce: RateInForce, next: NextRate | null 
   if (!usable) return held;
   // A row with no date of its own (the fallback provider) is older than any dated reading.
   if (inForce.rateDate && next.fecha <= inForce.rateDate) return held;
-  if (!within(nextUsd, usd) || !within(nextEur, eur)) return held;
+  if (!believable(nextUsd, nextEur)) return held;
   return { usd: nextUsd, eur: nextEur, rateDate: next.fecha, fromNext: true };
 }
