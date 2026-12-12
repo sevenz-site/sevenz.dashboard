@@ -53,6 +53,9 @@ import {
 import { ChipConTono } from "@/components/dashboard/chip-de-estado";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
+import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
+import { formatDocumentId } from "@/lib/format";
+import { telefonoLegible } from "@/lib/phone";
 import {
   FilaMovimiento,
   ProductosDeLaMoneda,
@@ -113,6 +116,10 @@ export type DetalleDeApartado = {
   today: string;
   clientId: string;
   clientName: string;
+  /** Las tres filas de «Datos del comprador» en la cara del dueño (encargo del 2026-12-12). */
+  clientDocumentId: string | null;
+  clientDocumentType: string | null;
+  clientWhatsapp: string | null;
   createdAt: string;
   deadline: string;
   status: LayawayStatus;
@@ -244,10 +251,29 @@ export function ApartadoDetalle({
           {detalle.code ? <p className="text-xs text-muted-foreground">Código: {detalle.code}</p> : null}
         </div>
 
+        {/* QUIÉN APARTÓ. Encargo del dueño el 2026-12-12: «Pantallas de apartado también deben
+            llevar datos del comprador». Las tres filas en SU cara; la del cliente lleva solo el
+            nombre, y el porqué está en `datos-del-comprador.tsx`.
+
+            UN APARTADO NUNCA ES DE MOSTRADOR: `crear_apartado` rechaza al cliente de mostrador
+            (`and not is_walk_in`) y `layaways.client_id` es obligatorio, así que no existe aquí
+            el caso sin comprador de la ficha de una venta.
+
+            LA FILA SUELTA «Cliente» SE FUE CON ESTA TARJETA. Dibujaba el mismo nombre justo
+            debajo, y el frame base del dueño (`2424:23921`, leído el 2026-12-12) no la tiene:
+            su tarjeta lleva nombre, documento y teléfono, y debajo, separadas por una línea,
+            las filas Fecha / Tipo / Estado y Fecha límite / Si cancela. Mover esas filas DENTRO
+            de la tarjeta es el siguiente paso y lo lleva otra sesión; lo que no podía quedarse
+            es el nombre dos veces. */}
+        <DatosDelComprador
+          nombre={detalle.clientName}
+          documento={formatDocumentId(detalle.clientDocumentId, detalle.clientDocumentType)}
+          telefono={detalle.clientWhatsapp ? telefonoLegible(detalle.clientWhatsapp) : "—"}
+        />
+
         {aviso ? <Aviso tono={aviso.tono}>{aviso.texto}</Aviso> : null}
 
         <div className="flex flex-col gap-3">
-          <FilaDato rotulo="Cliente">{detalle.clientName}</FilaDato>
           <FilaDato rotulo="Fecha">{dia(detalle.createdAt)}</FilaDato>
           <FilaDato rotulo="Tipo">{words.noun}</FilaDato>
           <FilaDato rotulo="Estado">
