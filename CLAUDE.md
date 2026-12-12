@@ -1175,6 +1175,19 @@ de una hoja), que va con posición absoluta dentro de un padre con autolayout.
 **Lo anterior se queda como está.** Un frame viejo se convierte cuando haya que tocarlo
 por otra razón. Los de esta regla para adelante nacen así.
 
+### AL ENTREGAR FRAMES, SE DA EL NOMBRE DE LA SECCIÓN
+
+**Regla del dueño, 2026-12-12**: *«Nueva regla siempre debes darme el nombre de la sección para revisar
+los frames»*.
+
+**La regla**: cada vez que se crean o se cambian frames en Figma, el mensaje que lo cuenta da, escritos tal
+cual, **el nombre exacto de la sección**, la página y el archivo, y el nombre de cada frame tocado. Es lo que
+él busca en Figma; un id (`2636:42150`) o «la sección de los avisos» no le sirven para encontrarla.
+
+**Por qué merece regla propia.** El 2026-12-12 se le entregaron los frames del push diciendo solo «la
+sección de los avisos», movida además a otro sitio de la página, y tuvo que pedir el nombre para poder
+revisarlos.
+
 ## SI HAY FRAME, SE ABRE EL FRAME. SIEMPRE.
 
 **Un enlace a un frame de Figma es una instrucción de leerlo, no una
