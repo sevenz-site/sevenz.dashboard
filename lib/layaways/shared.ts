@@ -25,6 +25,9 @@ export type SharedLayawayLine = {
   deliveredAt: string | null;
   releasedAt: string | null;
   chargedAmount: number | null;
+  // The product's photo (migration 265). `undefined` while 265 has not run, so the square is not
+  // drawn rather than drawn empty for every line; `null` when the product has none or was deleted.
+  photoPath?: string | null;
 };
 
 export type SharedLayawayPayment = {
@@ -87,6 +90,7 @@ export function parseSharedLayaways(data: unknown, today: string): SharedLayaway
       deliveredAt: sOrNull(x.delivered_at),
       releasedAt: sOrNull(x.released_at),
       chargedAmount: nOrNull(x.charged_amount),
+      photoPath: "photo_path" in x ? sOrNull(x.photo_path) : undefined,
     }));
     const payments: SharedLayawayPayment[] = list(l.payments).map((p) => ({
       id: String(p.id),

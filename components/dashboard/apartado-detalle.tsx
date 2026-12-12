@@ -53,16 +53,17 @@ import {
 import { ChipConTono } from "@/components/dashboard/chip-de-estado";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
-import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
+import { DatosDelComprador, FilaDelComprador, SeparadorDeTarjeta } from "@/components/dashboard/datos-del-comprador";
+import type { ProductoDeLaLinea } from "@/components/dashboard/foto-de-la-linea";
 import { formatDocumentId } from "@/lib/format";
 import { telefonoLegible } from "@/lib/phone";
 import {
   FilaMovimiento,
   ProductosDeLaMoneda,
+  SeccionDeMovimientos,
   QuePasoConLoAbonado,
   TablaDeCuotas,
   TarjetaDePagos,
-  FilaDato,
 } from "@/components/layaways/layaway-blocks";
 import { AbonarApartadoSheet } from "@/components/dashboard/apartado-abonar-sheet";
 import { EntregarApartadoSheet } from "@/components/dashboard/apartado-entregar-sheet";
@@ -97,6 +98,13 @@ export type LineaDelApartado = {
   saleId: string | null;
   chargedAmount: number | null;
   stockAdded: number;
+  // The square left of the name (frame `2424:23921`), and the card it opens, as on the
+  // transaction details (`FotoDeLaLinea`). Required on purpose: a builder that forgets them does
+  // not compile, instead of drawing lines with no square. `producto` is null when the product was
+  // deleted since (`layaway_lines.product_id` is `on delete set null`); its line keeps the empty
+  // square and cannot be tapped.
+  photoPath: string | null;
+  producto: ProductoDeLaLinea | null;
 };
 
 export type FiadoAbiertoDelCliente = {
@@ -251,6 +259,8 @@ export function ApartadoDetalle({
           {detalle.code ? <p className="text-xs text-muted-foreground">Código: {detalle.code}</p> : null}
         </div>
 
+        {aviso ? <Aviso tono={aviso.tono}>{aviso.texto}</Aviso> : null}
+
         {/* QUIÉN APARTÓ. Encargo del dueño el 2026-12-12: «Pantallas de apartado también deben
             llevar datos del comprador». Las tres filas en SU cara; la del cliente lleva solo el
             nombre, y el porqué está en `datos-del-comprador.tsx`.
@@ -260,48 +270,49 @@ export function ApartadoDetalle({
             el caso sin comprador de la ficha de una venta.
 
             LA FILA SUELTA «Cliente» SE FUE CON ESTA TARJETA. Dibujaba el mismo nombre justo
-            debajo, y el frame base del dueño (`2424:23921`, leído el 2026-12-12) no la tiene:
-            su tarjeta lleva nombre, documento y teléfono, y debajo, separadas por una línea,
-            las filas Fecha / Tipo / Estado y Fecha límite / Si cancela. Mover esas filas DENTRO
-            de la tarjeta es el siguiente paso y lo lleva otra sesión; lo que no podía quedarse
-            es el nombre dos veces. */}
+            debajo, y el frame base del dueño (`2424:23921`, leído el 2026-12-12) no la tiene. */}
+        {/* THE LAYAWAY'S OWN ROWS LIVE INSIDE THE BUYER'S CARD, two groups under a line each, as
+            frame `2424:23921` draws them (node `2641:23087`); until 2026-12-12 they hung loose
+            under the title. The transaction details did the same with their Fecha and Tipo on
+            2026-12-11, into their summary card.
+
+            THEY USE THE CARD'S OWN ROW, `FilaDelComprador`, so the card reads as one list. The
+            frame draws every row with a 12px label; this card's built-in rows are 14px since the
+            owner picked the order's look on 2026-12-11, and that card is shared by five screens.
+            Mixing 12 and 14 inside one card was the worse of the two.
+
+            «Aviso» STAYS ABOVE THE CARD, right under the title, where frames 4, 18 and 21 put it. */}
         <DatosDelComprador
           nombre={detalle.clientName}
           documento={formatDocumentId(detalle.clientDocumentId, detalle.clientDocumentType)}
           telefono={detalle.clientWhatsapp ? telefonoLegible(detalle.clientWhatsapp) : "—"}
-        />
-
-        {aviso ? <Aviso tono={aviso.tono}>{aviso.texto}</Aviso> : null}
-
-        <div className="flex flex-col gap-3">
-          <FilaDato rotulo="Fecha">{dia(detalle.createdAt)}</FilaDato>
-          <FilaDato rotulo="Tipo">{words.noun}</FilaDato>
-          <FilaDato rotulo="Estado">
+        >
+          <SeparadorDeTarjeta />
+          <FilaDelComprador nombre="Fecha">{dia(detalle.createdAt)}</FilaDelComprador>
+          <FilaDelComprador nombre="Tipo">{words.noun}</FilaDelComprador>
+          <FilaDelComprador nombre="Estado">
             <ChipConTono tono={LAYAWAY_STATUS_TONE[s]}>{LAYAWAY_STATUS_LABEL[s]}</ChipConTono>
-          </FilaDato>
-          <div className="flex flex-col gap-2">
-            <FilaDato rotulo="Fecha límite">{dayLabel(detalle.deadline, true)}</FilaDato>
-            {/* 27b: every earlier deadline stays written, newest first. */}
-            {detalle.deadlineChanges.length > 0 ? (
-              <div className="flex flex-col gap-2 rounded-lg bg-muted p-3">
-                {[...detalle.deadlineChanges].reverse().map((c) => (
-                  <div key={c.createdAt} className="flex flex-col gap-0.5">
-                    <span className="text-xs font-medium">Fecha límite cambiada el {dia(c.createdAt)}</span>
-                    <span className="text-xs text-muted-foreground">
-                      Antes: {dayLabel(c.previous, true)}
-                      {c.reason ? ` · «${c.reason}»` : ""}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
-          <FilaDato rotulo="Si cancela" alinearArriba>
+          </FilaDelComprador>
+          <SeparadorDeTarjeta />
+          <FilaDelComprador nombre="Fecha límite">{dayLabel(detalle.deadline, true)}</FilaDelComprador>
+          {/* 27b: every earlier deadline stays written, newest first. */}
+          {detalle.deadlineChanges.length > 0 ? (
+            <div className="my-1 flex flex-col gap-2 rounded-lg bg-muted p-3">
+              {[...detalle.deadlineChanges].reverse().map((c) => (
+                <div key={c.createdAt} className="flex flex-col gap-0.5">
+                  <span className="text-xs font-medium">Fecha límite cambiada el {dia(c.createdAt)}</span>
+                  <span className="text-xs text-muted-foreground">
+                    Antes: {dayLabel(c.previous, true)}
+                    {c.reason ? ` · «${c.reason}»` : ""}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          <FilaDelComprador nombre="Si cancela">
             {retentionPhrase(detalle.retentions, totalDe, sinEntregarDe)}
-          </FilaDato>
-        </div>
-
-        <div className="h-px w-full bg-border" />
+          </FilaDelComprador>
+        </DatosDelComprador>
 
         {monedas.map((c) => (
           <ProductosDeLaMoneda
@@ -332,8 +343,7 @@ export function ApartadoDetalle({
         )}
 
         {detalle.deliveries.length > 0 ? (
-          <section className="flex flex-col gap-3">
-            <h2 className="text-base font-semibold">Entregas</h2>
+          <SeccionDeMovimientos titulo="Entregas">
             {detalle.deliveries.map((e) => {
               const moneda = detalle.lines.find((l) => l.saleId === e.saleId)?.currency ?? "COP";
               return (
@@ -348,12 +358,11 @@ export function ApartadoDetalle({
                 />
               );
             })}
-          </section>
+          </SeccionDeMovimientos>
         ) : null}
 
         {detalle.payments.length > 0 ? (
-          <section className="flex flex-col gap-3">
-            <h2 className="text-base font-semibold">Abonos</h2>
+          <SeccionDeMovimientos titulo="Abonos">
             {detalle.payments.map((p) => {
               const pct = percentLabel(p.amount, totalDe(p.currency));
               return (
@@ -375,7 +384,7 @@ export function ApartadoDetalle({
                 />
               );
             })}
-          </section>
+          </SeccionDeMovimientos>
         ) : null}
 
         {/* «Próximas cuotas»: frames 3, 18 and 19. Gone once paid (4), delivered (20) or

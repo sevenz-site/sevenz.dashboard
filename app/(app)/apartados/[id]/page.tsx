@@ -12,6 +12,8 @@ import { installmentStatuses } from "@/lib/layaways/installment-status";
 import type { BolivarRates, PriceCurrency } from "@/lib/products/price";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { readAllByIds } from "@/lib/supabase/read-all";
+import { DEFAULT_LOW_STOCK_THRESHOLD } from "@/lib/products/availability";
+import type { ProductoDeLaLinea } from "@/components/dashboard/foto-de-la-linea";
 
 export const metadata = { title: "Detalle del apartado — Sevenz" };
 
@@ -50,7 +52,7 @@ export default async function ApartadoDetallePage({
     .select(
       // `document_id`, `document_type` y `whatsapp`: «Datos del comprador» en la cara del dueño
       // lleva las tres filas (encargo del dueño, 2026-12-12).
-      "id, transaction_code, created_at, deadline, installments, status, cancelled_at, cancelled_by, moved_to_other_product, client_id, clients(name, document_id, document_type, whatsapp), owners(country)",
+      "id, transaction_code, created_at, deadline, installments, status, cancelled_at, cancelled_by, moved_to_other_product, client_id, clients(name, document_id, document_type, whatsapp), owners(country, low_stock_threshold)",
     )
     .eq("id", id)
     .eq("owner_id", user.id)
@@ -111,6 +113,53 @@ export default async function ApartadoDetallePage({
   const country = uno(apartado.owners as { country: string | null } | { country: string | null }[] | null)?.country ?? null;
   const today = businessToday(country);
 
+  // THE PRODUCTS BEHIND THE LINES, for the photo square and the card it opens (frame `2424:23921`,
+  // same square as the transaction details). Read after the lines because it needs their ids; a
+  // failure costs the squares their photo, never the screen. Filtered by `owner_id` as well:
+  // the ids come from this owner's layaway, but the check stays explicit (CLAUDE.md).
+  const productIds = [
+    ...new Set((lineas.data ?? []).map((l) => l.product_id as string | null).filter((x): x is string => Boolean(x))),
+  ];
+  type FilaDeProducto = {
+    id: string;
+    name: string;
+    unit: string | null;
+    description: string | null;
+    stock_opening: number | null;
+    photo_path: string | null;
+  };
+  const productos = productIds.length
+    ? await readAllByIds<FilaDeProducto>(productIds, (batch, from, to) =>
+        supabase
+          .from("products")
+          .select("id, name, unit, description, stock_opening, photo_path")
+          .in("id", batch)
+          .eq("owner_id", user.id)
+          .order("id")
+          .range(from, to),
+      ).catch((e: unknown) => {
+        console.error("[apartado] productos de las líneas:", e instanceof Error ? e.message : e);
+        return [] as FilaDeProducto[];
+      })
+    : [];
+  const umbralDeStock =
+    uno(apartado.owners as { low_stock_threshold: number | null } | { low_stock_threshold: number | null }[] | null)
+      ?.low_stock_threshold ?? DEFAULT_LOW_STOCK_THRESHOLD;
+  const fichas = new Map<string, ProductoDeLaLinea>(
+    productos.map((f) => [
+      f.id,
+      {
+        id: f.id,
+        name: f.name,
+        unit: f.unit,
+        description: f.description,
+        stock: f.stock_opening,
+        photoPath: f.photo_path,
+        umbralDeStock,
+      },
+    ]),
+  );
+
   const lines = (lineas.data ?? []).map((l) => ({
     id: l.id as string,
     name: l.name as string,
@@ -125,6 +174,8 @@ export default async function ApartadoDetallePage({
     saleId: (l.sale_id as string | null) ?? null,
     chargedAmount: l.charged_amount == null ? null : Number(l.charged_amount),
     stockAdded: l.stock_added == null ? 0 : Number(l.stock_added),
+    photoPath: fichas.get(l.product_id as string)?.photoPath ?? null,
+    producto: fichas.get(l.product_id as string) ?? null,
   }));
   const payments = (pagos.data ?? []).map((p) => ({
     id: p.id as string,

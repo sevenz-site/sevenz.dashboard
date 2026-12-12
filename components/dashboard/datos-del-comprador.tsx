@@ -77,3 +77,12 @@ export function FilaDelComprador({ nombre, children }: { nombre: string; childre
     </div>
   );
 }
+
+/**
+ * A line between groups of rows inside the card. The layaway's detail (frame `2424:23921`) adds
+ * two groups under the buyer's rows (Fecha / Tipo / Estado, then Fecha límite / Si cancela),
+ * each under one of these.
+ */
+export function SeparadorDeTarjeta() {
+  return <div className="my-1.5 h-px w-full bg-border" aria-hidden="true" />;
+}

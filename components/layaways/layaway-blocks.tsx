@@ -16,6 +16,10 @@ import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { ChipConTono } from "@/components/dashboard/chip-de-estado";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
+import { TARJETA, TITULO_DE_SECCION } from "@/components/dashboard/detail-rows";
+// A client component imported as a component, which a server page may render: the note above
+// is about constants, which do not cross that boundary.
+import { FotoDeLaLinea, type ProductoDeLaLinea } from "@/components/dashboard/foto-de-la-linea";
 import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 import type { LayawayBookRow } from "@/lib/layaways/book";
 import type { InstallmentRowStatus } from "@/lib/layaways/installment-status";
@@ -87,6 +91,19 @@ function TituloDeTarjeta({ currency }: { currency: PriceCurrency }) {
   );
 }
 
+// THE CARDS OF THE LAYAWAY'S DETAIL, frame `2424:23921` («3 · Dueño, detalle del apartado: En
+// curso…»), which the owner sent on 2026-12-12 as the base so the layaway's detail lines up with
+// the other transaction details: «Hace falta ajustar los estilos de los detalles de apartados
+// para que están alineados con los otros detalles de transacciones». Until then «Productos»,
+// «Abonos» and «Próximas cuotas» hung loose on the page under a bare title, and only the «Pagos»
+// cards had a border.
+//
+// TWO RADII, ON PURPOSE AND AS THE FRAME DRAWS THEM: «Productos en X» is a segment of the
+// transaction detail (`TARJETA`, radius 10, shared with the fiado, the abono and the sale), and
+// «Pagos», «Abonos» and «Próximas cuotas» keep the 14 of the cards this file already drew. Moving
+// one to the other would change either the transaction details or the frame.
+const TARJETA_DEL_APARTADO = "flex flex-col gap-2.5 rounded-[14px] border p-4";
+
 /** «Productos en Dólares» and its lines, with the chip of what happened to each one. */
 export function ProductosDeLaMoneda({
   currency,
@@ -104,16 +121,26 @@ export function ProductosDeLaMoneda({
     promoPercent: number | null;
     deliveredAt: string | null;
     releasedAt: string | null;
+    // THE PHOTO, LEFT OF THE NAME, the same square as the transaction detail's lines (owner's
+    // request of 2026-12-10, `FotoDeLaLinea`). `undefined` means «this face does not have the
+    // photo» and draws no square; `null` means «the product has none» and draws the empty one.
+    // The customer's face passes `undefined`: `get_shared_layaways` returns no product per line.
+    photoPath?: string | null;
+    // The product's card, owner's face only: the square opens it in a sheet.
+    producto?: ProductoDeLaLinea | null;
   }[];
   country: string | null;
 }) {
   const c = currency;
   return (
-    <section className="flex flex-col gap-3">
-      <h2 className="text-base font-semibold">Productos en {nombreDeMoneda(c)}</h2>
+    <section className={`${TARJETA} gap-2`}>
+      <h2 className={TITULO_DE_SECCION}>Productos en {nombreDeMoneda(c)}</h2>
       {lines.map((l) => (
         <div key={l.id} className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
+          {l.photoPath !== undefined ? (
+            <FotoDeLaLinea photoPath={l.photoPath} nombre={l.name} producto={l.producto ?? null} />
+          ) : null}
+          <div className={`flex min-w-0 flex-1 flex-col gap-1 ${l.photoPath !== undefined ? "pl-1" : ""}`}>
             <span className="text-sm font-medium">{l.name}</span>
             <span className="text-xs text-muted-foreground tabular-nums">
               {formatCantidad(l.quantity)} × {formatPriceAmount(l.unitPrice, c)}
@@ -218,6 +245,22 @@ export function QuePasoConLoAbonado({
 }
 
 /**
+ * «Abonos» (frame `2424:23921`) and «Entregas», each one card with its title over a line. The
+ * frame draws only «Abonos»; «Entregas» is the same list of dated rows, so it takes the same card
+ * rather than staying the one loose block on the screen.
+ */
+export function SeccionDeMovimientos({ titulo, children }: { titulo: string; children: React.ReactNode }) {
+  return (
+    <section className={TARJETA_DEL_APARTADO}>
+      <div className="flex h-[33px] items-center border-b">
+        <h2 className={`flex-1 ${TITULO_DE_SECCION}`}>{titulo}</h2>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/**
  * A dated row of «Abonos» or «Entregas». With `href` it is a link with its chevron; without one it
  * is a plain row: the customer's payments have no screen of their own to open yet, and a chevron
  * that leads nowhere promises a tap that does nothing.
@@ -284,9 +327,13 @@ export function quedaDeCuota(parts: { currency: string; amount: number; missing:
 
 export function TablaDeCuotas({ filas }: { filas: InstallmentRowStatus[] }) {
   return (
-    <section className="flex flex-col gap-3">
-      <h2 className="text-base font-semibold">Próximas cuotas</h2>
-      <div className="flex items-start gap-2 text-xs text-muted-foreground">
+    <section className={TARJETA_DEL_APARTADO}>
+      <h2 className={`py-2 leading-6 ${TITULO_DE_SECCION}`}>Próximas cuotas</h2>
+      {/* THE HEADER IN 14 AND THE TEXT COLOUR, over a line, as the frame draws it. ITS COLUMNS
+          KEEP THE ROWS' WIDTHS, which the frame does not: there the header is laid out apart
+          («N°» 20px, «Vence» and «Monto» flexible, «Monto» to the right) and lands over the
+          wrong values — «Monto» above the chips, «Vence» above the amounts. */}
+      <div className="flex items-start gap-2 border-b text-sm leading-5">
         <span className="w-7 shrink-0">N°</span>
         <span className="w-16 shrink-0">Vence</span>
         <span className="min-w-0 flex-1">Monto</span>
