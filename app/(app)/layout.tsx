@@ -18,6 +18,7 @@ import { SearchFocusProvider } from "@/components/dashboard/search-focus-context
 import { RevisionEnCursoProvider } from "@/components/import/revision-en-curso";
 import { UnsavedChangesProvider } from "@/components/unsaved-changes-context";
 import { CuentaPausadaProvider } from "@/components/dashboard/cuenta-pausada";
+import { PushCashSound } from "@/components/push-cash-sound";
 import { motivoDeBloqueo } from "@/lib/cuenta-pausada-server";
 import { mustResetPassword } from "@/lib/security/new-device";
 import { ResetRequired } from "@/components/reset-required";
@@ -89,6 +90,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <SearchFocusProvider>
     <RevisionEnCursoProvider>
       <MixpanelIdentify ownerId={user.id} email={user.email ?? ""} plan={owner?.plan ?? "free"} />
+      {/* MS-5: the till sound when a new-order push arrives with the app on screen. */}
+      <PushCashSound />
       <TourProvider active={!owner?.onboarding_completed_at}>
         <UnsavedChangesProvider>
           <UnreadNotificationsProvider initialCount={unreadCount}>

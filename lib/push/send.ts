@@ -102,6 +102,8 @@ export async function sendPushToOwner(ownerId: string, message: PushMessage): Pr
           body: message.body,
           url: message.url,
           tag: message.tag ?? message.kind,
+          // The open app rings the till on a new order (see components/push-cash-sound.tsx).
+          kind: message.kind,
           // So the worker can report the tap against this exact row.
           sendId: row?.id ?? null,
         });

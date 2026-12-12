@@ -87,14 +87,22 @@ self.addEventListener("push", (event) => {
   }
   const title = data.title || "Sevenz";
   event.waitUntil(
-    self.registration.showNotification(title, {
-      body: data.body || "",
-      icon: "/icon-192-v2.png",
-      badge: "/icon-192-v2.png",
-      // Same tag replaces instead of piling up: two morning summaries never sit side by side.
-      tag: data.tag || undefined,
-      data: { url: data.url || "/dashboard", sendId: data.sendId || null },
-    }),
+    Promise.all([
+      self.registration.showNotification(title, {
+        body: data.body || "",
+        icon: "/icon-192-v2.png",
+        badge: "/icon-192-v2.png",
+        // Same tag replaces instead of piling up: two morning summaries never sit side by side.
+        tag: data.tag || undefined,
+        data: { url: data.url || "/dashboard", sendId: data.sendId || null },
+      }),
+      // THE TILL SOUND (owner's request of 2026-12-12: «sonido de caja registradora ingresando
+      // dinero»). A page cannot choose the sound of its notifications -- the phone plays its own
+      // -- so the open app plays it instead. Every open window is told; only one on screen rings.
+      self.clients
+        .matchAll({ type: "window", includeUncontrolled: true })
+        .then((list) => list.forEach((c) => c.postMessage({ type: "sevenz-push", kind: data.kind || null }))),
+    ]),
   );
 });
 
