@@ -134,6 +134,19 @@ export function parseSurface() {
     }
   };
   walk(apiDir, "");
+  // Route handlers OUTSIDE app/api too. Until 2026-12-12 only app/api was walked, so MS-56's
+  // public `app/s/[token]/w/[code]/route.ts` reached dev unclassified and nothing said so.
+  // Route groups «(app)» are not part of the URL.
+  const walkApp = (dir, rel) => {
+    for (const e of readdirSync(dir)) {
+      const full = join(dir, e);
+      if (statSync(full).isDirectory()) {
+        if (rel === "" && e === "api") continue;
+        walkApp(full, /^\(.*\)$/.test(e) ? rel : `${rel}/${e}`);
+      } else if (e === "route.ts") routes.push(rel || "/");
+    }
+  };
+  walkApp(join(ROOT, "app"), "");
 
   // Server actions: every exported async function of a file that starts
   // with "use server". Keyed like the dev manifest keys them.
@@ -262,6 +275,11 @@ export const MANIFEST = {
     whatsapp_sends: { via: "owner" },
     // 217: one row per inactivity nudge. Server only, no policy: the owner never reads it.
     inactivity_nudges: { via: "none" },
+    // 264 (MS-5): each device's push address, and one row per push sent. Server only: RLS on,
+    // no policy and no grant. The actions read them with the service key AFTER checking the
+    // session, filtered by `owner_id = user.id`.
+    push_subscriptions: { via: "none" },
+    push_sends: { via: "none" },
     client_summary: { via: "owner" },
     client_summary_all: { via: "owner" },
   },
@@ -285,6 +303,14 @@ export const MANIFEST = {
     admin_credit_watch: "service",
     // 192 (C2 of PL-22): sign-in devices and «No fui yo». Server only, except the boolean.
     register_login_device: "service",
+    // 258 (MS-56): automatic client notices in the owner's bell. The sender stores the figures
+    // and the per-send marker; the button's route (/s/[token]/w/[code]) records the opening with
+    // the service key. The three reads and the «mark read» answer only `auth.uid()`'s rows.
+    whatsapp_send_note: "service",
+    whatsapp_send_mark_opened: "service",
+    owner_client_notices: "owner",
+    owner_unread_client_notices: "owner",
+    owner_mark_client_notices_read: "owner",
     // 200: who gets `account_ready`. Only the sign-in and the cron call them.
     account_ready_target: "service",
     account_ready_pending: "service",
@@ -647,6 +673,15 @@ export const MANIFEST = {
     "app/(app)/productos/ordenes/actions.ts#restaurarMonedaDelPedido": "atacada",
     "app/(app)/productos/ordenes/actions.ts#restaurarPedido": "atacada",
     "app/(app)/profile/actions.ts#addPaymentMethod": "atacada",
+    // MS-5, the push switch. readPushSettings is asked about B's device; unsubscribePush tries to
+    // switch B's device off. subscribePush only without a session: with one, an endpoint that
+    // belongs to B MOVES to the caller ON PURPOSE (one browser, one owner: the shop that used the
+    // phone first must not keep getting the new owner's orders). Pulling that off needs B's
+    // endpoint, which only B's browser knows, and the worst case is B silently losing his
+    // pushes, with nothing of B's business shown to anyone. Decision written 2026-12-12.
+    "app/(app)/profile/push-actions.ts#readPushSettings": "atacada",
+    "app/(app)/profile/push-actions.ts#subscribePush": "atacada",
+    "app/(app)/profile/push-actions.ts#unsubscribePush": "atacada",
     "app/(app)/profile/actions.ts#changePassword": "atacada",
     "app/(app)/profile/actions.ts#deletePaymentMethod": "atacada",
     "app/(app)/profile/actions.ts#updatePaymentMethod": "atacada",
@@ -740,6 +775,14 @@ export const MANIFEST = {
     // the handler never runs. With one, it returns a yes and a path from safeReturnPath's
     // whitelist, never who the user is.
     "/api/session-status": "session",
+    // MS-5: the service worker reports a tapped push. Not in the proxy's public list: with no
+    // session it answers 307 and the tap is not counted. With one, it marks only the caller's
+    // own sends (`.eq("owner_id", user.id)`).
+    "/api/push/opened": "session",
+    // MS-56: the button of an automatic WhatsApp to a client. Public: the client has no account.
+    // Whatever comes in, the answer is the same 307 to /s/<token>; it marks an opening only for
+    // a marker that belongs to a send to THAT token's client. qa:attack forges one across clients.
+    "/s/[token]/w/[code]": "public",
     "/api/track": "public",
     "/api/share-contact": "public",
     // RFC 8058 one-click unsubscribe of the nudge emails (2026-11-17): a signed token in, an empty

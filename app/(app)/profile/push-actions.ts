@@ -124,16 +124,21 @@ export async function unsubscribePush(endpoint: string): Promise<{ error: string
   if (!user) return { error: "Sesión expirada, vuelve a entrar." };
   if (typeof endpoint !== "string" || !endpoint) return { error: null };
 
-  const { error } = await createServiceClient()
+  const { data: off, error } = await createServiceClient()
     .from("push_subscriptions")
     .update({ disabled_at: new Date().toISOString() })
     .eq("endpoint", endpoint)
-    .eq("owner_id", user.id);
+    .eq("owner_id", user.id)
+    .is("disabled_at", null)
+    .select("id");
   if (error) {
     console.error("[unsubscribePush]", error.message);
     return { error: "No pudimos apagar los avisos. Intenta de nuevo." };
   }
-  trackServer("Push Disabled", user.id, { entry_point: "settings" }, user.email);
+  // Counted only when a device of HIS actually went off. Until 2026-12-12 it was counted on every
+  // call, so another owner's endpoint, or a device already off, inflated the «se envía
+  // demasiado» numerator of the push plan.
+  if (off?.length) trackServer("Push Disabled", user.id, { entry_point: "settings" }, user.email);
   revalidatePath("/profile");
   return { error: null };
 }

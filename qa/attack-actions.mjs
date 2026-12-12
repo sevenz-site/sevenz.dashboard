@@ -246,6 +246,14 @@ try {
   const promoBase = (extra) => ({ name: "ZZ promo", bannerPath: null, startsOn: dia(60), endsOn: dia(67), extendedUntil: null, groups: [{ percent: 15, wholesalePercent: null, allProducts: false, productIds: [ctx.pA] }], channels: { catalogCash: true, catalogCredit: true, saleCash: true, saleCredit: true }, ...extra });
   ctx.catA2 = (await svc.from("product_categories").insert({ owner_id: A.id, name: "Categoría de A para borrar" }).select("id").single()).data?.id;
   ctx.mA = ctx.mA.id; ctx.codigoB = ctx.mB.transaction_code; ctx.mB = ctx.mB.id;
+  // MS-5 (migration 264): one live push device each, B's being the one A asks about and tries to
+  // switch off. Invented endpoints: nothing is ever sent to them.
+  for (const [quien, o] of [["A", A], ["B", B]]) {
+    ctx[`ep${quien}`] = `https://fcm.googleapis.com/fcm/send/zzact-${quien}-${stamp}`;
+    const { error } = await svc.from("push_subscriptions").insert({ owner_id: o.id, endpoint: ctx[`ep${quien}`], p256dh: "zz", auth: "zz", source: "web" });
+    if (error) throw new Error(`push_subscriptions: ${error.message}`);
+  }
+  const dispositivoDeBVivo = async () => (await svc.from("push_subscriptions").select("disabled_at").eq("endpoint", ctx.epB).single()).data?.disabled_at === null;
   // B's logo, the file the logo attack tries to take over and delete.
   await svc.storage.from("logos").upload(`${B.id}/logo.png`, new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" }), { upsert: true });
   const SECRETOS = ["Cliente de B", "Producto de B", "Pedido de B", "Línea de B", "Fiado de B", "12345678", ctx.tokB, B.email, "ZZ Actions b", "Pago móvil de B", "Categoría de B", "Promoción de B"];
@@ -505,6 +513,17 @@ try {
     // calling it without a session; it emits «Layaway Notices Changed» when it works, so its control
     // is its sibling reader, behind the same session check.
     { clave: P("apartados/actions.ts#cambiarAvisosDeApartado"), fase: 2, ataques: [["un anónimo la llama", null, () => [false, "settings"]]], control: null, hermana: P("apartados/actions.ts#leerAvisosDeApartado"), sinControl: "manda un evento a Mixpanel al salir bien; su control es leerAvisosDeApartado (misma sesión)" },
+    // MS-5: the push switch. The verdict is read on B's device row, which the snapshot of B does
+    // not cover. A's control of `unsubscribePush` would send «Push Disabled» to Mixpanel, so it
+    // borrows readPushSettings, behind the same session check.
+    { clave: P("profile/push-actions.ts#readPushSettings"), fase: 2, ataques: [["pregunta por el teléfono de B", A.cookie, () => [ctx.epB]], ["un anónimo la llama", null, () => [ctx.epA]]],
+      juzgar: (r) => r.valor === null || r.valor instanceof Error || r.status !== 200 || r.valor?.deviceOn === false,
+      control: [A.cookie, () => [ctx.epA]], exito: (r) => funciono(r) && r.valor?.deviceOn === true },
+    { clave: P("profile/push-actions.ts#unsubscribePush"), fase: 2, ataques: [["apaga los avisos del teléfono de B", A.cookie, () => [ctx.epB]], ["un anónimo los apaga", null, () => [ctx.epB]]],
+      juzgar: dispositivoDeBVivo, control: null, hermana: P("profile/push-actions.ts#readPushSettings"), sinControl: "manda «Push Disabled» a Mixpanel al salir bien; su control es readPushSettings (misma sesión)" },
+    { clave: P("profile/push-actions.ts#subscribePush"), fase: 2, ataques: [["un anónimo se queda con el teléfono de B", null, () => [{ endpoint: ctx.epB, keys: { p256dh: "zz", auth: "zz" } }, "web", "settings"]]],
+      juzgar: async () => (await dispositivoDeBVivo()) && (await svc.from("push_subscriptions").select("owner_id").eq("endpoint", ctx.epB).single()).data?.owner_id === B.id,
+      control: null, hermana: P("profile/push-actions.ts#readPushSettings"), sinControl: "manda «Push Enabled» a Mixpanel al salir bien; su control es readPushSettings (misma sesión)" },
     { clave: P("profile/actions.ts#guardarAvisosWhatsapp"), fase: 2, ataques: [["un anónimo la llama", null, () => [false, "zz"]]], control: [A.cookie, () => [false, "zz"]] },
     // «Consejos de Sevenz» (migration 217). The control runs with A's cookie, so a missing
     // column or grant shows up as a failed control.
