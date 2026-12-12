@@ -81,8 +81,13 @@ export function FilaDelComprador({ nombre, children }: { nombre: string; childre
 /**
  * A line between groups of rows inside the card. The layaway's detail (frame `2424:23921`) adds
  * two groups under the buyer's rows (Fecha / Tipo / Estado, then Fecha límite / Si cancela),
- * each under one of these.
+ * each under one of these, and the layaway payment's card puts its rows under one too.
+ *
+ * 8PX OF AIR ON EACH SIDE OF THE LINE, measured in the frame (node `2641:23087`, 2026-12-12):
+ * the phone row ends at y=76, the line sits at y=84 and «Fecha» starts at y=93. The rows here
+ * already carry 6px of their own (`py-1.5` in `FilaDelComprador`), so the line adds only 2px a
+ * side (`my-0.5`). Writing the frame's 8 literally would give 14.
  */
 export function SeparadorDeTarjeta() {
-  return <div className="my-1.5 h-px w-full bg-border" aria-hidden="true" />;
+  return <div className="my-0.5 h-px w-full bg-border" aria-hidden="true" />;
 }
