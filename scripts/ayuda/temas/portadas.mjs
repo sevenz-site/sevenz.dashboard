@@ -98,6 +98,14 @@ if (want("hacer-una-promocion")) {
   await type("js:document.querySelector(\"input[aria-label='Porcentaje de descuento']\")", "10");
   await snap("hacer-una-promocion");
 }
+// 2026-12-12. Read only: the client's long-press menu, opened with the right click's
+// `contextmenu`; none of its options is chosen.
+if (want("atajos-al-mantener-presionado")) {
+  await go("/clients", 5000);
+  await js(`(()=>{const e=[...document.querySelectorAll('*')].find(e=>e.children.length===0&&e.textContent.trim()==='Dayana Torres'); const b=e.getBoundingClientRect(); e.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:b.left+12,clientY:b.top+6})); return 1})()`);
+  await sleep(1200);
+  await snap("atajos-al-mantener-presionado");
+}
 // v0.15.0. Read only: the card in Mi negocio, on the demo business. Nothing is pressed.
 if (want("eliminar-tu-cuenta")) {
   await go("/profile", 5000);
