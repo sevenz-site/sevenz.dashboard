@@ -91,7 +91,10 @@ self.addEventListener("push", (event) => {
       self.registration.showNotification(title, {
         body: data.body || "",
         icon: "/icon-192-v2.png",
-        badge: "/icon-192-v2.png",
+        // The status-bar badge. Android draws ONLY its shape, in white, so it has to be the «S» on
+        // a transparent background: the app icon, which has one, came out as a white square
+        // (seen on the owner's phone 2026-12-12). Made from Logo/fav-icon-secondary-transparent.png.
+        badge: "/push-badge-v1.png",
         // Same tag replaces instead of piling up: two morning summaries never sit side by side.
         tag: data.tag || undefined,
         data: { url: data.url || "/dashboard", sendId: data.sendId || null },
