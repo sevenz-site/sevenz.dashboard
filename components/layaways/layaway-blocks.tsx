@@ -335,28 +335,41 @@ export function TablaDeCuotas({ filas }: { filas: InstallmentRowStatus[] }) {
           wrong values — «Monto» above the chips, «Vence» above the amounts. */}
       <div className="flex items-start gap-2 border-b text-sm leading-5">
         <span className="w-7 shrink-0">N°</span>
-        <span className="w-16 shrink-0">Vence</span>
+        {/* «Vence» is 48px, not 64: its longest value is «12 sep» (no year), about 40px. The 16px
+            go to «Monto» and «Estado», so «Dentro del plazo» (103px) still fits on one line at
+            375px now that the pill may wrap (2026-12-12). At 64 it wrapped on every row. */}
+        <span className="w-12 shrink-0">Vence</span>
         <span className="min-w-0 flex-1">Monto</span>
         <span className="min-w-0 flex-1 text-right">Estado</span>
       </div>
       {filas.map((f) => {
+        // «y» is glued to the amount after it, so when the pill has to break it breaks after
+        // «Falta» or before «y €7,80», never inside an amount: «Falta $1,50» / «y €7,80».
         const falta = joinWithY(
           f.parts.filter((p) => p.missing > 0.005).map((p) => formatPriceAmount(p.missing, p.currency as PriceCurrency)),
-        );
+        ).replace(/ y /g, " y ");
         return (
           <div key={f.dueDate} className="flex items-center gap-2 text-xs">
             <span className="w-7 shrink-0 tabular-nums">{f.position}</span>
-            <span className="w-16 shrink-0">{dayLabel(f.dueDate)}</span>
+            <span className="w-12 shrink-0">{dayLabel(f.dueDate)}</span>
             <span className="min-w-0 flex-1 tabular-nums">
               <MontoDeCuota parts={f.parts} />
             </span>
             <span className="flex min-w-0 flex-1 justify-end">
+              {/* Each pill may wrap: «Falta $1,50 y €7,80» covered «Monto» at 375px, and at 320px
+                  even «Dentro del plazo» did (both measured 2026-12-12). */}
               {f.status === "paid" ? (
-                <ChipConTono tono="verde">Pagado</ChipConTono>
+                <ChipConTono tono="verde" wrapWhenTight>
+                  Pagado
+                </ChipConTono>
               ) : f.status === "overdue" ? (
-                <ChipConTono tono="ambar">Falta {falta}</ChipConTono>
+                <ChipConTono tono="ambar" wrapWhenTight>
+                  Falta {falta}
+                </ChipConTono>
               ) : (
-                <ChipConTono tono="azul">Dentro del plazo</ChipConTono>
+                <ChipConTono tono="azul" wrapWhenTight>
+                  Dentro del plazo
+                </ChipConTono>
               )}
             </span>
           </div>
