@@ -18,7 +18,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ZonaDelNegocioProvider } from "@/components/fecha";
-import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
 import { SetupNotice } from "@/components/setup-notice";
 import { Button } from "@/components/ui/button";
 import { IconoVolver, ScreenTitle } from "@/components/dashboard/screen-chrome";
@@ -91,13 +90,10 @@ export default async function AbonoDelApartadoDelCliente({
             {/* The owner's screen names the client here; the customer reads who keeps it. */}
             {negocio ? <p className="text-xs text-muted-foreground">{negocio}</p> : null}
           </div>
-
-          {/* QUIÉN APARTÓ, igual que en la ficha del apartado. Encargo del dueño el
-              2026-12-12, y aquí el nombre no choca con nada: el subtítulo de esta pantalla
-              es el del NEGOCIO, no el del cliente -- el cliente lee quién le guarda la
-              mercancía. El porqué de que solo viaje el nombre está en
-              `datos-del-comprador.tsx`. */}
-          {cliente ? <DatosDelComprador nombre={cliente} /> : null}
+          {/* QUIÉN PAGÓ VA DENTRO DE ESTA TARJETA, solo el nombre, como en el frame base del
+              dueño (`2424:23921`). La cédula no viaja en el payload desde la migración `043` y
+              del teléfono quedan 4 dígitos; el porqué entero está en `datos-del-comprador.tsx`.
+              El subtítulo de arriba es el del NEGOCIO y se queda: no es el comprador. */}
           <LayawayPaymentCard
             createdAt={pago.createdAt}
             zona={zona}
@@ -111,6 +107,7 @@ export default async function AbonoDelApartadoDelCliente({
             description={pago.description}
             total={totalDelApartado(l, pago.currency)}
             photoUrl={photoUrl}
+            comprador={cliente ? { nombre: cliente } : undefined}
           />
         </div>
       </div>

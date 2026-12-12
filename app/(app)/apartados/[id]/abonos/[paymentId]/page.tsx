@@ -4,7 +4,6 @@ import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
-import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
 import { formatDocumentId } from "@/lib/format";
 import { telefonoLegible } from "@/lib/phone";
 import { zonaDelNegocio } from "@/lib/format";
@@ -75,7 +74,6 @@ export default async function AbonoDelApartadoPage({
     document_type: string | null;
     whatsapp: string | null;
   } | null;
-  const cliente = datosDelCliente?.name ?? "Cliente";
   const words = layawayWords(country);
   const zona = zonaDelNegocio(country);
   const currency = pago.currency as PriceCurrency;
@@ -103,25 +101,17 @@ export default async function AbonoDelApartadoPage({
       <div className="mx-auto flex w-full max-w-[560px] flex-col gap-6 pt-2 pb-8">
         <div className="flex flex-col gap-1">
           <ScreenTitle>Abono del {words.lower}</ScreenTitle>
-          <p className="text-xs text-muted-foreground">{cliente}</p>
+          {/* EL NOMBRE PEQUEÑO QUE IBA AQUÍ SE FUE A LA TARJETA. Lo dibujaba suelto bajo el
+              título, y ahora «Datos del comprador» lo dice con su cédula y su teléfono, así
+              que escribirlo dos veces era lo mismo que el dueño mandó quitar el 2026-12-12 en
+              la hoja del producto. En la pantalla del CLIENTE ese subtítulo se queda: allí no
+              es el comprador, es el NEGOCIO. */}
         </div>
 
-        {/* QUIÉN APARTÓ. Encargo del dueño el 2026-12-12: «Pantallas de apartado también deben
-            llevar datos del comprador». En la cara del dueño van las tres filas; la del cliente
-            lleva solo el nombre, y el porqué está en `datos-del-comprador.tsx`.
-
-            UN APARTADO NUNCA ES DE MOSTRADOR: `crear_apartado` rechaza al cliente de mostrador
-            (`and not is_walk_in`) y `layaways.client_id` es obligatorio. Así que aquí no existe
-            el caso sin comprador que la ficha de una venta sí tiene, y la tarjeta se dibuja
-            siempre. */}
-        {datosDelCliente ? (
-          <DatosDelComprador
-            nombre={datosDelCliente.name}
-            documento={formatDocumentId(datosDelCliente.document_id, datosDelCliente.document_type)}
-            telefono={datosDelCliente.whatsapp ? telefonoLegible(datosDelCliente.whatsapp) : "—"}
-          />
-        ) : null}
-
+        {/* QUIÉN PAGÓ VA DENTRO DE ESTA TARJETA, encima de las filas y separado por una
+            línea: es la forma del frame base del dueño (`2424:23921`), que él mandó usar
+            también aquí el 2026-12-12 («utiliza esa referencia también para el detalle de
+            abonos»). En SU cara, las tres filas. */}
         <LayawayPaymentCard
           createdAt={pago.created_at}
           zona={zona}
@@ -135,6 +125,15 @@ export default async function AbonoDelApartadoPage({
           description={pago.description}
           total={total}
           photoUrl={photoUrl}
+          comprador={
+            datosDelCliente
+              ? {
+                  nombre: datosDelCliente.name,
+                  documento: formatDocumentId(datosDelCliente.document_id, datosDelCliente.document_type),
+                  telefono: datosDelCliente.whatsapp ? telefonoLegible(datosDelCliente.whatsapp) : "—",
+                }
+              : undefined
+          }
         />
       </div>
     </div>

@@ -13,6 +13,7 @@
 import Image from "next/image";
 import { ImageOff } from "lucide-react";
 import { ChipConTono } from "@/components/dashboard/chip-de-estado";
+import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
 import { alDiaDelPago, formatBs } from "@/lib/exchange-rate/format";
 import { formatDateTime } from "@/lib/format";
 import { percentLabel } from "@/lib/layaways/percent";
@@ -32,6 +33,7 @@ export function LayawayPaymentCard({
   description,
   total,
   photoUrl,
+  comprador,
 }: {
   createdAt: string;
   zona: string;
@@ -46,34 +48,77 @@ export function LayawayPaymentCard({
   // The currency's total, the base of the percentage.
   total: number;
   photoUrl: string | null;
+  /**
+   * WHO PAID. Given, the rows live INSIDE the «Datos del comprador» card, under a separator,
+   * which is the shape of the owner's base frame `2424:23921` -- buyer's data, a line, and the
+   * screen's own rows. He pointed at that frame for this screen too on 2026-12-12: «utiliza esa
+   * referencia también para el detalle de abonos».
+   *
+   * `documento` and `telefono` omitted draw no row, so the client's face carries the name alone.
+   * Left out entirely, the card keeps the plain bordered box it had before, and no caller loses
+   * anything.
+   */
+  comprador?: { nombre: string; documento?: string; telefono?: string };
 }) {
   const metodo = methodLabel(paymentMethod, currency);
   const tecleadoEnBs = entryCurrency === "VES" && entryAmount != null;
+  // The rows, drawn the same whether they sit in the buyer's card or in the bare box.
+  const filas = (
+    <>
+      <Fila rotulo="Fecha">{formatDateTime(createdAt, zona)}</Fila>
+      {isInitial ? (
+        <Fila rotulo="Tipo">
+          <ChipConTono tono="azul">
+            {country === "CO" ? "Al separar" : "Al apartar"}
+          </ChipConTono>
+        </Fila>
+      ) : null}
+      <Fila rotulo="Abonó">
+        <span className="flex flex-col items-end">
+          <span className="font-semibold tabular-nums">
+            {tecleadoEnBs
+              ? formatBs(Number(entryAmount))
+              : formatPriceAmount(amount, currency)}
+          </span>
+          {tecleadoEnBs ? (
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {alDiaDelPago(formatPriceAmount(amount, currency))}
+            </span>
+          ) : null}
+        </span>
+      </Fila>
+      <Fila rotulo="Del total">
+        {total > 0
+          ? `${percentLabel(amount, total)} de ${formatPriceAmount(total, currency)}`
+          : "—"}
+      </Fila>
+      <Fila rotulo="Método de pago">{metodo ?? "Sin registrar"}</Fila>
+      {description ? <Fila rotulo="Descripción">{description}</Fila> : null}
+    </>
+  );
+
   return (
     <>
-      <div className="flex flex-col gap-3 rounded-[14px] border p-4">
-        <Fila rotulo="Fecha">{formatDateTime(createdAt, zona)}</Fila>
-        {isInitial ? (
-          <Fila rotulo="Tipo">
-            <ChipConTono tono="azul">{country === "CO" ? "Al separar" : "Al apartar"}</ChipConTono>
-          </Fila>
-        ) : null}
-        <Fila rotulo="Abonó">
-          <span className="flex flex-col items-end">
-            <span className="font-semibold tabular-nums">
-              {tecleadoEnBs ? formatBs(Number(entryAmount)) : formatPriceAmount(amount, currency)}
-            </span>
-            {tecleadoEnBs ? (
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {alDiaDelPago(formatPriceAmount(amount, currency))}
-              </span>
-            ) : null}
-          </span>
-        </Fila>
-        <Fila rotulo="Del total">{total > 0 ? `${percentLabel(amount, total)} de ${formatPriceAmount(total, currency)}` : "—"}</Fila>
-        <Fila rotulo="Método de pago">{metodo ?? "Sin registrar"}</Fila>
-        {description ? <Fila rotulo="Descripción">{description}</Fila> : null}
-      </div>
+      {comprador ? (
+        <DatosDelComprador
+          nombre={comprador.nombre}
+          documento={comprador.documento}
+          telefono={comprador.telefono}
+        >
+          {/* LA LÍNEA QUE SEPARA AL COMPRADOR DE LO QUE PAGÓ, igual que en el frame base
+              `2424:23921`, donde la tarjeta lleva un separador entre el teléfono y «Fecha».
+              `mt-1` y no un `gap`: la tarjeta junta sus filas sin separación y cada una pone
+              la suya con `py-1.5`. */}
+          <div className="mt-1 mb-2 border-t" />
+          <div className="flex flex-col gap-3">{filas}</div>
+        </DatosDelComprador>
+      ) : (
+        /* SIN COMPRADOR, LA CAJA DE ANTES. Ninguna pantalla la usa hoy, pero quitarla sería
+           cambiar lo que este componente hace para quien lo monte mañana sin esos datos. */
+        <div className="flex flex-col gap-3 rounded-[14px] border p-4">
+          {filas}
+        </div>
+      )}
 
       <div className="flex flex-col gap-2">
         <span className="text-xs text-muted-foreground">Foto</span>
@@ -99,10 +144,18 @@ export function LayawayPaymentCard({
   );
 }
 
-function Fila({ rotulo, children }: { rotulo: string; children: React.ReactNode }) {
+function Fila({
+  rotulo,
+  children,
+}: {
+  rotulo: string;
+  children: React.ReactNode;
+}) {
   return (
     <div className="flex items-start justify-between gap-3">
-      <span className="shrink-0 text-xs leading-5 text-muted-foreground">{rotulo}</span>
+      <span className="shrink-0 text-xs leading-5 text-muted-foreground">
+        {rotulo}
+      </span>
       <span className="text-right text-sm break-words">{children}</span>
     </div>
   );
