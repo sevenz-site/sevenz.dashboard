@@ -5,7 +5,7 @@ import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { readPushSettings, setPushGroup, subscribePush, unsubscribePush, type PushSettings } from "@/app/(app)/profile/push-actions";
+import { readPushSettings, subscribePush, unsubscribePush, type PushSettings } from "@/app/(app)/profile/push-actions";
 import {
   currentEndpoint,
   pushCapability,
@@ -15,17 +15,19 @@ import {
   unsubscribeThisDevice,
   type PushCapability,
 } from "@/lib/push/client";
-import { PUSH_GROUPS, PUSH_GROUP_COPY, type PushGroup } from "@/lib/push/groups";
 import { useGuardiaDeCuentaPausada } from "@/components/dashboard/cuenta-pausada";
 
 // «AVISOS EN ESTE TELÉFONO», the group at the top of Mi negocio › Notificaciones (MS-5,
 // frames 3 and 4 of Figma 2636:42150, approved by the owner on 2026-12-12).
 //
-// TWO KINDS OF SWITCH, and the difference is the point of the frame:
-//   · the main one is THIS DEVICE: turning it on subscribes this phone or computer, turning
-//     it off unsubscribes it; the owner's other devices are not touched;
-//   · the three groups are the BUSINESS's (`owners.push_*`): Rosa turns the closes off once
-//     and they stop on every phone. Hidden while this device is off, as frame 3 says.
+// ONE SWITCH, for THIS DEVICE: on subscribes this phone or computer, off unsubscribes it; the
+// owner's other devices are not touched. Owner's decision of 2026-12-12, «un switch para todos
+// los avisos por teléfono»: it displaces the three per-kind switches (summaries, orders, stock)
+// approved the day before, and every kind of push now goes wherever this is on.
+//
+// TURNING IT OFF IS NOT FINAL. Same decision: «si usuario las apaga, Sevenz empieza a mostrar
+// modal de permiso nuevamente cada vez que accede». The flag set below makes the next openings
+// show the «Recibe avisos» window (push-prompt-dialog.tsx) instead of re-subscribing silently.
 //
 // NOT DRAWN when the browser has no push at all and is not an iPhone that could get it by
 // installing: there is nothing to switch, and the frames draw no state for it. Also not
@@ -35,7 +37,6 @@ export function PushSettingsSection({ onStateChange }: { onStateChange?: (on: bo
   const [settings, setSettings] = useState<PushSettings | null>(null);
   const [endpoint, setEndpoint] = useState<string | null>(null);
   const [busy, start] = useTransition();
-  const [busyGroup, setBusyGroup] = useState<PushGroup | null>(null);
   const guardia = useGuardiaDeCuentaPausada();
 
   useEffect(() => {
@@ -95,25 +96,13 @@ export function PushSettingsSection({ onStateChange }: { onStateChange?: (on: bo
             return;
           }
         }
-        // Remembered here so the Play app's automatic subscription does not undo it.
+        // Remembered here: without it the next opening would re-subscribe silently (the
+        // permission is still granted), and with it, it asks again with the window instead.
         setPushOffHere(true);
         setEndpoint(null);
         setSettings((s) => (s ? { ...s, deviceOn: false } : s));
         toast.success("Avisos en este teléfono desactivados.");
       }
-    });
-  }
-
-  function toggleGroup(group: PushGroup, next: boolean) {
-    if (next && guardia()) return;
-    setBusyGroup(group);
-    void setPushGroup(group, next).then((r) => {
-      setBusyGroup(null);
-      if (r.error) {
-        toast.error(r.error);
-        return;
-      }
-      setSettings((s) => (s ? { ...s, groups: { ...s.groups, [group]: next } } : s));
     });
   }
 
@@ -150,30 +139,6 @@ export function PushSettingsSection({ onStateChange }: { onStateChange?: (on: bo
           En iPhone, los avisos solo llegan si agregas Sevenz a tu pantalla de inicio. Abre Compartir
           › Agregar a inicio.
         </p>
-      ) : null}
-
-      {deviceOn ? (
-        <div className="flex flex-col gap-3 border-l-2 pl-3">
-          {PUSH_GROUPS.map((group) => (
-            <div key={group} className="flex flex-col gap-1">
-              <div className="flex items-start justify-between gap-4">
-                <Label htmlFor={`avisos-telefono-${group}`} className="text-sm font-normal">
-                  {PUSH_GROUP_COPY[group].title}
-                </Label>
-                <div className="flex shrink-0 items-center gap-2">
-                  {busyGroup === group ? <Loader2 className="size-3.5 animate-spin text-muted-foreground" /> : null}
-                  <Switch
-                    id={`avisos-telefono-${group}`}
-                    checked={settings.groups[group]}
-                    onCheckedChange={(next) => toggleGroup(group, next)}
-                    disabled={busyGroup === group}
-                  />
-                </div>
-              </div>
-              <p className="text-xs leading-relaxed text-muted-foreground">{PUSH_GROUP_COPY[group].description}</p>
-            </div>
-          ))}
-        </div>
       ) : null}
     </div>
   );

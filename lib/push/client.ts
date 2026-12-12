@@ -62,9 +62,25 @@ export type DeviceSubscription = { endpoint: string; keys: { p256dh: string; aut
 // Asks for the permission if it was never asked (this is what opens the phone's own dialog,
 // frame 2), then subscribes this browser. Returns null with the permission's answer when
 // there is nothing to save.
-export async function subscribeThisDevice(): Promise<
-  { ok: true; device: DeviceSubscription } | { ok: false; reason: "denied" | "dismissed" | "unsupported" | "error" }
-> {
+type SubscribeResult =
+  | { ok: true; device: DeviceSubscription }
+  | { ok: false; reason: "denied" | "dismissed" | "unsupported" | "error" };
+
+// One subscription at a time. Two calls that overlap (the silent re-subscription of
+// push-prompt-dialog.tsx runs again when its effect re-runs) each found no subscription and each
+// created one, so the owner got two rows for one browser, and the older endpoint failed as
+// «gone» on the next send. Seen in the test of 2026-12-12; the overlapping call now waits for
+// the first.
+let inFlight: Promise<SubscribeResult> | null = null;
+
+export function subscribeThisDevice(): Promise<SubscribeResult> {
+  inFlight ??= subscribeOnce().finally(() => {
+    inFlight = null;
+  });
+  return inFlight;
+}
+
+async function subscribeOnce(): Promise<SubscribeResult> {
   if (pushCapability() === "unsupported" || pushCapability() === "iphone_not_installed") {
     return { ok: false, reason: "unsupported" };
   }

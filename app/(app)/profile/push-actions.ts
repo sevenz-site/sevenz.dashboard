@@ -6,7 +6,6 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { trackServer } from "@/lib/mixpanel-server";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
 import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
-import { PUSH_GROUP_COLUMN, PUSH_GROUPS, isPushGroup, type PushGroup } from "@/lib/push/groups";
 
 // THE OWNER'S PUSH SETTINGS (MS-5, migration 264).
 //
@@ -20,7 +19,6 @@ export type PushDeviceInput = {
 };
 
 export type PushSettings = {
-  groups: Record<PushGroup, boolean>;
   // Whether THIS device (the endpoint the browser holds) is subscribed and live for this
   // owner. null when the browser has no subscription to ask about.
   deviceOn: boolean | null;
@@ -48,20 +46,21 @@ export async function readPushSettings(endpoint: string | null): Promise<PushSet
   } = await supabase.auth.getUser();
   if (!user) return null;
 
-  const [{ data: owner, error }, escribe] = await Promise.all([
-    supabase.from("owners").select("push_summaries, push_orders, push_stock").eq("id", user.id).maybeSingle(),
+  const service = createServiceClient();
+  const [{ error }, escribe] = await Promise.all([
+    // Before 264 runs the table does not exist: no section at all, rather than a switch that
+    // cannot save.
+    service.from("push_subscriptions").select("id", { head: true, count: "exact" }).limit(0),
     puedeEscribir(supabase, user.id),
   ]);
-  // Before 264 runs the columns do not exist: no section at all, rather than three switches
-  // that cannot save.
-  if (error || !owner) {
-    if (error) console.error("[readPushSettings]", error.message);
+  if (error) {
+    console.error("[readPushSettings]", error.message);
     return null;
   }
 
   let deviceOn: boolean | null = null;
   if (endpoint) {
-    const { data: device } = await createServiceClient()
+    const { data: device } = await service
       .from("push_subscriptions")
       .select("id")
       .eq("endpoint", endpoint)
@@ -72,11 +71,6 @@ export async function readPushSettings(endpoint: string | null): Promise<PushSet
   }
 
   return {
-    groups: {
-      summaries: owner.push_summaries !== false,
-      orders: owner.push_orders !== false,
-      stock: owner.push_stock !== false,
-    },
     deviceOn,
     paused: !escribe,
   };
@@ -140,29 +134,6 @@ export async function unsubscribePush(endpoint: string): Promise<{ error: string
     return { error: "No pudimos apagar los avisos. Intenta de nuevo." };
   }
   trackServer("Push Disabled", user.id, { entry_point: "settings" }, user.email);
-  revalidatePath("/profile");
-  return { error: null };
-}
-
-export async function setPushGroup(group: PushGroup, on: boolean): Promise<{ error: string | null }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Sesión expirada, vuelve a entrar." };
-  if (!isPushGroup(group) || !PUSH_GROUPS.includes(group)) return { error: "Opción no válida." };
-  if (on && !(await puedeEscribir(supabase, user.id))) return { error: MENSAJE_CUENTA_PAUSADA };
-
-  const { error } = await supabase
-    .from("owners")
-    .update({ [PUSH_GROUP_COLUMN[group]]: on })
-    // Explicit, as CLAUDE.md asks, though RLS already limits it to his own row.
-    .eq("id", user.id);
-  if (error) {
-    console.error("[setPushGroup]", error.message);
-    return { error: "No pudimos guardar tu preferencia. Intenta de nuevo." };
-  }
-  trackServer("Push Group Changed", user.id, { push_group: group, enabled: on }, user.email);
   revalidatePath("/profile");
   return { error: null };
 }

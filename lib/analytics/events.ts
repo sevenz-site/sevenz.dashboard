@@ -627,7 +627,6 @@ export type EventProps = {
   "Push Opened": { kind: string; push_group: string };
   "Push Enabled": { source: "web" | "play"; entry_point: "prompt_modal" | "settings" | "auto" };
   "Push Disabled": { entry_point: "settings" };
-  "Push Group Changed": { push_group: "summaries" | "orders" | "stock"; enabled: boolean };
   "Push Prompt Answered": { answer: "activate" | "not_now" | "understood"; permission: "granted" | "denied" | "default" | "not_asked" };
   "Install Banner Shown": { mode: "prompt" | "steps" };
   "Install Prompt Result": { outcome: "accepted" | "dismissed" };

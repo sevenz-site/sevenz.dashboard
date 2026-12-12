@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { track } from "@/lib/mixpanel";
 import { subscribePush } from "@/app/(app)/profile/push-actions";
-import { pushCapability, pushOffHere, pushSource, subscribeThisDevice } from "@/lib/push/client";
+import { pushCapability, pushOffHere, pushSource, setPushOffHere, subscribeThisDevice } from "@/lib/push/client";
 import { installSource } from "@/lib/install-source";
 import { useCuentaPausada } from "@/components/dashboard/cuenta-pausada";
 
@@ -37,9 +37,13 @@ import { useCuentaPausada } from "@/components/dashboard/cuenta-pausada";
 //
 // NOT SHOWN, and why:
 //   · granted and subscribed: there is nothing to ask. Granted but not subscribed (the Play app,
-//     or lost site data) subscribes silently, as he already said yes;
-//   · he switched push off on this device himself in Mi negocio (`pushOffHere`): that is an
-//     answer, not a missing one;
+//     or lost site data) subscribes silently, as he already said yes -- UNLESS he switched push
+//     off here himself in Mi negocio (`pushOffHere`). Then it asks again with this window, each
+//     opening, until he says yes: owner's decision of 2026-12-12, «si usuario las apaga, Sevenz
+//     empieza a mostrar modal de permiso nuevamente cada vez que accede». It displaces the rule
+//     of earlier that day, which took switching off as a final answer and never asked again.
+//     «Activar» then subscribes straight away, with no question from the phone: the permission
+//     was never taken back, only the subscription;
 //   · an iPhone without Sevenz on the home screen: no answer there can make push arrive; the
 //     install banner is what helps;
 //   · a paused account, which cannot switch anything on (rule of 2026-12-03);
@@ -63,8 +67,7 @@ export function PushPromptDialog({ otherDialogOpen }: { otherDialogOpen: boolean
     } catch {}
     const capability = pushCapability();
 
-    if (capability === "granted") {
-      if (pushOffHere()) return;
+    if (capability === "granted" && !pushOffHere()) {
       void (async () => {
         const reg = await navigator.serviceWorker.getRegistration();
         if (await reg?.pushManager.getSubscription()) return;
@@ -73,12 +76,12 @@ export function PushPromptDialog({ otherDialogOpen }: { otherDialogOpen: boolean
       })();
       return;
     }
-    if (asked || pushOffHere()) return;
-    if (capability === "default" || capability === "denied") {
+    if (asked) return;
+    if (capability === "default" || capability === "denied" || capability === "granted") {
       try {
         window.sessionStorage.setItem(ASKED_KEY, "1");
       } catch {}
-      const next: Mode = capability === "default" ? "ask" : "blocked";
+      const next: Mode = capability === "denied" ? "blocked" : "ask";
       // Deferred a tick: the answer comes from the browser, read here once after mount.
       queueMicrotask(() => setMode(next));
     }
@@ -100,7 +103,11 @@ export function PushPromptDialog({ otherDialogOpen }: { otherDialogOpen: boolean
       setMode(null);
       const saved = await subscribePush(r.device, pushSource(), "prompt_modal");
       if (saved.error) toast.error(saved.error);
-      else toast.success("Listo, te llegarán avisos en este teléfono.");
+      else {
+        // Back on: from now on a lost subscription comes back silently again.
+        setPushOffHere(false);
+        toast.success("Listo, te llegarán avisos en este teléfono.");
+      }
     });
   }
 

@@ -1,33 +1,9 @@
-// THE THREE PUSH SWITCHES (owner's decision of 2026-12-11, «Tres grupos»; frame 3 of the
-// Figma section 2636:42150). Shared by the sender, the server actions and the Mi negocio
-// screen, so the three can never disagree about which column a group lives in.
-
+// THE KINDS OF PUSH, grouped for analytics (`push_group` on `Push Sent` and `Push Opened`).
+//
+// They were three switches until 2026-12-12 (owner's decision of 2026-12-11, «Tres grupos»).
+// That day he changed it: «cambiemos mi decisión a que sea un switch para todos los avisos por
+// teléfono». So the group no longer decides whether a push goes out -- the one switch per
+// device does -- and the columns `owners.push_summaries/push_orders/push_stock` of migration
+// 264 are no longer read or written. They stay in the table, unused: dropping them is a
+// migration of its own, for nothing in return.
 export type PushGroup = "summaries" | "orders" | "stock";
-
-export const PUSH_GROUPS: readonly PushGroup[] = ["summaries", "orders", "stock"];
-
-export const PUSH_GROUP_COLUMN: Record<PushGroup, "push_summaries" | "push_orders" | "push_stock"> = {
-  summaries: "push_summaries",
-  orders: "push_orders",
-  stock: "push_stock",
-};
-
-// Copy from frame 3, word for word.
-export const PUSH_GROUP_COPY: Record<PushGroup, { title: string; description: string }> = {
-  summaries: {
-    title: "Resumen y cierres",
-    description: "Cada mañana, lo que tienes por cobrar. Al final del día, de la semana y del mes, cómo te fue.",
-  },
-  orders: {
-    title: "Pedidos y avisos que no llegaron",
-    description: "Al momento: un pedido nuevo de tu catálogo, o un WhatsApp que no le llegó a un cliente.",
-  },
-  stock: {
-    title: "Productos agotados y libreta",
-    description: "Una vez al día, los productos que se agotaron. Y cuando tu libreta termina de procesarse.",
-  },
-};
-
-export function isPushGroup(value: unknown): value is PushGroup {
-  return value === "summaries" || value === "orders" || value === "stock";
-}

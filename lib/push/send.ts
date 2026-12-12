@@ -2,7 +2,7 @@ import "server-only";
 import { sendNotification, setVapidDetails, WebPushError } from "web-push";
 import { createServiceClient } from "@/lib/supabase/service";
 import { trackServer } from "@/lib/mixpanel-server";
-import { PUSH_GROUP_COLUMN, type PushGroup } from "@/lib/push/groups";
+import type { PushGroup } from "@/lib/push/groups";
 
 // SENDING A PUSH TO EVERY PHONE OF ONE BUSINESS (MS-5, migration 264).
 //
@@ -29,7 +29,7 @@ export type PushMessage = {
   tag?: string;
 };
 
-export type PushResult = { sent: number; failed: number; gone: number; skipped?: "group_off" | "no_devices" | "no_keys" };
+export type PushResult = { sent: number; failed: number; gone: number; skipped?: "no_devices" | "no_keys" };
 
 let configured: boolean | null = null;
 
@@ -54,20 +54,8 @@ export async function sendPushToOwner(ownerId: string, message: PushMessage): Pr
     if (!configure()) return { ...result, skipped: "no_keys" };
     const supabase = createServiceClient();
 
-    const column = PUSH_GROUP_COLUMN[message.group];
-    const { data: owner, error: ownerError } = await supabase
-      .from("owners")
-      .select(column)
-      .eq("id", ownerId)
-      .maybeSingle();
-    if (ownerError) {
-      console.error("[push] owners:", ownerError.message);
-      return result;
-    }
-    // A missing column (264 not run) reads as undefined: treated as off, so nothing is sent
-    // from code that ran ahead of its migration.
-    if ((owner as Record<string, unknown> | null)?.[column] !== true) return { ...result, skipped: "group_off" };
-
+    // No per-kind switch: since 2026-12-12 every kind goes to every live device of the owner,
+    // and the one switch per device (Mi negocio) is what decides. See lib/push/groups.ts.
     const { data: devices, error } = await supabase
       .from("push_subscriptions")
       .select("id, endpoint, p256dh, auth")
