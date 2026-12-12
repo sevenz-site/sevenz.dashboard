@@ -27,6 +27,8 @@ import {
 } from "@/app/(app)/productos/actions";
 import { contextoParaMonto } from "@/app/(app)/ventas/actions";
 import { DuplicateProductNameDialog } from "@/components/dashboard/duplicate-product-name-dialog";
+import { BelowCostDialog } from "@/components/dashboard/below-cost-dialog";
+import { pricesBelowCost, type BelowCostPrice } from "@/lib/products/below-cost";
 import { BolivarHint } from "@/components/dashboard/bolivar-hint";
 import type { BolivarRates } from "@/lib/products/price";
 import {
@@ -285,23 +287,66 @@ export function QuickProductSheet({
       return String(Math.max(1, actual + delta));
     });
 
+  // The inventory's «−» and «+» (see the field). Reads what is typed with the same parser as the
+  // save, so «1.250» kilos is 1250 and «2,5» is two and a half, and writes it back with the comma.
+  const pasoInventario = (delta: number) =>
+    setInventario((prev) => {
+      const actual = prev.trim() === "" ? null : parseTypedAmount(prev.trim());
+      if (actual == null) return delta > 0 ? "1" : prev;
+      return formatAmountForInput(Math.max(0, Math.round((actual + delta) * 1000) / 1000));
+    });
+
   // A REPEATED NAME IS WARNED ABOUT, NEVER REFUSED (owner's request of 2026-11-15), the
   // same dialog as the product wizard. Here it also catches the case the comment below
   // describes: a save whose answer was lost, retried, would have made a second copy.
   const [repetido, setRepetido] = useState(false);
+  // A PRICE BELOW COST ASKS BEFORE SAVING (owner's request of 2026-12-11, `lib/products/below-cost.ts`).
+  // Non-null while the dialog is open: the prices that lose, as the dialog lists them.
+  const [perdidas, setPerdidas] = useState<BelowCostPrice[] | null>(null);
 
   function intentarGuardar() {
     // EDITING DOES NOT ASK ABOUT A REPEATED NAME: the product wizard only asks when creating,
     // which is what the owner asked for («cuando se crea un producto repetido»), and this
     // product already exists under this name.
     if (editando) {
-      guardar();
+      revisarCostoYGuardar();
       return;
     }
     setError(null);
     startTransition(async () => {
       if (await productNameTaken(nombre)) {
         setRepetido(true);
+        return;
+      }
+      revisarCostoYGuardar();
+    });
+  }
+
+  // AFTER THE NAME, BEFORE THE SAVE: the second question, so a repeated name and a loss are asked
+  // one after the other and «Crear igual» does not skip this one. Asked when editing too: the
+  // owner chose «Crear producto / Editar producto». The price compared is the one typed here, and
+  // the campaigns ticked in the sheet's own block (he chose «También con la promoción»).
+  function revisarCostoYGuardar() {
+    setError(null);
+    startTransition(async () => {
+      // A cost in another currency than the price needs the rate (dollar and euro excepted, read
+      // as the same number). The sheet asks for it on opening; if that answer is not in yet, it
+      // is asked for here. With no rate the margin is unknown and nothing is said.
+      const rates =
+        ratesHoy ??
+        (costoNumero != null && costoMoneda !== moneda ? ((await contextoParaMonto())?.rates ?? null) : null);
+      const losses = pricesBelowCost({
+        cost: costoNumero,
+        costCurrency: costoNumero != null ? costoMoneda : null,
+        prices: unitario > 0 ? [{ tier: "retail", currency: moneda, price: unitario }] : [],
+        promos: promos.flatMap((p) => {
+          const g = groupOf(p, promoChoices.find((c) => c.promotionId === p.id));
+          return g ? [{ name: p.name, percent: g.percent, wholesalePercent: g.wholesalePercent, startsOn: p.startsOn }] : [];
+        }),
+        rates,
+      });
+      if (losses.length > 0) {
+        setPerdidas(losses);
         return;
       }
       guardar();
@@ -646,15 +691,47 @@ export function QuickProductSheet({
           {delCatalogo ? null : (
             <div className="flex flex-col gap-1">
               <Label htmlFor="qp-inventario">Cantidad en inventario (opcional)</Label>
-              <Input
-                id="qp-inventario"
-                value={inventario}
-                onChange={(e) => setInventario(e.target.value.replace(/[^0-9,]/g, "").slice(0, 12))}
-                inputMode="decimal"
-                placeholder="Sin contar"
-                aria-invalid={inventarioMal}
-                className="h-10 text-base md:text-sm"
-              />
+              {/* THE SAME CONTROL AS «¿Cuántas unidades compra?» right above it: «−», the typed
+                  field, «+». Owner's request of 2026-12-11: «debe ser igual que "¿Cuántas
+                  unidades compra?", es decir con botón "-" y "+" a los lados del input, el input
+                  también debe permitir tipearse». What differs, and why:
+                  - «−» stops at 0, not at 1: a product can be counted with none left.
+                  - It never empties the field: empty means «sin contar», and only typing does
+                    that, so a tap cannot turn a counted product into an uncounted one.
+                  - From empty, «+» writes 1 and «−» is off: there is nothing to take one from.
+                  - Decimals survive a tap (2,5 kilos + 1 = 3,5), written with the comma. */}
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="size-10 shrink-0"
+                  aria-label="Quitar una del inventario"
+                  disabled={inventarioParsed == null || inventarioParsed <= 0}
+                  onClick={() => pasoInventario(-1)}
+                >
+                  <Minus className="size-4" aria-hidden="true" />
+                </Button>
+                <input
+                  id="qp-inventario"
+                  value={inventario}
+                  onChange={(e) => setInventario(e.target.value.replace(/[^0-9,]/g, "").slice(0, 12))}
+                  inputMode="decimal"
+                  placeholder="Sin contar"
+                  aria-invalid={inventarioMal}
+                  className="flex h-10 min-w-0 flex-1 items-center justify-center rounded-md border bg-transparent text-center text-base tabular-nums outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="size-10 shrink-0"
+                  aria-label="Agregar una al inventario"
+                  onClick={() => pasoInventario(1)}
+                >
+                  <Plus className="size-4" aria-hidden="true" />
+                </Button>
+              </div>
               <p className="text-xs text-muted-foreground">
                 Cuántas tienes antes de esta venta. Lo que vendas se descuenta de aquí.
               </p>
@@ -708,6 +785,18 @@ export function QuickProductSheet({
         nameInputId="qp-nombre"
         onCreateAnyway={() => {
           setRepetido(false);
+          revisarCostoYGuardar();
+        }}
+      />
+      <BelowCostDialog
+        open={perdidas != null}
+        losses={perdidas ?? []}
+        cost={costoNumero}
+        costCurrency={costoMoneda}
+        confirmLabel={editando ? "Guardar así" : "Agregar así"}
+        onCancel={() => setPerdidas(null)}
+        onConfirm={() => {
+          setPerdidas(null);
           guardar();
         }}
       />

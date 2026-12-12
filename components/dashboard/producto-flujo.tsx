@@ -53,6 +53,8 @@ import { TarjetaDePublicacion } from "@/components/dashboard/product-detail-rows
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { PRODUCT_PHOTO_BOX, ProductPhoto } from "@/components/product-photo";
 import { DuplicateProductNameDialog } from "@/components/dashboard/duplicate-product-name-dialog";
+import { BelowCostDialog } from "@/components/dashboard/below-cost-dialog";
+import { pricesBelowCost, type BelowCostPrice, type PriceToCheck } from "@/lib/products/below-cost";
 import {
   createProduct,
   codigosDelProducto,
@@ -63,7 +65,7 @@ import {
 } from "@/app/(app)/productos/actions";
 import { BarcodeField } from "@/components/barcode/barcode-field";
 import { PromoNewProductField } from "@/components/dashboard/promo-new-product-field";
-import { changedChoices, initialChoices, verifyLine, type NewProductPromo, type NewProductPromoChoice } from "@/lib/promotions/new-product";
+import { changedChoices, groupOf, initialChoices, verifyLine, type NewProductPromo, type NewProductPromoChoice } from "@/lib/promotions/new-product";
 import { BolivarHint } from "@/components/dashboard/bolivar-hint";
 import { useBarcodeScanner } from "@/components/barcode/scanner-provider";
 import type { ProductRow } from "@/lib/products/catalog";
@@ -778,7 +780,7 @@ export function ProductoFlujo({
 
   function save() {
     if (editing) {
-      guardar();
+      revisarCostoYGuardar();
       return;
     }
     setError(null);
@@ -787,8 +789,56 @@ export function ProductoFlujo({
         setRepetido(true);
         return;
       }
-      guardar();
+      revisarCostoYGuardar();
     });
+  }
+
+  // A PRICE BELOW COST ASKS BEFORE SAVING (owner's request of 2026-12-11, «Hoja rápida y
+  // catálogo», `lib/products/below-cost.ts`). Until that day this screen only painted the
+  // «pierdes» line of step 2/4 red and saved without asking; that line stays.
+  //
+  // THE PRICES CHECKED ARE THE ONES STEP 2/4 MEASURES, by the same rule as its margin line: each
+  // tier that is on, its base, a mirror (which carries the base's number) and a currency typed by
+  // hand. A currency following the rate is left out, as it is there, so the dialog never warns
+  // about a price the margin line says gains. Both tiers, wholesale with its own campaign %.
+  // Asked when editing too (the owner named «Editar producto»), after the repeated-name dialog.
+  const [perdidas, setPerdidas] = useState<BelowCostPrice[] | null>(null);
+
+  function preciosParaRevisar(): PriceToCheck[] {
+    const out: PriceToCheck[] = [];
+    for (const tier of ["retail", "wholesale"] as const) {
+      if (tier === "retail" ? !ventaRetail : !ventaWholesale) continue;
+      const base = currencies[tier][0];
+      const precioBase = toNum(tier === "retail" ? priceRetail : priceWholesale);
+      for (const c of currencies[tier]) {
+        const precio =
+          c === base || (!estaDesvinculada(fixed[tier], c) && espejo[tier].includes(c))
+            ? precioBase
+            : estaDesvinculada(fixed[tier], c)
+              ? parseTypedAmount(fixed[tier][c] ?? "")
+              : null;
+        if (precio != null && precio > 0) out.push({ tier, currency: c, price: precio });
+      }
+    }
+    return out;
+  }
+
+  function revisarCostoYGuardar() {
+    const losses = pricesBelowCost({
+      cost: costUsable ? costNumber : null,
+      costCurrency: costUsable ? costCurrency : null,
+      prices: preciosParaRevisar(),
+      promos: promos.flatMap((p) => {
+        const g = groupOf(p, promoChoices.find((c) => c.promotionId === p.id));
+        return g ? [{ name: p.name, percent: g.percent, wholesalePercent: g.wholesalePercent, startsOn: p.startsOn }] : [];
+      }),
+      rates,
+    });
+    if (losses.length > 0) {
+      setPerdidas(losses);
+      return;
+    }
+    guardar();
   }
 
   function guardar() {
@@ -913,12 +963,15 @@ export function ProductoFlujo({
               <BarcodeField values={codigos} onChange={setCodigos} idPrefix="producto_codigo" optional />
             ) : null}
 
-            {/* «Disponible en inventario», no «Cantidad»: el frame lo renombró el
-                2026-10-10 y la palabra nueva dice de qué cantidad habla. Sin
-                sufijo de unidad, porque el campo «Unidad» ya no existe. */}
+            {/* «Cantidad en inventario» since 2026-12-11, owner's request: «Cambiar nombre de
+                input "Disponible en inventario" por "Cantidad en inventario"». It displaces the
+                frame's rename of 2026-10-10 («Disponible en inventario», chosen because it said
+                which quantity it was); «en inventario» still says it, and it now reads the same
+                as the quick sheet's field. Sin sufijo de unidad, porque el campo «Unidad» ya no
+                existe. */}
             <Stepper
               id="producto_cantidad"
-              label="Disponible en inventario"
+              label="Cantidad en inventario"
               value={stock}
               onChange={cambiarStock}
               /* EL TECHO SE DICE ANTES DE CHOCAR CON ÉL. Pedido por el dueño el
@@ -1338,6 +1391,24 @@ export function ProductoFlujo({
         nameInputId="producto_nombre"
         onCreateAnyway={() => {
           setRepetido(false);
+          revisarCostoYGuardar();
+        }}
+      />
+
+      <BelowCostDialog
+        open={perdidas != null}
+        losses={perdidas ?? []}
+        cost={costUsable ? costNumber : null}
+        costCurrency={costUsable ? costCurrency : null}
+        confirmLabel={editing ? "Guardar así" : "Crear así"}
+        bothTiers={ventaRetail && ventaWholesale}
+        // «Cambiar precio» takes him to the prices: the dialog comes on 4/4, they live on 2/4.
+        onCancel={() => {
+          setPerdidas(null);
+          setPaso(2);
+        }}
+        onConfirm={() => {
+          setPerdidas(null);
           guardar();
         }}
       />
@@ -1470,7 +1541,7 @@ function PublishCheck({
   );
 }
 
-// UN CONTADOR CON SUS DOS BOTONES. Lo usan «Disponible en inventario» y
+// UN CONTADOR CON SUS DOS BOTONES. Lo usan «Cantidad en inventario» y
 // «Precio al mayor a partir de cantidad», que son el mismo control.
 // SI EL TENDERO ROMPIO LA CADENA DE ESTA MONEDA.
 //
@@ -2509,7 +2580,7 @@ function Verifica({
     <div className="flex flex-col gap-4">
       <div className="flex flex-col">
         <FilaDeRepaso nombre="Nombre del producto" valor={nombre.trim() || SIN_DATO} />
-        <FilaDeRepaso nombre="Disponible en inventario" valor={stock.trim() || SIN_DATO} />
+        <FilaDeRepaso nombre="Cantidad en inventario" valor={stock.trim() || SIN_DATO} />
         <FilaDeRepaso
           nombre="Costo"
           // FORMATTED AS MONEY, as the frame writes it (`$000.00`) and as
