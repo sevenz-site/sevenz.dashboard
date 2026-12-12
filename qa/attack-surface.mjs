@@ -599,6 +599,9 @@ export const MANIFEST = {
     "app/(app)/clients/[id]/actions.ts#trashClient": "atacada",
     "app/(app)/clients/[id]/actions.ts#unflagClient": "atacada",
     "app/(app)/clients/[id]/actions.ts#updateClient": "atacada",
+    // 6ca66e3 (2026-12-11): the long-press menu of the client lists reads the client by an id
+    // from the browser; `.eq("owner_id")` in the action, attacked with B's client.
+    "app/(app)/clients/[id]/actions.ts#clientMenuData": "atacada",
     "app/(app)/clients/nuevo/actions.ts#permisoDelNumero": "atacada",
     "app/(app)/clients/nuevo/actions.ts#registrarCliente": "atacada",
     "app/(app)/clients/nuevo/actions.ts#validarCliente": "atacada",
@@ -635,6 +638,8 @@ export const MANIFEST = {
     "app/(app)/productos/actions.ts#promocionesParaProductoNuevo": "atacada",
     "app/(app)/productos/promociones/actions.ts#savePromotion": "atacada",
     "app/(app)/productos/promociones/actions.ts#endPromotion": "atacada",
+    // 6ca66e3 (2026-12-11): «Eliminar» from the promotion's ⋮ menu, by an id from the browser.
+    "app/(app)/productos/promociones/actions.ts#deletePromotion": "atacada",
     "app/(app)/productos/ordenes/actions.ts#descartarPedido": "atacada",
     "app/(app)/productos/ordenes/actions.ts#quitarLineaDelPedido": "atacada",
     "app/(app)/productos/ordenes/actions.ts#quitarMonedaDelPedido": "atacada",

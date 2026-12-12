@@ -240,6 +240,9 @@ try {
   ctx.promoA = await nuevaPromo(A.id, "Promoción de A", 0, 7, true, ctx.pA);
   ctx.promoB = await nuevaPromo(B.id, "Promoción de B", 0, 7, true, ctx.pB);
   ctx.promoA2 = await nuevaPromo(A.id, "Promoción futura de A", 60, 67, false, ctx.pA);
+  // Only for the control of `deletePromotion`: scheduled, so it was never used and can be deleted,
+  // and far enough ahead not to overlap the campaigns `savePromotion` writes.
+  ctx.promoA3 = await nuevaPromo(A.id, "Promoción para eliminar de A", 150, 157, false, ctx.pA);
   const promoBase = (extra) => ({ name: "ZZ promo", bannerPath: null, startsOn: dia(60), endsOn: dia(67), extendedUntil: null, groups: [{ percent: 15, wholesalePercent: null, allProducts: false, productIds: [ctx.pA] }], channels: { catalogCash: true, catalogCredit: true, saleCash: true, saleCredit: true }, ...extra });
   ctx.catA2 = (await svc.from("product_categories").insert({ owner_id: A.id, name: "Categoría de A para borrar" }).select("id").single()).data?.id;
   ctx.mA = ctx.mA.id; ctx.codigoB = ctx.mB.transaction_code; ctx.mB = ctx.mB.id;
@@ -391,6 +394,9 @@ try {
       clave: P(k), fase: 2, ataques: [["con el id de B", A.cookie, () => [ctx[b]]]], control: a ? [A.cookie, () => [ctx[a]]] : null, hermana: a ? null : P("clients/[id]/actions.ts#trashClient"), sinControl: a ? null : "borra para siempre; su control es trashClient (mismo argumento)",
     })),
     { clave: P("clients/[id]/actions.ts#setClientProfilePicture"), fase: 2, ataques: [["con el cliente de B", A.cookie, () => [ctx.cB, `${A.id}/zz.png`]]], control: [A.cookie, () => [ctx.cA, null]] },
+    // 6ca66e3 (2026-12-11): what the long-press menu of the client lists reads. A read by id, so
+    // besides the leak filter the verdict is that it answers «not found» for B's client.
+    { clave: P("clients/[id]/actions.ts#clientMenuData"), fase: 2, ataques: [["abre el menú del cliente de B", A.cookie, () => [ctx.cB]], ["un anónimo lo abre", null, () => [ctx.cB]]], juzgar: (r) => r.status !== 200 || r.valor instanceof Error || r.valor?.ok === false, control: [A.cookie, () => [ctx.cA]], exito: (r) => funciono(r) && r.valor?.ok === true && r.valor.client?.id === ctx.cA },
     { clave: P("clients/[id]/actions.ts#setClientWhatsappNotices"), fase: 2, ataques: [["con el cliente de B", A.cookie, () => [ctx.cB, true]]], control: [A.cookie, () => [ctx.cA, false]] },
     { clave: P("dashboard/actions.ts#guardarWhatsappDeCliente"), fase: 2, ataques: [["con el cliente de B", A.cookie, () => [ctx.cB, "04121110000"]]], control: [A.cookie, () => [ctx.cA, "04121110000"]] },
     { clave: P("clients/[id]/actions.ts#updateClient"), fase: 2, ataques: [["con el cliente de B", A.cookie, () => [null, fd({ client_id: ctx.cB, name: "HACKED", whatsapp: "", document_id: "34567890", document_type: "V", address: "" })]]], control: [A.cookie, () => [null, fd({ client_id: ctx.cA, name: "Cliente de A", whatsapp: "", document_id: "34567890", document_type: "V", address: "" })]] },
@@ -481,6 +487,9 @@ try {
       ["crea una promoción con owner_id de B", A.cookie, () => [promoBase({ owner_id: B.id, startsOn: dia(120), endsOn: dia(127) })]],
     ], control: [A.cookie, () => [promoBase({ id: ctx.promoA2 })]] },
     { clave: P("productos/promociones/actions.ts#endPromotion"), fase: 2, orden: 40, ataques: [["finaliza la promoción de B", A.cookie, () => [ctx.promoB]]], control: [A.cookie, () => [ctx.promoA]] },
+    // 6ca66e3 (2026-12-11): «Eliminar» in the promotion's ⋮ menu. B's promotion is in fotoB, so a
+    // deleted one shows as «B cambió en la base»; the control deletes A's own scheduled one.
+    { clave: P("productos/promociones/actions.ts#deletePromotion"), fase: 2, ataques: [["elimina la promoción de B", A.cookie, () => [ctx.promoB]]], control: [A.cookie, () => [ctx.promoA3]], exito: (r) => funciono(r) && r.valor?.ok === true },
     { clave: P("productos/actions.ts#eliminarCategoria"), fase: 2, ataques: [["elimina la categoría de B", A.cookie, () => [ctx.catB]]], control: [A.cookie, () => [ctx.catA2]] },
     ...[["actions.ts#getNotifications"], ["actions.ts#getUnreadNotificationCount"], ["actions.ts#completeOnboarding"], ["productos/actions.ts#getOrCreateCatalogLink"], ["ventas/actions.ts#resolverMostrador"],
         ["profile/actions.ts#registrarPreguntaAvisos"], ["profile/actions.ts#registrarAvisoDelResumen"],
