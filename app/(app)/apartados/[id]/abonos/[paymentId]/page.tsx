@@ -4,6 +4,9 @@ import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
+import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
+import { formatDocumentId } from "@/lib/format";
+import { telefonoLegible } from "@/lib/phone";
 import { zonaDelNegocio } from "@/lib/format";
 import { LayawayPaymentCard } from "@/components/layaways/layaway-payment-card";
 import { layawayWords } from "@/lib/layaways/naming";
@@ -45,7 +48,9 @@ export default async function AbonoDelApartadoPage({
 
   const { data: apartado } = await supabase
     .from("layaways")
-    .select("id, status, clients(name), owners(country)")
+    // `document_id`, `document_type` y `whatsapp` son para «Datos del comprador» (encargo del
+    // dueño, 2026-12-12). En SU cara van las tres filas, como en la ficha de una transacción.
+    .select("id, status, clients(name, document_id, document_type, whatsapp), owners(country)")
     .eq("id", id)
     .eq("owner_id", user.id)
     .is("deleted_at", null)
@@ -64,7 +69,13 @@ export default async function AbonoDelApartadoPage({
   if (!pago) notFound();
 
   const country = (apartado.owners as unknown as { country: string | null } | null)?.country ?? null;
-  const cliente = (apartado.clients as unknown as { name: string } | null)?.name ?? "Cliente";
+  const datosDelCliente = apartado.clients as unknown as {
+    name: string;
+    document_id: string | null;
+    document_type: string | null;
+    whatsapp: string | null;
+  } | null;
+  const cliente = datosDelCliente?.name ?? "Cliente";
   const words = layawayWords(country);
   const zona = zonaDelNegocio(country);
   const currency = pago.currency as PriceCurrency;
@@ -94,6 +105,22 @@ export default async function AbonoDelApartadoPage({
           <ScreenTitle>Abono del {words.lower}</ScreenTitle>
           <p className="text-xs text-muted-foreground">{cliente}</p>
         </div>
+
+        {/* QUIÉN APARTÓ. Encargo del dueño el 2026-12-12: «Pantallas de apartado también deben
+            llevar datos del comprador». En la cara del dueño van las tres filas; la del cliente
+            lleva solo el nombre, y el porqué está en `datos-del-comprador.tsx`.
+
+            UN APARTADO NUNCA ES DE MOSTRADOR: `crear_apartado` rechaza al cliente de mostrador
+            (`and not is_walk_in`) y `layaways.client_id` es obligatorio. Así que aquí no existe
+            el caso sin comprador que la ficha de una venta sí tiene, y la tarjeta se dibuja
+            siempre. */}
+        {datosDelCliente ? (
+          <DatosDelComprador
+            nombre={datosDelCliente.name}
+            documento={formatDocumentId(datosDelCliente.document_id, datosDelCliente.document_type)}
+            telefono={datosDelCliente.whatsapp ? telefonoLegible(datosDelCliente.whatsapp) : "—"}
+          />
+        ) : null}
 
         <LayawayPaymentCard
           createdAt={pago.created_at}

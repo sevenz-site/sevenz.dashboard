@@ -106,25 +106,41 @@ export function FotoDeLaLinea({
               />
             ) : null}
 
-            <dl className="flex flex-col gap-1.5">
-              {producto.unit ? (
+            {/* EL CHIP VA SOLO, SIN RÓTULO, como en la ficha entera del producto
+                (`product-detail.tsx`, bajo el nombre) y como en las otras seis
+                pantallas que lo dibujan. NINGUNA le pone etiqueta, y esta no
+                debía ser la excepción.
+
+                Tenía una fila de `<dl>` rotulada «Disponible» con el chip al
+                lado, y el dueño lo reportó el 2026-12-12 porque la palabra
+                salía dos veces: «Disponible — Disponible: 19».
+
+                Y EL DUPLICADO ERA LO MENOS GRAVE. El chip cambia de palabra con
+                el estado, el rótulo no: en un producto agotado la fila decía
+                «Disponible — Agotado: 0», que se contradice a sí misma, y en uno
+                que nadie cuenta, «Disponible — Sin cantidad anotada». Quitar el
+                rótulo arregla los tres de una vez; cambiarlo por otra palabra
+                solo habría tapado el primero.
+
+                `StockBadge` Y NO UN CHIP PROPIO: ya decide el texto y el tono de
+                cada estado, y distingue «sin contar» de cero -- un producto cuyo
+                inventario nunca se abrió no está agotado. Copiarlo aquí es justo
+                lo que la regla de los valores visuales compartidos existe para
+                evitar. */}
+            <StockBadge quantity={producto.stock} threshold={producto.umbralDeStock} />
+
+            {/* «Unidad» SE QUEDA Y SIGUE SIENDO CONDICIONAL. La lista entera se
+                dibujaba aunque el producto no tuviera unidad, porque el chip la
+                sostenía; ahora que el chip salió, sin esta guarda quedaría un
+                `<dl>` vacío con su separación. */}
+            {producto.unit ? (
+              <dl className="flex flex-col gap-1.5">
                 <div className="flex items-baseline justify-between gap-4 py-1">
                   <dt className="text-xs leading-4 text-muted-foreground">Unidad</dt>
                   <dd className="text-sm leading-5">{producto.unit}</dd>
                 </div>
-              ) : null}
-              <div className="flex items-baseline justify-between gap-4 py-1">
-                <dt className="text-xs leading-4 text-muted-foreground">Disponible</dt>
-                <dd className="text-sm leading-5">
-                  {/* `StockBadge` Y NO UN CHIP PROPIO: ya decide el texto y el
-                      tono de cada estado, y distingue «sin contar» de cero --
-                      un producto cuyo inventario nunca se abrió no está
-                      agotado. Copiarlo aquí es justo lo que la regla de los
-                      valores visuales compartidos existe para evitar. */}
-                  <StockBadge quantity={producto.stock} threshold={producto.umbralDeStock} />
-                </dd>
-              </div>
-            </dl>
+              </dl>
+            ) : null}
 
             {producto.description ? (
               <div className="flex flex-col gap-1">

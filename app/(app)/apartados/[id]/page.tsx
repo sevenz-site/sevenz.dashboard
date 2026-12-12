@@ -48,7 +48,9 @@ export default async function ApartadoDetallePage({
   const { data: apartado, error } = await supabase
     .from("layaways")
     .select(
-      "id, transaction_code, created_at, deadline, installments, status, cancelled_at, cancelled_by, moved_to_other_product, client_id, clients(name), owners(country)",
+      // `document_id`, `document_type` y `whatsapp`: «Datos del comprador» en la cara del dueño
+      // lleva las tres filas (encargo del dueño, 2026-12-12).
+      "id, transaction_code, created_at, deadline, installments, status, cancelled_at, cancelled_by, moved_to_other_product, client_id, clients(name, document_id, document_type, whatsapp), owners(country)",
     )
     .eq("id", id)
     .eq("owner_id", user.id)
@@ -201,6 +203,14 @@ export default async function ApartadoDetallePage({
     prevista = tasa.context.prevista ?? null;
   }
 
+  // El cliente del apartado, para «Datos del comprador» además de la fila «Cliente» que la
+  // pantalla ya tenía. `uno()` porque PostgREST devuelve la relación como objeto o como lista
+  // según la forma del select, y este archivo ya lo resolvía así.
+  const cliente = apartado.clients as
+    | { name: string; document_id: string | null; document_type: string | null; whatsapp: string | null }
+    | { name: string; document_id: string | null; document_type: string | null; whatsapp: string | null }[]
+    | null;
+
   const detalle: DetalleDeApartado = {
     id: apartado.id as string,
     ownerId: user.id,
@@ -208,7 +218,10 @@ export default async function ApartadoDetallePage({
     country,
     today,
     clientId: apartado.client_id as string,
-    clientName: uno(apartado.clients as { name: string } | { name: string }[] | null)?.name ?? "",
+    clientName: uno(cliente)?.name ?? "",
+    clientDocumentId: uno(cliente)?.document_id ?? null,
+    clientDocumentType: uno(cliente)?.document_type ?? null,
+    clientWhatsapp: uno(cliente)?.whatsapp ?? null,
     createdAt: apartado.created_at as string,
     deadline: apartado.deadline as string,
     status,

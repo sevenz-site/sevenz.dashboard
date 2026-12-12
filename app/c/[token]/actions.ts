@@ -1,6 +1,8 @@
 "use server";
 
 import { normalizeClientEmail } from "@/lib/clients/email";
+import { after } from "next/server";
+import { pushNewCatalogOrder } from "@/lib/push/notices";
 import { trackLinkEvent } from "@/lib/analytics/link-owner";
 import type { CatalogOrderRejectionReason } from "@/lib/analytics/events";
 import { createClient } from "@/lib/supabase/server";
@@ -303,6 +305,12 @@ export async function crearOrden(
         error instanceof Error ? error.message : error,
       );
     }
+
+    // MS-5: «Pedido nuevo» to the owner's phones, after the response so the customer's
+    // confirmation never waits on a push service. The order is saved; a lost push costs a
+    // notification, and the bell still has the order.
+    const newOrderId = r.order_id!;
+    after(() => pushNewCatalogOrder(newOrderId));
 
     return { ok: true, orderId: r.order_id! };
   } catch (error) {

@@ -617,6 +617,18 @@ export type EventProps = {
     delivered?: boolean;
     opened?: boolean;
   };
+  // PUSH TO THE OWNER'S PHONE (MS-5, 2026-12-12). BUSINESS QUESTION, the owner's, in the plan
+  // (../docs/NOTIFICACIONES-PUSH-PLAN.md §8): «si más de 1 de cada 10 desactiva en el primer
+  // mes, se envía demasiado». `Push Sent` is the denominator, `Push Disabled` the numerator,
+  // `Push Opened` says which kinds earn their place. All filed under the owner. `Push Sent`,
+  // `Push Opened`, `Push Enabled` and `Push Disabled` are written on the server after the
+  // write: exact counts. `Push Prompt Answered` is a browser gesture: a floor.
+  "Push Sent": { kind: string; push_group: "summaries" | "orders" | "stock"; devices: number; delivered: number; failed: number; gone: number };
+  "Push Opened": { kind: string; push_group: string };
+  "Push Enabled": { source: "web" | "play"; entry_point: "prompt_modal" | "settings" | "auto" };
+  "Push Disabled": { entry_point: "settings" };
+  "Push Group Changed": { push_group: "summaries" | "orders" | "stock"; enabled: boolean };
+  "Push Prompt Answered": { answer: "activate" | "not_now" | "understood"; permission: "granted" | "denied" | "default" | "not_asked" };
   "Install Banner Shown": { mode: "prompt" | "steps" };
   "Install Prompt Result": { outcome: "accepted" | "dismissed" };
   "Install Steps Opened": { entry_point: "banner" | "sidebar" };

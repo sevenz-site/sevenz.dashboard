@@ -27,6 +27,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Info } from "lucide-react";
 import { ZonaDelNegocioProvider } from "@/components/fecha";
+import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
 import { SetupNotice } from "@/components/setup-notice";
 import { Button } from "@/components/ui/button";
 import { ChipConTono } from "@/components/dashboard/chip-de-estado";
@@ -73,9 +74,14 @@ export default async function ApartadoDelCliente({
   // is enough: the rest of its payload is not used here.
   const { data: balance } = await supabase.rpc("get_shared_balance", { p_token: token, p_limit: 1 });
   if (!balance) notFound();
-  const { business_name: negocio, owner_country: country } = balance as {
+  const {
+    business_name: negocio,
+    owner_country: country,
+    client_name: cliente,
+  } = balance as {
     business_name: string | null;
     owner_country: "CO" | "VE" | null;
+    client_name: string | null;
   };
 
   const zona = zonaDelNegocio(country);
@@ -117,6 +123,20 @@ export default async function ApartadoDelCliente({
             <ScreenTitle>Detalle del {words.lower}</ScreenTitle>
             {l.code ? <p className="text-xs text-muted-foreground">Código: {l.code}</p> : null}
           </div>
+
+          {/* QUIÉN APARTÓ. Encargo del dueño el 2026-12-12: «Pantallas de apartado también
+              deben llevar datos del comprador, igual las del cliente pero solo con el nombre
+              del cliente». SOLO EL NOMBRE en esta cara, por lo mismo que en la ficha de una
+              transacción: este enlace no pide contraseña y la cédula no viaja en el payload
+              desde la migración `043`. El porqué entero está en `datos-del-comprador.tsx`.
+
+              NO HACE FALTA MIGRACIÓN: `client_name` ya venía en `get_shared_balance`, que esta
+              pantalla ya llamaba para el nombre del negocio y el país.
+
+              UN APARTADO NUNCA ES DE MOSTRADOR -- `crear_apartado` rechaza al cliente de
+              mostrador (`and not is_walk_in`) y `layaways.client_id` es obligatorio -- así que
+              aquí no hay el caso sin comprador que sí tiene la ficha de una venta. */}
+          {cliente ? <DatosDelComprador nombre={cliente} /> : null}
 
           {aviso ? (
             <div

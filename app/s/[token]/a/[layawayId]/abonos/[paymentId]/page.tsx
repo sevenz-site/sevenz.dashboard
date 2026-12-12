@@ -18,6 +18,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ZonaDelNegocioProvider } from "@/components/fecha";
+import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
 import { SetupNotice } from "@/components/setup-notice";
 import { Button } from "@/components/ui/button";
 import { IconoVolver, ScreenTitle } from "@/components/dashboard/screen-chrome";
@@ -42,9 +43,14 @@ export default async function AbonoDelApartadoDelCliente({
 
   const { data: balance } = await supabase.rpc("get_shared_balance", { p_token: token, p_limit: 1 });
   if (!balance) notFound();
-  const { business_name: negocio, owner_country: country } = balance as {
+  const {
+    business_name: negocio,
+    owner_country: country,
+    client_name: cliente,
+  } = balance as {
     business_name: string | null;
     owner_country: "CO" | "VE" | null;
+    client_name: string | null;
   };
 
   const zona = zonaDelNegocio(country);
@@ -85,6 +91,13 @@ export default async function AbonoDelApartadoDelCliente({
             {/* The owner's screen names the client here; the customer reads who keeps it. */}
             {negocio ? <p className="text-xs text-muted-foreground">{negocio}</p> : null}
           </div>
+
+          {/* QUIÉN APARTÓ, igual que en la ficha del apartado. Encargo del dueño el
+              2026-12-12, y aquí el nombre no choca con nada: el subtítulo de esta pantalla
+              es el del NEGOCIO, no el del cliente -- el cliente lee quién le guarda la
+              mercancía. El porqué de que solo viaje el nombre está en
+              `datos-del-comprador.tsx`. */}
+          {cliente ? <DatosDelComprador nombre={cliente} /> : null}
           <LayawayPaymentCard
             createdAt={pago.createdAt}
             zona={zona}

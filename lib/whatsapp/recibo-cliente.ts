@@ -2,6 +2,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { formatCurrency } from "@/lib/format";
 import { formatDisplayCurrency } from "@/lib/exchange-rate/format";
 import { enviarPlantilla } from "@/lib/whatsapp/kapso";
+import { pushFailedClientNotice } from "@/lib/push/notices";
 import { buttonSuffix, stampClientNotice } from "@/lib/whatsapp/client-notice-marker";
 
 // EL RECIBO DEL CLIENTE: `abono_confirmation_v3`.
@@ -220,6 +221,9 @@ async function enviarRecibo(
 
   if (!envio.ok) {
     console.error(`[recibo] falló para el movimiento ${movementId}:`, envio.error);
+    // MS-5: the owner hears about it on his phone, not only in the red bell row. Only when the
+    // bell has the row (it carries a marker), so the push never points at a row that is not there.
+    if (marca) await pushFailedClientNotice(objetivo.owner_id, "receipt", objetivo.client_name);
     return { estado: "fallido", error: envio.error };
   }
 
