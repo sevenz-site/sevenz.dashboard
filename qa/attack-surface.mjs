@@ -730,6 +730,11 @@ export const MANIFEST = {
     "/api/reportes/cierre": "session",
     "/api/reportes/movimientos": "session",
     "/api/usdt": "session",
+    // «Is this browser signed in?», asked by the sign-in screen (v0.18.1, 2026-12-11). Not in
+    // the proxy's public list on purpose: with no session the proxy answers 307 to /login and
+    // the handler never runs. With one, it returns a yes and a path from safeReturnPath's
+    // whitelist, never who the user is.
+    "/api/session-status": "session",
     "/api/track": "public",
     "/api/share-contact": "public",
     // RFC 8058 one-click unsubscribe of the nudge emails (2026-11-17): a signed token in, an empty
