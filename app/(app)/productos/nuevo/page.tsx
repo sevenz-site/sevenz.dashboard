@@ -3,6 +3,7 @@ import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
 import { ProductoFlujo } from "@/components/dashboard/producto-flujo";
+import { ProductFormFromAi } from "@/components/ai-products/product-form-from-ai";
 import { cargarDatosDelFlujo } from "@/lib/products/datos-del-flujo";
 import { normalizeBarcode } from "@/lib/barcodes/normalize";
 
@@ -20,8 +21,8 @@ export const metadata = { title: "Crear producto — Sevenz" };
 // THE CODE OF A SCAN (frames 50 to 53, 2026-11-29): `?codigo=` comes from the scanner's
 // «Código nuevo» panel on the Catálogo. It goes through the same normaliser as a scan, and
 // the save checks it again (`checkBarcodes`), so a hand-typed URL cannot put anything else in.
-export default async function NuevoProductoPage({ searchParams }: { searchParams: Promise<{ codigo?: string | string[] }> }) {
-  const { codigo } = await searchParams;
+export default async function NuevoProductoPage({ searchParams }: { searchParams: Promise<{ codigo?: string | string[]; desde?: string | string[] }> }) {
+  const { codigo, desde } = await searchParams;
   const escaneado = normalizeBarcode(typeof codigo === "string" ? codigo : null);
   const initialCodes = escaneado ? [escaneado] : [];
   if (!isSupabaseConfigured()) return <SetupNotice />;
@@ -32,8 +33,11 @@ export default async function NuevoProductoPage({ searchParams }: { searchParams
 
   const datos = await cargarDatosDelFlujo(supabase, user.id);
 
+  // «Crear con AI» (2026-12-13): the same form, filled from a line that was read. Same props,
+  // so nothing the plain form does is lost on this door.
+  const Form = desde === "ai" ? ProductFormFromAi : ProductoFlujo;
   return (
-    <ProductoFlujo
+    <Form
       product={null}
       ownerId={user.id}
       rates={datos.rates}

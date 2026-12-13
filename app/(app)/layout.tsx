@@ -14,6 +14,7 @@ import { MobileNav } from "@/components/dashboard/mobile-nav";
 import { AppMain } from "@/components/dashboard/app-main";
 import { AppHeader } from "@/components/dashboard/app-header";
 import { ImportProvider } from "@/components/import/import-provider";
+import { CreateWithAiProvider } from "@/components/ai-products/create-with-ai-provider";
 import { SearchFocusProvider } from "@/components/dashboard/search-focus-context";
 import { RevisionEnCursoProvider } from "@/components/import/revision-en-curso";
 import { UnsavedChangesProvider } from "@/components/unsaved-changes-context";
@@ -87,6 +88,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <ZonaDelNegocioProvider country={owner?.country ?? null}>
     <CuentaPausadaProvider pausada={motivo !== null} motivo={motivo} correo={user.email ?? null}>
     <ImportProvider initialUsage={importUsage}>
+    <CreateWithAiProvider>
     <SearchFocusProvider>
     <RevisionEnCursoProvider>
       <MixpanelIdentify ownerId={user.id} email={user.email ?? ""} plan={owner?.plan ?? "free"} />
@@ -164,6 +166,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </TourProvider>
     </RevisionEnCursoProvider>
     </SearchFocusProvider>
+    </CreateWithAiProvider>
     </ImportProvider>
     </CuentaPausadaProvider>
     </ZonaDelNegocioProvider>

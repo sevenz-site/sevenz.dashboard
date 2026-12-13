@@ -2,7 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { isCatalogBrandingRoute, isProductDetailRoute, isPromotionsRoute } from "@/lib/products/routes";
+import { isCatalogBrandingRoute, isCreateWithAiRoute, isProductDetailRoute, isPromotionsRoute } from "@/lib/products/routes";
 import { useRevisionEnCurso } from "@/components/import/revision-en-curso";
 
 // Wraps <main> purely so the bottom padding can follow whether MobileNav
@@ -69,6 +69,8 @@ export function AppMain({ children }: { children: React.ReactNode }) {
     /^\/productos\/[^/]+\/editar$/.test(pathname) ||
     // Y LA FICHA DEL PRODUCTO, desde el 2026-10-26: ni barra de abajo ni su
     // altura reservada. Su propia fila de botones termina la pantalla.
+    // «Crear con AI» (2026-12-13): a step of creating a product, no bar and no floating button.
+    isCreateWithAiRoute(pathname) ||
     isProductDetailRoute(pathname) ||
     // «Personalizar catálogo» (CT-170), since 2026-11-15.
     isCatalogBrandingRoute(pathname) ||

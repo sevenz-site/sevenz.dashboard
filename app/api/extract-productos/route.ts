@@ -1,0 +1,97 @@
+import { NextResponse } from "next/server";
+import { readImageWithGemini } from "@/lib/ai/gemini-vision";
+import { mensajeDeError } from "@/lib/errores-legibles";
+import {
+  receiptKeyOf,
+  normalizeReading,
+  similarProduct,
+  productReadingPrompt,
+  type AiReading,
+  type CatalogProduct,
+} from "@/lib/products/ai-reading";
+import { createClient } from "@/lib/supabase/server";
+import { readAllPages } from "@/lib/supabase/read-all";
+
+// «CREAR CON AI»: ONE PHOTO IN, WHAT IT SAYS OUT (owner's request of 2026-12-13).
+//
+// One request per photo, like `/api/extract`: the screen shows each photo's own progress,
+// and each request only budgets time for one model call (60 s is the Hobby ceiling).
+//
+// AUTHENTICATED ONLY, so error text may stay readable (CLAUDE.md, «Mask raw errors on
+// unauthenticated endpoints»), and it still goes through `mensajeDeError`, which logs the
+// real cause and shows the owner a sentence.
+//
+// THE MATCHES AND THE «ALREADY ADDED» CHECK RIDE IN THE SAME ANSWER, read with the owner's
+// own session (RLS + `.eq("owner_id")`, CLAUDE.md «Explicit ownership checks»): the list
+// needs both before it draws a line, and a second round trip per photo would be a second
+// wait with the customer in front of him.
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+export type ReadingResponse = {
+  reading: AiReading;
+  // Line id → the catalogue product it most likely is.
+  matches: Record<string, CatalogProduct>;
+  receiptKey: string | null;
+  // When this receipt's stock was already added, the ISO date it happened; else null.
+  alreadyAddedAt: string | null;
+};
+
+export async function POST(request: Request) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return NextResponse.json({ error: "No autenticado." }, { status: 401 });
+
+  const body = await request.json().catch(() => null);
+  const dataUrl: unknown = body?.image;
+  if (typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) {
+    return NextResponse.json({ error: "Envía una imagen válida." }, { status: 400 });
+  }
+
+  let reading: AiReading;
+  try {
+    const { json } = await readImageWithGemini(dataUrl, productReadingPrompt());
+    reading = normalizeReading(json);
+  } catch (error) {
+    return NextResponse.json({ error: mensajeDeError("leer la foto", error, "extract-productos") }, { status: 502 });
+  }
+
+  // A failed catalogue read must not lose a reading the owner waited for: the lines still
+  // come back, just without the «Ya tienes …» hint, and the failure is logged.
+  const matches: Record<string, CatalogProduct> = {};
+  try {
+    const catalogue = await readAllPages<CatalogProduct>((from, to) =>
+      supabase
+        .from("products")
+        .select("id, name, stock_opening")
+        .eq("owner_id", user.id)
+        .is("trashed_at", null)
+        .order("id")
+        .range(from, to),
+    );
+    for (const line of reading.productos) {
+      if (!line.nombre) continue;
+      const p = similarProduct(line.nombre, catalogue);
+      if (p) matches[line.id] = { id: p.id, name: p.name, stock_opening: p.stock_opening == null ? null : Number(p.stock_opening) };
+    }
+  } catch (error) {
+    console.error("[extract-productos] no se pudo leer el catálogo:", error);
+  }
+
+  const receiptKey = receiptKeyOf(reading);
+  let alreadyAddedAt: string | null = null;
+  if (receiptKey) {
+    const { data, error } = await supabase
+      .from("stock_receipts")
+      .select("created_at")
+      .eq("owner_id", user.id)
+      .eq("receipt_key", receiptKey)
+      .maybeSingle();
+    if (error) console.error("[extract-productos] no se pudo mirar si la factura ya se sumó:", error);
+    alreadyAddedAt = data?.created_at ?? null;
+  }
+
+  return NextResponse.json({ reading, matches, receiptKey, alreadyAddedAt } satisfies ReadingResponse);
+}
