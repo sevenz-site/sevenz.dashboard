@@ -1196,10 +1196,15 @@ bloqueadas, verifica que al moverlos o crear nuevos frames no se solapen, agrég
 
 **La regla**: toda sección o frame que se crea o se mueve en Figma queda:
 
-1. **En la zona de trabajo visible de la página**, junto a las secciones recientes que el dueño
-   tiene a la vista. No en la zona de las secciones viejas, que él oculta y bloquea, ni lejos del
-   resto. Si no hay hueco claro entre las recientes, va a la derecha de la última, con 200 px de
-   separación.
+1. **Dentro de la vista que el dueño tiene abierta en Figma**, leída del propio Figma con
+   `figma.viewport.bounds` justo antes de mover: no se adivina. «Junto a las secciones recientes» no
+   basta, y se comprobó: el 2026-12-12 la sección se puso a la derecha de la última reciente
+   (x = 148.931) y seguía fuera de su vista, que iba de x = 67.392 a 131.072. Dentro de esa vista se
+   busca el hueco libre más cercano a su centro, con 200 px de aire por cada lado. **Si no cabe
+   entera** (pasó ese mismo día: la sección mide 11.071 px de alto), va al hueco libre más cercano a
+   ese centro, y después se lleva su pantalla hasta ella con
+   `figma.viewport.scrollAndZoomIntoView([seccion])`. Se da por hecho solo cuando, leída otra vez,
+   `figma.viewport.bounds` contiene la sección entera.
 2. **Visible y desbloqueada.** Una sección bloqueada no se puede seleccionar ni ajustar, que es
    para lo que existen los frames editables.
 3. **Sin tocar ningún otro nodo de primer nivel de la página, CONTANDO LOS OCULTOS Y LOS
@@ -1217,13 +1222,20 @@ const solapa = otros.filter((n) => n.x < s.x + s.width && n.x + n.width > s.x
 // solapa tiene que salir vacío, y s.visible === true && s.locked === false
 ```
 
+**El hueco se busca FUERA del plugin.** Se leen una sola vez las cajas de los hijos de la página y la
+vista, y la búsqueda se hace con esos números en local. Recorrerla dentro de `figma_execute` leyendo
+`n.x` o `n.width` en cada paso colgó el plugin de escritorio el 2026-12-12: cada lectura de una
+propiedad de un nodo es lenta, y miles de ellas no terminan.
+
 Después, una captura de la sección, y en el mensaje: su nombre exacto (regla de arriba) y, si se
 movió, a dónde.
 
 **Qué pasó.** La sección «Empleados y permisos · fase 1 (PL-52)» se entregó el 2026-12-11 en
 x = 117.485, **bloqueada** y fuera del grupo de secciones recientes (de x = 122.000 a 148.700). Al
-dueño le llegó el nombre y el enlace, pero no pudo verla. El 2026-12-12 se movió a x = 148.931, se
-desbloqueó y no solapa con nada. Además, su enlace en los documentos apuntaba a un id que ya no
+dueño le llegó el nombre y el enlace, pero no pudo verla. El 2026-12-12 se movió a x = 148.931, a la
+derecha de las recientes, y el dueño siguió sin verla: estaba fuera de la vista que él tenía abierta. Se
+movió otra vez, a x = 107.622, y = 22.584, dentro de su vista leída de Figma, desbloqueada y sin solapar
+con nada. Además, su enlace en los documentos apuntaba a un id que ya no
 existía (`2626-31030`): **el enlace que se entrega se lee de Figma ese día, no se copia de un
 mensaje anterior.**
 
