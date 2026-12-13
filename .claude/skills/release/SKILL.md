@@ -204,8 +204,13 @@ Un lanzamiento no termina con el push. En la misma sesión, sin preguntar lo que
   que salieron a medias se anotan y siguen abiertas.
 - **El informe al dueño** termina con **lo que queda abierto**, nombrado: ticket de Trello sin
   confirmar, variables sin confirmar, decisiones sin responder, y lo que no se pudo comprobar.
-- **El libro de eventos** (`../docs/Sevenz-Eventos-Mixpanel.xlsx`): se sube a la carpeta Data de
-  Drive, se comprueba su tamaño, y el anterior va a la papelera por su id.
+- **El libro de eventos** (`../docs/Sevenz-Eventos-Mixpanel.xlsx`), en este orden: los eventos
+  «En dev» de la versión pasan a «Existe» y su `Implementation date` añade «en producción desde el
+  <fecha> (vX.Y.Z)»; las filas «sin lanzar» del `Changelog` de esta versión pasan a `vX.Y.Z`; una
+  fila nueva del `Changelog` y la versión en `Léeme` (`analytics-event`, «El libro tiene
+  versiones»). Después se sube a la carpeta Data de Drive, se comprueba su tamaño, y el anterior va
+  a la papelera por su id. En la `v0.19.0` se subió primero sin pasar los eventos a «Existe», y lo
+  avisó otra sesión.
 - **El paquete de arranque** (sección 4j del checklist): `../docs/arranque/ACTUALIZAR-EN-CADA-LIBERACION.md`
   entero. Pasa de 10 MB, así que lo sube el dueño o Claude in Chrome por trozos.
 - **`docs`** se commitea con los archivos nombrados y se sube al momento.
