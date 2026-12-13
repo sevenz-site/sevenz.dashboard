@@ -311,6 +311,12 @@ export const MANIFEST = {
     owner_client_notices: "owner",
     owner_unread_client_notices: "owner",
     owner_mark_client_notices_read: "owner",
+    // 266 (MS-5): what the push notices say about a catalogue order and a business. Called by
+    // server code with no owner session (the public catalogue's order, the WhatsApp senders),
+    // so there is no auth.uid() to filter by and nobody but the server may run them. They
+    // replaced direct service-role reads of owners and catalog_orders, which production refuses.
+    push_order_notice: "service",
+    push_owner_business: "service",
     // 200: who gets `account_ready`. Only the sign-in and the cron call them.
     account_ready_target: "service",
     account_ready_pending: "service",
