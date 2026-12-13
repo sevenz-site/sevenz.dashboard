@@ -331,7 +331,14 @@ try {
   const m1 = await llamarAccion(BASE, "/profile", aMetodo, cookie, ["QA pago movil 0414"], '{"error":');
   const em = await esperar("Payment Method Changed", (p) => p.action === "add");
   check("23i. método de pago: Payment Method Changed, sin su texto", m1.error === null && em && !JSON.stringify(em).includes("0414"), JSON.stringify(m1).slice(0, 120));
-  if (m1.method?.id) await admin.from("payment_methods").delete().eq("id", m1.method.id);
+  // The table is `owner_payment_methods` (migration 179). This line named `payment_methods`,
+  // which does not exist, so the delete failed without a word and every run since 2026-11-05
+  // left its «QA pago movil 0414» behind. The tenth run hit the cap of 10 methods and this
+  // control went red on 2026-12-13, with the app working. The error is checked now.
+  if (m1.method?.id) {
+    const borrado = await admin.from("owner_payment_methods").delete().eq("id", m1.method.id);
+    check("23i-bis. el método de prueba se borró", borrado.error === null, borrado.error?.message);
+  }
 
   const aRegistro = await idDeLaAccion(BASE, "/signup", "signup", "");
   const fdr = new FormData();
