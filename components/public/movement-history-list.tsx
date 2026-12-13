@@ -46,6 +46,7 @@ type SharedMovement = {
   needs_review: boolean;
   plazo_dias: number | null;
   cuotas: number | null;
+  cuota_days?: number[] | null;
   // A QUÉ FIADO SE DIRIGIÓ ESTE ABONO, `null` si no se dirigió a ninguno.
   // Lo manda `get_shared_balance` desde la `126`. Decide si la fila sale en
   // el historial: un abono dirigido vive dentro de su fiado.
@@ -82,7 +83,7 @@ export type SharedVentaDeContado = {
   currency: LedgerCurrency | null;
   amount: number;
   // `list_price` and `promo_percent` since migration 232 (absent before it).
-  lineas: { name: string; quantity: number; unit_price: number; devuelto?: number; list_price?: number | null; promo_percent?: number | null }[];
+  lineas: { name: string; quantity: number; unit_price: number; devuelto?: number; list_price?: number | null; promo_percent?: number | null; /* 249 */ photo_path?: string | null; }[];
   // Lo que el cliente entregó y en qué, más la tasa sellada el día del pago y
   // la nota. La lista no los usa --los usa el detalle, que lee el mismo
   // payload-- y van en el tipo para que haya UN solo contrato con la `131`.
@@ -243,6 +244,7 @@ export function MovementHistoryList({
                         createdAt: m.created_at,
                         plazoDias: m.plazo_dias,
                         cuotas: m.cuotas,
+                        cuotaDays: m.cuota_days ?? null,
                         amount: Number(m.amount),
                         pendiente: pendienteDelFiado,
                       })?.toISOString() ?? null,

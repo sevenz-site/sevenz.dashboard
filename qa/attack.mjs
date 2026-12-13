@@ -23,6 +23,7 @@
 //
 // Needs `npm run dev` for the HTTP section. Dev only; refuses anything else.
 import { readFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { parseSurface, MANIFEST } from "./attack-surface.mjs";
 
@@ -392,6 +393,28 @@ try {
       const t = await (await fetch(BASE + ruta, { headers: { cookie: cookieA } })).text();
       rec("http · páginas", `A abre por URL ${n}`, t.includes(marca) ? "VULN" : "BLOQUEADO");
     }
+    // MS-56 (migration 258): the WhatsApp button's opening. A send to B's client carries its
+    // marker; A, holding his own client's token, pastes B's marker onto it. Nothing may be
+    // marked, and the answer must be the plain redirect to the token's own page. Then the real
+    // pair, as the positive control: if THAT does not mark, the attack proved nothing.
+    {
+      const codigoB = randomBytes(9).toString("base64url");
+      const { data: envio, error: envioError } = await svc.from("whatsapp_sends").insert({ owner_id: B.id, template: "installment_due_soon", period_key: `qa-attack:${stamp}`, audience: "client", recipient: "584121112233", client_id: cB.id, reminder: true, ok: true, open_code: codigoB }).select("id").single();
+      if (envioError) rec("http · aviso", "no se pudo preparar el envío de B", "SIN PROBAR", envioError.message);
+      else {
+        const tokAjeno = `zzattack${Math.random().toString(16).slice(2, 14)}`;
+        await svc.from("share_links").insert({ client_id: cA.id, token: tokAjeno });
+        const navegador = { "user-agent": "Mozilla/5.0 (Linux; Android 14) Chrome/131.0 Mobile Safari/537.36" };
+        const abierto = async () => (await svc.from("whatsapp_sends").select("opened_at").eq("id", envio.id).single()).data?.opened_at;
+        const cruzado = await fetch(`${BASE}/s/${tokAjeno}/w/${codigoB}`, { redirect: "manual", headers: navegador });
+        const destino = cruzado.headers.get("location") ?? "";
+        rec("http · aviso", "pega la marca del aviso de B en el enlace de su propio cliente", (await abierto()) ? "VULN" : cruzado.status === 307 && destino.endsWith(`/s/${tokAjeno}`) ? "BLOQUEADO" : "VULN", `${cruzado.status} ${destino.slice(-40)}`);
+        const roto = await fetch(`${BASE}/s/'%3Bselect%201--/w/zz`, { redirect: "manual", headers: navegador });
+        rec("http · aviso", "token y marca basura: ¿suelta errores internos?", roto.status === 307 && !/syntax|42601|PGRST|stack/i.test(await roto.text()) ? "BLOQUEADO" : "VULN", roto.status);
+        await fetch(`${BASE}/s/${tokB}/w/${codigoB}`, { redirect: "manual", headers: navegador });
+        rec("http · aviso", "control: la pareja verdadera sí marca la apertura", (await abierto()) ? "BLOQUEADO" : "SIN PROBAR", (await abierto()) ? "" : "la ruta no marcó ni con la pareja buena: el ataque no probó nada");
+      }
+    }
     const enlace = await (await fetch(`${BASE}/s/${tokB}`)).text();
     rec("http · enlace", "el enlace del cliente no enseña su cédula", enlace.includes("12345678") ? "VULN" : "BLOQUEADO");
     const iny = await fetch(`${BASE}/s/'%3Bselect%201--`);
@@ -529,7 +552,7 @@ try {
     for (const s of ss ?? []) { await svc.from("sale_payments").delete().eq("sale_id", s.id); await svc.from("sale_lines").delete().eq("sale_id", s.id); }
     const { data: os } = await svc.from("catalog_orders").select("id").eq("owner_id", id);
     for (const o of os ?? []) await svc.from("catalog_order_items").delete().eq("order_id", o.id);
-    for (const t of ["promotions", "sales", "catalog_orders", "catalog_share_links", "products", "clients", "subscription_events", "subscriptions", "movement_rejections"]) await svc.from(t).delete().eq("owner_id", id);
+    for (const t of ["whatsapp_sends", "promotions", "sales", "catalog_orders", "catalog_share_links", "products", "clients", "subscription_events", "subscriptions", "movement_rejections"]) await svc.from(t).delete().eq("owner_id", id);
     await svc.from("owners").delete().eq("id", id);
     await svc.auth.admin.deleteUser(id);
   }

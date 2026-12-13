@@ -2,7 +2,9 @@
 
 import { track } from "@/lib/mixpanel";
 import Link from "next/link";
-import { CheckCircle2, Share2, User } from "lucide-react";
+import { Share2 } from "lucide-react";
+import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
+import { SuccessHeader } from "@/components/dashboard/success-header";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
@@ -114,40 +116,16 @@ export function VentaResumen({
 
   return (
     <div className="mx-auto flex w-full max-w-md flex-col">
-      <div className="flex flex-col items-center justify-center gap-3.5 pt-10 pb-2">
-        <CheckCircle2 className="size-20 text-emerald-600" aria-hidden="true" />
-        {/* 20px REGULAR, no semibold: lo dice el frame y es la diferencia
-            entre un aviso y una celebración. El tendero va a leer esto
-            cincuenta veces al día. */}
-        <h1 className="text-center text-xl leading-7 font-normal">
-          ¡Transacción registrada con éxito!
-        </h1>
-        {/* LA FECHA, DEBAJO DEL TÍTULO Y EN TENUE — misma posición que en el
-            PNG que se comparte desde aquí, para que la imagen y la pantalla se
-            lean igual. `-mt-2` porque el contenedor ya pone `gap-3.5` y la
-            fecha pertenece al título, no es un bloque aparte. */}
-        <p className="-mt-2 text-center text-sm text-muted-foreground">{fecha}</p>
-        {/* EL CÓDIGO, DEBAJO DE LA FECHA — encargo del dueño el 2026-10-24.
-            Misma posición, mismo tamaño y mismo `text-primary` que en la
-            pantalla de éxito del abono, que es su pantalla hermana: las dos
-            dicen «Transacción registrada con éxito» y el tendero las compara.
-
-            VA CON LA FECHA Y NO DENTRO DE UNA TARJETA porque es una etiqueta
-            de la transacción entera. Una venta puede dejar dos tarjetas —
-            dólares y euros— y meterlo en la primera lo leería como si fuera
-            de ese libro, que es justo el fallo que el billete en bolívares
-            tenía antes de salir de ahí.
-
-            SIN BOTÓN DE COPIAR, al contrario que en el detalle: allí el código
-            está para pegarlo en el buscador de la otra pantalla, y aquí la
-            acción que el tendero tiene delante es compartir el PNG, que ya lo
-            lleva escrito. */}
-        {codigo ? (
-          <p className="-mt-2 text-center text-sm font-medium text-muted-foreground tabular-nums">
-            Código de transacción: {codigo}
-          </p>
-        ) : null}
-      </div>
+      {/* The check, the title, the date and the code: `SuccessHeader`, shared with the abono's
+          and the layaway's success screens since 2026-12-11. Why each piece is the way it is
+          --20px regular, the date under the title as in the shared PNG, the code with the date
+          and not inside a card, no copy button here-- is written there. */}
+      <SuccessHeader
+        className="justify-center gap-3.5 pt-10 pb-2"
+        title="¡Transacción registrada con éxito!"
+        when={fecha}
+        code={codigo}
+      />
 
       {/* NI `p-4` NI `py-4`: los 16px laterales y los 40 de abajo los pone
           `AppMain`. Poner los laterales otra vez dejaba el flujo con 32, y el
@@ -166,7 +144,9 @@ export function VentaResumen({
               nombrar. Una tarjeta con tres rayas sería peor que ninguna: dice
               que faltan datos de alguien, cuando lo cierto es que no hay
               alguien. */}
-          {comprador ? <TarjetaDelComprador comprador={comprador} /> : null}
+          {comprador ? (
+            <DatosDelComprador nombre={comprador.nombre} documento={comprador.documento} telefono={comprador.telefono} />
+          ) : null}
 
           {bloques.map((b) => (
             <TarjetaDeMoneda key={b.currency} bloque={b} rates={rates} />
@@ -211,33 +191,6 @@ export function VentaResumen({
   );
 }
 
-function TarjetaDelComprador({ comprador }: { comprador: CompradorDelResumen }) {
-  return (
-    <section className="flex flex-col rounded-[10px] border p-4">
-      <div className="flex items-center justify-between gap-2 pt-2 pb-4">
-        <h2 className="text-base font-semibold">Datos del comprador</h2>
-        <User className="size-6 shrink-0" aria-hidden="true" />
-      </div>
-      <div className="flex flex-col gap-2 pb-3">
-        <Dato etiqueta="Nombre y apellido" valor={comprador.nombre} />
-        <Dato etiqueta="Documento" valor={comprador.documento} />
-        <Dato etiqueta="Teléfono" valor={comprador.telefono} />
-      </div>
-    </section>
-  );
-}
-
-// Rótulo tenue a la izquierda con su ancho fijo, valor a la derecha y más
-// grande: el frame le da 12px apagados al rótulo y 14px de tinta al dato,
-// porque lo que se comprueba es el dato y la etiqueta solo dice qué es.
-function Dato({ etiqueta, valor }: { etiqueta: string; valor: string }) {
-  return (
-    <div className="flex items-center gap-1.5">
-      <span className="w-[124px] shrink-0 text-xs text-muted-foreground">{etiqueta}</span>
-      <span className="min-w-0 flex-1 text-right text-sm break-words">{valor}</span>
-    </div>
-  );
-}
 
 function TarjetaDeMoneda({ bloque, rates }: { bloque: BloqueDelResumen; rates: BolivarRates | null }) {
   const nombre = NOMBRE_MONEDA[bloque.currency] ?? bloque.currency;

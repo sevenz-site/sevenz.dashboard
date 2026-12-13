@@ -4,6 +4,8 @@ import { formatDisplayCurrency } from "@/lib/exchange-rate/format";
 import { formatBalanceSummaryOfBooks } from "@/lib/exchange-rate/movement-display";
 import { estadosDelFiado, pagadoDelFiado } from "@/lib/estado-del-plazo";
 import { enviarPlantilla } from "@/lib/whatsapp/kapso";
+import { pushFailedClientNotice } from "@/lib/push/notices";
+import { buttonSuffix, stampClientNotice } from "@/lib/whatsapp/client-notice-marker";
 
 // THE CLIENT'S NOTICES PER CUOTA: `installment_due_soon` and `overdue_debt_warning`.
 //
@@ -82,6 +84,8 @@ export type CandidateRow = {
   ultimo_aviso: string | null;
   /** Normalized phone, the send gate's `recipient`. Absent on a database still on 218. */
   phone?: string | null;
+  /** The cuota dates set by hand, `movements.cuota_days`. Absent on a database before 257. */
+  cuota_days?: number[] | null;
 };
 
 export type NoticeKind = "soon" | "d7" | "d15";
@@ -171,6 +175,9 @@ export function planInstallmentNotices(rows: CandidateRow[], now: Date): PlanRes
       plazoDias: r.plazo_dias,
       cuotas: n,
       amount,
+      // Migration 257: a date set by hand is the date the notice counts from. A fiado with one
+      // payment has no list (the CHECK ties it to `cuotas`), so `n === 1` never reads one.
+      cuotaDays: n > 1 ? (r.cuota_days ?? null) : null,
       abonoInicial: pagadoDelFiado(amount, Number(r.pendiente ?? 0)),
       ahora: now,
     });
@@ -396,13 +403,16 @@ export async function sendInstallmentNotices(now: Date = new Date()): Promise<In
             { nombre: "amount_due", texto: n.params.amount_due },
           ];
 
+    // MS-56: the marker that tells the bell this client opened his balance from THIS notice.
+    const marker = await stampClientNotice(supabase, r.id, body);
+
     const sent = await enviarPlantilla({
       audience: "client",
       ownerId: n.ownerId,
       to: target.phone,
       plantilla: n.template,
       parametrosCuerpo: body,
-      parametroBoton: { nombre: "share_token", texto: token },
+      parametroBoton: { nombre: "share_token", texto: buttonSuffix(token, marker) },
     });
 
     await supabase.rpc("whatsapp_send_finish", {
@@ -415,6 +425,8 @@ export async function sendInstallmentNotices(now: Date = new Date()): Promise<In
 
     if (!sent.ok) {
       console.error(`[avisos de cuota] falló para ${n.clientId}:`, sent.error);
+      // MS-5: same as the receipt's (lib/whatsapp/recibo-cliente.ts).
+      if (marker) await pushFailedClientNotice(n.ownerId, "installment", target.client_name);
       summary.fallidos++;
       continue;
     }

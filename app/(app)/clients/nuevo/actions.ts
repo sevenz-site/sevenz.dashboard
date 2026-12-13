@@ -1,5 +1,6 @@
 "use server";
 
+import { normalizeClientEmail } from "@/lib/clients/email";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
@@ -172,7 +173,7 @@ export async function validarCliente(formData: FormData): Promise<ResultadoAlta>
 export async function registrarCliente(formData: FormData): Promise<ResultadoAlta> {
   const comprobado = await comprobarCliente(formData);
   if (!comprobado.ok) return comprobado;
-  const { supabase, user, name, whatsapp, address, documentId, documentTypeRaw, documentCountry } =
+  const { supabase, user, name, whatsapp, address, email, documentId, documentTypeRaw, documentCountry } =
     comprobado;
 
   // ── LA DEUDA SE LEE ANTES DE CREAR NADA ──────────────────────────────
@@ -187,7 +188,7 @@ export async function registrarCliente(formData: FormData): Promise<ResultadoAlt
   }
   const deuda = leida.deuda;
 
-  return crearCliente({ supabase, user, name, whatsapp, address, documentId, documentTypeRaw, documentCountry, deuda, formData });
+  return crearCliente({ supabase, user, name, whatsapp, address, email, documentId, documentTypeRaw, documentCountry, deuda, formData });
 }
 
 type ClienteComprobado = {
@@ -197,6 +198,7 @@ type ClienteComprobado = {
   name: string;
   whatsapp: string;
   address: string;
+  email: string | null;
   documentId: string;
   documentTypeRaw: string;
   documentCountry: string | null;
@@ -242,6 +244,10 @@ async function comprobarCliente(
 
   if (!name) return rechazar("name_missing", "Escribe el nombre del cliente.");
   if (!documentId) return rechazar("document_missing", "Escribe la cédula del cliente.");
+  // Optional (owner's request of 2026-12-11, migration 263); only refused when it is there
+  // and does not look like an email.
+  const correo = normalizeClientEmail(formData.get("email"));
+  if (!correo.ok) return rechazar("invalid_email", correo.error);
 
   // EL PAÍS DEL DOCUMENTO SE HEREDA DEL NEGOCIO y no se pregunta en el
   // formulario: qué país emitió la cédula de un cliente es un asunto de la
@@ -301,6 +307,7 @@ async function comprobarCliente(
     name,
     whatsapp,
     address,
+    email: correo.email,
     documentId,
     documentTypeRaw,
     documentCountry,
@@ -313,6 +320,7 @@ async function crearCliente({
   name,
   whatsapp,
   address,
+  email,
   documentId,
   documentTypeRaw,
   documentCountry,
@@ -324,6 +332,7 @@ async function crearCliente({
   name: string;
   whatsapp: string;
   address: string;
+  email: string | null;
   documentId: string;
   documentTypeRaw: string;
   documentCountry: string | null;
@@ -340,6 +349,7 @@ async function crearCliente({
       // el hueco, y ese cliente nunca volvería a recibir uno.
       whatsapp: whatsapp || null,
       address: address || null,
+      email,
       document_id: documentId,
       // Migración 125. Un tipo que no corresponde al país se descarta en vez
       // de guardarse: un 'NIT' llegando de un negocio venezolano es un error o

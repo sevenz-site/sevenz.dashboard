@@ -1,4 +1,6 @@
 import { OrdersCard } from "@/components/dashboard/orders-card";
+import { PromotionsCard } from "@/components/dashboard/promotions-card";
+import { countRunningPromotions } from "@/lib/promotions/load";
 import { getCurrentUser, getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
 import { countUnregisteredOrders } from "@/lib/orders/catalog-orders";
 import { ScreenHeader } from "@/components/dashboard/screen-header";
@@ -57,6 +59,7 @@ export default async function ProductosPage() {
     ordenesSinAtender,
     { data: categorias },
     { data: logo },
+    promocionesVigentes,
   ] = await Promise.all([
       // PL-34: every product, not the first 1,000 (lib/supabase/read-all.ts). Kept in the
       // `{ data, error }` shape so the read-failure screen below still sees the error.
@@ -106,6 +109,8 @@ export default async function ProductosPage() {
       supabase.from("product_categories").select("id, name").eq("owner_id", user!.id),
       // The logo's file, so the shared link changes with it (lib/catalog/link-version.ts).
       supabase.from("owners").select("logo_path").eq("id", user!.id).maybeSingle(),
+      // The «Promociones» card's count (2026-12-11).
+      countRunningPromotions(supabase, user!.id),
     ]);
 
   // Las equivalencias solo existen donde hay tasas. Un negocio colombiano
@@ -257,7 +262,11 @@ export default async function ProductosPage() {
         {/* The card itself is `OrdersCard`, shared with Inicio -- the
             gradient is built from two theme tokens and a second hand-written
             copy of it is a copy that drifts. */}
-        <OrdersCard unattended={ordenesSinAtender} />
+        {/* «Pedidos» and «Promociones» side by side, frame `2607:22169` (owner, 2026-12-11). */}
+        <div className="flex gap-3">
+          <OrdersCard unattended={ordenesSinAtender} />
+          <PromotionsCard running={promocionesVigentes} />
+        </div>
         {/* Categories under the card, frame `1958:16272` (2026-11-03). */}
         <CatalogCategorySection />
         {/* SOLO `loadFailed`. Las otras ocho props existían para los dos

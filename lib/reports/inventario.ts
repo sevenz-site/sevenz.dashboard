@@ -2,7 +2,8 @@ import { cargarDevoluciones, lineasDevueltas, rankingDeDevueltos } from "@/lib/r
 import type { createClient } from "@/lib/supabase/server";
 import { readAllByIds, readAllPages } from "@/lib/supabase/read-all";
 import type { Rango } from "@/lib/reports/rango";
-import type { BolivarRates } from "@/lib/products/price";
+import type { BolivarRates, CostCurrency, PriceCurrency } from "@/lib/products/price";
+import { margenesPorMoneda, type MargenDeMoneda } from "@/lib/products/margin-price";
 import {
   cuentasPorProducto,
   esMonedaConocida,
@@ -251,8 +252,17 @@ export type DineroDeProducto = {
 export type ProductoDeMargen = {
   id: string;
   nombre: string;
-  /** El porcentaje que el tendero escribió en la ficha del producto. */
+  /**
+   * The margin the bar is drawn and sorted by: the one in the cost's currency (owner's choice of
+   * 2026-12-10), or the stored `margin_retail_pct` when no typed price gives one.
+   */
   margenPct: number;
+  /**
+   * One margin per typed retail price, cost's currency first (`margenesPorMoneda`). With two or
+   * more, the legend reads «400% en $ · 450% en €»: owner's request of 2026-12-10, «en reportes
+   * también deben mostrarse ambas monedas». Empty when it falls back to the stored figure.
+   */
+  margenes: MargenDeMoneda[];
 };
 
 export type ProductoVendido = {
@@ -629,15 +639,53 @@ export async function cargarInventario({
   // Es lo que dice el subtítulo del frame --«Dependen del registro del
   // margen»-- y es el único que existe para un producto que aún no se ha
   // vendido ninguna vez.
-  const margen: ProductoDeMargen[] = productos
-    .filter((p) => p.margin_retail_pct != null)
-    .map((p) => ({
-      id: p.id as string,
+  //
+  // SINCE 2026-12-10 EACH TYPED PRICE GIVES ITS OWN, read live from the product sheet with the
+  // editor's own function, so a product priced $50 cash and €55 credit shows both. Which
+  // products are in the chart has not moved: those with a margin stored. The chart and its
+  // sheet («margenLista») keep the same order, sorted by `margenPct`.
+  const conMargen = productos.filter((p) => p.margin_retail_pct != null);
+  const fijados = conMargen.length
+    ? await readAllByIds<{ product_id: string; currency: PriceCurrency; amount: number }>(
+        conMargen.map((p) => p.id as string),
+        (batch, from, to) =>
+          supabase
+            .from("product_price_overrides")
+            .select("product_id, currency, amount", { count: "exact" })
+            .eq("tier", "retail")
+            .in("product_id", batch)
+            .order("product_id")
+            .order("currency")
+            .range(from, to),
+      ).catch((e: Error) => {
+        // The bar still has its stored margin; only the second currency is lost.
+        console.error("[reportes] precios fijados del margen:", e.message);
+        return [];
+      })
+    : [];
+  const margenDe = new Map<string, ProductoDeMargen>();
+  for (const p of conMargen) {
+    const id = p.id as string;
+    const precios: Partial<Record<PriceCurrency, number | null>> = {};
+    for (const f of fijados) if (f.product_id === id) precios[f.currency] = Number(f.amount);
+    const base = ((p.base_currency_retail as string | null) ?? (p.base_currency as string | null)) as PriceCurrency | null;
+    if (base && p.price_retail != null) precios[base] = Number(p.price_retail);
+    const margenes = margenesPorMoneda(
+      p.cost == null ? null : Number(p.cost),
+      (p.cost_currency as CostCurrency | null) ?? null,
+      precios,
+      rates,
+    );
+    margenDe.set(id, {
+      id,
       nombre: p.name as string,
-      margenPct: Number(p.margin_retail_pct),
-    }))
-    .sort((a, b) => b.margenPct - a.margenPct)
-    .slice(0, EN_EL_GRAFICO);
+      margenPct: margenes[0]?.pct ?? Number(p.margin_retail_pct),
+      margenes,
+    });
+  }
+  const margenOrdenado = [...margenDe.values()].sort((a, b) => b.margenPct - a.margenPct);
+  const fichaConMargen = new Map(conMargen.map((p) => [p.id as string, p]));
+  const margen: ProductoDeMargen[] = margenOrdenado.slice(0, EN_EL_GRAFICO);
 
   // ── MÁS VENDIDOS ─────────────────────────────────────────────────────
   const idsDeVenta = ventas.map((v) => v.id as string);
@@ -882,9 +930,9 @@ export async function cargarInventario({
     // ventas de más a menos unidades-- pero sin el corte de seis. Si la hoja
     // ordenara por su cuenta, el cuarto del gráfico podría no ser el cuarto
     // de la lista y nadie sabría cuál creer.
-    margenLista: productos
-      .filter((p) => p.margin_retail_pct != null)
-      .sort((a, b) => Number(b.margin_retail_pct) - Number(a.margin_retail_pct))
+    margenLista: margenOrdenado
+      .map((m) => fichaConMargen.get(m.id))
+      .filter((p): p is Record<string, unknown> => p != null)
       .map(comoFila),
     masVendidosLista: idsPorUnidades
       .map((id) => vivos.get(id) ?? borrados.get(id))

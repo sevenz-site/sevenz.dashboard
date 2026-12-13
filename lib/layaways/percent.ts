@@ -8,8 +8,20 @@
 // ONE FUNCTION FOR EVERY SCREEN, on purpose: the owner's screen, the customer's link and the
 // WhatsApp text must never round the same payment differently. No imports, so `qa/` can load it.
 
-/** The retention options of «Si el cliente cancela», besides «Devolver todo» and «Otro monto». */
+/** The retention options of «Si el cliente cancela», besides «Devolver todo» and «Otro porcentaje». */
 export const RETENTION_PRESETS = [5, 10, 15, 20, 25, 30] as const;
+
+/**
+ * A PERCENTAGE THE SHOPKEEPER MAY AGREE AS RETENTION: a preset, or one he typed under «Otro
+ * porcentaje» (owner's request of 2026-12-11). WHOLE, FROM 1 TO 100. Whole because the amount is
+ * stored exact to four decimals (migration 250) and a whole percentage of an amount in cents
+ * always fits in four; 12,5 % of $1,45 is $0,18125, which would not, and «exacta» would stop
+ * being true in the fifth decimal. Zero is not here: keeping nothing is «Devolver todo lo
+ * abonado», its own option. The form and `crearApartado` both ask this one function.
+ */
+export function isRetentionPercent(n: unknown): n is number {
+  return typeof n === "number" && Number.isInteger(n) && n >= 1 && n <= 100;
+}
 
 /**
  * The percentage STORED next to an amount: four decimals, the column's own

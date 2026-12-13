@@ -1,6 +1,35 @@
 import type { SaleLineRow } from "@/lib/sale-lines";
 import { ProductoMasMenu, type ReturnMenuContext } from "@/components/dashboard/producto-mas-menu";
 import { PromoChip, PromoPrice } from "@/components/public/promo-price";
+import { FotoDeLaLinea, type ProductoDeLaLinea } from "@/components/dashboard/foto-de-la-linea";
+
+// LO QUE LE COSTÓ AL NEGOCIO UNA LÍNEA, Y LO QUE LE DEJÓ.
+//
+// Encargo del dueño el 2026-12-10: *«los detalles de transacción del lado del
+// dueño deben mostrar: costo del producto y ganancia por producto y ganancia
+// total»*.
+//
+// LLEGAN YA FORMATEADAS Y CALCULADAS DESDE EL SERVIDOR, no como números. Dos
+// razones, y la segunda es la que manda: el formato por moneda vive en un solo
+// sitio, y la aritmética tiene que salir de `cuentasPorProducto`
+// (`lib/reports/ganancia.ts`), que es la única puerta de lectura de la
+// ganancia en esta app. Calcularla aquí sería la segunda implementación que
+// acaba contradiciendo a Reportes sobre el mismo producto.
+export type NumerosDeLinea = {
+  /** El costo de UNA unidad, formateado. `null` si no se pudo valorar. */
+  costo: string | null;
+  /** Lo que dejó esta línea, formateado. `null` si no se pudo valorar. */
+  ganancia: string | null;
+  /**
+   * El costo salió de la ficha de HOY, no del día de la venta.
+   *
+   * Pasa en todo lo vendido antes de las migraciones `194`/`195`, que son las
+   * que empezaron a congelarlo. `cuentasPorProducto` cae a la ficha actual en
+   * ese caso, y está bien -- pero una ficha habla del pasado, así que la fila
+   * lo dice en vez de presentar el costo de hoy como el de aquel día.
+   */
+  costoDeHoy: boolean;
+};
 
 // QUÉ SE LLEVÓ EL CLIENTE, en la ficha de un movimiento ya guardado.
 //
@@ -23,12 +52,27 @@ export function ProductosDelMovimiento({
   productos,
   formatearMonto,
   devolucion = null,
+  numeros = null,
+  fichas = null,
 }: {
   productos: SaleLineRow[];
   formatearMonto: (monto: number) => string;
   // Only the owner's detail of a fiado or a cash sale passes it, and only then
   // is the «⋮» drawn. The client's face marks the line and offers nothing.
   devolucion?: ReturnMenuContext | null;
+  // ── LAS DOS COSAS QUE SOLO PASA EL DUEÑO ────────────────────────────
+  //
+  // Este componente lo dibujan LAS DOS CARAS, y por eso el costo y la ficha
+  // del producto entran como props opcionales en vez de leerse de la línea:
+  // la cara del cliente no los pasa, así que no existen de ese lado -- ni en
+  // la carga RSC, que es donde se leerían aunque no se pintaran.
+  //
+  // El peor caso si esto se relaja: el cliente abre su enlace y ve cuánto le
+  // gana el tendero. No da error y no se ve raro.
+  /** El costo y la ganancia de cada línea, por el `id` de la línea. */
+  numeros?: Record<string, NumerosDeLinea> | null;
+  /** Lo que la hoja del producto enseña, por `productId`. */
+  fichas?: Record<string, ProductoDeLaLinea> | null;
 }) {
   return (
     <div className="flex flex-col gap-1.5">
@@ -43,13 +87,21 @@ export function ProductosDelMovimiento({
           se encarga la frase de abajo. */}
       <ul className="flex flex-col gap-0.5">
         {productos.map((p, i) => (
-          <li key={`${p.name}-${i}`} className="flex items-center justify-between gap-4 py-1">
+          <li key={`${p.name}-${i}`} className="flex items-center justify-between gap-3 py-1">
+            {/* LA FOTO, A LA IZQUIERDA DEL NOMBRE Y CUADRADA — encargo del dueño
+                del 2026-12-10. La ven las dos caras; sólo la del dueño la puede
+                pulsar, porque sólo ella recibe la ficha. Ver `FotoDeLaLinea`. */}
+            <FotoDeLaLinea
+              photoPath={p.photoPath ?? null}
+              nombre={p.name}
+              producto={(p.productId && fichas?.[p.productId]) || null}
+            />
             {/* EL NOMBRE ES EL RÓTULO Y LA CANTIDAD EL VALOR, en ese peso y no
                 al revés: en el frame `<nombre de producto>` va en 12 y gris
                 —como «Plazo de pago» o «Descripción»— y `00 x $00.00` en 14 y
                 negro, a la derecha. Es la misma anatomía que el resto de filas
                 de la ficha, y por eso la lista se lee como parte de ella. */}
-            <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="break-words text-xs leading-4 text-muted-foreground">{p.name}</span>
               {/* THE LINE STAYS AS IT WAS SOLD (migration 180, rule 6): what came
                   back is said beside it, and «Total» below is what moved. */}
@@ -58,6 +110,39 @@ export function ProductosDelMovimiento({
                   {(p.devuelto ?? 0) >= p.quantity ? "Devuelto" : `Devueltos: ${p.devuelto}`}
                 </span>
               ) : null}
+              {/* EL COSTO Y LA GANANCIA, DEBAJO DEL NOMBRE Y SOLO PARA EL DUEÑO.
+                  Van aquí y no en la columna derecha a propósito: esa columna
+                  —cantidad, precio, descuento— la lee también el cliente en su
+                  enlace, y es la que no puede cambiar de forma según quién
+                  mire. Lo del negocio va en su propio renglón.
+
+                  «Ganancia» ES LA DE LAS UNIDADES QUE SE QUEDÓ, no la de las
+                  que compró: opción B del dueño el 2026-12-10, con el caso de
+                  3 camisetas de las que devolvió 1. Coincide además con lo que
+                  Reportes ya hace (`cierre-del-mes.ts`: «minus the same for
+                  returned lines»), así que las dos pantallas no se contradicen
+                  sobre el mismo producto. */}
+              {(() => {
+                const n = p.id ? numeros?.[p.id] : null;
+                if (!n) return null;
+                if (!n.costo) {
+                  // SIN COSTO NO SE INVENTA UN CERO. Un cero diría que el
+                  // producto fue gratis y haría la ganancia igual al precio
+                  // entero -- enorme y falsa. Se dice que falta el dato.
+                  return (
+                    <span className="text-xs leading-4 text-muted-foreground">
+                      Sin costo registrado
+                    </span>
+                  );
+                }
+                return (
+                  <span className="text-xs leading-4 text-muted-foreground tabular-nums">
+                    Costo {n.costo}
+                    {n.ganancia ? ` · Ganancia ${n.ganancia}` : ""}
+                    {n.costoDeHoy ? " · costo de hoy" : ""}
+                  </span>
+                );
+              })()}
             </span>
             <span className="flex shrink-0 flex-wrap items-center justify-end gap-1">
               {/* THE DISCOUNT IS SEEN (CLAUDE.md, «Todo descuento se ve», 2026-11-28): the % and

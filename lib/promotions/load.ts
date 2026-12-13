@@ -159,3 +159,33 @@ export async function loadPromoProducts(
     categories: (categories ?? []) as { id: string; name: string }[],
   };
 }
+
+// HOW MANY PROMOTIONS ARE RUNNING TODAY, for the «Promociones» card in Catálogo (2026-12-11).
+// «Running» is `active` or `extended`: both discount today. The status comes from the same
+// `promotionStatus` the list uses, with the business's own today, so the card and the list cannot
+// disagree. A read that fails counts zero and is logged: the card is a way in, not a figure
+// anything is decided on.
+export async function countRunningPromotions(supabase: SupabaseClient, ownerId: string): Promise<number> {
+  const [{ data: owner }, { data: promos, error }] = await Promise.all([
+    supabase.from("owners").select("country").eq("id", ownerId).single(),
+    supabase.from("promotions").select("starts_on, ends_on, extended_until, ended_at").eq("owner_id", ownerId),
+  ]);
+  if (error) {
+    console.error("[promociones] count:", error.message);
+    return 0;
+  }
+  const country = (owner?.country as string | null) ?? null;
+  const today = businessToday(country);
+  return (promos ?? []).filter((p) => {
+    const status = promotionStatus(
+      {
+        startsOn: p.starts_on as string,
+        endsOn: p.ends_on as string,
+        extendedUntil: (p.extended_until as string | null) ?? null,
+        endedOn: p.ended_at ? businessToday(country, new Date(p.ended_at as string)) : null,
+      },
+      today,
+    );
+    return status === "active" || status === "extended";
+  }).length;
+}

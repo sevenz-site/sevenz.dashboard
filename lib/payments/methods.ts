@@ -7,7 +7,7 @@
 //
 // THE VALUES ARE ENGLISH, the labels Spanish. A value is stored in `sale_payments.payment_method`
 // and `movements.payment_method` (migration 214), which outlive the code, and the check
-// constraints (214, now 220) list exactly these. A new method is a migration first, then a line
+// constraints (214, now 255) list exactly these. A new method is a migration first, then a line
 // here: with the line and no migration, the database refuses the payment.
 //
 // THE LIST DEPENDS ON THE BOOK, not on a country lookup: a payment in the USD or EUR book is a
@@ -26,6 +26,8 @@ export const PAYMENT_METHODS = [
   "zelle",
   "paypal",
   "zinli",
+  // Migration 255, 2026-12-11. Venezuela only.
+  "cashea",
   "nequi",
   "qr",
   // «Otro», last in both lists (owner's request of 2026-11-26: «entre las opciones agrega la
@@ -36,8 +38,9 @@ export const PAYMENT_METHODS = [
 
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 
-// In the order the owner wrote them. None is pre-selected: see the note below the lists.
-const VENEZUELA: { value: PaymentMethod; label: string }[] = [
+// Written in the order the owner gave them; SHOWN IN ALPHABETICAL ORDER, see `alfabetico` below.
+// None is pre-selected: see the note below the lists.
+const VENEZUELA_SIN_ORDEN: { value: PaymentMethod; label: string }[] = [
   { value: "mobile_payment", label: "Pago móvil" },
   { value: "cash", label: "Efectivo" },
   { value: "card", label: "Punto" },
@@ -48,10 +51,19 @@ const VENEZUELA: { value: PaymentMethod; label: string }[] = [
   { value: "zelle", label: "Zelle" },
   { value: "paypal", label: "Paypal" },
   { value: "zinli", label: "Zinli" },
+  // Owner's request of 2026-12-11: «En método de pago agrega la opción Cashea». He named no
+  // position, so it goes after the last named method and before «Otro», which stays last by his
+  // rule of 2026-11-26. Venezuela only: Cashea does not operate in Colombia. Migration 255 adds
+  // it to the five database checks; without it the save is refused.
+  //
+  // IT IS OFFERED WHEREVER THIS LIST IS, the return's «¿cómo devolviste el dinero?» included,
+  // because the list is one on purpose. A refund «por Cashea» makes little sense, and nothing
+  // stops it: flagged to the owner in the report of that day.
+  { value: "cashea", label: "Cashea" },
   { value: "other", label: "Otro" },
 ];
 
-const COLOMBIA: { value: PaymentMethod; label: string }[] = [
+const COLOMBIA_SIN_ORDEN: { value: PaymentMethod; label: string }[] = [
   { value: "cash", label: "Efectivo" },
   { value: "nequi", label: "Nequi" },
   { value: "qr", label: "QR" },
@@ -60,12 +72,34 @@ const COLOMBIA: { value: PaymentMethod; label: string }[] = [
   { value: "other", label: "Otro" },
 ];
 
+// ── ALPHABETICAL, WITH «OTRO» LAST ─────────────────────────────────────────────────────────
+//
+// Owner's request of 2026-12-11, with the Venezuelan list on screen: «Ordenar las opciones de los
+// métodos de pago por orden alfabético». It displaces the order he wrote them in (2026-11-17) and
+// two placements of his: «Biopago» beside «Punto» (2026-11-25, both a terminal on the counter)
+// and «Cashea» after the last named method (2026-12-11, morning).
+//
+// «OTRO» STAYS LAST, by his rule of 2026-11-26, which this request does not mention: it is the
+// way out when nothing above fits, and in the middle of the list («… Efectivo, Otro, Pago móvil
+// …») it would read as one more method.
+//
+// SORTED HERE AND NOT WRITTEN SORTED, so a method added later lands in its place without anyone
+// remembering this rule. Spanish collation: accents and case do not move a label.
+function alfabetico(lista: { value: PaymentMethod; label: string }[]) {
+  const resto = lista.filter((m) => m.value !== "other");
+  resto.sort((a, b) => a.label.localeCompare(b.label, "es", { sensitivity: "base" }));
+  return [...resto, ...lista.filter((m) => m.value === "other")];
+}
+
+const VENEZUELA = alfabetico(VENEZUELA_SIN_ORDEN);
+const COLOMBIA = alfabetico(COLOMBIA_SIN_ORDEN);
+
 /** A Colombian book: `sale_payments` spells it 'COP' and `movements` NULL. */
 function esColombia(bookCurrency: string | null | undefined): boolean {
   return bookCurrency == null || bookCurrency === "COP";
 }
 
-/** The methods offered for a payment in this book, in the owner's order. */
+/** The methods offered for a payment in this book, alphabetical with «Otro» last. */
 export function methodsForBook(bookCurrency: string | null | undefined) {
   return esColombia(bookCurrency) ? COLOMBIA : VENEZUELA;
 }

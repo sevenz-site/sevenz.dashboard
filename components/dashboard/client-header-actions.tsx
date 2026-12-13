@@ -27,7 +27,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { getOrCreateShareLink } from "@/app/(app)/dashboard/actions";
 import { mensajeDeSaldo } from "@/lib/share-balance";
-import { hideClientPermanently, restoreClient, trashClient } from "@/app/(app)/clients/[id]/actions";
+import { hideClientPermanently, restoreClient } from "@/app/(app)/clients/[id]/actions";
+import { TrashClientDialog } from "@/components/dashboard/trash-client-dialog";
 import { track } from "@/lib/mixpanel";
 import { EditClientDialog } from "@/components/dashboard/edit-client-dialog";
 import type { Client, OwnerCountry } from "@/lib/types";
@@ -156,24 +157,6 @@ export function ClientHeaderActions({
     const wa = `https://wa.me/${phone}?text=${encodeURIComponent(buildMessage(url))}`;
     window.open(wa, "_blank", "noopener,noreferrer");
     track("Share Link Opened", { client_id: clientId, method: "whatsapp", control: "whatsapp_icon", screen: "client_profile" });
-  }
-
-  async function handleTrash() {
-    setBusy(true);
-    const result = await trashClient(clientId);
-    setBusy(false);
-    if (result.error) {
-      if (!avisarCuentaPausada(result.error)) toast.error(result.error);
-      return;
-    }
-    setConfirming("none");
-    toast.success(`${clientName} está en la papelera`, {
-      description: "Puedes restaurarlo cuando quieras desde Papelera.",
-    });
-    // The client is no longer on any list this page could go back to, and this
-    // page now shows a client the owner just asked to stop seeing. Cartera is
-    // where they expect to land.
-    router.replace("/dashboard");
   }
 
   async function handleRestore() {
@@ -315,49 +298,17 @@ export function ClientHeaderActions({
         hasWhatsapp={consentPhoneKey(whatsapp) !== null}
       />
 
-      <AlertDialog
+      <TrashClientDialog
         open={confirming === "trash"}
         onOpenChange={(open) => setConfirming(open ? "trash" : "none")}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {owesMoney ? `${clientName} todavía debe ${balanceText}` : `Mover a ${clientName} a la papelera`}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {owesMoney ? (
-                <>
-                  Su deuda de <strong className="text-foreground">{balanceText}</strong> deja de contar en tu
-                  Cartera, pero no se borra: el historial y el enlace de saldo siguen funcionando, y puedes
-                  restaurarlo desde Papelera cuando quieras.
-                </>
-              ) : hasMovements ? (
-                <>
-                  Deja de aparecer en tus listas. Su historial se conserva completo y puedes restaurarlo desde
-                  Papelera cuando quieras.
-                </>
-              ) : (
-                <>Este cliente no tiene transacciones. Puedes restaurarlo desde Papelera cuando quieras.</>
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>Cancelar</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={busy}
-              // The label repeats the destination rather than saying
-              // "Confirmar" — the owner should be able to read the button alone
-              // and know what it does.
-              onClick={(e) => {
-                e.preventDefault();
-                void handleTrash();
-              }}
-            >
-              {busy ? "Moviendo…" : "Mover a papelera"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        clientId={clientId}
+        clientName={clientName}
+        balanceText={balanceText}
+        owesMoney={owesMoney}
+        hasMovements={hasMovements}
+        // From the ficha the client no longer exists on screen: back to Inicio.
+        onTrashed={() => router.replace("/dashboard")}
+      />
 
       <AlertDialog open={confirming === "hide"} onOpenChange={(open) => setConfirming(open ? "hide" : "none")}>
         <AlertDialogContent>

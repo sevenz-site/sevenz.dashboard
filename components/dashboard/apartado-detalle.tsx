@@ -25,12 +25,13 @@
 //
 // «COMPARTIR», in every state, arrived on 2026-12-08 with stage 6 (the customer's link). It
 // waited on the owner's decision of 2026-12-04: a button that leads nowhere is worse than none
-// (CT-92). It is `CompartirApartado`, the same button as the success screen's.
+// (CT-92). Since 2026-12-11 it lives in the ⋮ menu, by the owner's request; it shares with
+// `shareLayaway`, the same function as the success screen's button.
 // ===========================================================================
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Info, MoreVertical } from "lucide-react";
+import { Info, MoreVertical, Share2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -52,13 +53,17 @@ import {
 import { ChipConTono } from "@/components/dashboard/chip-de-estado";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
+import { DatosDelComprador, FilaDelComprador, SeparadorDeTarjeta } from "@/components/dashboard/datos-del-comprador";
+import type { ProductoDeLaLinea } from "@/components/dashboard/foto-de-la-linea";
+import { formatDocumentId } from "@/lib/format";
+import { telefonoLegible } from "@/lib/phone";
 import {
   FilaMovimiento,
   ProductosDeLaMoneda,
+  SeccionDeMovimientos,
   QuePasoConLoAbonado,
   TablaDeCuotas,
   TarjetaDePagos,
-  FilaDato,
 } from "@/components/layaways/layaway-blocks";
 import { AbonarApartadoSheet } from "@/components/dashboard/apartado-abonar-sheet";
 import { EntregarApartadoSheet } from "@/components/dashboard/apartado-entregar-sheet";
@@ -71,12 +76,13 @@ import { dayInZone, zonaDelNegocio } from "@/lib/format";
 import { LAYAWAY_STATUS_LABEL, LAYAWAY_STATUS_TONE, type LayawayBookRow, type LayawayStatus } from "@/lib/layaways/book";
 import type { InstallmentRowStatus } from "@/lib/layaways/installment-status";
 import { layawayWords } from "@/lib/layaways/naming";
-import { CompartirApartado } from "@/components/dashboard/apartado-compartir";
+import { shareLayaway } from "@/components/dashboard/apartado-compartir";
 import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import { percentLabel } from "@/lib/layaways/percent";
 import { joinWithY, retentionPhrase } from "@/lib/layaways/retention-phrase";
 import { formatPriceAmount, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
 import { dayLabel } from "@/lib/promotions/rules";
+import { withOrigin } from "@/lib/transaction-origin";
 
 export type LineaDelApartado = {
   id: string;
@@ -92,6 +98,13 @@ export type LineaDelApartado = {
   saleId: string | null;
   chargedAmount: number | null;
   stockAdded: number;
+  // The square left of the name (frame `2424:23921`), and the card it opens, as on the
+  // transaction details (`FotoDeLaLinea`). Required on purpose: a builder that forgets them does
+  // not compile, instead of drawing lines with no square. `producto` is null when the product was
+  // deleted since (`layaway_lines.product_id` is `on delete set null`); its line keeps the empty
+  // square and cannot be tapped.
+  photoPath: string | null;
+  producto: ProductoDeLaLinea | null;
 };
 
 export type FiadoAbiertoDelCliente = {
@@ -111,6 +124,10 @@ export type DetalleDeApartado = {
   today: string;
   clientId: string;
   clientName: string;
+  /** Las tres filas de «Datos del comprador» en la cara del dueño (encargo del 2026-12-12). */
+  clientDocumentId: string | null;
+  clientDocumentType: string | null;
+  clientWhatsapp: string | null;
   createdAt: string;
   deadline: string;
   status: LayawayStatus;
@@ -244,36 +261,58 @@ export function ApartadoDetalle({
 
         {aviso ? <Aviso tono={aviso.tono}>{aviso.texto}</Aviso> : null}
 
-        <div className="flex flex-col gap-3">
-          <FilaDato rotulo="Cliente">{detalle.clientName}</FilaDato>
-          <FilaDato rotulo="Fecha">{dia(detalle.createdAt)}</FilaDato>
-          <FilaDato rotulo="Tipo">{words.noun}</FilaDato>
-          <FilaDato rotulo="Estado">
-            <ChipConTono tono={LAYAWAY_STATUS_TONE[s]}>{LAYAWAY_STATUS_LABEL[s]}</ChipConTono>
-          </FilaDato>
-          <div className="flex flex-col gap-2">
-            <FilaDato rotulo="Fecha límite">{dayLabel(detalle.deadline, true)}</FilaDato>
-            {/* 27b: every earlier deadline stays written, newest first. */}
-            {detalle.deadlineChanges.length > 0 ? (
-              <div className="flex flex-col gap-2 rounded-lg bg-muted p-3">
-                {[...detalle.deadlineChanges].reverse().map((c) => (
-                  <div key={c.createdAt} className="flex flex-col gap-0.5">
-                    <span className="text-xs font-medium">Fecha límite cambiada el {dia(c.createdAt)}</span>
-                    <span className="text-xs text-muted-foreground">
-                      Antes: {dayLabel(c.previous, true)}
-                      {c.reason ? ` · «${c.reason}»` : ""}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
-          <FilaDato rotulo="Si cancela" alinearArriba>
-            {retentionPhrase(detalle.retentions, totalDe, sinEntregarDe)}
-          </FilaDato>
-        </div>
+        {/* QUIÉN APARTÓ. Encargo del dueño el 2026-12-12: «Pantallas de apartado también deben
+            llevar datos del comprador». Las tres filas en SU cara; la del cliente lleva solo el
+            nombre, y el porqué está en `datos-del-comprador.tsx`.
 
-        <div className="h-px w-full bg-border" />
+            UN APARTADO NUNCA ES DE MOSTRADOR: `crear_apartado` rechaza al cliente de mostrador
+            (`and not is_walk_in`) y `layaways.client_id` es obligatorio, así que no existe aquí
+            el caso sin comprador de la ficha de una venta.
+
+            LA FILA SUELTA «Cliente» SE FUE CON ESTA TARJETA. Dibujaba el mismo nombre justo
+            debajo, y el frame base del dueño (`2424:23921`, leído el 2026-12-12) no la tiene. */}
+        {/* THE LAYAWAY'S OWN ROWS LIVE INSIDE THE BUYER'S CARD, two groups under a line each, as
+            frame `2424:23921` draws them (node `2641:23087`); until 2026-12-12 they hung loose
+            under the title. The transaction details did the same with their Fecha and Tipo on
+            2026-12-11, into their summary card.
+
+            THEY USE THE CARD'S OWN ROW, `FilaDelComprador`, so the card reads as one list. The
+            frame draws every row with a 12px label; this card's built-in rows are 14px since the
+            owner picked the order's look on 2026-12-11, and that card is shared by five screens.
+            Mixing 12 and 14 inside one card was the worse of the two.
+
+            «Aviso» STAYS ABOVE THE CARD, right under the title, where frames 4, 18 and 21 put it. */}
+        <DatosDelComprador
+          nombre={detalle.clientName}
+          documento={formatDocumentId(detalle.clientDocumentId, detalle.clientDocumentType)}
+          telefono={detalle.clientWhatsapp ? telefonoLegible(detalle.clientWhatsapp) : "—"}
+        >
+          <SeparadorDeTarjeta />
+          <FilaDelComprador nombre="Fecha">{dia(detalle.createdAt)}</FilaDelComprador>
+          <FilaDelComprador nombre="Tipo">{words.noun}</FilaDelComprador>
+          <FilaDelComprador nombre="Estado">
+            <ChipConTono tono={LAYAWAY_STATUS_TONE[s]}>{LAYAWAY_STATUS_LABEL[s]}</ChipConTono>
+          </FilaDelComprador>
+          <SeparadorDeTarjeta />
+          <FilaDelComprador nombre="Fecha límite">{dayLabel(detalle.deadline, true)}</FilaDelComprador>
+          {/* 27b: every earlier deadline stays written, newest first. */}
+          {detalle.deadlineChanges.length > 0 ? (
+            <div className="my-1 flex flex-col gap-2 rounded-lg bg-muted p-3">
+              {[...detalle.deadlineChanges].reverse().map((c) => (
+                <div key={c.createdAt} className="flex flex-col gap-0.5">
+                  <span className="text-xs font-medium">Fecha límite cambiada el {dia(c.createdAt)}</span>
+                  <span className="text-xs text-muted-foreground">
+                    Antes: {dayLabel(c.previous, true)}
+                    {c.reason ? ` · «${c.reason}»` : ""}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          <FilaDelComprador nombre="Si cancela">
+            {retentionPhrase(detalle.retentions, totalDe, sinEntregarDe)}
+          </FilaDelComprador>
+        </DatosDelComprador>
 
         {monedas.map((c) => (
           <ProductosDeLaMoneda
@@ -304,14 +343,14 @@ export function ApartadoDetalle({
         )}
 
         {detalle.deliveries.length > 0 ? (
-          <section className="flex flex-col gap-3">
-            <h2 className="text-base font-semibold">Entregas</h2>
+          <SeccionDeMovimientos titulo="Entregas">
             {detalle.deliveries.map((e) => {
               const moneda = detalle.lines.find((l) => l.saleId === e.saleId)?.currency ?? "COP";
               return (
                 <FilaMovimiento
                   key={e.saleId}
-                  href={`/transacciones/venta/${e.saleId}/${moneda.toLowerCase()}`}
+                  // Its back arrow returns to this layaway (2026-12-11, `lib/transaction-origin.ts`).
+                  href={withOrigin(`/transacciones/venta/${e.saleId}/${moneda.toLowerCase()}`, `apartado-${detalle.id}`)}
                   fecha={dia(e.createdAt)}
                   chip="Venta"
                   arriba={<span className="text-sm font-semibold">{e.label}</span>}
@@ -319,12 +358,11 @@ export function ApartadoDetalle({
                 />
               );
             })}
-          </section>
+          </SeccionDeMovimientos>
         ) : null}
 
         {detalle.payments.length > 0 ? (
-          <section className="flex flex-col gap-3">
-            <h2 className="text-base font-semibold">Abonos</h2>
+          <SeccionDeMovimientos titulo="Abonos">
             {detalle.payments.map((p) => {
               const pct = percentLabel(p.amount, totalDe(p.currency));
               return (
@@ -346,7 +384,7 @@ export function ApartadoDetalle({
                 />
               );
             })}
-          </section>
+          </SeccionDeMovimientos>
         ) : null}
 
         {/* «Próximas cuotas»: frames 3, 18 and 19. Gone once paid (4), delivered (20) or
@@ -387,14 +425,8 @@ export function ApartadoDetalle({
           </div>
         ) : null}
 
-        {/* «Compartir», last, in every state (frames 3, 4 and 18 to 21). */}
-        <CompartirApartado
-          layawayId={detalle.id}
-          code={detalle.code}
-          clientId={detalle.clientId}
-          clientName={detalle.clientName}
-          country={detalle.country}
-        />
+        {/* «Compartir» WAS HERE, last and in every state (frames 3, 4 and 18 to 21), until
+            2026-12-11. It is now the first item of the ⋮ menu: see `MenuDelApartado`. */}
       </div>
 
       {/* The sheets mount only while open (Radix), so each opens from the layaway as it is now. */}
@@ -492,6 +524,26 @@ function MenuDelApartado({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-[220px]">
+          {/* «COMPARTIR», FIRST AND IN EVERY STATE. Owner's request of 2026-12-11: «El botón
+              "Compartir" dentro del detalle de un apartado, debe ir dentro de botón "more"». It
+              displaces the frames' outlined button at the foot of the screen (3, 4, 18 to 21).
+              With the icon and at the top, as the transaction detail's menu draws its own. It
+              is outside `abierto` because a delivered or cancelled layaway is shared too: there
+              it was the only action on the screen. */}
+          <DropdownMenuItem
+            onSelect={() =>
+              void shareLayaway({
+                layawayId: detalle.id,
+                code: detalle.code,
+                clientId: detalle.clientId,
+                clientName: detalle.clientName,
+                country: detalle.country,
+              })
+            }
+          >
+            <Share2 className="size-4" aria-hidden="true" />
+            Compartir
+          </DropdownMenuItem>
           {abierto ? (
             <>
               <DropdownMenuItem onSelect={() => onHoja("fecha")}>Cambiar fecha límite</DropdownMenuItem>

@@ -39,12 +39,18 @@ export function ContactWhatsappLink({
   catalogToken,
   href,
   tone = "dark",
+  shortLabel = false,
   className,
 }: {
   token?: string;
   catalogToken?: string;
   href: string;
   tone?: "dark" | "light";
+  // THE CATALOGUE'S COMPACT HEADER (layout A, owner's choice of 2026-12-11): on a phone the
+  // button shares a row with the extra link, and «Contactar vía WhatsApp» at 17px does not
+  // fit in half of 343px. So the phone reads «WhatsApp» and the web, where the row has room,
+  // keeps the full label. Only when the two buttons share the row: alone, it keeps the full one.
+  shortLabel?: boolean;
   className?: string;
 }) {
   return (
@@ -99,7 +105,14 @@ export function ContactWhatsappLink({
     >
       {/* El nombre del negocio está en el encabezado, justo encima. El botón
           lo repetía y en un nombre largo se partía en dos líneas. */}
-      Contactar vía WhatsApp
+      {shortLabel ? (
+        <>
+          <span className="md:hidden">WhatsApp</span>
+          <span className="hidden md:inline">Contactar vía WhatsApp</span>
+        </>
+      ) : (
+        "Contactar vía WhatsApp"
+      )}
       {/* El icono va DETRÁS del texto, como en "Compartir saldo vía WhatsApp"
           de la ficha del cliente: los dos botones dicen lo mismo a los dos
           lados del mismo trato, y tenerlos espejados se leía como dos cosas

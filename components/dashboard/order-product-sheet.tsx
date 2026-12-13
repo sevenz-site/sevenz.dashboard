@@ -1,5 +1,6 @@
 "use client";
 
+import { costoDeLaFicha } from "@/lib/products/margin-price";
 import { conHoy } from "@/lib/exchange-rate/format";
 import { forwardRef } from "react";
 import { ChevronRight, ImageOff } from "lucide-react";
@@ -247,6 +248,7 @@ export function OrderProductSheet({
             </div>
 
             <BloqueDePrecios
+              costo={costoDeLaFicha(producto)}
               titulo="Venta al detal"
               margenLabel="Margen al detal"
               margen={producto.margin_retail_pct == null ? null : Number(producto.margin_retail_pct)}
@@ -259,6 +261,7 @@ export function OrderProductSheet({
                 la etiqueta haría que los dos márgenes se leyeran como el
                 mismo número puesto dos veces. */}
             <BloqueDePrecios
+              costo={costoDeLaFicha(producto)}
               titulo="Venta al mayor"
               margenLabel="Margen al mayor"
               margen={

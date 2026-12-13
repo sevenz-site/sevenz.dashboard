@@ -62,6 +62,24 @@ export async function monedasPendientes(
     if (m !== "") delPedido.add(m);
   }
 
+  const { vendidas, hayVentas, hayApartados } = await monedasYaCubiertas(supabase, pedidoId);
+
+  return {
+    pendientes: [...delPedido].filter((m) => !vendidas.has(m)),
+    hayVentas,
+    // Callers that ask «did this order produce anything?» ask `hayVentas || hayApartados`.
+    hayApartados,
+  };
+}
+
+// THE CURRENCIES OF AN ORDER THAT A LIVE SALE OR LAYAWAY ALREADY COVERS. Split out of
+// `monedasPendientes` on 2026-12-11 (CT-105) with no change to what it answers: restoring a deleted
+// sale asks the same question from the other side, and two copies of «what counts as covered»
+// would drift.
+async function monedasYaCubiertas(
+  supabase: SupabaseClient,
+  pedidoId: string,
+): Promise<{ vendidas: Set<string>; hayVentas: boolean; hayApartados: boolean }> {
   const { data: ventasDelPedido } = await supabase
     .from("sales")
     .select("id, sale_lines(currency)")
@@ -92,11 +110,31 @@ export async function monedasPendientes(
   }
 
   return {
-    pendientes: [...delPedido].filter((m) => !vendidas.has(m)),
+    vendidas,
     hayVentas: (ventasDelPedido ?? []).length > 0,
-    // Callers that ask «did this order produce anything?» ask `hayVentas || hayApartados`.
     hayApartados: (apartadosDelPedido ?? []).length > 0,
   };
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// A DELETED SALE CANNOT COME BACK OVER AN ORDER THAT WAS REGISTERED AGAIN
+//
+// CT-105, 2026-12-11. Deleting the sale of an order leaves that currency pending (`PR-F7`), and the
+// shopkeeper may register it again. Restoring the old sale after that leaves TWO live sales for the
+// same products: the cash counted twice in Reportes, the units taken off the shelf twice, and with a
+// fiado inside, the customer charged twice. Nothing errors.
+//
+// So a restore asks first: does a live sale or layaway of this order already cover a currency of
+// this sale? If so, it is refused. Used by `restaurarVenta` and `restoreMovement`, the two doors that
+// revive a sale.
+export async function ventaChocaConElPedido(
+  supabase: SupabaseClient,
+  saleId: string,
+  pedidoId: string,
+): Promise<boolean> {
+  const { data: lineas } = await supabase.from("sale_lines").select("currency").eq("sale_id", saleId);
+  const { vendidas } = await monedasYaCubiertas(supabase, pedidoId);
+  return (lineas ?? []).some((l) => l.currency != null && vendidas.has(String(l.currency)));
 }
 
 // ═══════════════════════════════════════════════════════════════════════

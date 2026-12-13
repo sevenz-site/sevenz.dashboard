@@ -41,9 +41,11 @@ export default async function NuevaVentaPage({
         ? "new_client"
         : desde === "abono"
           ? "payment_no_fiados"
-          : productoId
-            ? "scanner"
-            : "register";
+          : desde === "menu"
+            ? "client_list_menu"
+            : productoId
+              ? "scanner"
+              : "register";
   const supabase = await createClient();
   const {
     data: { user },

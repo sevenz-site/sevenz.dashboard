@@ -6,9 +6,13 @@ import { EyeOff, ImageOff } from "lucide-react";
 import { IconoDeAbono, IconoDeFiado } from "@/components/dashboard/iconos-de-movimiento";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ChipDeEstado } from "@/components/dashboard/chip-de-estado";
-import { Fila, Grupo, NOMBRE_DE_MONEDA } from "@/components/dashboard/detail-rows";
-import { CuotasTable } from "@/components/dashboard/cuotas-table";
-import { ProductosDelMovimiento } from "@/components/dashboard/productos-del-movimiento";
+import { Fila, Grupo, NOMBRE_DE_MONEDA, TARJETA, TITULO_DE_SECCION } from "@/components/dashboard/detail-rows";
+import { CuotasTable, FilaDeCuotas } from "@/components/dashboard/cuotas-table";
+import {
+  ProductosDelMovimiento,
+  type NumerosDeLinea,
+} from "@/components/dashboard/productos-del-movimiento";
+import type { ProductoDeLaLinea } from "@/components/dashboard/foto-de-la-linea";
 import type { FiadoAbierto } from "@/components/dashboard/tarjeta-de-fiado";
 import { TarjetaDeAbono, type AbonoDirigido } from "@/components/dashboard/tarjeta-de-abono";
 import { PaymentSummary, type PaymentLine } from "@/components/dashboard/payment-summary";
@@ -66,6 +70,7 @@ export type DatosDelDetalle = {
   ownerNote?: string | null;
   plazoDias: number | null;
   cuotas: number | null;
+  cuotaDays?: number[] | null;
   // THE OLD DEBT A NEW CLIENT IS BORN WITH -- frame `1894:15287`, the
   // owner's request of 2026-10-31. Its type reads «Deuda antigua», it has no
   // products and no «Abonos relacionados». (Its «Cuotas —» row is no longer
@@ -77,6 +82,19 @@ export type DatosDelDetalle = {
   // THE «⋮» OF EACH PRODUCT (migration 185). Only the owner's page passes it,
   // and only for a fiado that came from a sale.
   devolucion?: ReturnMenuContext | null;
+  // ── EL COSTO, LA GANANCIA Y LA HOJA DEL PRODUCTO ──────────────────
+  //
+  // Encargo del dueño del 2026-12-10. SOLO LAS PASA SU CARA: este componente
+  // lo monta también la del cliente, y sin estas props el costo no existe de
+  // ese lado -- ni en la carga RSC, que es donde se leería aunque no se
+  // pintara. El peor caso si se relaja: el cliente abre su enlace y ve el
+  // margen del negocio, sin que nada se vea raro.
+  numerosDeLinea?: Record<string, NumerosDeLinea> | null;
+  fichasDeProducto?: Record<string, ProductoDeLaLinea> | null;
+  // De la VENTA ENTERA y por moneda, no del libro que esta ficha enseña: lo
+  // eligió el dueño ese día (*«ambas monedas si la venta incluyó ambas
+  // monedas»*). Ya formateadas, una por moneda presente.
+  gananciaTotal?: { moneda: LedgerCurrency | null; cifra: string; incompleta: boolean }[] | null;
   // The part of a sale settled with saldo a favor: nothing is owed on it, and
   // the row says why.
   pagadoConSaldo?: boolean;
@@ -185,9 +203,13 @@ export function DetalleDeTransaccion({
   ownerNote = null,
   plazoDias,
   cuotas,
+  cuotaDays = null,
   deudaAntigua = false,
   productos = [],
   devolucion = null,
+  numerosDeLinea = null,
+  fichasDeProducto = null,
+  gananciaTotal = null,
   pagadoConSaldo = false,
   createdAt,
   runningBalance,
@@ -281,6 +303,7 @@ export function DetalleDeTransaccion({
           createdAt: fiadoAplicado.fecha,
           plazoDias: fiadoAplicado.plazoDias,
           cuotas: fiadoAplicado.cuotas ?? 1,
+          cuotaDays: fiadoAplicado.cuotaDays ?? null,
           amount: fiadoAplicado.amount,
           abonos: [{ fecha: createdAt, amount }],
         }).abonos[0] ?? null)
@@ -295,6 +318,7 @@ export function DetalleDeTransaccion({
     ? {
         plazoDias: fiadoAplicado.plazoDias,
         cuotas: fiadoAplicado.cuotas,
+        cuotaDays: fiadoAplicado.cuotaDays ?? null,
         desde: fiadoAplicado.fecha,
         importe: fiadoAplicado.amount,
         // FROM AN ABONO, THE FIADO IT PAID, AS IT STANDS TODAY. Until 2026-11-22 this was zero
@@ -305,6 +329,7 @@ export function DetalleDeTransaccion({
     : {
         plazoDias,
         cuotas,
+        cuotaDays,
         desde: createdAt,
         importe: amount,
         // THE FIADO'S OWN STATE, from what it still owes (`pagadoDelFiado`, owner's decision of
@@ -354,6 +379,7 @@ export function DetalleDeTransaccion({
           createdAt,
           plazoDias,
           cuotas: cuotas ?? 1,
+          cuotaDays,
           amount,
           // WITHOUT the payment at the sale in front, since 2026-11-22: it pays no cuota (see
           // `pagadoDelFiado`), and putting it first pushed every abono's chip one cuota later.
@@ -361,56 +387,68 @@ export function DetalleDeTransaccion({
         }).abonos
       : [];
 
+  // FECHA Y TIPO VAN DENTRO DE LA PRIMERA TARJETA, bajo el titulo del
+  // resumen -- el orden del frame `2625:26686` que el dueno ajusto el
+  // 2026-12-11 («Ficha de transaccion: casos layout segemntado»). Estaban
+  // sueltos encima de la tarjeta desde el 2026-11-04.
+  //
+  // EN UNA VARIABLE Y NO ESCRITO DOS VECES: un abono repartido dibuja
+  // `PaymentSummary` en lugar de esta tarjeta, y las dos ramas necesitan
+  // estas dos filas. Copiarlas es justo como se separan dos pantallas que
+  // tienen que decir lo mismo.
+  const fechaYTipo = (
+    <>
+      <Fila nombre="Fecha"><Fecha iso={createdAt} /></Fila>
+      {/* «TIPO» GOES UNDER «FECHA» ON EVERY TRANSACTION, owner's decision of
+          2026-11-04 (frame «Abono V10», `2013:22646`). Frame V9 had moved it
+          inside the abono's summary, so the abono read differently from the
+          fiado. */}
+      <Fila nombre="Tipo">
+        <span className="inline-flex items-center gap-1.5">
+          {type === "payment" ? "Abono" : deudaAntigua ? "Deuda antigua" : "Fiado / Crédito"}
+          {/* EL «%» DEL ABONO Y LA FLECHA DEL FIADO, como los frames. El
+              abono llevaba una flecha hacia abajo hasta el 2026-10-19, y era
+              la misma familia que la del fiado: dos flechas opuestas se
+              distinguen mirándolas, no de un vistazo. Es el mismo par que ya
+              usa la hoja de «Registrar». */}
+          {type === "charge" ? (
+            <IconoDeFiado className="size-4 text-destructive" aria-hidden />
+          ) : (
+            // AZUL Y NO VERDE, por instrucción del dueño el 2026-10-20.
+            //
+            // THE ABONO IS GREEN AGAIN since 2026-10-21, by the owner's
+            // decision, and this icon follows the rest of the app. It was
+            // blue for three days, between his 2026-10-18 decision and this
+            // one; before that it was the old `text-money-in` green.
+            //
+            // `emerald-700` AND NOT THE `emerald-600` IT USED TO BE: that
+            // one measured 3,65:1 against white, under the 4,5:1 floor in
+            // `DESIGN-SYSTEM.md`. Restoring the previous green literally
+            // would bring back a contrast defect that had always been
+            // there. The 700 gives 5,36:1.
+            <IconoDeAbono className="size-4 text-emerald-700 dark:text-emerald-400" aria-hidden />
+          )}
+        </span>
+      </Fila>
+      {/* AQUÍ ESTUVO «Moneda registrada», retirada el 2026-10-20 a petición
+          del dueño: *«Campo moneda registrada no va, eliminalo»*.
+
+          POR QUÉ ESTABA, para quien se plantee devolverla: decía en qué
+          moneda se tecleó el movimiento, que en un negocio venezolano puede
+          no ser la del libro —se escribe en bolívares y se guarda en
+          dólares—. Esa pregunta la siguen contestando las dos filas que
+          quedan dentro del resumen: «Tasa del día» y «Equivalencia», que
+          solo aparecen cuando hubo conversión, y ahora también la bandera
+          pegada al monto. O sea que no se pierde el dato, se deja de decir
+          dos veces.
+
+          `monedaRegistrada` NO se borra: lo siguen usando `monto` y
+          `equivalente` para decidir si enseñan bolívares o divisa. */}
+    </>
+  );
+
   return (
     <dl className="flex flex-col gap-4">
-      <Grupo>
-        <Fila nombre="Fecha"><Fecha iso={createdAt} /></Fila>
-        {/* «TIPO» GOES UNDER «FECHA» ON EVERY TRANSACTION, owner's decision of
-            2026-11-04 (frame «Abono V10», `2013:22646`). Frame V9 had moved it
-            inside the abono's summary, so the abono read differently from the
-            fiado. */}
-        <Fila nombre="Tipo">
-          <span className="inline-flex items-center gap-1.5">
-            {type === "payment" ? "Abono" : deudaAntigua ? "Deuda antigua" : "Fiado / Crédito"}
-            {/* EL «%» DEL ABONO Y LA FLECHA DEL FIADO, como los frames. El
-                abono llevaba una flecha hacia abajo hasta el 2026-10-19, y era
-                la misma familia que la del fiado: dos flechas opuestas se
-                distinguen mirándolas, no de un vistazo. Es el mismo par que ya
-                usa la hoja de «Registrar». */}
-            {type === "charge" ? (
-              <IconoDeFiado className="size-4 text-destructive" aria-hidden />
-            ) : (
-              // AZUL Y NO VERDE, por instrucción del dueño el 2026-10-20.
-              //
-              // THE ABONO IS GREEN AGAIN since 2026-10-21, by the owner's
-              // decision, and this icon follows the rest of the app. It was
-              // blue for three days, between his 2026-10-18 decision and this
-              // one; before that it was the old `text-money-in` green.
-              //
-              // `emerald-700` AND NOT THE `emerald-600` IT USED TO BE: that
-              // one measured 3,65:1 against white, under the 4,5:1 floor in
-              // `DESIGN-SYSTEM.md`. Restoring the previous green literally
-              // would bring back a contrast defect that had always been
-              // there. The 700 gives 5,36:1.
-              <IconoDeAbono className="size-4 text-emerald-700 dark:text-emerald-400" aria-hidden />
-            )}
-          </span>
-        </Fila>
-        {/* AQUÍ ESTUVO «Moneda registrada», retirada el 2026-10-20 a petición
-            del dueño: *«Campo moneda registrada no va, eliminalo»*.
-
-            POR QUÉ ESTABA, para quien se plantee devolverla: decía en qué
-            moneda se tecleó el movimiento, que en un negocio venezolano puede
-            no ser la del libro —se escribe en bolívares y se guarda en
-            dólares—. Esa pregunta la siguen contestando las dos filas que
-            quedan dentro del resumen: «Tasa del día» y «Equivalencia», que
-            solo aparecen cuando hubo conversión, y ahora también la bandera
-            pegada al monto. O sea que no se pierde el dato, se deja de decir
-            dos veces.
-
-            `monedaRegistrada` NO se borra: lo siguen usando `monto` y
-            `equivalente` para decidir si enseñan bolívares o divisa. */}
-      </Grupo>
 
       {conReparto ? (
         <PaymentSummary
@@ -419,13 +457,15 @@ export function DetalleDeTransaccion({
           ledger={ledger}
           lines={lineasDelAbono}
           saldoDelLibro={runningBalance}
+          encabezado={<Grupo>{fechaYTipo}</Grupo>}
         />
       ) : (
       /* LA TARJETA DEL RESUMEN. El frame la dibuja con su marco y su título:
           «Resumen de abono» cuando es un pago, «Resumen de compra en X» cuando
           es un fiado. */
-      <div className="flex flex-col gap-1.5 rounded-[10px] border p-2.5">
-        <p className="py-2 text-sm leading-5">
+      <>
+      <div className={`${TARJETA} gap-1.5`}>
+        <p className={`py-2 ${TITULO_DE_SECCION}`}>
           {/* LOS DOS NOMBRAN SU LIBRO desde el 2026-10-24 — frame
               `1580:11677` dice «Resumen de abono en Dólares». Con dos libros
               abiertos, «Resumen de abono» a secas no dice de cuál habla, y es
@@ -434,6 +474,9 @@ export function DetalleDeTransaccion({
             currency ? ` en ${NOMBRE_DE_MONEDA[currency]}` : ""
           }`}
         </p>
+
+        {/* FECHA Y TIPO, bajo el título -- orden del frame `2625:26686`. */}
+        <Grupo>{fechaYTipo}</Grupo>
 
         {/* A QUÉ FIADO FUE ESTE ABONO. Pedido del dueño el 2026-10-19: *«dentro
             del resumen del abono se debe mostrar el card del fiado al que se le
@@ -446,8 +489,50 @@ export function DetalleDeTransaccion({
             productos={productos}
             formatearMonto={(n) => formatLedgerAmount(n, currency, ledger).primary}
             devolucion={devolucion}
+            numeros={numerosDeLinea}
+            fichas={fichasDeProducto}
           />
         ) : null}
+
+        {/* ── «GANANCIA» DE LA VENTA, POR MONEDA ───────────────────────
+            Encargo del dueño del 2026-12-10, y su decisión sobre el alcance:
+            *«Ganancia total de la venta entera por libro/moneda. Muestra solo
+            la moneda de la venta, ambas monedas si la venta incluyó ambas
+            monedas»*.
+
+            VA DEBAJO DE LOS PRODUCTOS Y ANTES DE «TOTAL», porque es la suma
+            de lo que está justo encima. «Total» habla de lo que el cliente
+            debe; esto, de lo que le quedó al negocio: dos cifras distintas
+            que no se pueden confundir si están rotuladas y seguidas.
+
+            UNA FILA POR MONEDA Y NUNCA UNA SUMA: dólares y euros son dos
+            libros, la regla de toda la app.
+
+            CONSECUENCIA QUE EL DUEÑO ELIGIÓ SABIÉNDOLA: en un fiado en euros
+            nacido de una venta mixta, aquí sale también la fila en dólares,
+            que no es del libro que esta ficha enseña. */}
+        {gananciaTotal && gananciaTotal.length > 0
+          ? gananciaTotal.map((g) => (
+              <FilaDeTotal
+                key={g.moneda ?? "libro"}
+                rotulo={
+                  // CON DOS LIBROS SE DICE CUÁL, y con el nombre que usa el
+                  // resto de la ficha («Dólares»), no el código ISO: es el
+                  // mismo rótulo que «Resumen de compra en Dólares».
+                  gananciaTotal.length > 1 && g.moneda
+                    ? `Ganancia en ${NOMBRE_DE_MONEDA[g.moneda]}`
+                    : "Ganancia de la venta"
+                }
+                cifra={g.cifra}
+                // SE DICE QUE LA CIFRA ESTÁ INCOMPLETA en vez de enseñarla a
+                // secas: una línea sin costo no suma ganancia, así que el
+                // total sale más bajo de lo real y nada lo delataría.
+                bolivares={g.incompleta ? "Sin algunos costos" : null}
+                moneda={g.moneda}
+                tono="neutro"
+              />
+            ))
+          : null}
 
         {/* «TOTAL», RIGHT UNDER THE PRODUCTS -- owner's request of
             2026-11-03: what this fiado still owes, which «Total por cobrar»
@@ -513,8 +598,13 @@ export function DetalleDeTransaccion({
           <p className="py-1 text-xs leading-4 text-muted-foreground">Pagado con saldo a favor</p>
         ) : null}
 
-        {deudaAntigua ? null : type === "charge" ? (
-          <div className="flex flex-col gap-2 border-t pt-2">
+      </div>
+
+      {/* «ABONOS RELACIONADOS», EN SU PROPIA TARJETA. La condición envuelve al
+          `div` y no al revés: un fiado sin abonos no puede dejar un recuadro
+          vacío con su borde dibujado. */}
+      {deudaAntigua ? null : type === "charge" ? (
+          <div className={`${TARJETA} gap-2`}>
             {/* «Abonos relacionados», EN 14 REGULAR — frame `1510:9784`, nodo
                 `1510:9786`. Encargo del dueño el 2026-10-23, y el nombre no
                 es cosmético: desde ese día cada tarjeta ABRE la ficha de su
@@ -525,7 +615,9 @@ export function DetalleDeTransaccion({
                 Antes decía «Abonos», y antes de eso «Abonó», que es el rótulo
                 de la FILA de un fiado sin abonos dirigidos. Las tres son
                 cosas distintas y conviene que se llamen distinto. */}
-            <dt className="py-1 text-sm leading-5">Abonos relacionados</dt>
+            {/* EN 16 SEMIBOLD desde el 2026-12-11, no en 14 regular: el dueño
+                lo señaló como título de sección. Ver `TITULO_DE_SECCION`. */}
+            <dt className={`py-1 ${TITULO_DE_SECCION}`}>Abonos relacionados</dt>
             {/* SIN `gap`: las filas se separan con su propia línea de arriba
                 —frame `1599:11697`— y un hueco además dejaría la línea
                 flotando en medio de la nada. */}
@@ -722,6 +814,7 @@ export function DetalleDeTransaccion({
           )
         ) : null}
 
+      <div className={`${TARJETA} gap-1.5`}>
         {/* «TOTAL POR COBRAR», DENTRO DE LA TARJETA Y EN GRANDE — el frame lo
             pone ahí, separado por una línea. No es un dato más del movimiento:
             es en qué queda la cuenta después de él, y es lo que casi todo el
@@ -731,6 +824,7 @@ export function DetalleDeTransaccion({
             «por cobrar» en verde sobre una cuenta que no debe nada es un dato
             sin explicación. Lo dibuja `FilaDeTotal`. */}
         <FilaDeTotal
+          sinLinea
           rotulo={balanceLabel}
           cifra={balance.primary}
           bolivares={balance.secondary ? conHoy(balance.secondary) : null}
@@ -738,11 +832,12 @@ export function DetalleDeTransaccion({
           tono={runningBalance > 0 ? "debe" : runningBalance < 0 ? "a_favor" : "neutro"}
           aFavor={aFavor}
         />
-      </div>
-      )}
 
-      {conReparto ? null : (
-      <Grupo>
+        {/* EL ACUERDO, EN LA MISMA TARJETA QUE «Total por cobrar» -- frame
+            `2625:26686`. Estaban sueltos debajo de la ficha hasta el
+            2026-12-11. Aquí dentro `conReparto` ya es falso: esta rama es la
+            que se dibuja cuando NO hay reparto, así que la condición que
+            llevaban encima sobraba. */}
         <Fila nombre="Plazo de pago">{formatPlazoDias(acuerdo.plazoDias)}</Fila>
         {/* «Cuotas —» IN EVERY FIADO WITH NO PLAZO. Asked for the old debt on
             2026-10-31 -- frame `1894:15287`, «igual al plazo de pago cuando no
@@ -757,6 +852,18 @@ export function DetalleDeTransaccion({
             ONLY A FIADO, as he said it. An abono draws the plazo of the fiado
             it paid, and that case was not part of the request. */}
         {type === "charge" && acuerdo.plazoDias == null ? <Fila nombre="Cuotas">—</Fila> : null}
+        {/* Y CON PLAZO, LA FILA DE LA TABLA, aquí y no allí: el frame la pone
+            junto a «Plazo de pago», que es la otra mitad del mismo acuerdo. */}
+        {acuerdo.plazoDias != null ? <FilaDeCuotas cuotas={acuerdo.cuotas ?? 1} /> : null}
+      </div>
+      </>
+      )}
+
+      {/* «PRÓXIMAS CUOTAS», SU PROPIA TARJETA. La condición del plazo sube al
+          envoltorio: sin plazo no hay tabla, y una tarjeta vacía dibujaría un
+          recuadro con borde y nada dentro. */}
+      {conReparto || acuerdo.plazoDias == null ? null : (
+      <div className={`${TARJETA} gap-1.5`}>
         {/* UN PAGO ÚNICO TAMBIÉN ES UNA CUOTA, Y TIENE FECHA. Reportado por
             el dueño el 2026-10-21: *«cuando la cuota es "Pago único" no se
             está mostrando en el detalle del fiado la fecha de la cuota, esta
@@ -773,11 +880,12 @@ export function DetalleDeTransaccion({
             `118` para pintar «Plazo vencido» y la `120` para decidir el día
             del aviso por WhatsApp. Calcular esta fecha aparte sería la cuarta
             copia de algo que ya está escrito tres veces de acuerdo. */}
-        {acuerdo.plazoDias != null ? (
-          <CuotasTable
+        <CuotasTable
+            sinFilaDeCuotas
             createdAt={acuerdo.desde}
             plazoDias={acuerdo.plazoDias}
             cuotas={acuerdo.cuotas ?? 1}
+            cuotaDays={acuerdo.cuotaDays}
             amount={acuerdo.importe}
             formatearMonto={(n) => formatLedgerAmount(n, currency, ledger).primary}
             // LO ABONADO A ESTE FIADO, para la columna «Estado». Son las dos
@@ -787,10 +895,9 @@ export function DetalleDeTransaccion({
             // EN UN ABONO SE PASAN LOS DEL FIADO QUE PAGÓ, no los suyos, por
             // lo mismo que el plazo y las cuotas salen de ahí: la tabla
             // describe el acuerdo de ese fiado, no el de este movimiento.
-            pagado={acuerdo.pagado}
-          />
-        ) : null}
-      </Grupo>
+          pagado={acuerdo.pagado}
+        />
+      </div>
       )}
 
       <Grupo>

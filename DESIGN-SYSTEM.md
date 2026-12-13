@@ -3030,6 +3030,33 @@ código lo monta; nunca se copian sus clases.
 - **El campo nunca recibe el foco al abrir un formulario.** Un código recién escaneado con el
   foco encima, seleccionado, se borra con la primera tecla. El foco va al nombre.
 
+## DEJAR PRESIONADA UNA TARJETA ABRE SU MENÚ, Y EN WEB ES EL CLIC DERECHO
+
+**Pedido por el dueño el 2026-12-11** para clientes, productos del catálogo y promociones; en web
+eligió *«Clic derecho»*. Una tarjeta nueva que represente una cosa con acciones propias lo monta
+igual: `useLongPressMenu` + `LongPressMenu` (`components/dashboard/long-press-menu.tsx`). Nunca
+una copia del gesto.
+
+- **El gesto es `useLongPress`** (500 ms, 10 px de tolerancia, sin el menú nativo de iOS), no el
+  `ContextMenu` de Radix: ese cancela con cualquier `pointermove` y un dedo que tiembla en un
+  iPhone no llega a abrirlo. Se probó el mismo día y se descartó por eso.
+- **Cada opción es la pieza de la ficha, no una copia**: `useShareBalance`, `useProductShare`,
+  `TrashClientDialog`, `TrashProductDialog`, `EndPromotionDialog`. Si la ficha cambia, el menú
+  cambia con ella.
+- **Lo destructivo va al final, en rojo y tras un separador**, aunque el encargo lo nombre en
+  medio. Un menú que se abre donde cae el dedo no puede tener «borrar» entre dos opciones de
+  todos los días.
+- **El menú y sus diálogos van JUNTO a lo que se presiona, nunca dentro.** React propaga los
+  eventos de un portal por el árbol de componentes: un menú montado dentro de la tarjeta manda sus
+  toques a la tarjeta, que arranca otra pulsación o se come el clic de la opción. Si la tarjeta
+  lleva un botón con su propio menú (el ⋮ de las promociones), el gesto va en el enlace, no en el
+  `<li>` que contiene a los dos.
+- **Una pantalla con pasos a la que se llega desde el menú sabe volver a esa lista**
+  (`lib/payment-origin.ts` para el abono). Es la regla de «VOLVER REGRESA A DONDE SE ENTRÓ».
+
+**No se comprueba en el panel del navegador** más allá de eventos de puntero simulados: la fila de
+QA dice «no probado en un teléfono real» hasta que alguien lo haga en un iPhone y un Android.
+
 ## Before calling UI work done
 
 Render it and **measure at 375px**, not just at desktop width. Check

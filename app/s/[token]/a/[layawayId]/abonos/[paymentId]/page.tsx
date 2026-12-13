@@ -42,9 +42,14 @@ export default async function AbonoDelApartadoDelCliente({
 
   const { data: balance } = await supabase.rpc("get_shared_balance", { p_token: token, p_limit: 1 });
   if (!balance) notFound();
-  const { business_name: negocio, owner_country: country } = balance as {
+  const {
+    business_name: negocio,
+    owner_country: country,
+    client_name: cliente,
+  } = balance as {
     business_name: string | null;
     owner_country: "CO" | "VE" | null;
+    client_name: string | null;
   };
 
   const zona = zonaDelNegocio(country);
@@ -85,6 +90,10 @@ export default async function AbonoDelApartadoDelCliente({
             {/* The owner's screen names the client here; the customer reads who keeps it. */}
             {negocio ? <p className="text-xs text-muted-foreground">{negocio}</p> : null}
           </div>
+          {/* QUIÉN PAGÓ VA DENTRO DE ESTA TARJETA, solo el nombre, como en el frame base del
+              dueño (`2424:23921`). La cédula no viaja en el payload desde la migración `043` y
+              del teléfono quedan 4 dígitos; el porqué entero está en `datos-del-comprador.tsx`.
+              El subtítulo de arriba es el del NEGOCIO y se queda: no es el comprador. */}
           <LayawayPaymentCard
             createdAt={pago.createdAt}
             zona={zona}
@@ -98,6 +107,7 @@ export default async function AbonoDelApartadoDelCliente({
             description={pago.description}
             total={totalDelApartado(l, pago.currency)}
             photoUrl={photoUrl}
+            comprador={cliente ? { nombre: cliente } : undefined}
           />
         </div>
       </div>

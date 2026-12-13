@@ -35,7 +35,10 @@ await closeSheet();
 
 await click(BTN("Entregar"), { wait: 1500 });
 await shot(S, 5, `js:[...${SHEET}.querySelectorAll('button')].find(b=>b.textContent.startsWith('Arroz blanco 1 kg'))`, { pad: 6, blur: false });
-await shot(S, 6, `js:[...${SHEET}.querySelectorAll('button')].find(b=>b.textContent.includes('sin completar el pago'))`, { pad: 6, blur: false });
+// «… sin completar el pago» until 2026-12-11, when the owner had the label shortened to
+// «Entregar sin completar pago» (with several uncovered products, each button keeps its
+// product's name in the middle). The script stopped here until v0.19.0, 2026-12-13.
+await shot(S, 6, `js:[...${SHEET}.querySelectorAll('button')].find(b=>b.textContent.includes('sin completar pago'))`, { pad: 6, blur: false });
 await closeSheet();
 
 await openMenu(MAS);
@@ -53,7 +56,8 @@ await shot(S, 9, SHEET_P("¿Quién cancela?"), { pad: 6, blur: false });
 await shot(S, 10, SHEET_P("¿Qué pasa con lo abonado?"), { pad: 6, blur: false });
 await closeSheet();
 
-await go(DETALLE, 4000);
-await js("window.scrollTo(0, document.documentElement.scrollHeight)");
-await sleep(500);
-await shot(S, 11, BTN("Compartir"), { crop: 0 });
+// «Compartir» was the last button of the detail until 2026-12-11, when the owner had it moved
+// into the three-dot menu, first of the list. Opened and not chosen: choosing it shares.
+await openMenu(MAS);
+await shot(S, 11, "js:[...document.querySelectorAll('[role=menuitem]')].find(i=>i.textContent.trim()==='Compartir')", { pad: 4, blur: false });
+await escape();

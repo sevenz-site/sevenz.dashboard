@@ -1,5 +1,6 @@
 "use client";
 
+import { normalizeClientEmail } from "@/lib/clients/email";
 import { useOrderPromo } from "@/components/dashboard/order-promo-context";
 
 import Link from "next/link";
@@ -126,6 +127,7 @@ export function OrderClientStep({
     documentType: string | null;
     whatsapp: string;
     address: string;
+    email: string;
   };
   country: OwnerCountry | null;
   cuentaSeparada: boolean;
@@ -181,6 +183,7 @@ export function OrderClientStep({
   const [tipo, setTipo] = useState(() => delBorrador()?.documentType ?? delPedido.documentType);
   const [direccion, setDireccion] = useState(() => delBorrador()?.address || delPedido.address);
   const [whatsapp, setWhatsapp] = useState(() => delBorrador()?.whatsapp || delPedido.whatsapp);
+  const [correo, setCorreo] = useState(() => delBorrador()?.email || delPedido.email);
   const [error, setError] = useState<string | null>(null);
 
   // ── ¿HAY QUE ELEGIR ANTES DE NADA? ────────────────────────────────
@@ -256,6 +259,11 @@ export function OrderClientStep({
         setError("Escribe el documento del cliente.");
         return;
       }
+      const correoValido = normalizeClientEmail(correo);
+      if (!correoValido.ok) {
+        setError(correoValido.error);
+        return;
+      }
     }
     setError(null);
     fijarCliente(pedidoId, {
@@ -267,6 +275,10 @@ export function OrderClientStep({
       documentType: conFormulario ? tipo : (ficha!.document_type ?? null),
       whatsapp: conFormulario ? whatsapp : (ficha!.whatsapp ?? ""),
       address: conFormulario ? direccion.trim() : (ficha!.address ?? ""),
+      // With a ficha already chosen the server ignores this value and fills the ficha's email
+      // from the order only when it has none (see `registrarPedidoComoVenta`). The ficha's own
+      // email still goes into the draft so the next screen's client card can show it.
+      email: conFormulario ? correo.trim() : (ficha!.email ?? ""),
       consienteWhatsapp: consiente,
     });
     // ── Y AQUÍ SE DECIDE SI SE GUARDA O SE SIGUE RECOGIENDO ──────────
@@ -433,6 +445,9 @@ export function OrderClientStep({
               <p className="text-sm text-muted-foreground">
                 Dirección: {ficha.address || "—"}
               </p>
+              <p className="break-all text-sm text-muted-foreground">
+                Correo: {ficha.email || "—"}
+              </p>
             </div>
           </div>
 
@@ -588,6 +603,22 @@ export function OrderClientStep({
               name="pedido-cliente-whatsapp"
               defaultValue={delPedido.whatsapp}
               onValueChange={setWhatsapp}
+            />
+          </div>
+
+          {/* The email the customer typed in the cart, editable like the rest (migration 263). */}
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="pedido-cliente-correo">Correo (opcional)</Label>
+            <Input
+              id="pedido-cliente-correo"
+              inputMode="email"
+              value={correo}
+              onChange={(e) => setCorreo(e.target.value)}
+              placeholder="Escribe correo"
+              maxLength={254}
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
             />
           </div>
 

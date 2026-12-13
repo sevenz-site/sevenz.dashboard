@@ -1,20 +1,13 @@
 "use client";
 
 import { track } from "@/lib/mixpanel";
-import { useEffect, useState, type ChangeEvent, type ReactNode } from "react";
+import { useState, type ChangeEvent, type ReactNode } from "react";
 import { ArrowUpDown, Share2, XIcon } from "lucide-react";
 import { puedeCompartirArchivos, tarjetaDeTasa } from "@/lib/share-card";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { getRateHistory } from "@/lib/exchange-rate/rate-history";
-import {
-  etiquetaDePrevista,
-  tasaPrevistaDe,
-  type TasaPrevista,
-} from "@/lib/exchange-rate/tasa-prevista";
 import { Input } from "@/components/ui/input";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useKeyboardInset } from "@/hooks/use-keyboard-inset";
@@ -41,8 +34,8 @@ import type { LedgerCurrency } from "@/lib/types";
 // `variant` is what differs, and only that (frames `2213:24204`, approved by
 // the owner on 2026-11-19):
 //
-//   owner   «Tú pones» / «Tú cobras», seeded with 1,00, the tasa prevista
-//           checkbox and «Compartir». Exactly what it did before the move.
+//   owner   «Tú pones» / «Tú cobras», seeded with 1,00, and «Compartir». It carried the
+//           «Aplicar tasa BCV prevista» checkbox until 2026-12-11 (see `tasaEnUso`).
 //   client  «Monto» / «Equivale a», opens with the client's own balance written
 //           in, and a sentence saying the shop records the payment at the rate
 //           of the day it is made. No prevista (it is a rate for pricing a
@@ -248,32 +241,13 @@ export function RateCalculator({
   // changes the currency and their figure stays, as in the owner's calculator.
   const [hasTyped, setHasTyped] = useState(false);
   const [shared, setShared] = useState(false);
-  // La proxima tasa publicada, si toca ofrecerla. getRateHistory esta cacheado
-  // a nivel de modulo y la tabla de abajo lo llama tambien, asi que esto no
-  // añade una segunda peticion.
-  const [prevista, setPrevista] = useState<TasaPrevista | null>(null);
-  const [usarPrevista, setUsarPrevista] = useState(false);
-
-  useEffect(() => {
-    // The client's calculator offers no prevista, so it does not ask for the
-    // history either: one less request on a phone that only came to pay.
-    if (isClient) return;
-    let cancelado = false;
-    getRateHistory()
-      .then((historial) => {
-        if (!cancelado) setPrevista(tasaPrevistaDe(historial));
-      })
-      // Sin tasa prevista no se ofrece nada y la calculadora funciona igual:
-      // esto es un extra, no una dependencia.
-      .catch(() => {});
-    return () => {
-      cancelado = true;
-    };
-  }, [isClient]);
-
-  // La tasa con la que se calcula de verdad. Toda la conversion cuelga de aqui,
-  // asi que marcar la casilla cambia el numero grande y no solo una etiqueta.
-  const tasaEnUso = usarPrevista && prevista ? { usd: prevista.usd, eur: prevista.eur } : rate;
+  // THE RATE THE CALCULATION USES IS THE ONE IT IS GIVEN. Until 2026-12-11 this component read
+  // the rate history in the browser and, in a window, offered «Aplicar tasa BCV prevista para
+  // el lunes…»; ticking it swapped this for the next rate. The owner had the checkbox removed
+  // that day: «el sistema siempre debe aplicar la última tasa actualizada disponible». The
+  // `rate` that arrives is already that one (`lib/exchange-rate/latest-published.ts`), and the
+  // stamp under the figure says which day it belongs to.
+  const tasaEnUso = rate;
 
   const pairRate =
     pair === "USD" ? tasaEnUso.usd : pair === "EUR" ? tasaEnUso.eur : (usdt ?? 0);
@@ -369,9 +343,7 @@ export function RateCalculator({
       : minutosUsdt >= 2
         ? `Binance P2P · hace ${minutosUsdt} min`
         : "Binance P2P · precio de ahora"
-    : usarPrevista && prevista
-      ? `Tasa BCV prevista para ${etiquetaDePrevista(prevista.fecha)}`
-      : rateDate
+    : rateDate
         ? `Tasa BCV del ${formatRateDate(rateDate)}`
         : "Tasa BCV";
   // Only when the rate is not today's. Two causes, two sentences, because
@@ -382,8 +354,6 @@ export function RateCalculator({
     // Las notas de abajo explican por qué la tasa del BCV puede no ser de hoy
     // (fin de semana, festivo, fallo nuestro). Ninguna aplica a un precio de
     // mercado continuo, y enseñarlas ahí confundiría dos cosas distintas.
-    ? null
-    : usarPrevista
     ? null
     : rateStatus === "no_publication"
       ? "El BCV no publica sábados, domingos ni festivos. Esta es la última tasa publicada."
@@ -637,35 +607,6 @@ export function RateCalculator({
         <span className="text-xs opacity-70">{stampLabel}</span>
         {stampNote ? <span className="text-xs opacity-70">{stampNote}</span> : null}
       </div>
-
-      {/* Solo aparece cuando hay una tasa futura publicada y estamos en la
-          ventana del fin de semana. El resto del tiempo no existe: una casilla
-          que casi siempre esta apagada se vuelve parte del decorado y deja de
-          leerse justo el dia que importa.
-
-          Fuera de la tarjeta oscura, no dentro: es una decision del dueño sobre
-          el calculo, no un dato mas del resultado. */}
-      {/* EN USDT NO SE OFRECE, y no es cosmético: la tasa prevista es la
-          PRÓXIMA TASA DEL BCV, y el BCV no publica ninguna tasa de USDT. El
-          cálculo del USDT ya ignora `usarPrevista` —`pairRate` va a `usdt`
-          directamente—, así que marcarla aquí cambiaba la casilla y no movía
-          la cifra: una acción que parece hacer algo y no hace nada, justo al
-          lado de un número que el dueño está a punto de usar para fiar.
-
-          Encontrado el 2026-09-27 probando la pestaña en el navegador, no
-          leyendo el código. La web tenía lo mismo y además enseñaba el aviso
-          de que el BCV no publica los domingos; ese ya estaba condicionado
-          aquí. Ver CT-23. */}
-      {!isClient && prevista && pair !== "USDT" ? (
-        <label className="mb-1 flex cursor-pointer items-start gap-2 text-sm">
-          <Checkbox
-            checked={usarPrevista}
-            onCheckedChange={(v) => setUsarPrevista(v === true)}
-            className="mt-0.5"
-          />
-          <span>Aplicar tasa BCV prevista para {etiquetaDePrevista(prevista.fecha)}</span>
-        </label>
-      ) : null}
 
       {isClient ? (
         // Frame `2213:24395`, verbatim. The calculator shows today's rate, but

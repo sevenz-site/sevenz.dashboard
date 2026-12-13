@@ -27,11 +27,20 @@ await shot(S, 7, NOTICES);
 // v0.10.0: «Consejos de Sevenz», a second switch inside the same accordion. Opened for the
 // picture only: nothing is switched, so the demo owner keeps both as the seed left them.
 await click(NOTICES, { wait: 1200 });
+// v0.19.0, 2026-12-13: «Avisos en este teléfono» (push) opens the accordion now, so «Consejos
+// de Sevenz» ends lower, half under «Guardar cambios». Centred first, like the card above.
+await js("document.getElementById('consejos-sevenz').scrollIntoView({block:'center',behavior:'instant'})");
+await sleep(400);
 await shot(S, 8, "js:document.getElementById('consejos-sevenz').closest('div').parentElement", { pad: 4 });
 // v0.16.0 (CT-186): the third switch, «Notificaciones de apartado». Shown, never switched.
 await waitFor("!!document.getElementById('avisos-apartado')", 30000);
+await js("document.getElementById('avisos-apartado').closest('div.flex.flex-col').scrollIntoView({block:'center',behavior:'instant'})");
+await sleep(400);
 await shot(S, 13, "js:document.getElementById('avisos-apartado').closest('div.flex.flex-col')", { pad: 4 });
 await click(NOTICES, { wait: 800 });
+await sleep(400);
+// Centred too: at rest the button lay under «Guardar cambios» and the ring landed on the bar.
+await js("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Cambiar contraseña').scrollIntoView({block:'center',behavior:'instant'})");
 await sleep(400);
 await shot(S, 9, "Cambiar contraseña");
 // Since C1 of PL-22 (v0.4.0) the number and the second factor live here too.

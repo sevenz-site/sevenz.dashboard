@@ -148,10 +148,14 @@ export function CameraOverlay({
               <Label htmlFor="codigo-escrito">Código de barras</Label>
               {/* `data-barcode-input`: a gun burst typed here is the code, so the guard that
                   takes bursts out of other fields leaves this one alone. */}
+              {/* Letters too, as in barcode-field.tsx (owner's report of 2026-12-10). */}
               <Input
                 id="codigo-escrito"
                 data-barcode-input=""
-                inputMode="numeric"
+                inputMode="text"
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck={false}
                 autoComplete="off"
                 autoFocus
                 className="h-11 text-base"
@@ -164,7 +168,7 @@ export function CameraOverlay({
               {typedError ? (
                 <p className="text-xs text-destructive">{typedError}</p>
               ) : (
-                <p className="text-xs text-muted-foreground">Son los números que salen debajo de las barras.</p>
+                <p className="text-xs text-muted-foreground">Son los números o letras que salen debajo de las barras.</p>
               )}
             </div>
             <Button type="submit" className="h-10 w-full" disabled={!typed.trim()}>

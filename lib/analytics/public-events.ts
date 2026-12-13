@@ -56,10 +56,20 @@ export const PUBLIC_EVENTS = {
   },
   catalog_cart_opened: { event: "Catalog Cart Opened", surface: "catalog", props: { lines: "count" } },
   catalog_order_form_opened: { event: "Catalog Order Form Opened", surface: "catalog", props: { lines: "count" } },
+  // `filter: "promotion"` since 2026-12-11: the customer tapped «Ver» on the promotion
+  // strip, which shows the owner's full banner and leaves only the discounted products.
+  // Owner's approval that day: «Sí, agrega el evento de Mixpanel».
+  //
+  // BUSINESS QUESTION for that value: of the people who open a catalogue with an active
+  // promotion, how many open it? Read next to `Catalog Link Opened` for the same business
+  // and dates. Many: the banner is worth the owner's effort and it earns its place above
+  // the products. Few: the customers browse past it, and making banners is not what moves
+  // this shop's catalogue. `results_count` is how many discounted products it showed.
+  // A floor, not a count: it is sent from the customer's browser.
   catalog_filtered: {
     event: "Catalog Filtered",
     surface: "catalog",
-    props: { filter: ["search", "category"], results_count: "count" },
+    props: { filter: ["search", "category", "promotion"], results_count: "count" },
   },
   // THE CATALOGUE'S «Contactar vía WhatsApp» (migration 225). Owner's decision of
   // 2026-11-27, with v0.14.0 about to launch and the button sending nothing: «medirlo en

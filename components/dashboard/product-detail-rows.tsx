@@ -9,9 +9,11 @@ import {
   formatPercent,
   formatPriceAmount,
   type BolivarRates,
+  type CostCurrency,
   type PriceCurrency,
 } from "@/lib/products/price";
 import { monedasDelBloque, precioEnMoneda } from "@/lib/products/public-pricing";
+import { margenesPorMoneda, preciosDelBloque, textoDeMargenes } from "@/lib/products/margin-price";
 
 // ═══════════════════════════════════════════════════════════════════════
 // LAS FILAS DE UNA FICHA DE PRODUCTO, EN UN SOLO SITIO
@@ -69,10 +71,14 @@ export function BloqueDePrecios({
   overrides,
   monedas,
   enTarjeta = false,
+  costo = null,
 }: {
   titulo: string;
   margenLabel: string;
   margen: number | null;
+  // The product's cost, for one margin per typed price: «400 % en $ · 450 % en €» when the tier
+  // has two (owner's request of 2026-12-10). Without it, or with one price, the row is `margen`.
+  costo?: { amount: number; currency: CostCurrency } | null;
   base: { amount: number; currency: PriceCurrency } | null;
   rates: BolivarRates | null;
   // THE PRICES THE OWNER TYPED IN EACH CURRENCY for this tier (`product_price_overrides`).
@@ -108,6 +114,10 @@ export function BloqueDePrecios({
       ? allPrices(base, rates, overrides ?? {})
       : [{ ...base }];
 
+  const margenes = costo
+    ? margenesPorMoneda(costo.amount, costo.currency, preciosDelBloque(base, overrides ?? {}, monedas), rates)
+    : [];
+
   return (
     <div
       className={
@@ -118,7 +128,11 @@ export function BloqueDePrecios({
     >
       <span className="text-sm">{titulo}</span>
       <div className="flex flex-col">
-        {margen != null ? <Fila nombre={margenLabel}>{formatPercent(margen)}</Fila> : null}
+        {margen != null ? (
+          <Fila nombre={margenLabel}>
+            {margenes.length > 1 ? textoDeMargenes(margenes, formatPercent) : formatPercent(margen)}
+          </Fila>
+        ) : null}
         {precios.map((p) =>
           // Bolívares no: es el equivalente de todo lo demás, y repetirlo en
           // cada escalón convierte la lista en aritmética.

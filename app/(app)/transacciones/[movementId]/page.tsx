@@ -1,6 +1,10 @@
 import { CatalogOrderTrace } from "@/components/dashboard/catalog-order-trace";
 import { redirect, notFound } from "next/navigation";
 import { CodigoDeTransaccion } from "@/components/dashboard/codigo-de-transaccion";
+import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
+import { backOf, transactionOriginFrom, withOrigin } from "@/lib/transaction-origin";
+import { formatDocumentId } from "@/lib/format";
+import { telefonoLegible } from "@/lib/phone";
 import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
@@ -13,6 +17,9 @@ import { DetalleAcciones, DetalleBotones } from "@/components/dashboard/detalle-
 import { VentaAcciones } from "@/components/dashboard/venta-acciones";
 import { libroDeVenta } from "@/lib/ventas-de-contado";
 import { formatLedgerAmount } from "@/lib/exchange-rate/movement-display";
+import { getBolivarRates } from "@/lib/products/catalog";
+import { DEFAULT_LOW_STOCK_THRESHOLD } from "@/lib/products/availability";
+import { gananciaDeLaTransaccion } from "@/lib/reports/transaction-profit";
 import { DetalleDeDevolucion } from "@/components/dashboard/detalle-de-devolucion";
 import { bookBalance, bookSegment, ceilingOfBook, lineasDe, otherFiadosOf, withReturns } from "@/lib/returns/read";
 import type { ReturnMenuContext } from "@/components/dashboard/producto-mas-menu";
@@ -68,7 +75,8 @@ export default async function TransaccionPage({
   // fila del historial desde el 2026-10-22, porque esa fila abre el FIADO.
   // `?registrada=1` — recién registrada una devolución: la ficha es su pantalla
   // de éxito, y solo cambia el título.
-  searchParams: Promise<{ abono?: string; registrada?: string }>;
+  // `?volver=` — where it was opened from, for the back arrow (`lib/transaction-origin.ts`).
+  searchParams: Promise<{ abono?: string; registrada?: string; volver?: string }>;
 }) {
   if (!isSupabaseConfigured()) return <SetupNotice />;
 
@@ -77,7 +85,7 @@ export default async function TransaccionPage({
   // abre su propia ficha, así que nadie llega aquí con ese parámetro. Se
   // sigue aceptando en la URL —hay enlaces compartidos con él— y se
   // ignora, que es lo que hace que no rompan.
-  const { registrada } = await searchParams;
+  const { registrada, volver } = await searchParams;
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
   if (!user) redirect("/login");
@@ -87,13 +95,32 @@ export default async function TransaccionPage({
   // del navegador, y aquí ese id es toda la dirección de la página.
   const { data: fila } = await supabase
     .from("movements")
-    .select("*, clients!inner(id, name, owner_id, is_walk_in)")
+    .select("*, clients!inner(id, name, owner_id, is_walk_in, document_id, document_type, whatsapp)")
     .eq("id", movementId)
     .is("deleted_at", null)
     .maybeSingle();
 
-  const cliente = fila?.clients as unknown as { id: string; name: string; owner_id: string; is_walk_in: boolean } | null;
+  const cliente = fila?.clients as unknown as {
+    id: string;
+    name: string;
+    owner_id: string;
+    is_walk_in: boolean;
+    document_id: string | null;
+    document_type: string | null;
+    whatsapp: string | null;
+  } | null;
   if (!fila || !cliente || cliente.owner_id !== user.id) notFound();
+  const origen = transactionOriginFrom(volver);
+  const volverA = backOf(origen, cliente);
+  // WHO BOUGHT, owner's request of 2026-12-11 (`datos-del-comprador.tsx`). Not for the counter
+  // («mostrador»): nobody is behind it, the same reason the sale's success screen shows no card.
+  const comprador = cliente.is_walk_in ? null : (
+    <DatosDelComprador
+      nombre={cliente.name}
+      documento={formatDocumentId(cliente.document_id, cliente.document_type)}
+      telefono={cliente.whatsapp ? telefonoLegible(cliente.whatsapp) : "—"}
+    />
+  );
   const m = fila as unknown as Movement;
 
   // ── LA TASA DEL NEGOCIO ──────────────────────────────────────────────
@@ -112,7 +139,53 @@ export default async function TransaccionPage({
   }
 
   // ── QUÉ SE LLEVÓ EL CLIENTE, si este movimiento nació de una venta ───
-  const productos = await lineasDe(supabase, m.sale_id, m.currency);
+  //
+  // `conCosto` PORQUE ESTA ES LA CARA DEL DUEÑO. La del cliente monta el mismo
+  // componente y no lo pide, así que de su lado el costo no existe ni en la
+  // carga RSC. Ver `lineasDe` y `SaleLineRow`.
+  const productos = await lineasDe(supabase, m.sale_id, m.currency, { conCosto: true });
+
+  // ── EL COSTO, LA GANANCIA Y LA FICHA DE CADA PRODUCTO ────────────────
+  //
+  // Encargo del dueño del 2026-12-10. Las tres decisiones que fijan las cifras
+  // --devoluciones descontadas, total de la venta entera por moneda, y la
+  // aritmética saliendo de `cuentasPorProducto`-- están escritas en
+  // `lib/reports/transaction-profit.ts`.
+  //
+  // El umbral viaja con el nombre del negocio en vez de pedir su propia
+  // consulta, igual que hace la ficha de un producto.
+  const { data: duenoDelUmbral } = await supabase
+    .from("owners")
+    .select("low_stock_threshold")
+    .eq("id", user.id)
+    .maybeSingle();
+  const umbralDeStock = duenoDelUmbral?.low_stock_threshold ?? DEFAULT_LOW_STOCK_THRESHOLD;
+  // La tasa solo hace falta para valorar una línea SIN costo congelado, cuyo
+  // producto guarda su costo en otra moneda. Con el costo del día no se usa.
+  const ratesParaCosto = ledger ? await getBolivarRates(ledger.rate) : null;
+  const ganancia = await gananciaDeLaTransaccion(
+    supabase,
+    m.sale_id,
+    m.currency,
+    ratesParaCosto,
+    umbralDeStock,
+  );
+  const numerosDeLinea = Object.fromEntries(
+    Object.entries(ganancia.porLinea).map(([id, c]) => [
+      id,
+      {
+        costo:
+          c.costoUnitario == null
+            ? null
+            : formatLedgerAmount(c.costoUnitario, libroDeVenta(c.currency), ledger).primary,
+        ganancia:
+          c.ganancia == null
+            ? null
+            : formatLedgerAmount(c.ganancia, libroDeVenta(c.currency), ledger).primary,
+        costoDeHoy: c.costoDeHoy,
+      },
+    ]),
+  );
 
   // ── EL PEDIDO DEL QUE NACIÓ ESTE FIADO, SI NACIÓ DE UNO ─────────────
   //
@@ -145,7 +218,7 @@ export default async function TransaccionPage({
   if (m.type === "payment" && m.applies_to_movement_id) {
     const { data: f } = await supabase
       .from("movements")
-      .select("id, sale_id, created_at, currency, amount, plazo_dias, cuotas, description, transaction_code")
+      .select("id, sale_id, created_at, currency, amount, plazo_dias, cuotas, cuota_days, description, transaction_code")
       .eq("id", m.applies_to_movement_id)
       .eq("client_id", cliente.id)
       .is("deleted_at", null)
@@ -171,6 +244,7 @@ export default async function TransaccionPage({
         pending: abierto ? Number(abierto.pending) : 0,
         plazoDias: (f.plazo_dias as number | null) ?? null,
         cuotas: (f.cuotas as number | null) ?? null,
+        cuotaDays: (f.cuota_days as number[] | null) ?? null,
         productos: lineas.map((l) => l.name),
         descripcion: (f.description as string | null) ?? null,
         // Su código, para el pie de la tarjeta con el botón de copiar. Solo
@@ -409,11 +483,14 @@ export default async function TransaccionPage({
     const idsDeFiados = [
       ...new Set(lineas.map((l) => l.applies_to_movement_id as string | null).filter((x): x is string => !!x)),
     ];
-    const fiados = new Map<string, { created_at: string; plazo_dias: number | null; cuotas: number | null; amount: number }>();
+    const fiados = new Map<
+      string,
+      { created_at: string; plazo_dias: number | null; cuotas: number | null; cuota_days: number[] | null; amount: number }
+    >();
     if (idsDeFiados.length > 0) {
       const { data: fs } = await supabase
         .from("movements")
-        .select("id, created_at, plazo_dias, cuotas, amount")
+        .select("id, created_at, plazo_dias, cuotas, cuota_days, amount")
         .in("id", idsDeFiados)
         .eq("client_id", cliente.id)
         .is("deleted_at", null);
@@ -422,6 +499,7 @@ export default async function TransaccionPage({
           created_at: f.created_at as string,
           plazo_dias: (f.plazo_dias as number | null) ?? null,
           cuotas: (f.cuotas as number | null) ?? null,
+          cuota_days: (f.cuota_days as number[] | null) ?? null,
           amount: Number(f.amount),
         });
       }
@@ -437,10 +515,10 @@ export default async function TransaccionPage({
         entryAmount: l.entry_amount == null ? null : Number(l.entry_amount),
         exchangeRateUsed: l.exchange_rate_used == null ? null : Number(l.exchange_rate_used),
         fiado: f
-          ? { fecha: f.created_at, plazoDias: f.plazo_dias, cuotas: f.cuotas, amount: f.amount }
+          ? { fecha: f.created_at, plazoDias: f.plazo_dias, cuotas: f.cuotas, cuotaDays: f.cuota_days, amount: f.amount }
           : null,
         fiadoDeleted: aplicaA != null && f == null,
-        hrefDelFiado: f && aplicaA ? `/transacciones/${aplicaA}` : null,
+        hrefDelFiado: f && aplicaA ? withOrigin(`/transacciones/${aplicaA}`, origen) : null,
       };
     });
   }
@@ -521,7 +599,7 @@ export default async function TransaccionPage({
     const bloqueo = gastadoEn
       ? {
           texto: `Este saldo a favor ya se usó. Elimina primero ${destino === "venta" ? "la venta" : "el fiado"} que lo gastó y después podrás eliminar esta devolución.`,
-          href: `/transacciones/${gastadoEn as string}`,
+          href: withOrigin(`/transacciones/${gastadoEn as string}`, origen),
           boton: `Ir ${destino === "venta" ? "a la venta" : "al fiado"}`,
         }
       : null;
@@ -530,7 +608,7 @@ export default async function TransaccionPage({
       <div className="flex flex-1 flex-col gap-4">
         <div className="sticky top-0 z-20 -mx-4 -mt-4 flex items-center justify-between border-b bg-background px-4 py-2">
           <Button variant="ghost" size="icon" asChild className="-ml-2">
-            <Link href={`/clients/${cliente.id}`} aria-label={`Volver a ${cliente.name}`}>
+            <Link href={volverA.href} aria-label={volverA.label}>
               <IconoVolver className="text-primary" />
             </Link>
           </Button>
@@ -546,6 +624,7 @@ export default async function TransaccionPage({
 
         <ScreenTitle>{registrada ? "Devolución registrada" : "Detalle de transacción"}</ScreenTitle>
         <CodigoDeTransaccion codigo={(m.transaction_code as string | null) ?? null} />
+        {comprador}
 
         <DetalleDeDevolucion
           createdAt={m.created_at}
@@ -553,18 +632,18 @@ export default async function TransaccionPage({
           currency={m.currency}
           ledger={ledger}
           runningBalance={Math.min(...lineas.map((l) => Number(l.running_balance)))}
-          fiadoHref={devolucion.charge_movement_id ? `/transacciones/${devolucion.charge_movement_id}` : null}
+          fiadoHref={devolucion.charge_movement_id ? withOrigin(`/transacciones/${devolucion.charge_movement_id}`, origen) : null}
           ventaHref={
             devolucion.charge_movement_id
               ? null
-              : `/transacciones/venta/${devolucion.sale_id}/${bookSegment(m.currency)}`
+              : withOrigin(`/transacciones/venta/${devolucion.sale_id}/${bookSegment(m.currency)}`, origen)
           }
           otherFiados={aOtros.map((l) => ({
             movementId: l.id,
             amount: Number(l.amount),
             title: `fiado ${codigos.get(l.applies_to_movement_id as string) ?? ""}`.trim(),
             href: codigos.has(l.applies_to_movement_id as string)
-              ? `/transacciones/${l.applies_to_movement_id}`
+              ? withOrigin(`/transacciones/${l.applies_to_movement_id}`, origen)
               : null,
           }))}
         />
@@ -614,7 +693,7 @@ export default async function TransaccionPage({
           salida. */}
       <div className="sticky top-0 z-20 -mx-4 -mt-4 flex items-center justify-between border-b bg-background px-4 py-3">
         <Button variant="ghost" size="icon" asChild className="-ml-2">
-          <Link href={`/clients/${cliente.id}`} aria-label={`Volver a ${cliente.name}`}>
+          <Link href={volverA.href} aria-label={volverA.label}>
             <IconoVolver className="text-primary" />
           </Link>
         </Button>
@@ -640,10 +719,11 @@ export default async function TransaccionPage({
 
       <ScreenTitle>Detalle de transacción</ScreenTitle>
       <CodigoDeTransaccion codigo={(m.transaction_code as string | null) ?? null} />
+      {comprador}
 
       <DetalleDeTransaccion
         // Cada tarjeta de «Abonos relacionados» abre la ficha de ese abono.
-        hrefDeUnAbono={(id) => `/transacciones/${id}`}
+        hrefDeUnAbono={(id) => withOrigin(`/transacciones/${id}`, origen)}
         type={m.type}
         amount={Number(m.amount)}
         currency={m.currency}
@@ -652,11 +732,19 @@ export default async function TransaccionPage({
         ownerNote={m.owner_note}
         plazoDias={m.plazo_dias}
         cuotas={m.cuotas}
+        cuotaDays={m.cuota_days ?? null}
         // Migration 167. `=== true` so a database without the column yet
         // draws an ordinary fiado instead of guessing.
         deudaAntigua={m.is_old_debt === true}
         productos={productos}
         devolucion={contextoDeDevolucion}
+        numerosDeLinea={numerosDeLinea}
+        fichasDeProducto={ganancia.fichas}
+        gananciaTotal={ganancia.totales.map((t) => ({
+          moneda: libroDeVenta(t.currency),
+          cifra: formatLedgerAmount(t.ganancia, libroDeVenta(t.currency), ledger).primary,
+          incompleta: t.lineasSinCosto > 0,
+        }))}
         pagadoConSaldo={m.paid_with_credit === true}
         createdAt={m.created_at}
         runningBalance={saldoTrasElAbono ?? Number(m.running_balance)}
@@ -671,7 +759,7 @@ export default async function TransaccionPage({
         // filtra por `deleted_at is null`, así que «no está» y «está borrado»
         // son lo mismo aquí.
         fiadoBorrado={m.type === "payment" && m.applies_to_movement_id != null && fiadoAplicado == null}
-        hrefDelFiado={fiadoAplicado ? `/transacciones/${fiadoAplicado.movementId}` : null}
+        hrefDelFiado={fiadoAplicado ? withOrigin(`/transacciones/${fiadoAplicado.movementId}`, origen) : null}
         abonosRecibidos={abonosRecibidos}
         lineasDelAbono={lineasDelAbono}
         abonoInicial={abonoInicial}

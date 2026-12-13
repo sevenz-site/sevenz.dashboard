@@ -1,5 +1,9 @@
 import Link from "next/link";
 import { CodigoDeTransaccion } from "@/components/dashboard/codigo-de-transaccion";
+import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
+import { backOf, transactionOriginFrom } from "@/lib/transaction-origin";
+import { formatDocumentId } from "@/lib/format";
+import { telefonoLegible } from "@/lib/phone";
 import { MetodoDePagoFila, metodoUnico } from "@/components/dashboard/metodo-de-pago-fila";
 import { redirect, notFound } from "next/navigation";
 import { Check } from "lucide-react";
@@ -10,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { CatalogOrderTrace } from "@/components/dashboard/catalog-order-trace";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { FilaDeTotal } from "@/components/dashboard/fila-de-total";
-import { Fila, Grupo, NOMBRE_DE_MONEDA } from "@/components/dashboard/detail-rows";
+import { Fila, Grupo, NOMBRE_DE_MONEDA, TARJETA } from "@/components/dashboard/detail-rows";
 import { ProductosDelMovimiento } from "@/components/dashboard/productos-del-movimiento";
 import { VentaAcciones } from "@/components/dashboard/venta-acciones";
 import { DetalleBotones } from "@/components/dashboard/detalle-acciones";
@@ -21,6 +25,9 @@ import { Fecha } from "@/components/fecha";
 import { formatLedgerAmount, type LedgerDisplay } from "@/lib/exchange-rate/movement-display";
 import { bookBalance, ceilingOfBook, lineasDe, otherFiadosOf } from "@/lib/returns/read";
 import { libroDeVenta } from "@/lib/ventas-de-contado";
+import { getBolivarRates } from "@/lib/products/catalog";
+import { DEFAULT_LOW_STOCK_THRESHOLD } from "@/lib/products/availability";
+import { gananciaDeLaTransaccion } from "@/lib/reports/transaction-profit";
 import { layawayDeliveredLabel } from "@/lib/layaways/naming";
 import type { ReturnMenuContext } from "@/components/dashboard/producto-mas-menu";
 import type { LedgerCurrency, MovementCurrencyCode } from "@/lib/types";
@@ -59,8 +66,11 @@ const DEL_SEGMENTO: Record<string, LedgerCurrency | null> = {
 
 export default async function VentaDeContadoPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ saleId: string; moneda: string }>;
+  // `?volver=` — where it was opened from, for the back arrow (`lib/transaction-origin.ts`).
+  searchParams: Promise<{ volver?: string }>;
 }) {
   if (!isSupabaseConfigured()) return <SetupNotice />;
 
@@ -78,16 +88,25 @@ export default async function VentaDeContadoPage({
   const { data: venta } = await supabase
     .from("sales")
     .select(
-      "id, owner_id, created_at, client_id, transaction_code, catalog_order_id, layaway_id, clients!inner(id, name, is_walk_in)",
+      "id, owner_id, created_at, client_id, transaction_code, catalog_order_id, layaway_id, clients!inner(id, name, is_walk_in, document_id, document_type, whatsapp)",
     )
     .eq("id", saleId)
     .maybeSingle();
 
-  const cliente = venta?.clients as unknown as { id: string; name: string; is_walk_in: boolean } | null;
+  const cliente = venta?.clients as unknown as {
+    id: string;
+    name: string;
+    is_walk_in: boolean;
+    document_id: string | null;
+    document_type: string | null;
+    whatsapp: string | null;
+  } | null;
   if (!venta || !cliente || venta.owner_id !== user.id) notFound();
+  const volverA = backOf(transactionOriginFrom((await searchParams).volver), cliente);
 
   const [lineas, { data: pagosCrudos }] = await Promise.all([
-    lineasDe(supabase, saleId, moneda),
+    // `conCosto` PORQUE ESTA ES LA CARA DEL DUEÑO. Ver `lineasDe`.
+    lineasDe(supabase, saleId, moneda, { conCosto: true }),
     supabase
       .from("sale_payments")
       .select("amount, currency, entry_currency, entry_amount, rate_used, description, payment_method")
@@ -149,6 +168,44 @@ export default async function VentaDeContadoPage({
   const ledger: LedgerDisplay | null =
     resultado.kind === "ve" ? { rate: resultado.context.effectiveRate } : null;
   const formatear = (n: number) => formatLedgerAmount(n, moneda, ledger).primary;
+
+  // ── EL COSTO, LA GANANCIA Y LA FICHA DE CADA PRODUCTO ────────────────
+  //
+  // La MISMA puerta que la ficha de un fiado (`/transacciones/[movementId]`).
+  // Las dos son del dueño y las dos montan la misma lista, así que un campo
+  // puesto sólo en una se guarda y se enseña a medias -- el fallo que la regla
+  // «un campo nuevo entra por TODAS las puertas de su acción» describe, y que
+  // no da ningún error.
+  const { data: duenoDelUmbral } = await supabase
+    .from("owners")
+    .select("low_stock_threshold")
+    .eq("id", user.id)
+    .maybeSingle();
+  const umbralDeStock = duenoDelUmbral?.low_stock_threshold ?? DEFAULT_LOW_STOCK_THRESHOLD;
+  const ratesParaCosto = ledger ? await getBolivarRates(ledger.rate) : null;
+  const ganancia = await gananciaDeLaTransaccion(
+    supabase,
+    saleId,
+    moneda,
+    ratesParaCosto,
+    umbralDeStock,
+  );
+  const numerosDeLinea = Object.fromEntries(
+    Object.entries(ganancia.porLinea).map(([id, c]) => [
+      id,
+      {
+        costo:
+          c.costoUnitario == null
+            ? null
+            : formatLedgerAmount(c.costoUnitario, libroDeVenta(c.currency), ledger).primary,
+        ganancia:
+          c.ganancia == null
+            ? null
+            : formatLedgerAmount(c.ganancia, libroDeVenta(c.currency), ledger).primary,
+        costoDeHoy: c.costoDeHoy,
+      },
+    ]),
+  );
 
   const descripcion = pagos.map((p) => p.description).find((d) => d != null && d !== "") ?? null;
   // How it was paid (migration 214): one method for every payment of this book, or none.
@@ -252,7 +309,7 @@ export default async function VentaDeContadoPage({
       {/* LA BARRA DEL FRAME: flecha a la izquierda, «⋮» a la derecha. */}
       <div className="sticky top-0 z-20 -mx-4 -mt-4 flex items-center justify-between border-b bg-background px-4 py-3">
         <Button variant="ghost" size="icon" asChild className="-ml-2">
-          <Link href={`/clients/${cliente.id}`} aria-label={`Volver a ${cliente.name}`}>
+          <Link href={volverA.href} aria-label={volverA.label}>
             <IconoVolver className="text-primary" />
           </Link>
         </Button>
@@ -267,9 +324,35 @@ export default async function VentaDeContadoPage({
 
       <ScreenTitle>Detalle de transacción</ScreenTitle>
       <CodigoDeTransaccion codigo={(venta.transaction_code as string | null) ?? null} />
+      {/* WHO BOUGHT, owner's request of 2026-12-11 (`datos-del-comprador.tsx`). Not for the
+          counter («mostrador»): nobody is behind it. */}
+      {cliente.is_walk_in ? null : (
+        <DatosDelComprador
+          nombre={cliente.name}
+          documento={formatDocumentId(cliente.document_id, cliente.document_type)}
+          telefono={cliente.whatsapp ? telefonoLegible(cliente.whatsapp) : "—"}
+        />
+      )}
 
       <dl className="flex flex-col gap-4">
-        <Grupo>
+        {/* LA TARJETA ES UN RECUADRO desde el 2026-12-11 -- frame
+            `2625:26628` («De contado V9»), que el dueño ajustó ese día junto
+            con los del fiado y el abono, para que las tres fichas se lean
+            igual.
+
+            SE SEPARABA CON UNA LÍNEA, no con un recuadro, por el frame
+            `1487:9948`, y así estuvo hasta ese día. Queda escrito por si
+            alguien se plantea devolverlo: no fue un descuido, fue una decisión
+            anterior que esta sustituye.
+
+            Y FECHA Y TIPO ENTRARON AQUÍ, bajo el título: estaban sueltos
+            encima de la tarjeta. Su título sigue en 16 semibold. */}
+        <div className={`${TARJETA} gap-1.5`}>
+          <p className="py-2 text-base leading-6 font-semibold">
+            Resumen de compra{moneda ? ` en ${NOMBRE_DE_MONEDA[moneda]}` : ""}
+          </p>
+
+          <Grupo>
           <Fila nombre="Fecha"><Fecha iso={venta.created_at as string} /></Fila>
           {/* Under «Fecha», as in every transaction: owner's decision of 2026-11-04. */}
           <Fila nombre="Tipo">
@@ -286,20 +369,15 @@ export default async function VentaDeContadoPage({
               <Check className="size-4 text-emerald-700 dark:text-emerald-400" aria-hidden />
             </span>
           </Fila>
-        </Grupo>
-
-        {/* LA TARJETA SE SEPARA CON UNA LÍNEA, no con un recuadro — frame
-            `1487:9948`. Y su título va en 16 semibold. */}
-        <div className="flex flex-col gap-1.5 border-t py-2.5">
-          <p className="py-2 text-base leading-6 font-semibold">
-            Resumen de compra{moneda ? ` en ${NOMBRE_DE_MONEDA[moneda]}` : ""}
-          </p>
+          </Grupo>
 
           {lineas.length > 0 ? (
             <ProductosDelMovimiento
               productos={lineas}
               formatearMonto={formatear}
               devolucion={contextoDeDevolucion}
+              numeros={numerosDeLinea}
+              fichas={ganancia.fichas}
             />
           ) : null}
 

@@ -17,6 +17,7 @@ import { AvisoDeBorrador } from "@/components/import/aviso-de-borrador";
 import { cargarRevision, olvidarRevision } from "@/lib/revision-guardada";
 
 // "Subir libreta", al lado del título de Por cobrar en Inicio.
+// (Since 2026-12-11 it sits in the dark header of Inicio instead: see the "header" variant.)
 //
 // El archivo y el componente siguen llamándose `importar-cartera`. La función
 // se renombró de cara al dueño el 2026-09-28; el nombre interno no, porque
@@ -50,7 +51,14 @@ export function ImportarCartera({
   // `--brand-primary`, con los colores fijos de esa superficie. Ni uno de ellos
   // es un token semantico, por lo de siempre: sobre un fondo que no se invierte
   // con el tema, un color que si lo hace rompe el contraste en silencio.
-  variant?: "outline" | "responsive" | "dark";
+  //
+  // "header" in the dark header of Inicio, where it took the corner «Última conexión» had
+  // (owner's request of 2026-12-11: «el botón "Subir libreta" cambiarlo a donde está "Última
+  // conexión" con mismo estilo de color de la información a eliminar (verificar WCAG)»). The
+  // same shape as "dark" in that information's colour: `white/70` on `--brand-primary` is
+  // 8,0:1, measured by `npm run qa:contraste`, which passes AA for text (4,5) and for the icon
+  // (3). No semantic token, for the reason given above.
+  variant?: "outline" | "responsive" | "dark" | "header";
 } = {}) {
   // El recuadro se pone con clases y no cambiando `variant` según
   // `useIsMobile()`, aunque este componente ya use ese hook para elegir entre
@@ -66,6 +74,8 @@ export function ImportarCartera({
       "sm:border-border sm:bg-background sm:dark:border-input sm:dark:bg-input/30",
     variant === "dark" &&
       "h-auto px-0 py-1.5 text-sm text-brand-secondary hover:bg-transparent hover:text-white focus-visible:ring-2 focus-visible:ring-white/40 [&_svg]:size-5",
+    variant === "header" &&
+      "h-auto px-0 py-1.5 text-sm text-white/70 hover:bg-transparent hover:text-white focus-visible:ring-2 focus-visible:ring-white/40 [&_svg]:size-5",
   );
   const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);

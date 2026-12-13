@@ -224,19 +224,27 @@ export function InicioResumenCards({
         href="/apartados"
         icono={<CalendarClock className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
         pie={
-          // One line with an ellipsis on the phone («Pagados, por e…»), owner's second
-          // adjustment of 2026-11-30; whole at 14px from `lg`, as in 22w.
-          <span className="min-w-0 truncate text-[13px] text-muted-foreground lg:text-sm">
-            {apartados ? "Pagados, por entregar" : "No se pudo cargar"}
+          // «VER TODOS», THE WAY INTO THE LIST, like «Ver todo» on «Por cobrar». Owner's
+          // decision of 2026-12-12, chosen when the number stopped being the paid ones: the
+          // old «Pagados, por entregar» described the old figure and would now be false, since
+          // a live layaway is usually not paid at all. The size is «Por cobrar»'s 14px, not the
+          // 13px of a caption that had to fit a long sentence on the phone.
+          <span className="min-w-0 truncate text-sm text-muted-foreground">
+            {apartados ? "Ver todos" : "No se pudo cargar"}
           </span>
         }
         insignia={apartados ? <Globo n={apartados.toDeliver} /> : null}
       >
-        {/* THE BIG NUMBER IS THE ONE ITS CAPTION NAMES, as «Pedidos» does with «Sin atender».
-            Owner's decision of 2026-12-09: it showed the live layaways, so «2» sat over «Pagados,
-            por entregar» with none of them paid, and read as two to hand over. `live` stays in
-            the data; nothing on this card shows it. */}
-        <span className="text-2xl leading-8 tabular-nums">{apartados ? apartados.toDeliver : "—"}</span>
+        {/* THE LAYAWAYS THAT HAVE NOT FINISHED: «En curso», «Pagado, por entregar», «Vencido»
+            and «Entregado en parte». Owner's decision of 2026-12-12, naming the four states.
+
+            THIS REVERSES HIS DECISION OF 2026-12-09, and the reason it was taken is worth
+            keeping: back then the figure was this same `live` and the caption said «Pagados,
+            por entregar», so «2» sat over those words with none of them paid and read as two to
+            hand over. What makes the figure right this time is that the caption went with it --
+            it now says «Ver todos», so nothing promises the number is the paid ones. The red
+            badge still counts those, which is what the shopkeeper has to act on today. */}
+        <span className="text-2xl leading-8 tabular-nums">{apartados ? apartados.live : "—"}</span>
       </Tarjeta>
 
       {/* ══ PEDIDOS ══════════════════════════════════════════════════ */}

@@ -1,4 +1,5 @@
 import { redirect, notFound } from "next/navigation";
+import { paymentOriginFrom } from "@/lib/payment-origin";
 import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
@@ -74,6 +75,7 @@ export default async function NuevoAbonoPage({
     pending: number;
     plazo_dias: number | null;
     cuotas: number | null;
+    cuota_days?: number[] | null;
     description: string | null;
   };
   const filas = (cargos ?? []) as FilaCargo[];
@@ -126,6 +128,7 @@ export default async function NuevoAbonoPage({
     pending: Number(f.pending),
     plazoDias: f.plazo_dias,
     cuotas: f.cuotas,
+    cuotaDays: f.cuota_days ?? null,
     // El nombre de la tarjeta, por orden de preferencia: los productos de la
     // venta, lo que el tendero escribió al registrarlo, y si no hay ninguno de
     // los dos la tarjeta se queda solo con «Fiado» — que sigue siendo cierto.
@@ -163,7 +166,7 @@ export default async function NuevoAbonoPage({
       // DE DÓNDE SE VINO, para saber a dónde devuelve la flecha. Cualquier
       // valor que no sea `cliente` es «buscar», que es el camino por defecto
       // y el que tenía la pantalla antes de existir este parámetro.
-      desde={desde === "cliente" ? "cliente" : "buscar"}
+      desde={paymentOriginFrom(desde)}
     />
   );
 }

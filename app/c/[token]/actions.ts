@@ -1,5 +1,8 @@
 "use server";
 
+import { normalizeClientEmail } from "@/lib/clients/email";
+import { after } from "next/server";
+import { pushNewCatalogOrder } from "@/lib/push/notices";
 import { trackLinkEvent } from "@/lib/analytics/link-owner";
 import type { CatalogOrderRejectionReason } from "@/lib/analytics/events";
 import { createClient } from "@/lib/supabase/server";
@@ -132,6 +135,9 @@ export type DatosDeLaOrden = {
   // gets to order. Added 2026-10-24, migration `157`, because the shopkeeper's
   // order card shows «Dirección:» and nothing could fill it.
   direccion: string;
+  // Optional, migration `263` (owner's request of 2026-12-11). Validated here with the
+  // same function as every other door (`lib/clients/email.ts`).
+  correo?: string;
   quiereAvisos: boolean;
   textoDelPermiso: string | null;
 };
@@ -195,6 +201,10 @@ export async function crearOrden(
 ): Promise<{ ok: true; orderId: string } | { ok: false; error: string }> {
   const supabase = await createClient();
 
+  const correoValido = normalizeClientEmail(datos.correo);
+  if (!correoValido.ok) return { ok: false, error: correoValido.error };
+  const correo = correoValido.email;
+
   try {
     const { data, error } = await supabase.rpc("create_catalog_order", {
       p_token: token,
@@ -210,6 +220,12 @@ export async function crearOrden(
       // que a veces lleva ocho y a veces nueve son dos resoluciones distintas
       // que probar. La función ya limpia el vacío a `null`.
       p_customer_address: datos.direccion,
+      // THE EMAIL ONLY TRAVELS WHEN THERE IS ONE, unlike the address above. If this code
+      // ever reaches production before migration 263, a call naming `p_customer_email`
+      // resolves to no function and the order is refused; leaving it out keeps every order
+      // without an email working, so a missed migration costs the email and not the sale
+      // (the deploy-order rule in CLAUDE.md).
+      ...(correo ? { p_customer_email: correo } : {}),
       p_items: items,
     });
 
@@ -289,6 +305,12 @@ export async function crearOrden(
         error instanceof Error ? error.message : error,
       );
     }
+
+    // MS-5: «Pedido nuevo» to the owner's phones, after the response so the customer's
+    // confirmation never waits on a push service. The order is saved; a lost push costs a
+    // notification, and the bell still has the order.
+    const newOrderId = r.order_id!;
+    after(() => pushNewCatalogOrder(newOrderId));
 
     return { ok: true, orderId: r.order_id! };
   } catch (error) {

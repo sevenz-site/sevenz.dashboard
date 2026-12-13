@@ -154,6 +154,7 @@ export default async function ClienteDelPedidoPage({
         documentType: documento.letter,
         whatsapp: pedido.customer_whatsapp,
         address: pedido.customer_address ?? "",
+        email: pedido.customer_email ?? "",
       }}
       country={country}
       // A SEPARATE ACCOUNT ONLY MEANS ANYTHING WHEN ONE MATCHED. With no

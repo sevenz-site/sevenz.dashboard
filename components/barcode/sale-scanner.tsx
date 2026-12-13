@@ -187,14 +187,18 @@ export function SaleScanner({
                 ) : null}
               </>
             )}
-            <TorchButton torch={torch} className="absolute top-1.5 left-2.5" />
+            {/* «CERRAR CÁMARA» ON THE LEFT, THE FLASHLIGHT ON THE RIGHT (owner's request of
+                2026-12-11: «Intercambiar botones de linterna y "Cerrar cámara", linterna a la derecha
+                y cerrar cámara a la izquierda»). The full-screen scanner (`camera-overlay.tsx`)
+                already had its flashlight on the right, so the two now agree. */}
             <button
               type="button"
               onClick={() => setCamera(false)}
-              className="absolute top-2.5 right-2.5 rounded-full bg-black/55 px-3 py-1.5 text-sm font-medium text-white"
+              className="absolute top-2.5 left-2.5 rounded-full bg-black/55 px-3 py-1.5 text-sm font-medium text-white"
             >
               Cerrar cámara
             </button>
+            <TorchButton torch={torch} className="absolute top-1.5 right-2.5" />
           </div>
         ) : (
           // A FLOATING BUTTON ON THE RIGHT, steps 1 and 2 (owner's request of 2026-11-23,

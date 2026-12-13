@@ -139,6 +139,7 @@ export type NotificationItem =
       // Migration `118`. null = single payment, which is every row stored
       // before 2026-10-16.
       cuotas: number | null;
+      cuotaDays?: number[] | null;
       photoUrl: string | null;
       // The deleted movement's own running_balance, frozen at the moment it
       // was deleted — recalc_client_running_balance only ever rewrites
@@ -198,6 +199,21 @@ export type NotificationItem =
     }
   | {
       id: string;
+      kind: "sale_deleted";
+      occurredAt: string;
+      // CT-105, migration 252: a deleted sale that left no movement, so a cash sale.
+      saleId: string;
+      clientName: string;
+      // What was charged, one entry per ledger. A two-currency sale is two figures, never a sum.
+      // `currency` null is a Colombian business (`COP` in `sale_payments`).
+      totals: { currency: LedgerCurrency | null; amount: number }[];
+      restored: boolean;
+      // False once restored, and for a client deleted for good, which can never come back. A client
+      // in the trash keeps the button: the action answers «Restáuralo primero».
+      canRestore: boolean;
+    }
+  | {
+      id: string;
       kind: "stock_alert";
       occurredAt: string;
       productId: string;
@@ -207,6 +223,24 @@ export type NotificationItem =
       // written, so the row stays true after the count moves on.
       level: "low" | "out";
       quantity: number;
+    }
+  | {
+      id: string;
+      kind: "client_notice";
+      // When the row last changed: the client's open if there is one, else the send. So a
+      // notice the client opens later climbs back to the top, which is the owner's «una sola
+      // fila que pasa a "✓ abrió su saldo"» (2026-12-11).
+      occurredAt: string;
+      sentAt: string;
+      clientId: string | null;
+      clientName: string;
+      template: string;
+      // false: Meta refused it (the red row, owner's decision of 2026-12-11).
+      ok: boolean;
+      // What the client read, stored at send time (migration 258). See
+      // lib/notifications/client-notice-text.ts.
+      params: Record<string, string> | null;
+      openedAt: string | null;
     };
 
 const NOTIFICATION_PHOTO_SIGNED_URL_TTL_SECONDS = 300;
@@ -233,6 +267,8 @@ export async function getNotifications(): Promise<NotificationItem[]> {
     { data: productHides, error: productHidesError },
     { data: orders, error: ordersError },
     { data: stockAlerts, error: stockAlertsError },
+    { data: saleDeletions, error: saleDeletionsError },
+    { data: clientNotices, error: clientNoticesError },
   ] = await Promise.all([
     supabase
       .from("link_opens")
@@ -251,7 +287,7 @@ export async function getNotifications(): Promise<NotificationItem[]> {
         // currency y el rastro de bolivares no estaban aqui, y esa ausencia era el
         // fallo: sin currency, la ficha formateaba TODO como pesos colombianos y
         // un movimiento de 45 euros se leia "$ 45,00".
-        "id, client_id, deleted_at, restored_at, read_at, movements(id, type, payment_group_id, amount, currency, description, plazo_dias, cuotas, photo_path, running_balance, created_at, entry_currency, entry_amount, exchange_rate_used, transaction_code, deleted_at)",
+        "id, client_id, deleted_at, restored_at, read_at, movements(id, type, payment_group_id, amount, currency, description, plazo_dias, cuotas, cuota_days, photo_path, running_balance, created_at, entry_currency, entry_amount, exchange_rate_used, transaction_code, deleted_at)",
       )
       .eq("owner_id", user.id)
       .order("deleted_at", { ascending: false })
@@ -312,6 +348,18 @@ export async function getNotifications(): Promise<NotificationItem[]> {
       .eq("owner_id", user.id)
       .order("created_at", { ascending: false })
       .limit(20),
+    // CT-105, migration 252. The payments ride along because the notice says how much was charged;
+    // `deleted_at` of the sale says whether «Restaurar» still means anything.
+    supabase
+      .from("sale_deletions")
+      .select("id, sale_id, client_id, deleted_at, restored_at, read_at, sales(deleted_at, sale_payments(currency, amount))")
+      .eq("owner_id", user.id)
+      .order("deleted_at", { ascending: false })
+      .limit(20),
+    // MS-56, migration 258: the automatic WhatsApp notices to clients. Through a function,
+    // never the table: `whatsapp_sends` holds every business's sends and has no grant. The
+    // function filters by `auth.uid()` itself.
+    supabase.rpc("owner_client_notices", { p_limit: 20 }),
   ]);
 
   if (opensError) console.error("getNotifications: link_opens query failed", opensError);
@@ -322,6 +370,20 @@ export async function getNotifications(): Promise<NotificationItem[]> {
     console.error("getNotifications: product_hides query failed", productHidesError);
   if (ordersError) console.error("getNotifications: catalog_orders query failed", ordersError);
   if (stockAlertsError) console.error("getNotifications: stock_alerts query failed", stockAlertsError);
+  if (saleDeletionsError) console.error("getNotifications: sale_deletions query failed", saleDeletionsError);
+  // Before migration 258 the function does not exist: logged, and the bell shows the rest.
+  if (clientNoticesError) console.error("getNotifications: owner_client_notices failed", clientNoticesError);
+  const clientNoticeRows = (clientNotices ?? []) as {
+    id: string;
+    client_id: string | null;
+    client_name: string | null;
+    template: string;
+    sent_at: string;
+    ok: boolean;
+    body_params: Record<string, string> | null;
+    opened_at: string | null;
+    unread: boolean;
+  }[];
 
   const openRows = opens ?? [];
   const importRows = imports ?? [];
@@ -351,6 +413,7 @@ export async function getNotifications(): Promise<NotificationItem[]> {
       description: string | null;
       plazo_dias: number | null;
       cuotas: number | null;
+      cuota_days?: number[] | null;
       photo_path: string | null;
       running_balance: number;
       created_at: string;
@@ -476,11 +539,23 @@ export async function getNotifications(): Promise<NotificationItem[]> {
     products: { name: string } | null;
   }[];
 
+  // Same cast as above: `sale_id` is a plain FK, so `sales` is one object.
+  const saleDeletionRows = (saleDeletions ?? []) as unknown as {
+    id: string;
+    sale_id: string;
+    client_id: string;
+    deleted_at: string;
+    restored_at: string | null;
+    read_at: string | null;
+    sales: { deleted_at: string | null; sale_payments: { currency: string; amount: number }[] | null } | null;
+  }[];
+
   const clientIds = [
     ...new Set([
       ...openRows.map((r) => r.client_id),
       ...deletionRows.map((r) => r.client_id),
       ...hideRows.map((r) => r.client_id),
+      ...saleDeletionRows.map((r) => r.client_id),
     ]),
   ];
   // Read from `clients`, not client_summary — a Papelera notification is about
@@ -526,6 +601,7 @@ export async function getNotifications(): Promise<NotificationItem[]> {
   const unreadHideIds = hideRows.filter((r) => !r.read_at).map((r) => r.id);
   const unreadProductHideIds = productHideRows.filter((r) => !r.read_at).map((r) => r.id);
   const unreadStockAlertIds = stockAlertRows.filter((r) => !r.read_at).map((r) => r.id);
+  const unreadSaleDeletionIds = saleDeletionRows.filter((r) => !r.read_at).map((r) => r.id);
   await Promise.all([
     unreadOpenIds.length > 0
       ? supabase.from("link_opens").update({ read_at: new Date().toISOString() }).in("id", unreadOpenIds)
@@ -557,10 +633,30 @@ export async function getNotifications(): Promise<NotificationItem[]> {
           .update({ read_at: new Date().toISOString() })
           .in("id", unreadStockAlertIds)
       : null,
+    unreadSaleDeletionIds.length > 0
+      ? supabase
+          .from("sale_deletions")
+          .update({ read_at: new Date().toISOString() })
+          .in("id", unreadSaleDeletionIds)
+      : null,
+    clientNoticeRows.some((r) => r.unread) ? supabase.rpc("owner_mark_client_notices_read") : null,
   ]);
 
+  // ONE ROW PER OPEN, NOT TWO. When a client comes in through a notice's button, the balance
+  // page also writes its daily `link_opens` row, and the bell would say «Pedro abrió su saldo»
+  // right under «✓ Pedro abrió su saldo desde el aviso». The owner chose the single row
+  // (2026-12-11), so the plain open of that client on that day steps aside. Both dates are
+  // UTC, as `link_opens.opened_date` is.
+  const openedFromNotice = new Set(
+    clientNoticeRows
+      .filter((r) => r.opened_at && r.client_id)
+      .map((r) => `${r.client_id}|${new Date(r.opened_at!).toISOString().slice(0, 10)}`),
+  );
+
   const items: NotificationItem[] = [
-    ...openRows.map((r): NotificationItem => {
+    ...openRows
+      .filter((r) => !openedFromNotice.has(`${r.client_id}|${new Date(r.opened_at).toISOString().slice(0, 10)}`))
+      .map((r): NotificationItem => {
       const client = clientById.get(r.client_id);
       return {
         id: r.id,
@@ -609,6 +705,7 @@ export async function getNotifications(): Promise<NotificationItem[]> {
           description: movement.description,
           plazoDias: movement.plazo_dias,
           cuotas: movement.cuotas,
+          cuotaDays: movement.cuota_days ?? null,
           photoUrl: movement.photo_path ? (deletionPhotoUrls.get(movement.photo_path) ?? null) : null,
           runningBalance: movement.running_balance,
           movementCreatedAt: movement.created_at,
@@ -709,6 +806,45 @@ export async function getNotifications(): Promise<NotificationItem[]> {
           quantity: Number(r.quantity),
         }),
       ),
+    // A notice whose sale row is gone (its client deleted, cascading) is skipped, same as a
+    // movement deletion with no movement left.
+    ...saleDeletionRows
+      .filter((r) => r.sales != null)
+      .map((r): NotificationItem => {
+        const client = clientById.get(r.client_id);
+        const porLibro = new Map<string, number>();
+        for (const p of r.sales!.sale_payments ?? []) {
+          porLibro.set(p.currency, (porLibro.get(p.currency) ?? 0) + Number(p.amount));
+        }
+        const restored = r.restored_at !== null || r.sales!.deleted_at === null;
+        return {
+          id: r.id,
+          kind: "sale_deleted",
+          occurredAt: r.deleted_at,
+          saleId: r.sale_id,
+          clientName: client?.name ?? "Cliente",
+          totals: [...porLibro].map(([currency, amount]) => ({
+            currency: currency === "USD" || currency === "EUR" ? currency : null,
+            amount: Math.round(amount * 100) / 100,
+          })),
+          restored,
+          canRestore: !restored && !client?.deleted_at,
+        };
+      }),
+    ...clientNoticeRows.map(
+      (r): NotificationItem => ({
+        id: r.id,
+        kind: "client_notice",
+        occurredAt: r.opened_at ?? r.sent_at,
+        sentAt: r.sent_at,
+        clientId: r.client_id,
+        clientName: r.client_name ?? "Cliente",
+        template: r.template,
+        ok: r.ok,
+        params: r.body_params,
+        openedAt: r.opened_at,
+      }),
+    ),
   ];
 
   return items

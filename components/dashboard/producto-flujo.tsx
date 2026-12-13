@@ -37,7 +37,14 @@ import {
 } from "@/lib/products/price";
 import { useGroupedAmount } from "@/hooks/use-grouped-amount";
 import { MARGIN_PRESETS } from "@/lib/products/options";
-import { estaDesvinculada, precioDelMargen } from "@/lib/products/margin-price";
+import {
+  estaDesvinculada,
+  margenesPorMoneda,
+  precioDelMargen,
+  preciosDelBloque,
+  textoDeMargenes,
+  type MargenDeMoneda,
+} from "@/lib/products/margin-price";
 import { ProductPhotosInput } from "@/components/dashboard/product-photos-input";
 import { isPhotoHiddenFromCustomer, photosInOrder } from "@/lib/products/photos";
 import { HiddenProductPhoto } from "@/components/dashboard/hidden-product-photo";
@@ -46,6 +53,8 @@ import { TarjetaDePublicacion } from "@/components/dashboard/product-detail-rows
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { PRODUCT_PHOTO_BOX, ProductPhoto } from "@/components/product-photo";
 import { DuplicateProductNameDialog } from "@/components/dashboard/duplicate-product-name-dialog";
+import { BelowCostDialog } from "@/components/dashboard/below-cost-dialog";
+import { pricesBelowCost, type BelowCostPrice, type PriceToCheck } from "@/lib/products/below-cost";
 import {
   createProduct,
   codigosDelProducto,
@@ -56,7 +65,7 @@ import {
 } from "@/app/(app)/productos/actions";
 import { BarcodeField } from "@/components/barcode/barcode-field";
 import { PromoNewProductField } from "@/components/dashboard/promo-new-product-field";
-import { changedChoices, initialChoices, verifyLine, type NewProductPromo, type NewProductPromoChoice } from "@/lib/promotions/new-product";
+import { changedChoices, groupOf, initialChoices, verifyLine, type NewProductPromo, type NewProductPromoChoice } from "@/lib/promotions/new-product";
 import { BolivarHint } from "@/components/dashboard/bolivar-hint";
 import { useBarcodeScanner } from "@/components/barcode/scanner-provider";
 import type { ProductRow } from "@/lib/products/catalog";
@@ -431,6 +440,14 @@ export function ProductoFlujo({
   // Decisión del dueño el 2026-10-10. Un producto nuevo nace con las dos
   // encendidas; uno que ya existe las deduce de si tiene ese precio.
   //
+  // SINCE 2026-12-11 A NEW PRODUCT IS BORN WITH «VENTA AL MAYOR» OFF. Owner's request of that
+  // day: «Al crear un producto, el toggle switch de precio al mayor debe estar apagado por
+  // defecto». It displaces the half of the 2026-10-10 decision above that said both start on;
+  // «Venta al detal» still starts on, and an existing product still reads its switch from
+  // whether it has that price. What it changes for the shopkeeper: a product saved without
+  // touching the switch has no wholesale price and is not published wholesale, where before it
+  // got one from the default margin without anybody deciding it.
+  //
   // NO HAY COLUMNA NUEVA, y es deliberado: «no lo vendo al mayor» y «no tiene
   // precio al mayor» son la misma cosa dicha dos veces, y un booleano aparte
   // podría acabar contradiciendo al precio — un producto marcado «sí se vende
@@ -440,7 +457,7 @@ export function ProductoFlujo({
     product == null ? true : product.price_retail != null,
   );
   const [ventaWholesale, setVentaWholesale] = useState(
-    product == null ? true : product.price_wholesale != null,
+    product == null ? false : product.price_wholesale != null,
   );
 
   // The currency whose price was typed last, per tier: the margin is read from it. See
@@ -459,6 +476,24 @@ export function ProductoFlujo({
     ),
   });
 
+  // A CURRENCY ADDED IN THIS VISIT CARRIES THE BASE'S NUMBER, not the base converted. Owner's
+  // request of 2026-12-10: typed $5 and added the euro, the app wrote €4,59, and he had to retype
+  // €5 on every product, «debería ser el mismo número para ambas» (the reason is written on
+  // `mismoNumero`, lib/products/price.ts).
+  //
+  // A MIRROR IS NEITHER PINNED NOR FOLLOWING THE RATE. It shows the base's text and moves with
+  // it while the base is typed, so changing $5 to $6 leaves €6 and not a stale €5. Typing in it
+  // pins it, as before; emptying a pinned one brings it back here rather than to the rate. On
+  // save it is written as a typed price (`fijosParaGuardar`), which is what makes the catalogue
+  // charge €5: a currency with no typed price is priced at the rate everywhere else.
+  //
+  // ONLY WHAT IS ADDED OR EMPTIED IN THIS VISIT. A product saved before keeps its euro following
+  // the rate until the owner types in it: owner's decision of 2026-12-10, «Se quedan como están».
+  const [espejo, setEspejo] = useState<Record<PriceTier, PriceCurrency[]>>({
+    retail: [],
+    wholesale: [],
+  });
+
   // UN PRODUCTO NUEVO NACE PUBLICADO EN LOS DOS ESCALONES. Decisión del dueño
   // el 2026-10-10, y va de la mano con que la tarjeta del cliente enseñe el
   // precio más bajo: el caso corriente es querer que se vea.
@@ -469,7 +504,15 @@ export function ProductoFlujo({
   // Aquí lo decide el formulario, que es donde hay alguien decidiendo.
   const [pubRetail, setPubRetail] = useState(product?.published_retail ?? true);
   const [pubWholesale, setPubWholesale] = useState(product?.published_wholesale ?? true);
-  const publishOn = pubRetail || pubWholesale;
+  // WHAT IS ACTUALLY PUBLISHED: a tier that is not sold cannot be shown. The save already said
+  // so (`publishedWholesale: ventaWholesale && pubWholesale`), but the publish step and the
+  // review read the raw boxes. That only showed when somebody switched a tier off by hand;
+  // since 2026-12-11 a new product starts with «Venta al mayor» off, so EVERY new product drew
+  // a ticked «Mostrar precio al mayor» that did nothing, and a review card saying it was
+  // published wholesale. Found saving one in the browser that day.
+  const publishedRetail = ventaRetail && pubRetail;
+  const publishedWholesale = ventaWholesale && pubWholesale;
+  const publishOn = publishedRetail || publishedWholesale;
 
   // THE PHOTOS, COVER FIRST (CT-171). One list on screen; on save, the first one is the
   // cover (`photoPath`) and the rest are `extraPhotoPaths`.
@@ -615,10 +658,24 @@ export function ProductoFlujo({
   // segunda dejó claro lo que quería — «un producto puede tener los tres
   // precios al detal pero solo uno al mayor».
   function agregarMoneda(tier: PriceTier, c: PriceCurrency) {
+    if (currencies[tier].includes(c)) return;
     setCurrencies((prev) =>
       prev[tier].includes(c) ? prev : { ...prev, [tier]: [...prev[tier], c] },
     );
+    // Same number as the base, not converted: see `espejo`.
+    setEspejo((e) => (e[tier].includes(c) ? e : { ...e, [tier]: [...e[tier], c] }));
   }
+
+  // What the save and the review read as typed: the pinned prices plus every mirror, written
+  // with the base's own text.
+  const fijosParaGuardar = (tier: PriceTier): Partial<Record<PriceCurrency, string>> => {
+    const precio = tier === "retail" ? priceRetail : priceWholesale;
+    const base = baseDe(tier);
+    const espejos = espejo[tier].filter(
+      (c) => c !== base && currencies[tier].includes(c) && !estaDesvinculada(fixed[tier], c),
+    );
+    return { ...fixed[tier], ...Object.fromEntries(espejos.map((c) => [c, precio])) };
+  };
 
   // QUITAR LA BASE NO PUEDE DEJAR EL NUMERO QUIETO, y esto es dinero.
   //
@@ -641,8 +698,10 @@ export function ProductoFlujo({
     if (c === baseActual) {
       const precio = tier === "retail" ? priceRetail : priceWholesale;
       const fijado = (fixed[tier][nuevaBase] ?? "").trim();
-      let trasladado = fijado;
-      if (trasladado === "") {
+      // A mirror already holds the base's number, so it is carried over as it is.
+      const esEspejo = espejo[tier].includes(nuevaBase) && !estaDesvinculada(fixed[tier], nuevaBase);
+      let trasladado = esEspejo ? precio : fijado;
+      if (trasladado === "" && !esEspejo) {
         const n = parseTypedAmount(precio);
         const conv =
           n == null || !rates
@@ -660,6 +719,10 @@ export function ProductoFlujo({
       if (c === baseActual) delete next[nuevaBase];
       return { ...f, [tier]: next };
     });
+    setEspejo((e) => ({
+      ...e,
+      [tier]: e[tier].filter((x) => x !== c && !(c === baseActual && x === nuevaBase)),
+    }));
     setCurrencies((prev) => ({ ...prev, [tier]: siguientes }));
   }
 
@@ -677,8 +740,8 @@ export function ProductoFlujo({
     // saliendo en el catálogo de mayorista con su precio de siempre.
     priceRetail: ventaRetail ? priceRetail || null : null,
     priceWholesale: ventaWholesale ? priceWholesale || null : null,
-    fixedRetail: ventaRetail ? fixed.retail : {},
-    fixedWholesale: ventaWholesale ? fixed.wholesale : {},
+    fixedRetail: ventaRetail ? fijosParaGuardar("retail") : {},
+    fixedWholesale: ventaWholesale ? fijosParaGuardar("wholesale") : {},
     cost: cost || null,
     costCurrency: cost.trim() === "" ? null : costCurrency,
     // Nada lo escribe desde el 2026-10-10. Ver la migración 089.
@@ -694,9 +757,12 @@ export function ProductoFlujo({
     stockOpening: stock || null,
     supplier: supplier || null,
     categoryId,
-    wholesaleMinQuantity: minQty || null,
-    publishedRetail: ventaRetail && pubRetail,
-    publishedWholesale: ventaWholesale && pubWholesale,
+    // The minimum belongs to the wholesale price: with that tier off there is no price for it
+    // to gate, and a new product would otherwise be saved with the default «6» for a price it
+    // does not have.
+    wholesaleMinQuantity: ventaWholesale ? minQty || null : null,
+    publishedRetail,
+    publishedWholesale,
     photoPath,
     extraPhotoPaths: photos.slice(1),
     description: description || null,
@@ -714,7 +780,7 @@ export function ProductoFlujo({
 
   function save() {
     if (editing) {
-      guardar();
+      revisarCostoYGuardar();
       return;
     }
     setError(null);
@@ -723,8 +789,56 @@ export function ProductoFlujo({
         setRepetido(true);
         return;
       }
-      guardar();
+      revisarCostoYGuardar();
     });
+  }
+
+  // A PRICE BELOW COST ASKS BEFORE SAVING (owner's request of 2026-12-11, «Hoja rápida y
+  // catálogo», `lib/products/below-cost.ts`). Until that day this screen only painted the
+  // «pierdes» line of step 2/4 red and saved without asking; that line stays.
+  //
+  // THE PRICES CHECKED ARE THE ONES STEP 2/4 MEASURES, by the same rule as its margin line: each
+  // tier that is on, its base, a mirror (which carries the base's number) and a currency typed by
+  // hand. A currency following the rate is left out, as it is there, so the dialog never warns
+  // about a price the margin line says gains. Both tiers, wholesale with its own campaign %.
+  // Asked when editing too (the owner named «Editar producto»), after the repeated-name dialog.
+  const [perdidas, setPerdidas] = useState<BelowCostPrice[] | null>(null);
+
+  function preciosParaRevisar(): PriceToCheck[] {
+    const out: PriceToCheck[] = [];
+    for (const tier of ["retail", "wholesale"] as const) {
+      if (tier === "retail" ? !ventaRetail : !ventaWholesale) continue;
+      const base = currencies[tier][0];
+      const precioBase = toNum(tier === "retail" ? priceRetail : priceWholesale);
+      for (const c of currencies[tier]) {
+        const precio =
+          c === base || (!estaDesvinculada(fixed[tier], c) && espejo[tier].includes(c))
+            ? precioBase
+            : estaDesvinculada(fixed[tier], c)
+              ? parseTypedAmount(fixed[tier][c] ?? "")
+              : null;
+        if (precio != null && precio > 0) out.push({ tier, currency: c, price: precio });
+      }
+    }
+    return out;
+  }
+
+  function revisarCostoYGuardar() {
+    const losses = pricesBelowCost({
+      cost: costUsable ? costNumber : null,
+      costCurrency: costUsable ? costCurrency : null,
+      prices: preciosParaRevisar(),
+      promos: promos.flatMap((p) => {
+        const g = groupOf(p, promoChoices.find((c) => c.promotionId === p.id));
+        return g ? [{ name: p.name, percent: g.percent, wholesalePercent: g.wholesalePercent, startsOn: p.startsOn }] : [];
+      }),
+      rates,
+    });
+    if (losses.length > 0) {
+      setPerdidas(losses);
+      return;
+    }
+    guardar();
   }
 
   function guardar() {
@@ -849,12 +963,15 @@ export function ProductoFlujo({
               <BarcodeField values={codigos} onChange={setCodigos} idPrefix="producto_codigo" optional />
             ) : null}
 
-            {/* «Disponible en inventario», no «Cantidad»: el frame lo renombró el
-                2026-10-10 y la palabra nueva dice de qué cantidad habla. Sin
-                sufijo de unidad, porque el campo «Unidad» ya no existe. */}
+            {/* «Cantidad en inventario» since 2026-12-11, owner's request: «Cambiar nombre de
+                input "Disponible en inventario" por "Cantidad en inventario"». It displaces the
+                frame's rename of 2026-10-10 («Disponible en inventario», chosen because it said
+                which quantity it was); «en inventario» still says it, and it now reads the same
+                as the quick sheet's field. Sin sufijo de unidad, porque el campo «Unidad» ya no
+                existe. */}
             <Stepper
               id="producto_cantidad"
-              label="Disponible en inventario"
+              label="Cantidad en inventario"
               value={stock}
               onChange={cambiarStock}
               /* EL TECHO SE DICE ANTES DE CHOCAR CON ÉL. Pedido por el dueño el
@@ -1052,6 +1169,10 @@ export function ProductoFlujo({
               onMarginChange={setMarginRetail}
               fixed={fixed.retail}
               onFixedChange={(next) => setFixed((f) => ({ ...f, retail: next }))}
+              espejo={espejo.retail}
+              onEspejo={(c) =>
+                setEspejo((e) => (e.retail.includes(c) ? e : { ...e, retail: [...e.retail, c] }))
+              }
               ultimaTecleada={ultimaTecleada.retail}
               onTyped={(c) => setUltimaTecleada((u) => (u.retail === c ? u : { ...u, retail: c }))}
             />
@@ -1072,6 +1193,10 @@ export function ProductoFlujo({
               onMarginChange={setMarginWholesale}
               fixed={fixed.wholesale}
               onFixedChange={(next) => setFixed((f) => ({ ...f, wholesale: next }))}
+              espejo={espejo.wholesale}
+              onEspejo={(c) =>
+                setEspejo((e) => (e.wholesale.includes(c) ? e : { ...e, wholesale: [...e.wholesale, c] }))
+              }
               ultimaTecleada={ultimaTecleada.wholesale}
               onTyped={(c) =>
                 setUltimaTecleada((u) => (u.wholesale === c ? u : { ...u, wholesale: c }))
@@ -1134,20 +1259,25 @@ export function ProductoFlujo({
 
               {publishOn ? (
                 <div className="flex flex-col gap-3 border-t pt-3">
-                  <PublishCheck
-                    id="pub_mayor"
-                    label="Mostrar precio al mayor"
-                    checked={pubWholesale}
-                    disabled={saving}
-                    onChange={setPubWholesale}
-                  />
-                  <PublishCheck
-                    id="pub_detal"
-                    label="Mostrar precio al detal"
-                    checked={pubRetail}
-                    disabled={saving}
-                    onChange={setPubRetail}
-                  />
+                  {/* One box per tier that is SOLD: see `publishedWholesale` above. */}
+                  {ventaWholesale ? (
+                    <PublishCheck
+                      id="pub_mayor"
+                      label="Mostrar precio al mayor"
+                      checked={pubWholesale}
+                      disabled={saving}
+                      onChange={setPubWholesale}
+                    />
+                  ) : null}
+                  {ventaRetail ? (
+                    <PublishCheck
+                      id="pub_detal"
+                      label="Mostrar precio al detal"
+                      checked={pubRetail}
+                      disabled={saving}
+                      onChange={setPubRetail}
+                    />
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -1185,12 +1315,12 @@ export function ProductoFlujo({
           description={description}
           photos={photos}
           photoCap={photoCap}
-          pubRetail={pubRetail}
-          pubWholesale={pubWholesale}
+          pubRetail={publishedRetail}
+          pubWholesale={publishedWholesale}
           ventaRetail={ventaRetail}
           ventaWholesale={ventaWholesale}
           currencies={currencies}
-          fixed={fixed}
+          fixed={{ retail: fijosParaGuardar("retail"), wholesale: fijosParaGuardar("wholesale") }}
           priceRetail={priceRetail}
           priceWholesale={priceWholesale}
           // THE MARGIN COMES DOWN COMPUTED, not as the select's own value.
@@ -1261,6 +1391,24 @@ export function ProductoFlujo({
         nameInputId="producto_nombre"
         onCreateAnyway={() => {
           setRepetido(false);
+          revisarCostoYGuardar();
+        }}
+      />
+
+      <BelowCostDialog
+        open={perdidas != null}
+        losses={perdidas ?? []}
+        cost={costUsable ? costNumber : null}
+        costCurrency={costUsable ? costCurrency : null}
+        confirmLabel={editing ? "Guardar así" : "Crear así"}
+        bothTiers={ventaRetail && ventaWholesale}
+        // «Cambiar precio» takes him to the prices: the dialog comes on 4/4, they live on 2/4.
+        onCancel={() => {
+          setPerdidas(null);
+          setPaso(2);
+        }}
+        onConfirm={() => {
+          setPerdidas(null);
           guardar();
         }}
       />
@@ -1393,7 +1541,7 @@ function PublishCheck({
   );
 }
 
-// UN CONTADOR CON SUS DOS BOTONES. Lo usan «Disponible en inventario» y
+// UN CONTADOR CON SUS DOS BOTONES. Lo usan «Cantidad en inventario» y
 // «Precio al mayor a partir de cantidad», que son el mismo control.
 // SI EL TENDERO ROMPIO LA CADENA DE ESTA MONEDA.
 //
@@ -1578,6 +1726,8 @@ function TierSection({
   rates,
   fixed,
   onFixedChange,
+  espejo,
+  onEspejo,
   ultimaTecleada,
   onTyped,
   disabled,
@@ -1603,6 +1753,9 @@ function TierSection({
   rates: BolivarRates | null;
   fixed: Partial<Record<PriceCurrency, string>>;
   onFixedChange: (next: Partial<Record<PriceCurrency, string>>) => void;
+  // Currencies that carry the base's number (see `espejo` in the editor).
+  espejo: PriceCurrency[];
+  onEspejo: (c: PriceCurrency) => void;
   // Held by the parent so the review and the save read the same currency after this step
   // unmounts. `null` means none typed yet in this visit.
   ultimaTecleada: PriceCurrency | null;
@@ -1642,6 +1795,25 @@ function TierSection({
     precioDeLaUltima != null
       ? marginFromPrice(cost, costCurrency, precioDeLaUltima, deLaUltima, rates)
       : null;
+
+  // ONE MARGIN PER TYPED PRICE (owner's request of 2026-12-10, see `margenesPorMoneda`). The
+  // base and a mirror carry the base's number; a pinned currency its own; one following the rate
+  // gives none. With a single figure the line below stays the sentence it always was.
+  const margenes = margenesPorMoneda(
+    cost,
+    costCurrency,
+    Object.fromEntries(
+      currencies.map((c) => [
+        c,
+        c === base || (!estaDesvinculada(fixed, c) && espejo.includes(c))
+          ? priceNumber
+          : estaDesvinculada(fixed, c)
+            ? parseTypedAmount(fixed[c] ?? "")
+            : null,
+      ]),
+    ),
+    rates,
+  );
 
   // EL DESPLEGABLE NO ENSEÑA UN PORCENTAJE SI DE AHI NO SALE NINGUN NUMERO.
   //
@@ -1773,13 +1945,17 @@ function TierSection({
         rates={rates}
         fixed={fixed}
         onFixedChange={onFixedChange}
+        espejo={espejo}
+        onEspejo={onEspejo}
         onTyped={onTyped}
         disabled={disabled}
       />
 
       {extra}
 
-      {!costUsable ? null : derived != null && derived < 0 ? (
+      {!costUsable ? null : margenes.length > 1 ? (
+        <GananciaPorMoneda margenes={margenes} />
+      ) : derived != null && derived < 0 ? (
         /* UNA PERDIDA SE LLAMA PERDIDA. «Tu ganancia es del -10 %» es una
            contradicción, y en una pantalla de dinero se lee como un fallo de
            cuentas en vez de como un aviso. No se bloquea: liquidar o mover
@@ -1797,6 +1973,46 @@ function TierSection({
       </>
       )}
     </div>
+  );
+}
+
+// THE MARGIN LINE WHEN THE TIER HAS TWO TYPED PRICES, the form the owner chose on 2026-12-10:
+// «A ese precio tu ganancia es del 400 % en dólares y del 450 % en euros». A loss keeps its own
+// words, as in the single-currency line («UNA PERDIDA SE LLAMA PERDIDA»), and paints the line red
+// even when only one currency loses: the other one gaining does not make that price safe.
+const EN_MONEDA: Partial<Record<PriceCurrency, string>> = {
+  USD: "dólares",
+  EUR: "euros",
+  COP: "pesos",
+  VES: "bolívares",
+};
+
+function enLista(partes: React.ReactNode[]): React.ReactNode[] {
+  return partes.flatMap((p, i) => (i === 0 ? [p] : [i === partes.length - 1 ? " y " : ", ", p]));
+}
+
+function GananciaPorMoneda({ margenes }: { margenes: MargenDeMoneda[] }) {
+  const gana = margenes.filter((m) => m.pct >= 0);
+  const pierde = margenes.filter((m) => m.pct < 0);
+  const cifra = (m: MargenDeMoneda, conDel: boolean) => (
+    <span key={m.moneda}>
+      {conDel ? "del " : ""}
+      <strong className={pierde.length ? undefined : "text-foreground"}>{formatPercent(Math.abs(m.pct))}</strong>{" "}
+      en {EN_MONEDA[m.moneda] ?? m.moneda}
+    </span>
+  );
+  if (!pierde.length) {
+    return (
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        A ese precio tu ganancia es {enLista(gana.map((m) => cifra(m, true)))}.
+      </p>
+    );
+  }
+  return (
+    <p className="text-xs leading-relaxed text-destructive">
+      {gana.length ? <>A ese precio tu ganancia es {enLista(gana.map((m) => cifra(m, true)))}, pero </> : "A ese precio "}
+      vendes <strong>por debajo de lo que te costó</strong>: pierdes {enLista(pierde.map((m) => cifra(m, false)))}.
+    </p>
   );
 }
 
@@ -1848,6 +2064,8 @@ function PriceRows({
   rates,
   fixed,
   onFixedChange,
+  espejo,
+  onEspejo,
   onTyped,
   disabled,
 }: {
@@ -1861,6 +2079,8 @@ function PriceRows({
   rates: BolivarRates | null;
   fixed: Partial<Record<PriceCurrency, string>>;
   onFixedChange: (next: Partial<Record<PriceCurrency, string>>) => void;
+  espejo: PriceCurrency[];
+  onEspejo: (c: PriceCurrency) => void;
   // Which currency was typed last, so the margin above can read its price.
   onTyped: (c: PriceCurrency) => void;
   disabled: boolean;
@@ -1909,7 +2129,10 @@ function PriceRows({
         // descarta los importes nulos o no positivos, así que una clave con el
         // texto vacío no guarda ninguna fila. No hacía falta tocarlo.
         const manual = estaDesvinculada(fixed, currency);
-        const calculado = calculadoDe(currency, base, basePrice, rates);
+        // A MIRROR SHOWS THE BASE'S OWN TEXT, the same number and not the base converted.
+        // Owner's request of 2026-12-10; see `espejo` in the editor.
+        const enEspejo = !esBase && !manual && espejo.includes(currency);
+        const calculado = enEspejo ? basePrice : calculadoDe(currency, base, basePrice, rates);
         const mostrado = manual ? parseTypedAmount(fixed[currency] ?? "") : calculado;
         const bs = enBolivares(mostrado, currency);
 
@@ -1950,7 +2173,9 @@ function PriceRows({
                 ? price
                 : manual
                   ? (fixed[currency] ?? "")
-                  : calculado == null
+                  : enEspejo
+                    ? price
+                    : calculado == null
                     ? ""
                     : formatAmountForInput(calculado, { miles: true })
             }
@@ -1969,6 +2194,9 @@ function PriceRows({
                     const next = { ...fixed };
                     delete next[currency];
                     onFixedChange(next);
+                    // EMPTIED, IT GOES BACK TO THE BASE'S NUMBER, not to the rate (2026-12-10):
+                    // relinking to the rate is what wrote the €4,59 the owner asked to stop.
+                    onEspejo(currency);
                   }
             }
             // LA EQUIVALENCIA VA DEBAJO DE CADA MONEDA, del frame 1192:4185.
@@ -2200,6 +2428,8 @@ function BloqueDeVenta({
   fijos,
   rates,
   minimo,
+  costo,
+  monedaDelCosto,
 }: {
   titulo: string;
   etiquetaDelMargen: string;
@@ -2210,7 +2440,23 @@ function BloqueDeVenta({
   fijos: Partial<Record<PriceCurrency, string>>;
   rates: BolivarRates | null;
   minimo?: string;
+  costo: number | null;
+  monedaDelCosto: CostCurrency | null;
 }) {
+  // ONE MARGIN PER TYPED PRICE when there are two or more: «400 % en $ · 450 % en €», owner's
+  // request of 2026-12-10. With a single price the row is the stored margin, as before.
+  const margenes = margenesPorMoneda(
+    costo,
+    monedaDelCosto,
+    preciosDelBloque(
+      precioBase == null ? null : { amount: precioBase, currency: base },
+      Object.fromEntries(
+        (Object.keys(fijos) as PriceCurrency[]).map((c) => [c, parseTypedAmount(fijos[c])]),
+      ),
+      monedas,
+    ),
+    rates,
+  );
   return (
     <div className="flex flex-col gap-2">
       <p className="text-sm leading-5">{titulo}</p>
@@ -2224,7 +2470,10 @@ function BloqueDeVenta({
             registrado» would accuse him of skipping a field that does not
             exist. Cost itself is already on this screen saying so. */}
         {margen == null ? null : (
-          <FilaDeRepaso nombre={etiquetaDelMargen} valor={formatPercent(margen)} />
+          <FilaDeRepaso
+            nombre={etiquetaDelMargen}
+            valor={margenes.length > 1 ? textoDeMargenes(margenes, formatPercent) : formatPercent(margen)}
+          />
         )}
         {/* EVERY CURRENCY THE TIER CARRIES, with the price actually in force —
             which is the bug the owner reported on 2026-10-20: *«el frame para
@@ -2331,7 +2580,7 @@ function Verifica({
     <div className="flex flex-col gap-4">
       <div className="flex flex-col">
         <FilaDeRepaso nombre="Nombre del producto" valor={nombre.trim() || SIN_DATO} />
-        <FilaDeRepaso nombre="Disponible en inventario" valor={stock.trim() || SIN_DATO} />
+        <FilaDeRepaso nombre="Cantidad en inventario" valor={stock.trim() || SIN_DATO} />
         <FilaDeRepaso
           nombre="Costo"
           // FORMATTED AS MONEY, as the frame writes it (`$000.00`) and as
@@ -2439,6 +2688,8 @@ function Verifica({
           precioBase={parseTypedAmount(priceRetail)}
           fijos={fixed.retail}
           rates={rates}
+          costo={parseTypedAmount(cost)}
+          monedaDelCosto={(costCurrency || null) as CostCurrency | null}
         />
       ) : null}
       {ventaWholesale ? (
@@ -2457,6 +2708,8 @@ function Verifica({
           fijos={fixed.wholesale}
           rates={rates}
           minimo={minQty.trim() || undefined}
+          costo={parseTypedAmount(cost)}
+          monedaDelCosto={(costCurrency || null) as CostCurrency | null}
         />
       ) : null}
       {promoLines && promoLines.length > 0 ? (

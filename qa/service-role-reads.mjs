@@ -40,7 +40,18 @@ const ROOTS = ["app", "lib", "components", "hooks"];
 // the nightly cron alone, with their service_role grant written explicitly in
 // the migration that creates them -- so it exists in production too, and the
 // migration's verification query checks it there.
-const ALLOWED_TABLES = new Set(["bcv_exchange_rate_fetches", "storage_cleanup_settings", "storage_cleanup_log"]);
+//
+// The push tables (migration 264, MS-5, 2026-12-12) are the same case again: only the
+// server writes and reads them, never an owner session, and 264 grants them to service_role
+// explicitly, so the grant exists in production too. What the pushes need from customer
+// tables (owners, catalog orders) goes through the functions of migration 266.
+const ALLOWED_TABLES = new Set([
+  "bcv_exchange_rate_fetches",
+  "storage_cleanup_settings",
+  "storage_cleanup_log",
+  "push_subscriptions",
+  "push_sends",
+]);
 
 function* walk(dir) {
   for (const entry of readdirSync(dir)) {

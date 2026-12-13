@@ -284,6 +284,7 @@ export function MovementHistoryList({
                         createdAt: m.created_at,
                         plazoDias: m.plazo_dias,
                         cuotas: m.cuotas,
+                        cuotaDays: m.cuota_days ?? null,
                         amount: Number(m.amount),
                         pendiente: pendienteDelFiado,
                       })?.toISOString() ?? null,

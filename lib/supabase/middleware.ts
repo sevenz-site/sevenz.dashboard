@@ -13,7 +13,7 @@ import {
 } from "@/lib/stock-alerts-day";
 import {
   RELOADED_COOKIE,
-  arrivedCrossSite,
+  arrivedFromOutside,
   needsSameSiteReload,
   sameSiteReloadResponse,
 } from "@/lib/auth/cross-site-bounce";
@@ -123,7 +123,8 @@ export async function updateSession(request: NextRequest) {
     return supabaseResponse;
   }
 
-  // A page opened from another site arrives without the Strict session cookie: reload it
+  // A page opened from another site, or the installed app opened from its icon, arrives
+  // without the Strict session cookie: reload it
   // once from our own origin before deciding anything. Why, and its limits, in
   // lib/auth/cross-site-bounce.ts. Before getUser on purpose: without the cookie, that
   // round trip to Supabase could only ever answer «nobody».
@@ -134,8 +135,8 @@ export async function updateSession(request: NextRequest) {
   }
   // The mark did its job when the reload arrives from our own origin: clear it, so the next
   // link opened from another site gets its own reload. Left alone when the guard tripped
-  // (still `cross-site`): the redirect to /login that follows must not be reloaded either.
-  const clearReloadMark = alreadyReloaded && !arrivedCrossSite(request);
+  // (still arriving from outside): the redirect to /login that follows must not be reloaded either.
+  const clearReloadMark = alreadyReloaded && !arrivedFromOutside(request);
   const done = (response: NextResponse) => {
     if (clearReloadMark) response.cookies.delete(RELOADED_COOKIE);
     return response;
@@ -192,7 +193,24 @@ export async function updateSession(request: NextRequest) {
     return done(response);
   }
 
-  if (user && isAuthRoute) {
+  // THE SIGN-IN FORM'S OWN SUBMISSION IS NEVER REDIRECTED (2026-12-09, owner's «Sí, arréglala»).
+  // With Strict cookies the sign-in screen can show while the session is alive: the app's launch
+  // arrived without the cookie (see lib/auth/cross-site-bounce.ts). The form's POST then carries
+  // it, and redirecting that POST to /dashboard handed the action a page instead of its answer.
+  // Next threw «An unexpected response was received from the server» and the owner met its
+  // English error page in the store app; reproduced on a production build that day with two tabs.
+  // Letting it through, the action signs in with what was typed and lands on Inicio itself.
+  //
+  // Only /login, and only the action (a POST with `Next-Action`). Opening /login with a session
+  // still goes to /dashboard. /signup and /forgot-password keep the redirect on purpose: their
+  // actions would create a second account or send a reset email for someone already inside, and
+  // the error screen's reload (components/app-error-screen.tsx) lands them in their account.
+  const isSignInSubmit =
+    request.method === "POST" &&
+    request.headers.has("next-action") &&
+    request.nextUrl.pathname === "/login";
+
+  if (user && isAuthRoute && !isSignInSubmit) {
     const url = request.nextUrl.clone();
     url.pathname = "/dashboard";
     return done(NextResponse.redirect(url));

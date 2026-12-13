@@ -4,7 +4,7 @@ import { withLogoVersion } from "@/lib/catalog/link-version";
 import { track } from "@/lib/mixpanel";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { BadgePercent, Eye, Loader2, MoreVertical, Palette, Share2 } from "lucide-react";
+import { Eye, Loader2, MoreVertical, Palette, Share2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -349,12 +349,8 @@ export function CatalogMenu({ initialToken }: { initialToken: string | null }) {
             <Palette />
             Personalizar catálogo
           </DropdownMenuItem>
-          {/* CT-184: «Promociones», next to «Personalizar catálogo», where the frames put the
-              owner's entry to the promotions list (section `2300:21627`). */}
-          <DropdownMenuItem onSelect={() => router.push("/productos/promociones")}>
-            <BadgePercent />
-            Promociones
-          </DropdownMenuItem>
+          {/* «Promociones» left this menu on 2026-12-11, at the owner's request: it is now a card
+              beside «Pedidos» on the catalogue (`PromotionsCard`). It had been here since CT-184. */}
         </DropdownMenuContent>
       </DropdownMenu>
     </>

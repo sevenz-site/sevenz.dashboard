@@ -39,6 +39,14 @@ export type CatalogStripProduct = {
 // That risk is covered now: the product's back arrow goes to the index, and the
 // index offers the way back to the balance.
 //
+// ON THE CLIENT'S BALANCE, EVERY CARD GOES TO THE CATALOGUE AGAIN (`cardsOpen="catalog"`).
+// Owner's request of 2026-12-11: *«Al seleccionar un producto desde el perfil del cliente, o
+// botón "Ver todo" debe redirigir al catálogo, no al producto»*. That is his decision of
+// 2026-10-17 back, displacing the one of 2026-11-05 above -- the third time this moves, and all
+// three stay written. He named the client's profile only, so the order receipt («Otros
+// productos») keeps opening the product, as he asked for it on 2026-11-05; whether the receipt
+// follows is his call and was put to him.
+//
 // IT IS A CLIENT COMPONENT ONLY FOR THE TAP, not for the data. Everything
 // rendered here arrives already resolved from the server; the one thing the
 // server cannot do is notice a tap (see `/api/share-catalog`).
@@ -48,7 +56,11 @@ export function CatalogStrip({
   products,
   titulo = "Productos",
   wideGutters = false,
+  cardsOpen = "product",
 }: {
+  // Where a card's tap lands: its product (the default, the order receipt) or the catalogue's
+  // index (the client's balance, since 2026-12-11). «Ver todo» always opens the index.
+  cardsOpen?: "product" | "catalog";
   // The CLIENT's token, the one in the address bar. It is what the event
   // route uses to find out which business to file the event under; it is
   // never used to build the catalogue link.
@@ -170,9 +182,11 @@ export function CatalogStrip({
           return (
             <Link
               key={p.id}
-              href={`${href}/${p.id}`}
-              onClick={() => registrar("product")}
-              aria-label={`${p.name} — ver el producto`}
+              href={cardsOpen === "catalog" ? href : `${href}/${p.id}`}
+              // `target` says where the tap WENT (see `/api/share-catalog`), so a card that
+              // lands on the index is counted as "catalog".
+              onClick={() => registrar(cardsOpen)}
+              aria-label={cardsOpen === "catalog" ? `${p.name} — ver el catálogo` : `${p.name} — ver el producto`}
               className="relative flex size-30 shrink-0 flex-col justify-end gap-1 overflow-hidden rounded-lg bg-muted p-2 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
               {foto ? (

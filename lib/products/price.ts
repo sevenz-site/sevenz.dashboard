@@ -218,8 +218,13 @@ export function marginFromPrice(
   // price rounded to $13,01 said 30,1 % where the preset that wrote it says 30. Caught by
   // `qa:precio` 6f on 2026-11-16, in the release checklist of v0.9.0. `priceIn` rounds, so the
   // conversion is done here with the same two rates it uses.
+  //
+  // DOLLAR AND EURO ARE READ AS THE SAME NUMBER since 2026-12-10 (`mismoNumero`): $3 bought and
+  // €3,90 sold is 30 %, not the 43 % the conversion gave. That displaces the conversion above
+  // between those two only; which price the margin is read from (the cost's currency first) is
+  // still the 2026-11-16 rule, in `precioDelMargen`.
   let enLaMonedaDelCosto: number | null = price;
-  if (costCurrency !== priceCurrency) {
+  if (costCurrency !== priceCurrency && !mismoNumero(costCurrency, priceCurrency)) {
     const bsPorPrecio = rates == null ? null : bolivaresPorUnidad(priceCurrency, rates);
     const bsPorCosto = rates == null ? null : bolivaresPorUnidad(costCurrency, rates);
     enLaMonedaDelCosto =
@@ -704,6 +709,31 @@ export function priceRowLabel(currency: PriceCurrency, origin: PriceInCurrency["
 // sin explicar.
 export type CostCurrency = PriceCurrency | "OTHER";
 
+// ── DOLLAR AND EURO CARRY THE SAME NUMBER WHEN A PRICE IS BUILT ─────────────
+//
+// Owner's request of 2026-12-10: «debería ser el mismo número para ambas», and the margin
+// «sobre número plano y no convirtiendo la moneda». His reason, the same day: «los dueños de
+// negocios ponen al crear un producto la misma cifra para dólar y euro, ejemplo 30 en cada input,
+// ya que 30 USD es para venta de contado y 30 Euro es para crédito». The euro price is the
+// credit price, not the dollar price converted, so a cost of $3 at 30 % writes $3,90 AND
+// €3,90, and €3,90 reads back as 30 %.
+//
+// Until that day a $3 cost at 30 % wrote €3,58 (the cost converted at the day's rates), and the
+// owner had to retype every euro price.
+//
+// ONLY BETWEEN DOLLAR AND EURO. A bolívar or peso cost is a different magnitude: Bs. 1.000 at
+// 30 % is not $1.300, so those keep converting.
+//
+// What this does NOT change: what a sale earns. Reportes reads the cost frozen in each sale line,
+// converted at that sale's rates (`lib/reports/ganancia.ts`), so a credit sale at €3,90 of a $3
+// product still shows the money it really made. The product's margin says 30 %; the sale can
+// say more, and both are true.
+const MISMO_NUMERO: readonly PriceCurrency[] = ["USD", "EUR"];
+
+export function mismoNumero(a: CostCurrency, b: PriceCurrency): boolean {
+  return a !== "OTHER" && MISMO_NUMERO.includes(a) && MISMO_NUMERO.includes(b);
+}
+
 /**
  * El precio de una moneda, calculado desde el costo y el margen.
  *
@@ -724,7 +754,9 @@ export function priceFromCost(
 ): number | null {
   if (costCurrency === "OTHER") return null;
   if (!(cost > 0)) return null;
-  const enDestino = priceIn(target, { amount: cost, currency: costCurrency }, rates).amount;
+  const enDestino = mismoNumero(costCurrency, target)
+    ? cost
+    : priceIn(target, { amount: cost, currency: costCurrency }, rates).amount;
   if (enDestino == null) return null;
   return redondear(enDestino * (1 + marginPct / 100));
 }

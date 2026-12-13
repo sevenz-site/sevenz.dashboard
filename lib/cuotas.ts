@@ -29,16 +29,64 @@ export type Cuota = {
   monto: number;
 };
 
+/**
+ * How many days after the fiado cuota `k` of `n` falls due. The TypeScript copy of
+ * `public.cuota_due_days` (migration 257), operand for operand: the day set by hand when there
+ * is one, otherwise `plazoDias * k / n`, with no rounding.
+ *
+ * `cuotaDays` is `movements.cuota_days`. Owner's decision of 2026-12-11 for a date typed after
+ * the term: «sí, y el plazo pasa a ser el día 40», so the last manual day IS `plazoDias` and
+ * every reader that only knows the whole term stays right.
+ */
+export function cuotaDueDays({
+  cuotaDays,
+  plazoDias,
+  k,
+  n,
+}: {
+  cuotaDays?: readonly number[] | null;
+  plazoDias: number;
+  k: number;
+  n: number;
+}): number {
+  return cuotaDays?.[k - 1] ?? (plazoDias * k) / n;
+}
+
+/**
+ * The rule of a valid list of manual days, the same one the database enforces with
+ * `movements_cuota_days_check`: one whole day per cuota, the first at least day 1, each later
+ * than the one before, and the last equal to the term. `null` (no manual dates) is valid.
+ * A screen should refuse a bad list with a message of its own; the CHECK is the last line.
+ */
+export function areValidCuotaDays(
+  cuotaDays: readonly number[] | null | undefined,
+  cuotas: number | null,
+  plazoDias: number | null,
+): boolean {
+  if (cuotaDays == null) return true;
+  if (cuotas == null || plazoDias == null) return false;
+  if (cuotaDays.length !== cuotas) return false;
+  for (let i = 0; i < cuotaDays.length; i++) {
+    const day = cuotaDays[i];
+    if (!Number.isInteger(day)) return false;
+    if (i === 0 ? day < 1 : day <= cuotaDays[i - 1]) return false;
+  }
+  return cuotaDays[cuotaDays.length - 1] === plazoDias;
+}
+
 export function calcularCuotas({
   createdAt,
   plazoDias,
   cuotas,
   amount,
+  cuotaDays,
 }: {
   createdAt: string;
   plazoDias: number;
   cuotas: number;
   amount: number;
+  /** `movements.cuota_days`: the day of each cuota when set by hand. Absent = the formula. */
+  cuotaDays?: readonly number[] | null;
 }): Cuota[] {
   const inicio = new Date(createdAt).getTime();
 
@@ -49,7 +97,8 @@ export function calcularCuotas({
 
   return Array.from({ length: cuotas }, (_, i) => {
     const numero = i + 1;
-    const dias = (plazoDias * numero) / cuotas;
+    // ONLY THE DATE MOVES with manual days. The amounts below stay the equal split.
+    const dias = cuotaDueDays({ cuotaDays, plazoDias, k: numero, n: cuotas });
     return {
       numero,
       fecha: new Date(inicio + dias * 86_400_000),

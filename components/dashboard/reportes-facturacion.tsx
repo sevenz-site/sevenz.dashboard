@@ -280,6 +280,7 @@ export function ReportesFacturacion({
   cierreDeLaSemana,
   desgloseDeLaSemana,
   cierreAbierto,
+  cierreDeVuelta = false,
   country,
   abonosAApartados,
 }: {
@@ -295,6 +296,8 @@ export function ReportesFacturacion({
    * accordions, and the day's started open).
    */
   cierreAbierto: "dia" | "semana" | "mes" | null;
+  /** The open close is being reopened on the way back from a transaction (`vuelta=1`). */
+  cierreDeVuelta?: boolean;
   /** Today so far, and its sales (`lib/reports/cierre-del-mes.ts`). Null: not drawn. */
   cierreDelDia: CierreDelDia | null;
   /** The four types of each close (Facturación's own arithmetic over its span). */
@@ -426,6 +429,7 @@ export function ReportesFacturacion({
             desglose={desgloseDelDia}
             ventas={ventasDelDia}
             abiertaAlInicio={cierreAbierto === "dia"}
+            deVuelta={cierreDeVuelta}
             country={country}
             oculto={oculto}
           />
@@ -439,6 +443,7 @@ export function ReportesFacturacion({
             desglose={desgloseDeLaSemana}
             semana={semana}
             abiertaAlInicio={cierreAbierto === "semana"}
+            deVuelta={cierreDeVuelta}
             country={country}
             oculto={oculto}
           />
@@ -453,6 +458,7 @@ export function ReportesFacturacion({
             meses={meses}
             mesDelWhatsapp={mesDelWhatsapp}
             abiertaAlInicio={cierreAbierto === "mes"}
+            deVuelta={cierreDeVuelta}
             country={country}
             oculto={oculto}
           />

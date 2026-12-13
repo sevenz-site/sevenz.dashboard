@@ -1,5 +1,6 @@
 "use client";
 
+import { normalizeClientEmail } from "@/lib/clients/email";
 import { sendPublicEvent } from "@/components/public/public-event";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { DocumentIdInput } from "@/components/dashboard/document-id-input";
@@ -565,6 +566,7 @@ function FormularioDeLaOrden({
   );
   const [whatsapp, setWhatsapp] = useState("");
   const [direccion, setDireccion] = useState("");
+  const [correo, setCorreo] = useState("");
   // DESMARCADA, aunque el frame la dibuje marcada. El porqué está en
   // `lib/cart/mensaje.ts`, junto al texto: Meta exige consentimiento
   // afirmativo, y una premarcada no es una elección.
@@ -602,6 +604,13 @@ function FormularioDeLaOrden({
       setError("Número de WhatsApp es obligatorio");
       return;
     }
+    // Same rule the server applies (`lib/clients/email.ts`); checked here first so a
+    // slip in the email is named before anything is sent.
+    const correoValido = normalizeClientEmail(correo);
+    if (!correoValido.ok) {
+      setError(correoValido.error);
+      return;
+    }
     startTransition(async () => {
       const r = await crearOrden(
         token,
@@ -611,6 +620,7 @@ function FormularioDeLaOrden({
           tipoDeDocumento,
           whatsapp,
           direccion,
+          correo,
           quiereAvisos,
           textoDelPermiso: quiereAvisos ? TEXTO_PERMISO_ORDEN : null,
         },
@@ -831,7 +841,32 @@ function FormularioDeLaOrden({
           </div>
 
           <div className="flex flex-col gap-2">
-            {/* ── LA DIRECCIÓN, Y ES LA ÚNICA OPCIONAL DE ESTE FORMULARIO ────
+            {/* THE EMAIL, OPTIONAL. Owner's request of 2026-12-11: «Formulario "Quién hace el
+                pedido" y agregar nuevo cliente agregar input "Correo", en ambos como
+                opcional». Next to the WhatsApp because both are ways to reach the customer;
+                «(opcional)» in the label for the same reason the address has it. It reaches
+                the client's ficha when the shopkeeper registers the order. */}
+            <Label htmlFor="orden_correo">Correo (opcional)</Label>
+            <Input
+              id="orden_correo"
+              inputMode="email"
+              value={correo}
+              onChange={(e) => {
+                setCorreo(e.target.value);
+                setError(null);
+              }}
+              placeholder="nombre@correo.com"
+              maxLength={254}
+              autoComplete="email"
+              autoCapitalize="none"
+              spellCheck={false}
+              disabled={enviando}
+            />
+          </div>
+
+          <div className="flex flex-col gap-2">
+            {/* ── LA DIRECCIÓN, OPCIONAL (and since 2026-12-11 not the only optional
+                field: the email above is too) ────
                 Decisión del dueño el 2026-10-24: *«pidámosla en el carrito»*.
                 La tarjeta del pedido que él lee enseña «Dirección:» y hasta
                 hoy no había nada en la base que pudiera llenarla.

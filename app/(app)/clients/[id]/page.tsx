@@ -202,6 +202,7 @@ export default async function ClientDetailPage({
         pending: number;
         plazo_dias: number | null;
         cuotas: number | null;
+        cuota_days?: number[] | null;
       }[]).map((c) => ({
         createdAt: c.charge_at,
         currency: c.currency,
@@ -209,6 +210,7 @@ export default async function ClientDetailPage({
         pendiente: Number(c.pending),
         plazoDias: c.plazo_dias,
         cuotas: c.cuotas,
+        cuotaDays: c.cuota_days ?? null,
       }));
 
   const estadosDeLibro: Partial<Record<string, LibroJuzgado>> = abiertos

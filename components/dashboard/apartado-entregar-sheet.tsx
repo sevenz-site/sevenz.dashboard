@@ -16,8 +16,9 @@
 // WHAT IS HERE AND NOT IN THE FRAMES
 //
 //   · Frame 8 draws one uncovered product and one secondary button («Entregar las medias sin
-//     completar el pago»). With several, there is one button per product, named by the product
-//     («Entregar Medias sin completar el pago»): the app cannot write «las medias» for any name.
+//     completar el pago»). Since 2026-12-11 it reads «Entregar sin completar pago», the owner's
+//     words. With several, there is one button per product, named by the product («Entregar
+//     Medias sin completar pago»): identical buttons could not be told apart.
 //   · Frame 9's notice says «Las medias se entregan sin estar pagadas», agreeing with the noun;
 //     here it is «Esto se entrega sin estar pagado: Medias (3)», for the same reason.
 
@@ -30,6 +31,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { CuotasSelect } from "@/components/dashboard/cuotas-select";
+import { CuotasCalendario } from "@/components/dashboard/cuotas-calendario";
+import { cuotaDaysError } from "@/lib/cuotas-dates";
 import {
   primerNombre,
   valorDeLinea,
@@ -98,6 +101,10 @@ function Contenido({
   const [enCamino, setEnCamino] = useState<string[]>([]);
   const [plazos, setPlazos] = useState<Record<string, string>>({});
   const [cuotas, setCuotas] = useState<Record<string, string>>({});
+  // Dates typed by hand, per currency (owner's request of 2026-12-11: «al entregar un producto de
+  // un apartado como fiado se debe mostrar tabla de cuotas con fechas y montos igual que el
+  // fiado»). Changing the term or the number of cuotas drops them, as in `PagoCampos`.
+  const [diasACuotas, setDiasACuotas] = useState<Record<string, number[] | null>>({});
 
   // What the selected lines owe per currency, as `deliver_layaway` will compute it.
   function deudaPorMoneda(ids: string[]) {
@@ -111,11 +118,17 @@ function Contenido({
 
   function entregar(ids: string[]) {
     const deudas = deudaPorMoneda(ids).filter((d) => d.debe > 0.005);
-    const fiados: FiadoDeEntrega[] = deudas.map((d) => ({
-      currency: d.currency as FiadoDeEntrega["currency"],
-      plazoDias: Number(plazos[d.currency] ?? "15"),
-      cuotas: Number(cuotas[d.currency] ?? "1"),
-    }));
+    const fiados: FiadoDeEntrega[] = deudas.map((d) => {
+      const n = Number(cuotas[d.currency] ?? "1");
+      const dias = n > 1 ? (diasACuotas[d.currency] ?? null) : null;
+      return {
+        currency: d.currency as FiadoDeEntrega["currency"],
+        // With dates typed by hand the term is the last one («el plazo pasa a ser el día 40»).
+        plazoDias: dias ? dias[dias.length - 1] : Number(plazos[d.currency] ?? "15"),
+        cuotas: n,
+        cuotaDays: dias,
+      };
+    });
     startTransition(async () => {
       const r = await entregarApartado({ layawayId: detalle.id, lineIds: ids, fiados });
       if (!r.ok) {
@@ -130,6 +143,11 @@ function Contenido({
 
   if (paso === "fiado") {
     const deudas = deudaPorMoneda(enCamino);
+    // Dates that cannot be saved hold the button; each table says why.
+    const fechasMal = deudas.some((d) => {
+      const n = Number(cuotas[d.currency] ?? "1");
+      return n > 1 && cuotaDaysError(diasACuotas[d.currency] ?? null, n) != null;
+    });
     const etiqueta = abiertas.filter((l) => enCamino.includes(l.id)).map(nombreDe).join(", ");
     return (
       <div className="flex flex-col gap-5 px-4 pt-4 pb-6">
@@ -153,7 +171,13 @@ function Contenido({
                 </div>
                 <div className="flex flex-col gap-2">
                   <Label htmlFor={`entrega-plazo-${d.currency}`}>Plazo de pago</Label>
-                  <Select value={plazo} onValueChange={(v) => setPlazos((x) => ({ ...x, [d.currency]: v }))}>
+                  <Select
+                    value={plazo}
+                    onValueChange={(v) => {
+                      setPlazos((x) => ({ ...x, [d.currency]: v }));
+                      setDiasACuotas((x) => ({ ...x, [d.currency]: null }));
+                    }}
+                  >
                     <SelectTrigger id={`entrega-plazo-${d.currency}`} className="w-full">
                       <SelectValue />
                     </SelectTrigger>
@@ -168,13 +192,34 @@ function Contenido({
                 </div>
                 <CuotasSelect
                   value={cuotas[d.currency] ?? "1"}
-                  onValueChange={(v) => setCuotas((x) => ({ ...x, [d.currency]: v }))}
+                  onValueChange={(v) => {
+                    setCuotas((x) => ({ ...x, [d.currency]: v }));
+                    setDiasACuotas((x) => ({ ...x, [d.currency]: null }));
+                  }}
                   plazoDias={Number(plazo)}
                 />
+                {/* The same table as the sale's fiado, drawn only with more than one cuota (one
+                    cuota is the whole fiado on the term's date). */}
+                {Number(cuotas[d.currency] ?? "1") > 1 ? (
+                  <CuotasCalendario
+                    monto={d.debe}
+                    moneda={d.currency}
+                    plazoDias={Number(plazo)}
+                    cuotas={Number(cuotas[d.currency] ?? "1")}
+                    dias={diasACuotas[d.currency] ?? null}
+                    onDiasChange={(dias) => setDiasACuotas((x) => ({ ...x, [d.currency]: dias }))}
+                    idPrefix={`entrega-${d.currency}`}
+                  />
+                ) : null}
               </div>
             );
           })}
-        <Button type="button" className="h-10 w-full text-base" disabled={trabajando || detalle.paused} onClick={() => entregar(enCamino)}>
+        <Button
+          type="button"
+          className="h-10 w-full text-base"
+          disabled={trabajando || detalle.paused || fechasMal}
+          onClick={() => entregar(enCamino)}
+        >
           {trabajando ? "Guardando…" : "Entregar y dejar fiado"}
         </Button>
         <Button type="button" variant="outline" className="h-10 w-full text-base" disabled={trabajando} onClick={() => setPaso("elegir")}>
@@ -252,7 +297,11 @@ function Contenido({
                 setPaso("fiado");
               }}
             >
-              Entregar {l.name} sin completar el pago
+              {/* «Entregar sin completar pago» (owner's request of 2026-12-11: the label with the
+                  product's name ran to two lines, «es muy largo»). With ONE uncovered product
+                  the row right above already names it. With several there is one button per
+                  product and they cannot all read the same, so each keeps its product's name. */}
+              {sinCubrir.length === 1 ? "Entregar sin completar pago" : `Entregar ${l.name} sin completar pago`}
             </Button>
           ))
         : null}

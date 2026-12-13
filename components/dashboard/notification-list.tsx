@@ -13,11 +13,14 @@ import { MovementDeletionDialog } from "@/components/dashboard/movement-deletion
 import type { NotificationItem } from "@/app/(app)/actions";
 import { restoreClient } from "@/app/(app)/clients/[id]/actions";
 import { restoreProduct } from "@/app/(app)/productos/actions";
+import { restaurarVenta } from "@/app/(app)/ventas/actions";
 import Link from "next/link";
 import { formatDisplayCurrency } from "@/lib/exchange-rate/format";
 import { formatCurrency, formatDocumentId } from "@/lib/format";
 import { Fecha } from "@/components/fecha";
 import { formatCantidad } from "@/lib/products/cantidad";
+import { WhatsappIcon } from "@/components/icons/whatsapp";
+import { clientNoticeSummary } from "@/lib/notifications/client-notice-text";
 
 // The notification rows themselves, shared by the desktop header's popover
 // and the phone's own /notificaciones page — the two differ in how they fetch
@@ -152,6 +155,8 @@ export function NotificationList({
                 </>
               ) : n.kind === "product_hidden" ? (
                 <ProductHideRow notification={n} />
+              ) : n.kind === "sale_deleted" ? (
+                <SaleDeletedRow notification={n} />
               ) : n.kind === "stock_alert" ? (
                 <>
                   {/* CT-162. The colours are the stock chip's: amber for «por
@@ -186,6 +191,8 @@ export function NotificationList({
                     </Button>
                   </div>
                 </>
+              ) : n.kind === "client_notice" ? (
+                <ClientNoticeRow notification={n} />
               ) : n.kind === "catalog_order" ? (
                 <>
                   {/* ── EL MISMO ICONO QUE LA TARJETA «PEDIDOS» DE INICIO ──
@@ -275,6 +282,64 @@ export function NotificationList({
           setItems((prev) => (prev ? prev.map((item) => (item.id === id ? { ...item, restored: true } : item)) : prev))
         }
       />
+    </>
+  );
+}
+
+// AN AUTOMATIC WHATSAPP TO A CLIENT (MS-56). Owner's request of 2026-12-11: the client's
+// name, when it went out, what it told him, and whether he opened his balance from it.
+//
+// ONE ROW THAT CHANGES, never a second one: «✓ Abrió su saldo desde el aviso» appears under
+// the same notice when the client taps its button (owner's decision of 2026-12-11), and the
+// row climbs back to the top because its `occurredAt` becomes the open.
+//
+// RED WHEN META REFUSED IT (same decision): the owner thinks his client was told, and was
+// not. No reason is printed, because the provider's error is raw text that only the server
+// log keeps (CLAUDE.md, «Mask raw errors»), and a guessed reason would be a promise.
+function ClientNoticeRow({
+  notification: n,
+}: {
+  notification: Extract<NotificationItem, { kind: "client_notice" }>;
+}) {
+  return (
+    <>
+      <WhatsappIcon
+        className={
+          n.ok
+            ? "mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+            : "mt-0.5 size-4 shrink-0 text-destructive"
+        }
+      />
+      <div className="min-w-0 flex-1">
+        <p className={n.ok ? "font-medium" : "font-medium text-destructive"}>
+          {n.ok ? `Le avisamos a ${n.clientName} por WhatsApp` : `No le llegó el aviso a ${n.clientName}`}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          {clientNoticeSummary(n.template, n.params)} · <Fecha iso={n.sentAt} formato="hora" />
+        </p>
+        {n.ok && n.openedAt ? (
+          <p className="mt-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+            ✓ Abrió su saldo desde el aviso · <Fecha iso={n.openedAt} formato="hora" />
+          </p>
+        ) : null}
+        {n.clientId ? (
+          <Button asChild type="button" variant="outline" size="sm" className="mt-1.5 h-7">
+            <Link
+              href={`/clients/${n.clientId}`}
+              onClick={() =>
+                track("Notification Tapped", {
+                  notification_type: "client_notice",
+                  action: "view_client",
+                  delivered: n.ok,
+                  opened: n.openedAt !== null,
+                })
+              }
+            >
+              Ver cliente
+            </Link>
+          </Button>
+        ) : null}
+      </div>
     </>
   );
 }
@@ -400,6 +465,74 @@ function ProductHideRow({
         <p className="font-medium">{label}</p>
         <p className="text-xs text-muted-foreground"><Fecha iso={n.occurredAt} formato="hora" /></p>
         {n.canRestore ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="mt-1.5 h-7"
+            disabled={busy}
+            onClick={() => void handleRestore()}
+          >
+            {busy ? "Restaurando…" : "Restaurar"}
+          </Button>
+        ) : null}
+      </div>
+    </>
+  );
+}
+
+// A DELETED SALE THAT LEFT NO MOVEMENT, CT-105 (owner's request of 2026-12-10, «Ajústalo para que
+// notifique»). Same shape as the movement notice above it, so the two read as one kind of thing:
+// red icon, «Se eliminó … de {cliente}», what it was and when. «Restaurar» is right on the row and
+// not behind «Ver», because a cash sale has nothing more to show than its total, and its detail
+// page does not open while the sale is deleted.
+//
+// Its own component for the same reason as `ProductHideRow`: it needs its own busy state.
+function SaleDeletedRow({
+  notification: n,
+}: {
+  notification: Extract<NotificationItem, { kind: "sale_deleted" }>;
+}) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [restored, setRestored] = useState(n.restored);
+
+  async function handleRestore() {
+    track("Notification Tapped", { notification_type: "sale_deleted", action: "restore" });
+    setBusy(true);
+    const result = await restaurarVenta(n.id);
+    setBusy(false);
+    if (!result.ok) {
+      if (avisarCuentaPausada(result.error)) return;
+      toast.error(result.error);
+      return;
+    }
+    setRestored(true);
+    toast.success("Venta restaurada");
+    router.refresh();
+  }
+
+  // One figure per ledger, never a sum across dollars and euros.
+  const montos = n.totals
+    .map((t) => (t.currency ? formatDisplayCurrency(t.amount, t.currency) : formatCurrency(t.amount)))
+    .join(" + ");
+
+  return (
+    <>
+      <RotateCcw
+        className={
+          restored
+            ? "mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+            : "mt-0.5 size-4 shrink-0 text-destructive"
+        }
+      />
+      <div className="min-w-0 flex-1">
+        <p className="font-medium">Se eliminó una venta de {n.clientName}</p>
+        <p className="text-xs text-muted-foreground">
+          De contado{montos ? ` · ${montos}` : ""} · <Fecha iso={n.occurredAt} formato="hora" />
+          {restored ? " · Restaurada" : ""}
+        </p>
+        {!restored && n.canRestore ? (
           <Button
             type="button"
             variant="outline"

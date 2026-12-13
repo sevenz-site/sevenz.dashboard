@@ -1,7 +1,9 @@
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ChipDeEstado } from "@/components/dashboard/chip-de-estado";
+import { TARJETA, TITULO_DE_SECCION } from "@/components/dashboard/detail-rows";
 import { NOMBRE_DE_MONEDA } from "@/components/dashboard/detail-rows";
 import { formatBs, conHoy, roundBs } from "@/lib/exchange-rate/format";
 import { formatLedgerAmount, type LedgerDisplay } from "@/lib/exchange-rate/movement-display";
@@ -75,6 +77,7 @@ export type PaymentLine = {
     fecha: string;
     plazoDias: number | null;
     cuotas: number | null;
+    cuotaDays?: number[] | null;
     amount: number;
   } | null;
   fiadoDeleted: boolean;
@@ -96,6 +99,7 @@ function estadoDeLaLinea(l: PaymentLine, fechaDelAbono: string): EstadoDelPlazo 
       createdAt: l.fiado.fecha,
       plazoDias: l.fiado.plazoDias,
       cuotas: l.fiado.cuotas ?? 1,
+      cuotaDays: l.fiado.cuotaDays ?? null,
       amount: l.fiado.amount,
       abonos: [{ fecha: fechaDelAbono, amount: l.amount }],
     }).abonos[0] ?? null
@@ -108,6 +112,7 @@ export function PaymentSummary({
   ledger,
   lines,
   saldoDelLibro = null,
+  encabezado = null,
 }: {
   createdAt: string;
   currency: LedgerCurrency | null;
@@ -116,6 +121,8 @@ export function PaymentSummary({
   /** What the book owed right after this abono (its last line's
    *  `running_balance`). `null` draws no row. */
   saldoDelLibro?: number | null;
+  /** Fecha y tipo, que arma la ficha. Van dentro de la primera tarjeta. */
+  encabezado?: ReactNode;
 }) {
   // ── LAS FILAS POR LA FECHA DEL FIADO, DEL MÁS VIEJO AL MÁS NUEVO ─────
   //
@@ -140,10 +147,18 @@ export function PaymentSummary({
   ) : null;
 
   return (
-    <section className="flex flex-col border-t py-2.5">
+    <section className="flex flex-col gap-4">
+      <div className={`${TARJETA} gap-1.5`}>
       <h2 className="py-2 text-base font-semibold">
         {`Resumen de abono${currency ? ` en ${NOMBRE_DE_MONEDA[currency]}` : ""}`}
       </h2>
+
+      {/* FECHA Y TIPO, dentro de la tarjeta y bajo el título -- frame
+          `2625:26525` («Abono V10»), ajustado por el dueño el 2026-12-11.
+          Llegan de fuera porque es la ficha quien los arma: son las mismas dos
+          filas que dibuja un fiado, y escribirlas otra vez aquí es como se
+          separan dos pantallas que tienen que decir lo mismo. */}
+      {encabezado}
 
       <div className="flex items-center justify-between gap-4 border-y py-4">
         <span className="flex flex-col items-start gap-1">
@@ -185,7 +200,14 @@ export function PaymentSummary({
           })()
         : null}
 
-      <p className="py-2 text-xs leading-4 text-muted-foreground">Fiados a los que abonó</p>
+      </div>
+
+      {/* «FIADOS A LOS QUE ABONÓ», EN SU PROPIA TARJETA -- frame `2625:26525`. */}
+      <div className={`${TARJETA} gap-1.5`}>
+      {/* TÍTULO DE SECCIÓN, en 16 semibold desde el 2026-12-11. Era el rótulo
+          pequeño y gris de un dato; el dueño lo señaló como lo que es: el
+          título de la tarjeta que lista los fiados. Ver `TITULO_DE_SECCION`. */}
+      <p className={`py-2 ${TITULO_DE_SECCION}`}>Fiados a los que abonó</p>
       <ul className="flex flex-col">
         {lines.map((l, i) => {
           const estado = estadoDeLaLinea(l, createdAt);
@@ -242,6 +264,7 @@ export function PaymentSummary({
           );
         })}
       </ul>
+      </div>
     </section>
   );
 }

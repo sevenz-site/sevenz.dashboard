@@ -1175,6 +1175,58 @@ de una hoja), que va con posición absoluta dentro de un padre con autolayout.
 **Lo anterior se queda como está.** Un frame viejo se convierte cuando haya que tocarlo
 por otra razón. Los de esta regla para adelante nacen así.
 
+### AL ENTREGAR FRAMES, SE DA EL NOMBRE DE LA SECCIÓN
+
+**Regla del dueño, 2026-12-12**: *«Nueva regla siempre debes darme el nombre de la sección para revisar
+los frames»*.
+
+**La regla**: cada vez que se crean o se cambian frames en Figma, el mensaje que lo cuenta da, escritos tal
+cual, **el nombre exacto de la sección**, la página y el archivo, y el nombre de cada frame tocado. Es lo que
+él busca en Figma; un id (`2636:42150`) o «la sección de los avisos» no le sirven para encontrarla.
+
+**Por qué merece regla propia.** El 2026-12-12 se le entregaron los frames del push diciendo solo «la
+sección de los avisos», movida además a otro sitio de la página, y tuvo que pedir el nombre para poder
+revisarlos.
+
+### LO QUE SE DEJA EN FIGMA SE VE Y NO PISA NADA
+
+**Regla del dueño, 2026-12-12**: *«Esto frames están fuera de mi rango visual en figma (…) No puedo
+verlos, agrégalos en el espacio visual que se puedan visualizar en figma, hay secciones ocultas y
+bloqueadas, verifica que al moverlos o crear nuevos frames no se solapen, agrégalo como nueva regla»*.
+
+**La regla**: toda sección o frame que se crea o se mueve en Figma queda:
+
+1. **En la zona de trabajo visible de la página**, junto a las secciones recientes que el dueño
+   tiene a la vista. No en la zona de las secciones viejas, que él oculta y bloquea, ni lejos del
+   resto. Si no hay hueco claro entre las recientes, va a la derecha de la última, con 200 px de
+   separación.
+2. **Visible y desbloqueada.** Una sección bloqueada no se puede seleccionar ni ajustar, que es
+   para lo que existen los frames editables.
+3. **Sin tocar ningún otro nodo de primer nivel de la página, CONTANDO LOS OCULTOS Y LOS
+   BLOQUEADOS.** Una sección oculta vuelve a aparecer el día que el dueño la muestra, y entonces
+   las dos quedan una encima de la otra. Una bloqueada no se aparta sola para hacer sitio.
+
+**Cómo se comprueba antes de entregar**, con el puente de escritorio, y no mirando: se cruzan las
+cajas de la sección contra todos los hijos de la página, ocultos incluidos.
+
+```js
+const s = await figma.getNodeByIdAsync('<id de la sección>');
+const otros = s.parent.children.filter((n) => n.id !== s.id);
+const solapa = otros.filter((n) => n.x < s.x + s.width && n.x + n.width > s.x
+  && n.y < s.y + s.height && n.y + n.height > s.y);
+// solapa tiene que salir vacío, y s.visible === true && s.locked === false
+```
+
+Después, una captura de la sección, y en el mensaje: su nombre exacto (regla de arriba) y, si se
+movió, a dónde.
+
+**Qué pasó.** La sección «Empleados y permisos · fase 1 (PL-52)» se entregó el 2026-12-11 en
+x = 117.485, **bloqueada** y fuera del grupo de secciones recientes (de x = 122.000 a 148.700). Al
+dueño le llegó el nombre y el enlace, pero no pudo verla. El 2026-12-12 se movió a x = 148.931, se
+desbloqueó y no solapa con nada. Además, su enlace en los documentos apuntaba a un id que ya no
+existía (`2626-31030`): **el enlace que se entrega se lee de Figma ese día, no se copia de un
+mensaje anterior.**
+
 ## SI HAY FRAME, SE ABRE EL FRAME. SIEMPRE.
 
 **Un enlace a un frame de Figma es una instrucción de leerlo, no una
@@ -1335,6 +1387,34 @@ una diga que hay teclado.
 al cambiar de tamaño, o sea que apaga justo la condición que se quiere medir.
 La única prueba válida es un teléfono real, y hasta entonces la fila de QA dice
 «no probado», no «pasa». El detalle entero está en `DESIGN-SYSTEM.md`.
+
+## VOLVER REGRESA A DONDE SE ENTRÓ, Y NUNCA SACA DE UN FLUJO A MEDIAS
+
+**Regla del dueño, 2026-12-11**, a la segunda vez que lo pidió el mismo día. Primero, la flecha
+del detalle de transacción: *«debe regresarlo es a donde accedió desde reporte o desde clientes,
+o inicio según sea el caso desde donde haya accedido»*. Después, el atrás del teléfono en la
+venta: *«debería regresarlo al paso anterior pero no sacarlo del flujo»*. A la segunda: *«Sí,
+escríbelo como regla»*.
+
+**La regla, en dos mitades:**
+
+1. **Una pantalla a la que se llega desde varios sitios vuelve al sitio desde el que se abrió**,
+   no a uno fijo. Si se abrió desde un cierre de Reportes, vuelve a ese cierre, al mismo nivel;
+   desde Inicio, a Inicio; desde un cliente, a ese cliente. El origen viaja con la navegación
+   (`?volver=`, `lib/transaction-origin.ts` es el ejemplo) y lo que no se reconoce cae en el
+   destino de siempre.
+2. **Dentro de un flujo de varios pasos, atrás retrocede UN paso**: la flecha de la pantalla y el
+   atrás del teléfono, los dos. Salir del flujo entero es un botón propio («Cancelar») que
+   pregunta antes. `components/dashboard/nueva-venta.tsx` es el ejemplo: cada paso deja su
+   entrada en el historial del navegador.
+
+**Cómo se comprueba**: entrando por CADA puerta de la pantalla y tocando la flecha, y en un flujo,
+con `history.back()` paso a paso hasta salir. Una pantalla nueva con pasos en `useState` nace con
+el fallo, porque para el navegador es una sola página.
+
+**Por qué merece regla propia.** Un atrás que lleva a otro sitio no da error: el tendero aterriza
+en una pantalla que funciona, solo que no es la suya, y en un flujo pierde el carrito y los pagos
+que ya había anotado con el cliente delante.
 
 ## NUNCA añadas la cabecera de la app a una pantalla nueva
 

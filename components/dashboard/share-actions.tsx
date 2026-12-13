@@ -11,35 +11,28 @@ import { PedirWhatsappDialog } from "@/components/dashboard/pedir-whatsapp-dialo
 import type { OwnerCountry } from "@/lib/types";
 import { publicLinkBase } from "@/lib/public-link";
 
-export function ShareActions({
+// THE SHARING LOGIC, WITHOUT ITS BUTTONS, since 2026-12-11: the long-press menu of a client
+// card offers «Compartir saldo» and must do exactly what the ficha's wide button does —
+// same link, same message, same «ask for the number first» dialog — so it calls this instead
+// of keeping a copy.
+export type ShareControl = "whatsapp_wide" | "table_reminder" | "long_press_menu";
+
+export function useShareBalance({
   clientId,
   clientName,
   whatsapp,
   balanceText,
   ownerCountry,
-  variant = "icons",
-  screen = "client_profile",
+  screen,
+  remindControl,
 }: {
-  // Which screen holds these buttons, for the funnels.
-  screen?: string;
   clientId: string;
   clientName: string;
   whatsapp: string | null;
-  // Pre-formatted by the caller — "$47.000,00" for a COP client, or
-  // "$50.00 y €20.00" for a VE client with debt in both currencies. Keeps
-  // this component currency-agnostic rather than re-deriving formatting
-  // logic that already lives in formatLedgerAmount/formatCurrency.
   balanceText: string;
-  // Solo para el prefijo por defecto del diálogo que pide el número cuando el
-  // cliente no lo tiene. Un tendero colombiano no debería tener que buscar
-  // "+57" en una lista antes de escribir.
   ownerCountry: OwnerCountry;
-  // "icons" es la pareja de botones redondos de la tabla de clientes.
-  // "whatsapp-button" es el botón ancho de la ficha: la misma acción de
-  // siempre —handleRemind—, solo que dicha con todas sus letras. Recordar el
-  // saldo por WhatsApp es lo que más hace un tendero aquí, y estaba escondido
-  // tras un icono sin etiqueta.
-  variant?: "icons" | "whatsapp-button";
+  screen: string;
+  remindControl: ShareControl;
 }) {
   const [pending, startTransition] = useTransition();
   const [pidiendoNumero, setPidiendoNumero] = useState(false);
@@ -104,7 +97,7 @@ export function ShareActions({
     track("Share Link Opened", {
       client_id: clientId,
       method: "whatsapp",
-      control: variant === "whatsapp-button" ? "whatsapp_wide" : "table_reminder",
+      control: remindControl,
       screen,
     });
   }
@@ -133,6 +126,49 @@ export function ShareActions({
       onSeguirSinNumero={() => void abrirWhatsapp(null)}
     />
   );
+
+  return { pending, handleShare, handleRemind, dialogo };
+}
+
+export function ShareActions({
+  clientId,
+  clientName,
+  whatsapp,
+  balanceText,
+  ownerCountry,
+  variant = "icons",
+  screen = "client_profile",
+}: {
+  // Which screen holds these buttons, for the funnels.
+  screen?: string;
+  clientId: string;
+  clientName: string;
+  whatsapp: string | null;
+  // Pre-formatted by the caller — "$47.000,00" for a COP client, or
+  // "$50.00 y €20.00" for a VE client with debt in both currencies. Keeps
+  // this component currency-agnostic rather than re-deriving formatting
+  // logic that already lives in formatLedgerAmount/formatCurrency.
+  balanceText: string;
+  // Solo para el prefijo por defecto del diálogo que pide el número cuando el
+  // cliente no lo tiene. Un tendero colombiano no debería tener que buscar
+  // "+57" en una lista antes de escribir.
+  ownerCountry: OwnerCountry;
+  // "icons" es la pareja de botones redondos de la tabla de clientes.
+  // "whatsapp-button" es el botón ancho de la ficha: la misma acción de
+  // siempre —handleRemind—, solo que dicha con todas sus letras. Recordar el
+  // saldo por WhatsApp es lo que más hace un tendero aquí, y estaba escondido
+  // tras un icono sin etiqueta.
+  variant?: "icons" | "whatsapp-button";
+}) {
+  const { pending, handleShare, handleRemind, dialogo } = useShareBalance({
+    clientId,
+    clientName,
+    whatsapp,
+    balanceText,
+    ownerCountry,
+    screen,
+    remindControl: variant === "whatsapp-button" ? "whatsapp_wide" : "table_reminder",
+  });
 
   if (variant === "whatsapp-button") {
     return (

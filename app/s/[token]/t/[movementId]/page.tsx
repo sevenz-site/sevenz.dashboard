@@ -2,6 +2,7 @@ import { PublicEventOnMount } from "@/components/public/public-event";
 import { ZonaDelNegocioProvider } from "@/components/fecha";
 import Link from "next/link";
 import { CodigoDeTransaccion } from "@/components/dashboard/codigo-de-transaccion";
+import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
 import { notFound } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
@@ -43,6 +44,7 @@ type SharedMovement = {
   running_balance: number;
   plazo_dias: number | null;
   cuotas: number | null;
+  cuota_days?: number[] | null;
   // Migration 167. Optional for the same reason as the others: while code
   // and database are out of step it is absent, and the fiado is drawn as an
   // ordinary one.
@@ -71,7 +73,7 @@ type SharedMovement = {
   // el código y la base no coinciden; ausente cae en `[]` y la tabla no se
   // dibuja, que es exactamente como estaba antes.
   // `list_price` and `promo_percent` since migration 232 (absent before it).
-  productos?: { name: string; quantity: number; unit_price: number; devuelto?: number; list_price?: number | null; promo_percent?: number | null }[] | null;
+  productos?: { name: string; quantity: number; unit_price: number; devuelto?: number; list_price?: number | null; promo_percent?: number | null; /* 249 */ photo_path?: string | null; }[] | null;
 };
 
 // LA TARJETA DE UN FIADO, tal y como la entrega la migración `128`: todo lo
@@ -96,6 +98,7 @@ type FiadoAbonadoJson = {
   pending: number;
   plazo_dias: number | null;
   cuotas: number | null;
+  cuota_days?: number[] | null;
   description: string | null;
 };
 
@@ -271,6 +274,7 @@ export default async function DetalleDelClientePage({
         pending: Number(f.pending),
         plazoDias: f.plazo_dias,
         cuotas: f.cuotas,
+        cuotaDays: f.cuota_days ?? null,
         // Su código — migración `151`. Sin ella la tarjeta sale sin pie aquí
         // y con pie en la del tendero, que es la misma divergencia de siempre.
         transactionCode: f.transaction_code ?? null,
@@ -346,6 +350,7 @@ export default async function DetalleDelClientePage({
                   fecha: delMapa.fecha,
                   plazoDias: delMapa.plazo_dias,
                   cuotas: delMapa.cuotas,
+                  cuotaDays: delMapa.cuota_days ?? null,
                   amount: Number(delMapa.amount),
                 }
               : deLaLista
@@ -353,6 +358,7 @@ export default async function DetalleDelClientePage({
                     fecha: deLaLista.created_at,
                     plazoDias: deLaLista.plazo_dias,
                     cuotas: deLaLista.cuotas,
+                    cuotaDays: deLaLista.cuota_days ?? null,
                     amount: Number(deLaLista.amount),
                   }
                 : null;
@@ -412,6 +418,12 @@ export default async function DetalleDelClientePage({
 
       <ScreenTitle>Detalle de transacción</ScreenTitle>
       <CodigoDeTransaccion codigo={m.transaction_code ?? null} />
+      {/* QUIÉN COMPRÓ, en la cara del cliente. Encargo del dueño el 2026-12-11: «En los
+          detalles de transacciones de la vista del cliente, incluye en todos la sección
+          "Datos del comprador" igual como está en el dueño». SOLO EL NOMBRE, elegido por
+          él ese día: este enlace no pide contraseña, y la cédula no viaja en el payload
+          desde la migración `043`. El porqué entero está en `datos-del-comprador.tsx`. */}
+      <DatosDelComprador nombre={shared.client_name} />
 
       {/* A RETURN: the same screen as the owner's, with no actions (owner's
           decision of 2026-11-03, «Con variante»). Its lines come from the
@@ -497,10 +509,20 @@ export default async function DetalleDelClientePage({
           listPrice: l.list_price == null ? null : Number(l.list_price),
           promoPercent: l.promo_percent == null ? null : Number(l.promo_percent),
           devuelto: Number(l.devuelto ?? 0),
+          // LA FOTO, TAMBIÉN EN LA CARA DEL CLIENTE -- decisión del dueño el
+          // 2026-12-10: *«Las fotos también la ve el cliente, pero sin abrir
+          // el detalle del producto»*. Por eso viaja la foto y NO la ficha:
+          // sin ella el cuadrado no se puede pulsar (ver `FotoDeLaLinea`).
+          //
+          // LLEGA `undefined` HASTA QUE CORRA LA MIGRACIÓN `249`, que es la
+          // que añade este campo al JSON de `get_shared_balance`. Mientras
+          // tanto el cuadrado dibuja su hueco: no hay error ni imagen rota.
+          photoPath: l.photo_path ?? null,
         }))}
         pagadoConSaldo={m.paid_with_credit === true}
         plazoDias={m.plazo_dias}
         cuotas={m.cuotas}
+        cuotaDays={m.cuota_days ?? null}
         deudaAntigua={m.is_old_debt === true}
         createdAt={m.created_at}
         // EL PENDIENTE DEL FIADO, NO EL SALDO CON EL QUE SE REGISTRÓ.

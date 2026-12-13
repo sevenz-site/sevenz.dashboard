@@ -16,6 +16,7 @@ import {
   whenText,
 } from "@/lib/security/device-text";
 import { deviceCookieOptions } from "@/lib/security/session-device";
+import { isNewDeviceAlertExempt } from "@/lib/security/alert-exempt";
 
 // WHAT HAPPENS RIGHT AFTER A SHOPKEEPER SIGNS IN (C2 of PL-22). Owner's decision of
 // 2026-11-05. Three steps, none of which may fail the sign-in:
@@ -106,6 +107,11 @@ export async function recordLoginDevice(user: { id: string; email: string | null
     if (r.known || r.first_ever) return { isNew: !r.known, alerted: false };
 
     if (!alertsEnabled() || !r.whatsapp) return { isNew: true, alerted: false };
+    // Google Play's review account: see lib/security/alert-exempt.ts. Checked before the
+    // «No fui yo» token is created, so no unused button is left behind either.
+    if (isNewDeviceAlertExempt(user.id, process.env.NEW_DEVICE_ALERTS_EXEMPT_OWNERS)) {
+      return { isNew: true, alerted: false };
+    }
 
     const token = randomBytes(24).toString("base64url");
     const { error: tokenError } = await supabase.rpc("create_not_me_token", {

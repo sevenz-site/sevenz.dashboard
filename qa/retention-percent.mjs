@@ -172,6 +172,47 @@ check("14. una retención acordada de cero no convierte en «0 %» un monto rete
     `${formatExactAmount(r4(1.45 - 0.145), "USD")} + ${formatExactAmount(0.145, "USD")}`);
 }
 
+// ── «OTRO PORCENTAJE»: A PERCENTAGE TYPED BY THE SHOPKEEPER (owner's request of 2026-12-11) ──
+//
+// It replaced «Otro monto». What must hold for EVERY whole percentage from 1 to 100, not only the
+// six presets: the amount is exact to the fourth decimal, «Si cancela» and «Retenido» write the
+// percentage that was typed, and the database would accept the pair. And the gate itself: whole,
+// from 1 to 100, nothing else.
+{
+  const { isRetentionPercent, retentionAmountOfPercent, r4 } = await import("../lib/layaways/percent.ts");
+  check("47. un porcentaje tecleado vale del 1 al 100, entero",
+    isRetentionPercent(1) && isRetentionPercent(12) && isRetentionPercent(100)
+    && !isRetentionPercent(0) && !isRetentionPercent(101) && !isRetentionPercent(-5) && !isRetentionPercent(12.5)
+    && !isRetentionPercent(NaN) && !isRetentionPercent("12") && !isRetentionPercent(null) && !isRetentionPercent(Infinity));
+  let notExact = 0;
+  let doesNotAddUp = 0;
+  let wrongAgreed = 0;
+  let wrongRetained = 0;
+  let refusedByDatabase = 0;
+  let cases = 0;
+  for (let cents = 1; cents <= 30_000; cents++) {
+    for (let p = 1; p <= 100; p++) {
+      const total = cents / 100;
+      const amount = retentionAmountOfPercent(total, p);
+      cases++;
+      if (Math.round(amount * 10_000) !== cents * p) notExact++;
+      if (Math.abs(r4(total - amount) + amount - total) > 1e-9) doesNotAddUp++;
+      if (Math.abs(amount - (total * p) / 100) > 0.01 + total * 0.000001) refusedByDatabase++;
+      if (retentionPercentLabel({ amount, percent: p }, total) !== `${p} %`) wrongAgreed++;
+      if (retainedPercentLabel(amount, { amount, percent: p }, total) !== `${p} %`) wrongRetained++;
+    }
+  }
+  check("48. todos los totales de 0,01 a 300,00 con cada porcentaje del 1 al 100: el monto es exacto",
+    notExact === 0 && cases === 3_000_000, `${cases} casos, ${notExact} que no lo son`);
+  check("49. los mismos casos: «Si cancela» y «Retenido» dicen el porcentaje tecleado",
+    wrongAgreed === 0 && wrongRetained === 0, `${wrongAgreed} y ${wrongRetained} distintos`);
+  check("50. los mismos casos: la base aceptaría el par, y lo devuelto más lo retenido es el total",
+    refusedByDatabase === 0 && doesNotAddUp === 0, `${refusedByDatabase} rechazados, ${doesNotAddUp} que no suman`);
+  check("51. el caso del dueño: $182,00 al 30 % son $54,60, y un arroz de $1,45 al 12 % son $0,174",
+    retentionAmountOfPercent(182, 30) === 54.6 && retentionAmountOfPercent(1.45, 12) === 0.174,
+    `${retentionAmountOfPercent(182, 30)} y ${retentionAmountOfPercent(1.45, 12)}`);
+}
+
 const fallos = filas.filter((p) => !p).length;
 console.log(`\n${filas.length - fallos}/${filas.length} pasan.`);
 process.exit(fallos === 0 ? 0 : 1);

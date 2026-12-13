@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect, notFound } from "next/navigation";
-import { CheckCircle2, User } from "lucide-react";
+import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
+import { SuccessHeader } from "@/components/dashboard/success-header";
 import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
 import type { LedgerCurrency } from "@/lib/types";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
@@ -270,57 +271,24 @@ export default async function AbonoRegistradoPage({
 
   return (
     <div className="flex flex-1 flex-col gap-4">
-      <div className="flex flex-col items-center gap-4 pt-4">
-        {/* EL MISMO VERDE QUE LAS OTRAS CONFIRMACIONES, no el negro del texto.
-            Lo reportó el dueño el 2026-10-19 con el círculo en rojo sobre el
-            ícono: *«debe ser el mismo de las otras pantallas de confirmación,
-            este tiene un color distinto»*.
+      {/* The check, the title, the date and the code: `SuccessHeader`, shared with the sale's
+          and the layaway's success screens since 2026-12-11. «Transacción» and not «Abono»
+          since 2026-10-22: it is frame `1524:10289`'s word and the sale summary's, and a split
+          abono is several rows, so «abono registrado» fell short exactly there. */}
+      <SuccessHeader
+        className="gap-4 pt-4"
+        title="¡Transacción registrada con éxito!"
+        when={cuando}
+        code={(abono.transaction_code as string | null) ?? null}
+      />
 
-            Las tres que ya existían —`venta-resumen.tsx`, el carrito del
-            cliente y la salud de servicios en `/admin`— llevan todas
-            `text-emerald-600`, y esta nació en `text-foreground`. Un check
-            negro no se lee como «salió bien», se lee como un ícono más de la
-            pantalla; el verde es lo único que dice que la operación terminó. */}
-        <CheckCircle2 className="size-20 text-emerald-600" aria-hidden="true" />
-        {/* «Transacción» Y NO «Abono» desde el 2026-10-22: es lo que dice el
-            frame `1524:10289` y lo que ya decía el resumen de una venta, que es
-            su pantalla hermana. Un reparto es un abono repartido en varias
-            filas, así que «abono registrado» en singular se quedaba corto
-            justo donde más se nota. */}
-        <h1 className="text-center text-xl leading-7 font-normal">
-          ¡Transacción registrada con éxito!
-        </h1>
-        {/* LA FECHA, DEBAJO DEL TÍTULO Y EN TENUE — misma posición que en el
-            PNG que se comparte desde aquí, para que la imagen y la pantalla
-            se lean igual. `-mt-2` porque el contenedor ya pone `gap-4` y la
-            fecha pertenece al título, no es un bloque aparte. */}
-        <p className="-mt-2 text-center text-sm text-muted-foreground">{cuando}</p>
-        {/* EL CÓDIGO TAMBIÉN AQUÍ, porque esta pantalla es el gemelo en vivo
-            del comprobante que se comparte: si el PNG lo lleva y la pantalla
-            no, el tendero que compara los dos cree que falta algo. Centrado
-            con la fecha, que es la otra etiqueta de la transacción entera. */}
-        {abono.transaction_code ? (
-          <p className="-mt-2 text-center text-sm font-medium text-muted-foreground tabular-nums">
-            Código de transacción: {abono.transaction_code as string}
-          </p>
-        ) : null}
-      </div>
-
-      <section className="flex flex-col rounded-[10px] border p-4">
-        <div className="flex items-center justify-between pb-2">
-          <h2 className="text-base font-semibold">Datos del comprador</h2>
-          <User className="size-6 shrink-0 text-muted-foreground" aria-hidden="true" />
-        </div>
-        {/* LA FILA SE QUEDA AUNQUE EL DATO FALTE, con un guion. Es la regla de
-            `DESIGN-SYSTEM.md`: un dato ausente que desaparece no se distingue
-            de uno que nunca se pidió. */}
-        <Dato etiqueta="Nombre y apellido" valor={cliente.name} />
-        <Dato etiqueta="Documento" valor={formatDocumentId(cliente.document_id, cliente.document_type)} />
-        <Dato
-          etiqueta="Teléfono"
-          valor={cliente.whatsapp ? telefonoLegible(cliente.whatsapp) : "—"}
-        />
-      </section>
+      {/* THE SHARED CARD since 2026-12-11 (`datos-del-comprador.tsx`), and a row stays with «—»
+          when its value is missing. */}
+      <DatosDelComprador
+        nombre={cliente.name}
+        documento={formatDocumentId(cliente.document_id, cliente.document_type)}
+        telefono={cliente.whatsapp ? telefonoLegible(cliente.whatsapp) : "—"}
+      />
 
       {/* ══════════════════════════════════════════════════════════════
           UNA TARJETA POR LIBRO — frames `1576:11405` y `1576:11484`
@@ -616,13 +584,4 @@ export default async function AbonoRegistradoPage({
 
 function nombreDeMoneda(c: string) {
   return c === "USD" ? "Dólares" : c === "EUR" ? "Euros" : c === "VES" ? "Bolívares" : "Pesos";
-}
-
-function Dato({ etiqueta, valor }: { etiqueta: string; valor: string }) {
-  return (
-    <div className="flex items-center justify-between gap-4 py-1">
-      <span className="text-xs text-muted-foreground">{etiqueta}</span>
-      <span className="truncate text-sm">{valor}</span>
-    </div>
-  );
 }

@@ -100,6 +100,7 @@ export function estadosDelFiado({
   plazoDias,
   cuotas,
   amount,
+  cuotaDays,
   abonoInicial = 0,
   abonos = [],
   ahora = new Date(),
@@ -108,11 +109,13 @@ export function estadosDelFiado({
   plazoDias: number;
   cuotas: number;
   amount: number;
+  /** `movements.cuota_days` (migration 257): the dates set by hand. Absent = the formula. */
+  cuotaDays?: readonly number[] | null;
   abonoInicial?: number;
   abonos?: AbonoParaEstado[];
   ahora?: Date;
 }): { cuotas: CuotaConEstado[]; abonos: EstadoDelPlazo[] } {
-  const filas = calcularCuotas({ createdAt, plazoDias, cuotas, amount });
+  const filas = calcularCuotas({ createdAt, plazoDias, cuotas, amount, cuotaDays });
 
   // El umbral acumulado de cada cuota: la 2 está cubierta cuando lo abonado
   // supera la 1 MÁS la 2, no solo la 2.
@@ -192,6 +195,7 @@ export function estadoDelFiado({
   cuotas,
   amount,
   pendiente,
+  cuotaDays,
   ahora = new Date(),
 }: {
   createdAt: string;
@@ -201,6 +205,8 @@ export function estadoDelFiado({
   // Lo que ESE fiado todavía debe, de `get_open_charges_for_client`. Cero —o
   // ausente de la lista de abiertos— es un fiado saldado.
   pendiente: number;
+  /** `movements.cuota_days` (migration 257): the dates set by hand. Absent = the formula. */
+  cuotaDays?: readonly number[] | null;
   ahora?: Date;
 }): EstadoDelPlazo | null {
   // SALDADO MANDA SOBRE TODO LO DEMÁS, incluso si se pagó tarde. La fila dice
@@ -229,6 +235,7 @@ export function estadoDelFiado({
       plazoDias,
       cuotas,
       amount,
+      cuotaDays,
       abonoInicial: pagadoDelFiado(amount, pendiente),
       ahora,
     });
@@ -274,6 +281,7 @@ export function vencimientoEfectivo({
   cuotas,
   amount,
   pendiente,
+  cuotaDays,
   ahora = new Date(),
 }: {
   createdAt: string;
@@ -281,6 +289,8 @@ export function vencimientoEfectivo({
   cuotas: number | null;
   amount: number;
   pendiente: number;
+  /** `movements.cuota_days` (migration 257): the dates set by hand. Absent = the formula. */
+  cuotaDays?: readonly number[] | null;
   ahora?: Date;
 }): Date | null {
   if (plazoDias == null) return null;
@@ -291,6 +301,7 @@ export function vencimientoEfectivo({
       plazoDias,
       cuotas,
       amount,
+      cuotaDays,
       abonoInicial: pagadoDelFiado(amount, pendiente),
       ahora,
     });
@@ -311,6 +322,12 @@ export type FiadoOrdenable = {
   cuotas: number | null;
   amount: number;
   pendiente: number;
+  /**
+   * `movements.cuota_days` (migration 257). Optional so the callers written before it keep
+   * compiling; `porGravedad` and `estadoPorLibro` spread the whole object into
+   * `vencimientoEfectivo`, so a caller that fills it gets the manual dates with no other change.
+   */
+  cuotaDays?: readonly number[] | null;
 };
 
 /**

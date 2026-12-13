@@ -37,7 +37,9 @@ export type EntryPoint =
   | "sale_step_client"
   | "order_step_client"
   // CT-182, 2026-11-23: a sale started from the scanner's «Vender» or «Guardar y vender».
-  | "scanner";
+  | "scanner"
+  // 2026-12-11: «Registrar fiado» / «Registrar abono» in the long-press menu of a client list.
+  | "client_list_menu";
 
 // Ties the steps of one attempt together, so a funnel can hold it constant.
 export type FlowContext = { flow_id?: string; entry_point?: EntryPoint };
@@ -124,6 +126,8 @@ export type RestoreRejectionReason =
   | "already_returned"
   | "fiado_deleted"
   | "no_longer_fits"
+  // CT-105: the order this sale came from was registered again after the sale was deleted.
+  | "order_registered_again"
   | "db_error";
 
 // Every layaway door shares one list: the database answers them all with the same codes.
@@ -185,6 +189,8 @@ export type NewClientRejectionReason =
   | "paused_account"
   | "name_missing"
   | "document_missing"
+  // Since 2026-12-11 (migration 263): the optional email did not look like one.
+  | "invalid_email"
   | "duplicate_document"
   | "invalid_debt"
   | "db_error";
@@ -308,6 +314,14 @@ export type EventProps = {
     source: "notification";
   };
   "Transaction Restore Rejected": { reason: RestoreRejectionReason };
+  // CT-105: a sale with no fiado restored from its bell notice. Its business question is at the
+  // `trackServer` call in `restaurarVenta`.
+  "Sale Restored": {
+    sale_id: string;
+    client_id: string;
+    from_order: boolean;
+    source: "notification";
+  };
 
   // ── Layaways (CT-186, since 2026-12-04) ────────────────────────────────
   // Business question: the owner's request of 2026-11-04, «Todas las transacciones deben
@@ -592,7 +606,28 @@ export type EventProps = {
   // `anonymous-calc-<id>`; why, and how it joins the signup: lib/analytics/login-calculator.ts.
   "Login Calculator Used": { action: "opened" | "shared"; known_device: boolean };
   "Notifications Opened": { items_count: number };
-  "Notification Tapped": { notification_type: string; action: "view" | "view_product" | "view_order" | "restore" };
+  // `client_notice` and `view_client` since 2026-12-11 (MS-56), with `delivered` and `opened`
+  // on that row only. «¿Qué notificaciones llevan a una acción y cuáles se ignoran?»: on a red
+  // row (`delivered: false`) a tap is the owner going to fix a number; if nobody taps them,
+  // the red row informs but does not help, and that is what decides whether it should say
+  // more. A floor, sent from the browser.
+  "Notification Tapped": {
+    notification_type: string;
+    action: "view" | "view_product" | "view_order" | "restore" | "view_client";
+    delivered?: boolean;
+    opened?: boolean;
+  };
+  // PUSH TO THE OWNER'S PHONE (MS-5, 2026-12-12). BUSINESS QUESTION, the owner's, in the plan
+  // (../docs/NOTIFICACIONES-PUSH-PLAN.md §8): «si más de 1 de cada 10 desactiva en el primer
+  // mes, se envía demasiado». `Push Sent` is the denominator, `Push Disabled` the numerator,
+  // `Push Opened` says which kinds earn their place. All filed under the owner. `Push Sent`,
+  // `Push Opened`, `Push Enabled` and `Push Disabled` are written on the server after the
+  // write: exact counts. `Push Prompt Answered` is a browser gesture: a floor.
+  "Push Sent": { kind: string; push_group: "summaries" | "orders" | "stock"; devices: number; delivered: number; failed: number; gone: number };
+  "Push Opened": { kind: string; push_group: string };
+  "Push Enabled": { source: "web" | "play"; entry_point: "prompt_modal" | "settings" | "auto" };
+  "Push Disabled": { entry_point: "settings" };
+  "Push Prompt Answered": { answer: "activate" | "not_now" | "understood"; permission: "granted" | "denied" | "default" | "not_asked" };
   "Install Banner Shown": { mode: "prompt" | "steps" };
   "Install Prompt Result": { outcome: "accepted" | "dismissed" };
   "Install Steps Opened": { entry_point: "banner" | "sidebar" };
@@ -682,7 +717,7 @@ export type EventProps = {
   "Share Link Opened": {
     client_id: string;
     method: "native" | "copy" | "whatsapp";
-    control: "whatsapp_wide" | "whatsapp_icon" | "menu_share" | "table_share" | "table_reminder";
+    control: "whatsapp_wide" | "whatsapp_icon" | "menu_share" | "table_share" | "table_reminder" | "long_press_menu";
     screen: string;
   };
 };

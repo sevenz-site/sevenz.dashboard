@@ -41,6 +41,7 @@ export type Movement = {
   // payment, and that is every row stored before 2026-10-16. Only a charge with
   // a plazo can carry it -- the check constraint refuses anything else.
   cuotas: number | null;
+  cuota_days?: number[] | null;
   // The old debt a new client is born with (migration `167`). Optional:
   // until that migration has run the column is absent, and the row is drawn
   // as an ordinary fiado.
@@ -196,6 +197,9 @@ export type Client = {
   name: string;
   whatsapp: string | null;
   address: string | null;
+  // Optional email, migration 263 (2026-12-11). Optional in the type too, so screens that
+  // build a Client by hand do not have to invent one.
+  email?: string | null;
   document_id: string | null;
   // V/E/J en Venezuela, CC/CE/NIT en Colombia (migración 125). NULL = se
   // guardó antes de que el selector existiera, o no se sabe el país.
