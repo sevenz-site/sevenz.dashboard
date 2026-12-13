@@ -201,7 +201,9 @@ try {
   const v19 = await vender({ clientId: c19, lineas: [usd], pagos: [{ currency: "USD", amount: 10 }], credito: [] });
   const b19 = await llamarAccion(BASE, pVenta, aEliminarVenta, cookie, [v19.saleId]);
   const e19 = await esperar("Sale Deleted", (p) => p.sale_id === v19.saleId);
-  check("19. eliminar una venta de contado: restorable false", b19.ok === true && e19?.restorable === false && e19?.charges_deleted === 0, JSON.stringify(e19));
+  // `restorable` was false here until CT-105 (migration 252, v0.19.0): a deleted cash sale now
+  // leaves its own notice in Notificaciones and can be restored from there, so the event says true.
+  check("19. eliminar una venta de contado: restorable true, sin fiados que llevarse", b19.ok === true && e19?.restorable === true && e19?.charges_deleted === 0, JSON.stringify(e19));
 
   // ── La deuda antigua: `registrarCliente` recibe un FormData ──────────
   const aCliente = await id("/clients/nuevo", "registrarCliente");
