@@ -22,15 +22,15 @@ function money(amount: number, currency: string): string {
   return `${amount.toFixed(2)} ${currency}`;
 }
 
+// THROUGH A FUNCTION, NOT THE TABLE (migration 266): production revokes SELECT from
+// service_role on `owners`, so a direct read here works in dev and returns nothing in
+// production (qa/service-role-reads.mjs; the /admin outage of 2026-09-05).
 async function business(ownerId: string): Promise<{ name: string; country: string | null }> {
-  const { data } = await createServiceClient()
-    .from("owners")
-    .select("business_name, country")
-    .eq("id", ownerId)
-    .maybeSingle();
+  const { data } = await createServiceClient().rpc("push_owner_business", { p_owner_id: ownerId });
+  const row = (data ?? null) as { business_name?: string | null; country?: string | null } | null;
   return {
-    name: (data?.business_name as string | null)?.trim() || "Tu negocio",
-    country: (data?.country as string | null) ?? null,
+    name: row?.business_name?.trim() || "Tu negocio",
+    country: row?.country ?? null,
   };
 }
 
@@ -49,23 +49,26 @@ function rank(c: string): number {
 // browser (the public catalogue), which has no say in whose phone this reaches.
 export async function pushNewCatalogOrder(orderId: string): Promise<void> {
   try {
-    const supabase = createServiceClient();
-    const [{ data: order }, { data: items }] = await Promise.all([
-      supabase.from("catalog_orders").select("customer_name, owner_id").eq("id", orderId).maybeSingle(),
-      supabase.from("catalog_order_items").select("quantity, unit_price, currency").eq("order_id", orderId).is("deleted_at", null),
-    ]);
+    // One function call (migration 266), not three table reads: production revokes SELECT
+    // from service_role on `catalog_orders`, `catalog_order_items` and `owners`.
+    const { data } = await createServiceClient().rpc("push_order_notice", { p_order_id: orderId });
+    const order = (data ?? null) as {
+      owner_id?: string | null;
+      customer_name?: string | null;
+      business_name?: string | null;
+      item_count?: number | null;
+      totals?: { currency: string; total: number }[] | null;
+    } | null;
     if (!order?.owner_id) return;
-    const ownerId = order.owner_id as string;
-    const name = await business(ownerId);
+    const ownerId = order.owner_id;
+    const name = { name: order.business_name?.trim() || "Tu negocio" };
 
     const totals = new Map<string, number>();
-    for (const i of items ?? []) {
-      const c = String(i.currency ?? "");
-      if (!c) continue;
-      totals.set(c, (totals.get(c) ?? 0) + Number(i.quantity) * Number(i.unit_price));
+    for (const t of order.totals ?? []) {
+      if (t.currency) totals.set(t.currency, Number(t.total));
     }
     const figures = [...totals.entries()].sort(([a], [b]) => rank(a) - rank(b)).map(([c, t]) => money(t, c));
-    const count = items?.length ?? 0;
+    const count = Number(order.item_count ?? 0);
     const products = `${count} ${count === 1 ? "producto" : "productos"}`;
     const amount = figures.length ? ` por ${figures.join(" y ")}` : "";
 
