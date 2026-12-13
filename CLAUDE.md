@@ -1188,6 +1188,45 @@ cual, **el nombre exacto de la sección**, la página y el archivo, y el nombre 
 sección de los avisos», movida además a otro sitio de la página, y tuvo que pedir el nombre para poder
 revisarlos.
 
+### LO QUE SE DEJA EN FIGMA SE VE Y NO PISA NADA
+
+**Regla del dueño, 2026-12-12**: *«Esto frames están fuera de mi rango visual en figma (…) No puedo
+verlos, agrégalos en el espacio visual que se puedan visualizar en figma, hay secciones ocultas y
+bloqueadas, verifica que al moverlos o crear nuevos frames no se solapen, agrégalo como nueva regla»*.
+
+**La regla**: toda sección o frame que se crea o se mueve en Figma queda:
+
+1. **En la zona de trabajo visible de la página**, junto a las secciones recientes que el dueño
+   tiene a la vista. No en la zona de las secciones viejas, que él oculta y bloquea, ni lejos del
+   resto. Si no hay hueco claro entre las recientes, va a la derecha de la última, con 200 px de
+   separación.
+2. **Visible y desbloqueada.** Una sección bloqueada no se puede seleccionar ni ajustar, que es
+   para lo que existen los frames editables.
+3. **Sin tocar ningún otro nodo de primer nivel de la página, CONTANDO LOS OCULTOS Y LOS
+   BLOQUEADOS.** Una sección oculta vuelve a aparecer el día que el dueño la muestra, y entonces
+   las dos quedan una encima de la otra. Una bloqueada no se aparta sola para hacer sitio.
+
+**Cómo se comprueba antes de entregar**, con el puente de escritorio, y no mirando: se cruzan las
+cajas de la sección contra todos los hijos de la página, ocultos incluidos.
+
+```js
+const s = await figma.getNodeByIdAsync('<id de la sección>');
+const otros = s.parent.children.filter((n) => n.id !== s.id);
+const solapa = otros.filter((n) => n.x < s.x + s.width && n.x + n.width > s.x
+  && n.y < s.y + s.height && n.y + n.height > s.y);
+// solapa tiene que salir vacío, y s.visible === true && s.locked === false
+```
+
+Después, una captura de la sección, y en el mensaje: su nombre exacto (regla de arriba) y, si se
+movió, a dónde.
+
+**Qué pasó.** La sección «Empleados y permisos · fase 1 (PL-52)» se entregó el 2026-12-11 en
+x = 117.485, **bloqueada** y fuera del grupo de secciones recientes (de x = 122.000 a 148.700). Al
+dueño le llegó el nombre y el enlace, pero no pudo verla. El 2026-12-12 se movió a x = 148.931, se
+desbloqueó y no solapa con nada. Además, su enlace en los documentos apuntaba a un id que ya no
+existía (`2626-31030`): **el enlace que se entrega se lee de Figma ese día, no se copia de un
+mensaje anterior.**
+
 ## SI HAY FRAME, SE ABRE EL FRAME. SIEMPRE.
 
 **Un enlace a un frame de Figma es una instrucción de leerlo, no una
