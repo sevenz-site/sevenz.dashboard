@@ -12,6 +12,7 @@ import {
   HideWhileResults,
 } from "@/components/dashboard/client-filter-context";
 import { InstallAppBanner } from "@/components/install-app";
+import { PushPromptDialog } from "@/components/dashboard/push-prompt-dialog";
 import { OwnerUnavailableDialog } from "@/components/owner-unavailable-dialog";
 import { PedirAvisosWhatsappDialog } from "@/components/dashboard/pedir-avisos-whatsapp-dialog";
 import { tocaAvisoDelResumen, tocaPreguntarAvisos } from "@/lib/whatsapp-opt-in";
@@ -301,6 +302,12 @@ export default async function DashboardPage({
             mensaje como no deseado bajan el rating de los 24 a la vez. */}
         {pedirAvisos ? <PedirAvisosWhatsappDialog whatsapp={owner?.whatsapp ?? null} /> : null}
         {avisoDelResumen ? <AvisoResumenWhatsappDialog /> : null}
+        {/* MS-5: the push permission modal, every time the app is opened until the owner accepts
+            (owner's change of 2026-12-12). Steps aside, until the next opening, when one of the two
+            dialogs above opens or while the first-run tour runs (no onboarding date yet). */}
+        <PushPromptDialog
+          otherDialogOpen={pedirAvisos || avisoDelResumen || !owner?.onboarding_completed_at}
+        />
 
         {/* El aviso va ARRIBA DEL TODO, antes de la cartera. Si estuviera junto
             al boton de agregar, el tendero solo se enteraria al ir a fiar — y ya

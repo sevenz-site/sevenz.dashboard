@@ -3,6 +3,7 @@ import type { BolivarRates } from "@/lib/products/price";
 import type { ProductoDeLaLinea } from "@/components/dashboard/foto-de-la-linea";
 import { cuentasPorProducto, sumarCuentas, type CostoDeProducto, type LineaVendida } from "@/lib/reports/ganancia";
 import { lineasDe } from "@/lib/returns/read";
+import { readAllByIds } from "@/lib/supabase/read-all";
 
 // EL COSTO Y LA GANANCIA DE UNA FICHA DE TRANSACCIÓN, Y LA FICHA DE CADA PRODUCTO.
 //
@@ -115,13 +116,24 @@ export async function gananciaDeLaTransaccion(
   if (deLaVenta.length === 0) return vacio;
 
   const ids = [...new Set(deLaVenta.map((l) => l.productId).filter((x): x is string => Boolean(x)))];
-  const { data } = ids.length
-    ? await supabase
-        .from("products")
-        .select("id, name, unit, description, stock_opening, photo_path, cost, cost_currency")
-        .in("id", ids)
-    : { data: [] as FilaDeProducto[] };
-  const filas = (data ?? []) as FilaDeProducto[];
+  // IN BATCHES AND PAGES, like every other read of `products` (`qa:lecturas-sin-tope`, PL-35): the
+  // API cuts a read at 1,000 rows and a long `.in()` list at the URL's length, both without a
+  // word. One sale never has that many products, but the rule has no «small enough» exception to
+  // keep up to date. A failed read still leaves the detail standing, as before the v0.19.0
+  // checklist moved it here: the frozen costs come from the lines, not from this table.
+  const filas = ids.length
+    ? await readAllByIds<FilaDeProducto>(ids, (batch, from, to) =>
+        supabase
+          .from("products")
+          .select("id, name, unit, description, stock_opening, photo_path, cost, cost_currency", { count: "exact" })
+          .in("id", batch)
+          .order("id")
+          .range(from, to),
+      ).catch((e: unknown) => {
+        console.error("[transaction profit] products:", e instanceof Error ? e.message : e);
+        return [] as FilaDeProducto[];
+      })
+    : [];
 
   // UNA ENTRADA POR CADA PRODUCTO DE LAS LÍNEAS, exista o no su fila.
   //

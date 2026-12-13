@@ -355,6 +355,10 @@ export default async function OrdenPage({
         // agenda.
         telefono={pedido.customer_whatsapp_raw || pedido.customer_whatsapp || "—"}
       >
+        {/* The email the customer typed in the cart (migration 263), right under the phone.
+            Owner's request of 2026-12-12: the order's email has to be visible before it fills
+            an empty ficha at registration. */}
+        <FilaDelComprador nombre="Correo">{pedido.customer_email || "—"}</FilaDelComprador>
         <FilaDelComprador nombre="Fecha de pedido">{cuando}</FilaDelComprador>
         {/* "Notificaciones" and not "Avisos", "Aceptada" and not "Los
             aceptó": the owner's wording, 2026-10-16. */}

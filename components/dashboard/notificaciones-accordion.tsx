@@ -25,6 +25,7 @@ import { LayawayNoticesUpsell } from "@/components/dashboard/layaway-notices-ups
 import { cambiarAvisosDeApartado, leerAvisosDeApartado } from "@/app/(app)/apartados/actions";
 import { layawayNoticesEffectiveOn, type LayawayNoticesSetting } from "@/lib/layaways/notices-setting";
 import { layawayWords } from "@/lib/layaways/naming";
+import { PushSettingsSection } from "@/components/dashboard/push-settings";
 
 // "Notificaciones", plegado por defecto.
 //
@@ -69,6 +70,9 @@ export function NotificacionesAccordion({ owner }: { owner: Owner }) {
     };
   }, []);
   const apartadoEncendido = apartado ? layawayNoticesEffectiveOn(apartado) : false;
+  // MS-5: whether push is on in THIS device, reported by the section once it has read the
+  // browser. Only feeds the header line (frame 3).
+  const [telefono, setTelefono] = useState(false);
 
   function cambiarApartado(siguiente: boolean) {
     if (!apartado) return;
@@ -184,13 +188,23 @@ export function NotificacionesAccordion({ owner }: { owner: Owner }) {
             <span className="text-sm">Notificaciones</span>
             <span className="text-xs text-muted-foreground">
               {/* Frame 28b: «Avisos por WhatsApp y de apartado activados» when both are on. */}
-              {activo && apartadoEncendido
-                ? `Avisos por WhatsApp y de ${palabras.lower} activados`
-                : activo
-                  ? "Avisos por WhatsApp activados"
-                  : apartadoEncendido
-                    ? `Avisos de ${palabras.lower} activados`
-                    : "Avisos por WhatsApp desactivados"}
+              {/* Frame 3 of 2636:42150 (MS-5): «Avisos en este teléfono, por WhatsApp y de
+                  apartado activados» when the three are on. */}
+              {telefono
+                ? activo && apartadoEncendido
+                  ? `Avisos en este teléfono, por WhatsApp y de ${palabras.lower} activados`
+                  : activo
+                    ? "Avisos en este teléfono y por WhatsApp activados"
+                    : apartadoEncendido
+                      ? `Avisos en este teléfono y de ${palabras.lower} activados`
+                      : "Avisos en este teléfono activados"
+                : activo && apartadoEncendido
+                  ? `Avisos por WhatsApp y de ${palabras.lower} activados`
+                  : activo
+                    ? "Avisos por WhatsApp activados"
+                    : apartadoEncendido
+                      ? `Avisos de ${palabras.lower} activados`
+                      : "Avisos por WhatsApp desactivados"}
             </span>
           </div>
           <ChevronDown
@@ -198,8 +212,14 @@ export function NotificacionesAccordion({ owner }: { owner: Owner }) {
           />
         </CollapsibleTrigger>
 
-        <CollapsibleContent>
+        {/* forceMount (MS-5): the push section reads this device on mount and reports it to the
+            header line, which must be right while folded too. With forceMount Radix does NOT hide
+            the closed content (seen on screen 2026-12-12: folded, and the switches showing), so
+            the class does. */}
+        <CollapsibleContent forceMount className="data-[state=closed]:hidden">
           <div className="flex flex-col gap-3 rounded-lg border border-t-0 px-4 pt-4 pb-4">
+            {/* MS-5, frame 3: push to this device, above the WhatsApp notices. */}
+            <PushSettingsSection onStateChange={setTelefono} />
             <div className="flex items-start justify-between gap-4">
               <Label htmlFor="avisos-whatsapp" className="text-sm font-normal">
                 Avisos por WhatsApp

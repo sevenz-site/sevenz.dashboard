@@ -41,6 +41,8 @@ export type CatalogOrderRow = {
   // La dirección, desde la migración `157`: la pide el carrito y es `null` en
   // todo pedido anterior.
   customer_address: string | null;
+  // Optional email from the cart, migration `263`. `null` on every older order.
+  customer_email: string | null;
   // SI ESTE PEDIDO YA ES UNA VENTA — migración `157`. Las dos columnas, y no
   // una: `sale_id` dice CUÁL es y `registered_at` CUÁNDO se hizo, que es lo
   // que la pantalla del pedido enseña.
@@ -71,7 +73,7 @@ export type CatalogOrderItemRow = {
 };
 
 export const ORDER_COLUMNS =
-  "id, owner_id, catalog_link_id, customer_name, customer_document, customer_document_type, customer_whatsapp, customer_whatsapp_raw, wants_whatsapp_notices, status, seen_at, created_at, customer_address, sale_id, registered_at";
+  "id, owner_id, catalog_link_id, customer_name, customer_document, customer_document_type, customer_whatsapp, customer_whatsapp_raw, wants_whatsapp_notices, status, seen_at, created_at, customer_address, customer_email, sale_id, registered_at";
 
 export const ORDER_ITEM_COLUMNS =
   "id, order_id, product_id, product_name, quantity, unit_price, currency, tier, comment, promo_percent, list_price";

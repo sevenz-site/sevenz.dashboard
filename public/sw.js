@@ -72,3 +72,75 @@ self.addEventListener("fetch", (event) => {
     }),
   );
 });
+
+// ── PUSH TO THE OWNER'S PHONE (MS-5, 2026-12-12) ───────────────────────
+//
+// The server (lib/push/send.ts) sends the text itself: title, body, the app path to open,
+// and the id of its push_sends row. Shown as it comes, at once: iPhone revokes the
+// permission of a worker that receives a push and shows nothing.
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = { body: event.data ? event.data.text() : "" };
+  }
+  const title = data.title || "Sevenz";
+  event.waitUntil(
+    Promise.all([
+      self.registration.showNotification(title, {
+        body: data.body || "",
+        icon: "/icon-192-v2.png",
+        // The status-bar badge. Android draws ONLY its shape, in white, so it has to be the «S» on
+        // a transparent background: the app icon, which has one, came out as a white square
+        // (seen on the owner's phone 2026-12-12). Made from Logo/fav-icon-secondary-transparent.png.
+        badge: "/push-badge-v1.png",
+        // Same tag replaces instead of piling up: two morning summaries never sit side by side.
+        tag: data.tag || undefined,
+        data: { url: data.url || "/dashboard", sendId: data.sendId || null },
+      }),
+      // THE TILL SOUND (owner's request of 2026-12-12: «sonido de caja registradora ingresando
+      // dinero»). A page cannot choose the sound of its notifications -- the phone plays its own
+      // -- so the open app plays it instead. Every open window is told; only one on screen rings.
+      self.clients
+        .matchAll({ type: "window", includeUncontrolled: true })
+        .then((list) => list.forEach((c) => c.postMessage({ type: "sevenz-push", kind: data.kind || null }))),
+    ]),
+  );
+});
+
+// THE TAP: report it, then open the screen -- in a Sevenz tab already open if there is one,
+// so the owner does not end up with five copies of the app.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const { url, sendId } = event.notification.data || {};
+  // Only paths inside the app: a payload can never send the owner somewhere else.
+  const path = typeof url === "string" && url.startsWith("/") && !url.startsWith("//") ? url : "/dashboard";
+  const target = new URL(path, self.location.origin).href;
+
+  event.waitUntil(
+    (async () => {
+      if (sendId) {
+        try {
+          await fetch("/api/push/opened", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sendId }),
+          });
+        } catch {
+          // Counting the tap never stops the page from opening.
+        }
+      }
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      for (const w of windows) {
+        if (new URL(w.url).origin === self.location.origin && "focus" in w) {
+          await w.focus();
+          if ("navigate" in w) await w.navigate(target);
+          return;
+        }
+      }
+      await self.clients.openWindow(target);
+    })(),
+  );
+});

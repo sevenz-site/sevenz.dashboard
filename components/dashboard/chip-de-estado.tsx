@@ -124,15 +124,43 @@ const TONO: Record<TonoDeChip, string> = {
   gris: CLIENT_STATUS_BADGE_CLASS.sin_deuda,
 };
 
-export function ChipConTono({ tono, children }: { tono: TonoDeChip; children: React.ReactNode }) {
-  return <Pastilla clase={TONO[tono]}>{children}</Pastilla>;
+// `wrapWhenTight`: the pill may break into lines instead of overflowing its cell. Only for a pill
+// that shares a row with other columns and can carry a long text, such as «Falta $1,50 y €7,80»
+// in «Próximas cuotas». Unwrapped, that pill covered the «Monto» column at 375px (measured
+// 2026-12-12); the owner chose the two-line pill that day over shortening its copy. Every other
+// pill keeps `whitespace-nowrap`.
+export function ChipConTono({
+  tono,
+  children,
+  wrapWhenTight = false,
+}: {
+  tono: TonoDeChip;
+  children: React.ReactNode;
+  wrapWhenTight?: boolean;
+}) {
+  return (
+    <Pastilla clase={TONO[tono]} wrapWhenTight={wrapWhenTight}>
+      {children}
+    </Pastilla>
+  );
 }
 
-function Pastilla({ clase, children }: { clase: string; children: React.ReactNode }) {
+function Pastilla({
+  clase,
+  children,
+  wrapWhenTight = false,
+}: {
+  clase: string;
+  children: React.ReactNode;
+  wrapWhenTight?: boolean;
+}) {
+  // Two lines inside `rounded-full` would let the curve eat the text's corners, so a pill that
+  // may wrap takes the smaller radius. On one line it still reads as a pill.
+  const forma = wrapWhenTight
+    ? "min-w-0 max-w-full shrink rounded-lg whitespace-normal text-left"
+    : "shrink-0 rounded-full whitespace-nowrap";
   return (
-    <span
-      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full border px-1.5 py-px text-xs leading-4 ${clase}`}
-    >
+    <span className={`inline-flex items-center border px-1.5 py-px text-xs leading-4 ${forma} ${clase}`}>
       {children}
     </span>
   );

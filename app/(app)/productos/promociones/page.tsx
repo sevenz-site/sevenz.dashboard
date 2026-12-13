@@ -6,7 +6,7 @@ import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { StickyActions } from "@/components/dashboard/sticky-actions";
 import { Button } from "@/components/ui/button";
-import { PromotionStatusChip } from "@/components/dashboard/promotion-status-chip";
+import { PromotionCard } from "@/components/dashboard/promotion-card";
 import { countOf, dayLabel, rangeLabel } from "@/lib/promotions/rules";
 import { requirePageContext } from "@/lib/auth/session-context";
 
@@ -42,22 +42,19 @@ export default async function PromocionesPage() {
         <>
           <ul className="flex flex-col gap-3 py-4 md:max-w-[560px]">
             {data.rows.map((p) => (
-              <li key={p.id}>
-                <Link href={`/productos/promociones/${p.id}`} className="flex flex-col gap-1.5 rounded-[10px] border p-3.5 transition-colors hover:bg-accent/40">
-                  <span className="flex items-center gap-2">
-                    <span className="flex-1 text-base leading-[22px] font-semibold">{p.name}</span>
-                    <PromotionStatusChip status={p.status} />
-                  </span>
-                  <span className="text-[13px] leading-[19px] text-muted-foreground">
-                    {rangeLabel(p.startsOn, p.endsOn)}
-                    {p.extendedUntil ? ` · se extiende al ${dayLabel(p.extendedUntil)}` : ""}
-                  </span>
-                  <span className="text-[13px] leading-[19px] text-muted-foreground">
-                    {p.groups.map((g) => `${g.percent}%`).join(" y ")}
-                    {p.groups.some((g) => g.allProducts) ? " · incluye todos los productos" : ` · ${countOf(p.groups.reduce((n, g) => n + g.productIds.length, 0), "producto", "productos")}`}
-                  </span>
-                </Link>
-              </li>
+              // ⋮ and long press since 2026-12-11 (owner's request): see `promotion-card.tsx`.
+              <PromotionCard
+                key={p.id}
+                id={p.id}
+                name={p.name}
+                status={p.status}
+                dates={`${rangeLabel(p.startsOn, p.endsOn)}${p.extendedUntil ? ` · se extiende al ${dayLabel(p.extendedUntil)}` : ""}`}
+                discounts={`${p.groups.map((g) => `${g.percent}%`).join(" y ")}${
+                  p.groups.some((g) => g.allProducts)
+                    ? " · incluye todos los productos"
+                    : ` · ${countOf(p.groups.reduce((n, g) => n + g.productIds.length, 0), "producto", "productos")}`
+                }`}
+              />
             ))}
           </ul>
           <StickyActions>

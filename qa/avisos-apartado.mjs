@@ -414,7 +414,7 @@ try {
   );
   const { data: link } = await admin.from("share_links").select("token").eq("client_id", conPermiso).order("created_at", { ascending: false }).limit(1).maybeSingle();
   const boton1 = botonDe(m1);
-  check("B4. el botón lleva el enlace del cliente, sin parameter_name", problemaDelBoton("layaway_created", boton1) === null && boton1?.parameters?.[0]?.text === link?.token, problemaDelBoton("layaway_created", boton1) ?? `token ${link?.token}`);
+  check("B4. el botón lleva el enlace del cliente, sin parameter_name", problemaDelBoton("layaway_created", boton1) === null && boton1?.parameters?.[0]?.text?.startsWith(`${link?.token}/w/`) && /\/w\/[A-Za-z0-9_-]{12}$/.test(boton1?.parameters?.[0]?.text ?? ""), problemaDelBoton("layaway_created", boton1) ?? `token ${link?.token}`);
   check("B5. sale por el número de CLIENTES", m1?.__url.includes(PHONE_ID_CLIENTS) && !m1?.__url.includes(PHONE_ID_OWNERS));
   check(
     "B6. T1 con los datos del apartado real: abonado $20,00 (33,3 %), retiene $6,00",

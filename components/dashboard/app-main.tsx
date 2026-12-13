@@ -12,8 +12,8 @@ import { useRevisionEnCurso } from "@/components/import/revision-en-curso";
 // MobileNav renders nothing at all on a client's own screen, so there the
 // reserved strip is permanent dead air below the content.
 //
-// Same predicate as MobileNav's, trailing slash included: /clients (the list)
-// keeps its bar, only /clients/<id> loses it. If one changes the other has to.
+// Same predicate as MobileNav's: since 2026-12-11 only /clients/nuevo loses the bar; the
+// client's ficha (/clients/<id>) has it again. If one changes the other has to.
 export function AppMain({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   // Revisando una libreta la barra no está, así que su franja reservada sería
@@ -88,7 +88,7 @@ export function AppMain({ children }: { children: React.ReactNode }) {
   // on a short cash sale it left the new «Compartir» floating 104px above the
   // edge, which is how it was found (measured: button bottom at 708 of 812).
   const hasBar =
-    !pathname.startsWith("/clients/") &&
+    !pathname.startsWith("/clients/nuevo") &&
     !pathname.startsWith("/transacciones") &&
     !enAsistenteDeVenta &&
     !revisando &&

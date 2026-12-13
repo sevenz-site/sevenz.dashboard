@@ -4,6 +4,8 @@ import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
+import { formatDocumentId } from "@/lib/format";
+import { telefonoLegible } from "@/lib/phone";
 import { zonaDelNegocio } from "@/lib/format";
 import { LayawayPaymentCard } from "@/components/layaways/layaway-payment-card";
 import { layawayWords } from "@/lib/layaways/naming";
@@ -47,7 +49,9 @@ export default async function AbonoDelApartadoPage({
 
   const { data: apartado } = await supabase
     .from("layaways")
-    .select("id, status, clients(name), owners(country)")
+    // `document_id`, `document_type` y `whatsapp` son para «Datos del comprador» (encargo del
+    // dueño, 2026-12-12). En SU cara van las tres filas, como en la ficha de una transacción.
+    .select("id, status, clients(name, document_id, document_type, whatsapp), owners(country)")
     .eq("id", id)
     .eq("owner_id", ctx.ownerId)
     .is("deleted_at", null)
@@ -66,7 +70,12 @@ export default async function AbonoDelApartadoPage({
   if (!pago) notFound();
 
   const country = (apartado.owners as unknown as { country: string | null } | null)?.country ?? null;
-  const cliente = (apartado.clients as unknown as { name: string } | null)?.name ?? "Cliente";
+  const datosDelCliente = apartado.clients as unknown as {
+    name: string;
+    document_id: string | null;
+    document_type: string | null;
+    whatsapp: string | null;
+  } | null;
   const words = layawayWords(country);
   const zona = zonaDelNegocio(country);
   const currency = pago.currency as PriceCurrency;
@@ -94,9 +103,17 @@ export default async function AbonoDelApartadoPage({
       <div className="mx-auto flex w-full max-w-[560px] flex-col gap-6 pt-2 pb-8">
         <div className="flex flex-col gap-1">
           <ScreenTitle>Abono del {words.lower}</ScreenTitle>
-          <p className="text-xs text-muted-foreground">{cliente}</p>
+          {/* EL NOMBRE PEQUEÑO QUE IBA AQUÍ SE FUE A LA TARJETA. Lo dibujaba suelto bajo el
+              título, y ahora «Datos del comprador» lo dice con su cédula y su teléfono, así
+              que escribirlo dos veces era lo mismo que el dueño mandó quitar el 2026-12-12 en
+              la hoja del producto. En la pantalla del CLIENTE ese subtítulo se queda: allí no
+              es el comprador, es el NEGOCIO. */}
         </div>
 
+        {/* QUIÉN PAGÓ VA DENTRO DE ESTA TARJETA, encima de las filas y separado por una
+            línea: es la forma del frame base del dueño (`2424:23921`), que él mandó usar
+            también aquí el 2026-12-12 («utiliza esa referencia también para el detalle de
+            abonos»). En SU cara, las tres filas. */}
         <LayawayPaymentCard
           createdAt={pago.created_at}
           zona={zona}
@@ -110,6 +127,15 @@ export default async function AbonoDelApartadoPage({
           description={pago.description}
           total={total}
           photoUrl={photoUrl}
+          comprador={
+            datosDelCliente
+              ? {
+                  nombre: datosDelCliente.name,
+                  documento: formatDocumentId(datosDelCliente.document_id, datosDelCliente.document_type),
+                  telefono: datosDelCliente.whatsapp ? telefonoLegible(datosDelCliente.whatsapp) : "—",
+                }
+              : undefined
+          }
         />
       </div>
     </div>

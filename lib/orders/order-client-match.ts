@@ -83,6 +83,10 @@ export type OrderClient = {
   document_type: string | null;
   whatsapp: string | null;
   address: string | null;
+  // Migration 263. Shown on the matched-ficha card so the shopkeeper sees the email the
+  // ficha already has before the order's one fills an empty ficha (owner's request of
+  // 2026-12-12: «Añade la línea del correo»).
+  email: string | null;
   // ── LA MARCA DE «MALA PAGA», DESDE EL 2026-10-26 ──────────────────
   //
   // Esta columna no se leía, y lo que costaba está medido: el flujo de
@@ -170,7 +174,7 @@ export async function findOrderClient(
     candidates = await readAllPages<OrderClient>((from, to) =>
       supabase
         .from("clients")
-        .select("id, name, document_id, document_type, whatsapp, address, is_flagged", { count: "exact" })
+        .select("id, name, document_id, document_type, whatsapp, address, email, is_flagged", { count: "exact" })
         .eq("owner_id", ownerId)
         .is("deleted_at", null)
         .not("document_id", "is", null)

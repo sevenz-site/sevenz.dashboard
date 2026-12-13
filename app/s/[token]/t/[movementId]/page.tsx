@@ -2,6 +2,7 @@ import { PublicEventOnMount } from "@/components/public/public-event";
 import { ZonaDelNegocioProvider } from "@/components/fecha";
 import Link from "next/link";
 import { CodigoDeTransaccion } from "@/components/dashboard/codigo-de-transaccion";
+import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
 import { notFound } from "next/navigation";
 
 import { createClient } from "@/lib/supabase/server";
@@ -417,6 +418,12 @@ export default async function DetalleDelClientePage({
 
       <ScreenTitle>Detalle de transacción</ScreenTitle>
       <CodigoDeTransaccion codigo={m.transaction_code ?? null} />
+      {/* QUIÉN COMPRÓ, en la cara del cliente. Encargo del dueño el 2026-12-11: «En los
+          detalles de transacciones de la vista del cliente, incluye en todos la sección
+          "Datos del comprador" igual como está en el dueño». SOLO EL NOMBRE, elegido por
+          él ese día: este enlace no pide contraseña, y la cédula no viaja en el payload
+          desde la migración `043`. El porqué entero está en `datos-del-comprador.tsx`. */}
+      <DatosDelComprador nombre={shared.client_name} />
 
       {/* A RETURN: the same screen as the owner's, with no actions (owner's
           decision of 2026-11-03, «Con variante»). Its lines come from the

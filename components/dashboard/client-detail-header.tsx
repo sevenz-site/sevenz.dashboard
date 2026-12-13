@@ -99,6 +99,10 @@ export function ClientDetailHeader({
     { label: "Cédula", value: formatDocumentId(client.document_id, client.document_type) },
     { label: "Teléfono", value: client.whatsapp || "—" },
     { label: "Dirección", value: client.address || "—" },
+    // Under the address, with a dash when empty like the rows above. Owner's decision of
+    // 2026-12-11 («En la ficha y en Editar»). `truncate` on the value already keeps a long
+    // address on one line, and does the same for a long email.
+    { label: "Correo", value: client.email || "—" },
   ];
 
   return (

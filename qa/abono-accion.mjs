@@ -416,12 +416,12 @@ try {
     // LAS TASAS DEL SELLO, leídas de la base ANTES de llamar: lo que se espera
     // tiene que salir de la misma tasa que la acción va a usar, no de una
     // copiada a mano que envejece el día que alguien cambie la del BCV.
-    const { data: tasa } = await admin
-      .from("bcv_exchange_rate_fetches")
-      .select("usd, eur")
-      .order("fetched_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    // THROUGH `get_current_bcv_rate()`, NOT THE RAW ROW. Since migration 256 (v0.19.0) the rate
+    // the action stamps is the latest PUBLISHED one: once the BCV announces the next day's rate,
+    // the app uses it at once. The raw row's `usd`/`eur` are still the rate in force, so reading
+    // them made four checks (8c, 10a, 11a, 11d) fail on every evening and weekend with a next
+    // rate already published -- found on 2026-12-12, a Saturday, by the v0.19.0 checklist.
+    const { data: tasa } = await admin.rpc("get_current_bcv_rate").maybeSingle();
 
     // DOS FORMAS DE LA MISMA LLAMADA: `llamarEn` nombra el cliente y `llamar`
     // es el atajo para el de dos libros, que es el de casi todas las filas.
@@ -898,7 +898,10 @@ try {
         const ls = r?.ok ? await lineasDe(r.groupId) : [];
         check(
           "11c. chip en euros, líneas en Bs 5.000 + 5.000: se guarda el billete y lo que dijo el botón",
-          r?.ok === true && suma(ls) === enLibro(10000) && suma(ls) === total,
+          // IN CENTS: `sumFixedLines` adds two JS numbers, and 4.93 + 4.94 is 9.870000000000001.
+          // The button formats that as €9,87 and the action stores 9.87, so comparing the raw
+          // floats failed on a rate where the two lines differ by a cent (2026-12-12).
+          r?.ok === true && suma(ls) === enLibro(10000) && Math.round(suma(ls) * 100) === Math.round(total * 100),
           r?.ok ? `guardado €${suma(ls)} · botón €${total} · billete €${enLibro(10000)} · líneas ${ls.map((l) => l.amount).join(" + ")}` : (r?.error ?? JSON.stringify(r).slice(0, 140)),
         );
         check(

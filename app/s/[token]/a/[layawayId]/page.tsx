@@ -27,16 +27,17 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Info } from "lucide-react";
 import { ZonaDelNegocioProvider } from "@/components/fecha";
+import { DatosDelComprador, FilaDelComprador, SeparadorDeTarjeta } from "@/components/dashboard/datos-del-comprador";
 import { SetupNotice } from "@/components/setup-notice";
 import { Button } from "@/components/ui/button";
 import { ChipConTono } from "@/components/dashboard/chip-de-estado";
 import { IconoVolver, ScreenTitle } from "@/components/dashboard/screen-chrome";
 import {
-  FilaDato,
   FilaMovimiento,
   ORDEN_DE_MONEDAS,
   ProductosDeLaMoneda,
   QuePasoConLoAbonado,
+  SeccionDeMovimientos,
   TablaDeCuotas,
   TarjetaDePagos,
 } from "@/components/layaways/layaway-blocks";
@@ -73,9 +74,14 @@ export default async function ApartadoDelCliente({
   // is enough: the rest of its payload is not used here.
   const { data: balance } = await supabase.rpc("get_shared_balance", { p_token: token, p_limit: 1 });
   if (!balance) notFound();
-  const { business_name: negocio, owner_country: country } = balance as {
+  const {
+    business_name: negocio,
+    owner_country: country,
+    client_name: cliente,
+  } = balance as {
     business_name: string | null;
     owner_country: "CO" | "VE" | null;
+    client_name: string | null;
   };
 
   const zona = zonaDelNegocio(country);
@@ -118,6 +124,18 @@ export default async function ApartadoDelCliente({
             {l.code ? <p className="text-xs text-muted-foreground">Código: {l.code}</p> : null}
           </div>
 
+          {/* QUIÉN APARTÓ. Encargo del dueño el 2026-12-12: «Pantallas de apartado también
+              deben llevar datos del comprador, igual las del cliente pero solo con el nombre
+              del cliente». SOLO EL NOMBRE en esta cara, por lo mismo que en la ficha de una
+              transacción: este enlace no pide contraseña y la cédula no viaja en el payload
+              desde la migración `043`. El porqué entero está en `datos-del-comprador.tsx`.
+
+              NO HACE FALTA MIGRACIÓN: `client_name` ya venía en `get_shared_balance`, que esta
+              pantalla ya llamaba para el nombre del negocio y el país.
+
+              UN APARTADO NUNCA ES DE MOSTRADOR -- `crear_apartado` rechaza al cliente de
+              mostrador (`and not is_walk_in`) y `layaways.client_id` es obligatorio -- así que
+              aquí no hay el caso sin comprador que sí tiene la ficha de una venta. */}
           {aviso ? (
             <div
               className={`flex items-start gap-2 rounded-lg p-3 ${
@@ -133,21 +151,38 @@ export default async function ApartadoDelCliente({
             </div>
           ) : null}
 
-          <div className="flex flex-col gap-3">
-            {negocio ? <FilaDato rotulo="Negocio">{negocio}</FilaDato> : null}
-            <FilaDato rotulo="Fecha">{dia(l.createdAt)}</FilaDato>
-            <FilaDato rotulo="Estado">
-              <ChipConTono tono={LAYAWAY_STATUS_TONE[s]}>{LAYAWAY_STATUS_LABEL[s]}</ChipConTono>
-            </FilaDato>
-            <FilaDato rotulo="Fecha límite">{dayLabel(l.deadline, true)}</FilaDato>
-            {abierto ? (
-              <FilaDato rotulo="Si cancelas" alinearArriba>
-                {retentionPhraseForClient(l.retentions, totalDe, sinEntregarDe)}
-              </FilaDato>
-            ) : null}
-          </div>
+          {/* QUIÉN APARTÓ. Encargo del dueño el 2026-12-12: «Pantallas de apartado también
+              deben llevar datos del comprador, igual las del cliente pero solo con el nombre
+              del cliente». SOLO EL NOMBRE en esta cara, por lo mismo que en la ficha de una
+              transacción: este enlace no pide contraseña y la cédula no viaja en el payload
+              desde la migración `043`. El porqué entero está en `datos-del-comprador.tsx`.
 
-          <div className="h-px w-full bg-border" />
+              NO HACE FALTA MIGRACIÓN: `client_name` ya venía en `get_shared_balance`, que esta
+              pantalla ya llamaba para el nombre del negocio y el país.
+
+              UN APARTADO NUNCA ES DE MOSTRADOR -- `crear_apartado` rechaza al cliente de
+              mostrador (`and not is_walk_in`) y `layaways.client_id` es obligatorio -- así que
+              aquí no hay el caso sin comprador que sí tiene la ficha de una venta. */}
+          {/* THE LAYAWAY'S ROWS INSIDE THE BUYER'S CARD, as on the owner's detail (frame
+              `2424:23921`, which the customer's detail repeats without buttons: frame 26 of
+              `2424:23647`). This face keeps ITS OWN rows, unchanged: «Negocio» and «Si cancelas»
+              in its voice, and no «Tipo», which it never had. The card is drawn even if the name
+              did not arrive, with «—», so the rows do not vanish with it. */}
+          <DatosDelComprador nombre={cliente || "—"}>
+            <SeparadorDeTarjeta />
+            {negocio ? <FilaDelComprador nombre="Negocio">{negocio}</FilaDelComprador> : null}
+            <FilaDelComprador nombre="Fecha">{dia(l.createdAt)}</FilaDelComprador>
+            <FilaDelComprador nombre="Estado">
+              <ChipConTono tono={LAYAWAY_STATUS_TONE[s]}>{LAYAWAY_STATUS_LABEL[s]}</ChipConTono>
+            </FilaDelComprador>
+            <SeparadorDeTarjeta />
+            <FilaDelComprador nombre="Fecha límite">{dayLabel(l.deadline, true)}</FilaDelComprador>
+            {abierto ? (
+              <FilaDelComprador nombre="Si cancelas">
+                {retentionPhraseForClient(l.retentions, totalDe, sinEntregarDe)}
+              </FilaDelComprador>
+            ) : null}
+          </DatosDelComprador>
 
           {monedas.map((c) => (
             <ProductosDeLaMoneda key={c} currency={c} lines={l.lines.filter((x) => x.currency === c)} country={country} />
@@ -177,8 +212,7 @@ export default async function ApartadoDelCliente({
           )}
 
           {l.payments.length > 0 ? (
-            <section className="flex flex-col gap-3">
-              <h2 className="text-base font-semibold">Abonos</h2>
+            <SeccionDeMovimientos titulo="Abonos">
               {l.payments.map((p) => {
                 const pct = percentLabel(p.amount, totalDe(p.currency));
                 return (
@@ -200,7 +234,7 @@ export default async function ApartadoDelCliente({
                   />
                 );
               })}
-            </section>
+            </SeccionDeMovimientos>
           ) : null}
 
           {/* «Próximas cuotas», as on the owner's detail: gone once paid, delivered or cancelled. */}

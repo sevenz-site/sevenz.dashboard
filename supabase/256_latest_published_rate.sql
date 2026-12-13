@@ -17,10 +17,19 @@
 --
 -- THE RULE lives in `latest_published_rate`, a pure function, so it can be tested with invented
 -- figures without touching the table of rates: the next rate replaces the one in force when it
--- is newer and within 5 % of it. No clock: it keeps applying after its date arrives, until a
--- newer row says otherwise, so a page that reads an old row never falls back to the old rate at
--- midnight. The 5 % band is a safety net and not a business rule: a broken reading used to need
--- a person to tick it, and applied automatically it would price every sale. The same rule is
+-- is newer and believable. No clock: it keeps applying after its date arrives, until a newer row
+-- says otherwise, so a page that reads an old row never falls back to the old rate at midnight.
+--
+-- NO CAP ON HOW FAR IT MOVES. Owner's decision of 2026-12-12: «sin tope». The first version of
+-- this file refused a next rate more than 5 % away from the one in force (a safety net of ours);
+-- its cost, put to him with a named case, was a real devaluation of more than 5 % priced at the
+-- old rate for a night. What it guarded against, a broken reading (2026-11-05: a euro of 1,006
+-- where it was 1.006,xx), is now refused by what the reading is and not by how far it moved: a
+-- dollar of at least Bs. 100 and a euro between 0.7 and 1.6 dollars, the same two tests the
+-- resolver applies before storing anything (`lib/exchange-rate/rate-guard.ts`). Here they catch
+-- a broken row an older deploy may have stored. This file was corrected in place because it had
+-- not reached production; dev runs it again, and the ledger row's description is updated. The
+-- same rule is
 -- written in TypeScript (`lib/exchange-rate/latest-published.ts`) for a rate fetched during a
 -- request; `npm run qa:latest-published-rate` holds the two to the same answers.
 --
@@ -55,8 +64,8 @@ as $$
       p_next_usd is not null and p_next_eur is not null and p_next_date is not null
       and p_next_usd > 0 and p_next_eur > 0 and p_usd > 0 and p_eur > 0
       and (p_rate_date is null or p_next_date > p_rate_date)
-      and abs(p_next_usd / p_usd - 1) <= 0.05
-      and abs(p_next_eur / p_eur - 1) <= 0.05,
+      and p_next_usd >= 100
+      and p_next_eur / p_next_usd between 0.7 and 1.6,
       false
     ) as applies
   ) a;
@@ -103,9 +112,9 @@ grant execute on function public.get_current_bcv_rate() to authenticated, servic
 insert into public.schema_migrations (key, description)
 values (
   '256_latest_published_rate',
-  'La app usa sola la última tasa que el BCV publicó: get_current_bcv_rate() entrega la tasa siguiente en cuanto está guardada (si es más nueva y está a menos de 5 % de la vigente), y se quita la casilla «Aplicar tasa BCV prevista». La regla vive en latest_published_rate.'
+  'La app usa sola la última tasa que el BCV publicó: get_current_bcv_rate() entrega la tasa siguiente en cuanto está guardada, si es más nueva y creíble (dólar de al menos Bs. 100, euro entre 0,7 y 1,6 dólares), sin tope de cuánto se mueve (decisión del dueño del 2026-12-12), y se quita la casilla «Aplicar tasa BCV prevista». La regla vive en latest_published_rate.'
 )
-on conflict (key) do nothing;
+on conflict (key) do update set description = excluded.description;
 
 commit;
 

@@ -34,6 +34,7 @@ export async function countUnreadNotifications(
     { data: unattendedOrders, error: ordersCountError },
     { data: unreadStockAlerts, error: stockAlertsCountError },
     { data: saleDeletions, error: saleDeletionError },
+    { data: unreadClientNotices, error: clientNoticesError },
   ] = await Promise.all([
     supabase.from("link_opens").select("id").is("read_at", null).limit(CAP),
     supabase
@@ -65,6 +66,9 @@ export async function countUnreadNotifications(
     supabase.from("stock_alerts").select("id").eq("owner_id", ownerId).is("read_at", null).limit(CAP),
     // CT-105, migration 252: a deleted sale that left no movement.
     supabase.from("sale_deletions").select("id").eq("owner_id", ownerId).is("read_at", null).limit(CAP),
+    // MS-56, migration 258: WhatsApp notices to clients, unread or opened since last seen.
+    // A function that filters by the session's own user, same cap.
+    supabase.rpc("owner_unread_client_notices", { p_cap: CAP }),
   ]);
 
   if (openError) console.error("getUnreadNotificationCount: link_opens query failed", openError);
@@ -79,6 +83,9 @@ export async function countUnreadNotifications(
     console.error("getUnreadNotificationCount: stock_alerts query failed", stockAlertsCountError);
   if (saleDeletionError)
     console.error("getUnreadNotificationCount: sale_deletions query failed", saleDeletionError);
+  // Before migration 258 the function does not exist: logged, counted as zero.
+  if (clientNoticesError)
+    console.error("getUnreadNotificationCount: owner_unread_client_notices failed", clientNoticesError);
 
   return (
     (opens?.length ?? 0) +
@@ -88,6 +95,7 @@ export async function countUnreadNotifications(
     (productHides?.length ?? 0) +
     (unattendedOrders?.length ?? 0) +
     (unreadStockAlerts?.length ?? 0) +
-    (saleDeletions?.length ?? 0)
+    (saleDeletions?.length ?? 0) +
+    (typeof unreadClientNotices === "number" ? unreadClientNotices : 0)
   );
 }

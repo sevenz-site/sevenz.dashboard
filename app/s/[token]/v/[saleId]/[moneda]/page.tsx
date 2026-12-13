@@ -3,6 +3,7 @@ import { ZonaDelNegocioProvider } from "@/components/fecha";
 import { MetodoDePagoFila } from "@/components/dashboard/metodo-de-pago-fila";
 import Link from "next/link";
 import { CodigoDeTransaccion } from "@/components/dashboard/codigo-de-transaccion";
+import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
 import { notFound } from "next/navigation";
 import { Check } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
@@ -11,7 +12,7 @@ import { SetupNotice } from "@/components/setup-notice";
 import { Button } from "@/components/ui/button";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { FilaDeTotal } from "@/components/dashboard/fila-de-total";
-import { Fila, Grupo, NOMBRE_DE_MONEDA, TARJETA } from "@/components/dashboard/detail-rows";
+import { Fila, Grupo, NOMBRE_DE_MONEDA, TARJETA, TITULO_DE_SECCION } from "@/components/dashboard/detail-rows";
 import { ProductosDelMovimiento } from "@/components/dashboard/productos-del-movimiento";
 import { alDiaDelPago, formatBs } from "@/lib/exchange-rate/format";
 import { Fecha } from "@/components/fecha";
@@ -181,6 +182,12 @@ export default async function VentaDeContadoDelClientePage({
 
       <ScreenTitle>Detalle de transacción</ScreenTitle>
       <CodigoDeTransaccion codigo={venta.transaction_code ?? null} />
+      {/* QUIÉN COMPRÓ, en la cara del cliente. Encargo del dueño el 2026-12-11: «En los
+          detalles de transacciones de la vista del cliente, incluye en todos la sección
+          "Datos del comprador" igual como está en el dueño». SOLO EL NOMBRE, elegido por
+          él ese día: este enlace no pide contraseña, y la cédula no viaja en el payload
+          desde la migración `043`. El porqué entero está en `datos-del-comprador.tsx`. */}
+      <DatosDelComprador nombre={shared.client_name} />
 
       <dl className="flex flex-col gap-4">
         {/* MISMO RECUADRO QUE LA CARA DEL DUEÑO desde el 2026-12-11 -- frame
@@ -189,7 +196,9 @@ export default async function VentaDeContadoDelClientePage({
             se separen sin que nadie lo note. Fecha y tipo entran aquí, bajo el
             título, como en la ficha del fiado. */}
         <div className={`${TARJETA} gap-1.5`}>
-          <p className="pb-1.5 text-base">
+          {/* TÍTULO DE SECCIÓN, 16 semibold como en la cara del dueño -- regla del
+              dueño el 2026-12-11. Estaba en 16 regular. Ver `TITULO_DE_SECCION`. */}
+          <p className={`pb-1.5 ${TITULO_DE_SECCION}`}>
             Resumen de compra{moneda ? ` en ${NOMBRE_DE_MONEDA[moneda]}` : ""}
           </p>
 

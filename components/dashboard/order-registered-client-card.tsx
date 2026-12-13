@@ -131,7 +131,7 @@ export function OrderRegisteredClientCard({
             <SquarePen className="size-5" aria-hidden="true" />
           </Link>
         </div>
-        {/* LAS TRES LÍNEAS SIEMPRE, AUNQUE VENGAN VACÍAS. Regla del
+        {/* LAS LÍNEAS SIEMPRE, AUNQUE VENGAN VACÍAS. Regla del
             `DESIGN-SYSTEM.md`: un dato que falta y desaparece no se distingue
             de uno que nunca se pidió. */}
         <p className="truncate text-sm text-muted-foreground">
@@ -142,6 +142,11 @@ export function OrderRegisteredClientCard({
         </p>
         <p className="truncate text-sm text-muted-foreground">
           Dirección: {cliente.address || "—"}
+        </p>
+        {/* Owner's request of 2026-12-12. A draft written before migration 263 has no email
+            and reads «—», like any empty line here. */}
+        <p className="truncate text-sm text-muted-foreground">
+          Correo: {cliente.email || "—"}
         </p>
       </div>
     </div>

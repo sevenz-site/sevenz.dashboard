@@ -2835,6 +2835,22 @@ function PasoCliente({
         </div>
 
         <div className="flex flex-col gap-1">
+          <Label htmlFor="venta-correo">Correo (opcional)</Label>
+          {/* Owner's request of 2026-12-11, migration 263. Uncontrolled like the address: it
+              travels in this form's FormData to `registrarCliente`, which validates it. */}
+          <Input
+            id="venta-correo"
+            name="email"
+            inputMode="email"
+            placeholder="Escribe correo"
+            maxLength={254}
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+          />
+        </div>
+
+        <div className="flex flex-col gap-1">
           <Label htmlFor="venta-direccion">Dirección (opcional)</Label>
           <Input
             id="venta-direccion"

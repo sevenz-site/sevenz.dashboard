@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ImageOff, Plus } from "lucide-react";
+import { ImageOff, Pencil, Plus, Share2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,14 @@ import { ProductThumbnail } from "@/components/product-thumbnail";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { ListPagination, PAGE_SIZE } from "@/components/dashboard/list-pagination";
 import { marcarPantallaVacia } from "@/components/dashboard/pantalla-vacia";
-import { ProductShareButton } from "@/components/dashboard/product-share-button";
+import { ProductShareButton, useProductShare } from "@/components/dashboard/product-share-button";
+import { LongPressMenu, useLongPressMenu } from "@/components/dashboard/long-press-menu";
+import { TrashProductDialog } from "@/components/dashboard/trash-product-dialog";
+import {
+  DropdownMenuCheckboxItem,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
 import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 import { applyPromotion } from "@/lib/promotions/pricing";
 import {
@@ -321,12 +328,49 @@ function ProductCard({
     wholesale: product.published_wholesale,
   });
 
+  // One function for the switch and for «Publicar en catálogo» in the long-press menu
+  // (2026-12-11), so the two cannot disagree on which tiers a re-publish restores.
+  function cambiarPublicado(next: boolean) {
+    setPublished(next);
+    const tiers = next
+      ? ultimo.retail || ultimo.wholesale
+        ? ultimo
+        : { retail: true, wholesale: false }
+      : { retail: false, wholesale: false };
+    if (!next) setUltimo({ retail: product.published_retail, wholesale: product.published_wholesale });
+    startTransition(async () => {
+      const r = await setProductPublished(product.id, tiers);
+      if (r.error) {
+        setPublished(!next);
+        if (avisarCuentaPausada(r.error)) return;
+        toast.error(r.error);
+        return;
+      }
+      router.refresh();
+    });
+  }
+
+  // HOLD THE CARD (phone) OR RIGHT-CLICK IT (web). Owner's request of 2026-12-11: «Al dejar
+  // presionado un producto en el catálogo muestra menú con opciones: compartir, publicar en
+  // catálogo, editar y eliminar». Each item is the ficha's own piece: the share disc's
+  // `useProductShare`, the switch's `cambiarPublicado`, the ficha's «Editar» route and its
+  // `TrashProductDialog`. «Eliminar» is last and red, under a separator.
+  const menu = useLongPressMenu();
+  const compartir = useProductShare({
+    productId: product.id,
+    productName: product.name,
+    priceLine: sharePriceLine,
+    initialToken: catalogToken,
+  });
+  const [borrando, setBorrando] = useState(false);
+
   const price = listPrice(product);
   const pct = promoPercent?.[price.tier] ?? null;
   const conPromo = pct ? applyPromotion(price.amount, pct, product.base_currency) : null;
 
   return (
-    <li className="relative flex flex-col overflow-hidden rounded-xl border bg-background">
+    <>
+    <li className="relative flex flex-col overflow-hidden rounded-xl border bg-background" {...menu.triggerProps}>
       {/* ── «COMPARTIR», SOBRE LA FOTO — frame `1175:5758` ──────────────
           Encargo del dueño el 2026-10-27.
 
@@ -427,27 +471,42 @@ function ProductCard({
         <Switch
           checked={published}
           aria-label={`Publicar ${product.name} en el catálogo`}
-          onCheckedChange={(next) => {
-            setPublished(next);
-            const tiers = next
-              ? ultimo.retail || ultimo.wholesale
-                ? ultimo
-                : { retail: true, wholesale: false }
-              : { retail: false, wholesale: false };
-            if (!next) setUltimo({ retail: product.published_retail, wholesale: product.published_wholesale });
-            startTransition(async () => {
-              const r = await setProductPublished(product.id, tiers);
-              if (r.error) {
-                setPublished(!next);
-                if (avisarCuentaPausada(r.error)) return;
-                toast.error(r.error);
-                return;
-              }
-              router.refresh();
-            });
-          }}
+          onCheckedChange={cambiarPublicado}
         />
       </label>
+
     </li>
+
+    <LongPressMenu state={menu} label={product.name}>
+      <DropdownMenuItem onSelect={() => void compartir()}>
+        <Share2 />
+        Compartir
+      </DropdownMenuItem>
+      {/* A check, not two wordings: it reads like the card's «Publicar» switch, and says
+          which state it is in before it is tapped. */}
+      <DropdownMenuCheckboxItem checked={published} onCheckedChange={(v) => cambiarPublicado(v === true)}>
+        Publicar en catálogo
+      </DropdownMenuCheckboxItem>
+      <DropdownMenuItem onSelect={() => router.push(`/productos/${product.id}/editar`)}>
+        <Pencil />
+        Editar
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem variant="destructive" onSelect={() => setBorrando(true)}>
+        <Trash2 />
+        Eliminar
+      </DropdownMenuItem>
+    </LongPressMenu>
+
+    {/* Outside the menu: Radix unmounts the menu's content when it closes. */}
+    <TrashProductDialog
+      open={borrando}
+      onOpenChange={setBorrando}
+      productId={product.id}
+      productName={product.name}
+      // The catalogue stays: it only has to drop the card.
+      onTrashed={() => router.refresh()}
+    />
+    </>
   );
 }

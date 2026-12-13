@@ -223,6 +223,24 @@ export type NotificationItem =
       // written, so the row stays true after the count moves on.
       level: "low" | "out";
       quantity: number;
+    }
+  | {
+      id: string;
+      kind: "client_notice";
+      // When the row last changed: the client's open if there is one, else the send. So a
+      // notice the client opens later climbs back to the top, which is the owner's «una sola
+      // fila que pasa a "✓ abrió su saldo"» (2026-12-11).
+      occurredAt: string;
+      sentAt: string;
+      clientId: string | null;
+      clientName: string;
+      template: string;
+      // false: Meta refused it (the red row, owner's decision of 2026-12-11).
+      ok: boolean;
+      // What the client read, stored at send time (migration 258). See
+      // lib/notifications/client-notice-text.ts.
+      params: Record<string, string> | null;
+      openedAt: string | null;
     };
 
 const NOTIFICATION_PHOTO_SIGNED_URL_TTL_SECONDS = 300;
@@ -250,6 +268,7 @@ export async function getNotifications(): Promise<NotificationItem[]> {
     { data: orders, error: ordersError },
     { data: stockAlerts, error: stockAlertsError },
     { data: saleDeletions, error: saleDeletionsError },
+    { data: clientNotices, error: clientNoticesError },
   ] = await Promise.all([
     supabase
       .from("link_opens")
@@ -337,6 +356,10 @@ export async function getNotifications(): Promise<NotificationItem[]> {
       .eq("owner_id", user.id)
       .order("deleted_at", { ascending: false })
       .limit(20),
+    // MS-56, migration 258: the automatic WhatsApp notices to clients. Through a function,
+    // never the table: `whatsapp_sends` holds every business's sends and has no grant. The
+    // function filters by `auth.uid()` itself.
+    supabase.rpc("owner_client_notices", { p_limit: 20 }),
   ]);
 
   if (opensError) console.error("getNotifications: link_opens query failed", opensError);
@@ -348,6 +371,19 @@ export async function getNotifications(): Promise<NotificationItem[]> {
   if (ordersError) console.error("getNotifications: catalog_orders query failed", ordersError);
   if (stockAlertsError) console.error("getNotifications: stock_alerts query failed", stockAlertsError);
   if (saleDeletionsError) console.error("getNotifications: sale_deletions query failed", saleDeletionsError);
+  // Before migration 258 the function does not exist: logged, and the bell shows the rest.
+  if (clientNoticesError) console.error("getNotifications: owner_client_notices failed", clientNoticesError);
+  const clientNoticeRows = (clientNotices ?? []) as {
+    id: string;
+    client_id: string | null;
+    client_name: string | null;
+    template: string;
+    sent_at: string;
+    ok: boolean;
+    body_params: Record<string, string> | null;
+    opened_at: string | null;
+    unread: boolean;
+  }[];
 
   const openRows = opens ?? [];
   const importRows = imports ?? [];
@@ -603,10 +639,24 @@ export async function getNotifications(): Promise<NotificationItem[]> {
           .update({ read_at: new Date().toISOString() })
           .in("id", unreadSaleDeletionIds)
       : null,
+    clientNoticeRows.some((r) => r.unread) ? supabase.rpc("owner_mark_client_notices_read") : null,
   ]);
 
+  // ONE ROW PER OPEN, NOT TWO. When a client comes in through a notice's button, the balance
+  // page also writes its daily `link_opens` row, and the bell would say «Pedro abrió su saldo»
+  // right under «✓ Pedro abrió su saldo desde el aviso». The owner chose the single row
+  // (2026-12-11), so the plain open of that client on that day steps aside. Both dates are
+  // UTC, as `link_opens.opened_date` is.
+  const openedFromNotice = new Set(
+    clientNoticeRows
+      .filter((r) => r.opened_at && r.client_id)
+      .map((r) => `${r.client_id}|${new Date(r.opened_at!).toISOString().slice(0, 10)}`),
+  );
+
   const items: NotificationItem[] = [
-    ...openRows.map((r): NotificationItem => {
+    ...openRows
+      .filter((r) => !openedFromNotice.has(`${r.client_id}|${new Date(r.opened_at).toISOString().slice(0, 10)}`))
+      .map((r): NotificationItem => {
       const client = clientById.get(r.client_id);
       return {
         id: r.id,
@@ -781,6 +831,20 @@ export async function getNotifications(): Promise<NotificationItem[]> {
           canRestore: !restored && !client?.deleted_at,
         };
       }),
+    ...clientNoticeRows.map(
+      (r): NotificationItem => ({
+        id: r.id,
+        kind: "client_notice",
+        occurredAt: r.opened_at ?? r.sent_at,
+        sentAt: r.sent_at,
+        clientId: r.client_id,
+        clientName: r.client_name ?? "Cliente",
+        template: r.template,
+        ok: r.ok,
+        params: r.body_params,
+        openedAt: r.opened_at,
+      }),
+    ),
   ];
 
   return items

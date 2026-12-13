@@ -236,6 +236,22 @@ export function EditClientDialog({
             <Label htmlFor="edit_address">Dirección (opcional)</Label>
             <Input id="edit_address" name="address" defaultValue={client.address ?? ""} />
           </div>
+          {/* Owner's decision of 2026-12-11: the email is changed here. Validated by
+              `updateClient` with the same function as every other door. */}
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="edit_email">Correo (opcional)</Label>
+            <Input
+              id="edit_email"
+              name="email"
+              inputMode="email"
+              defaultValue={client.email ?? ""}
+              placeholder="Escribe correo"
+              maxLength={254}
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+          </div>
 
           {state.error && !errorPausada ? (
 

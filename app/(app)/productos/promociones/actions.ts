@@ -13,6 +13,7 @@ import {
   crosses,
   dayLabel,
   lastDay,
+  promotionStatus,
   type PromotionInput,
 } from "@/lib/promotions/rules";
 
@@ -218,6 +219,145 @@ export async function endPromotion(id: string): Promise<{ ok: true } | { ok: fal
   if (!data || data.length === 0) return { ok: false, error: "Esa promoción ya había terminado." };
   // "layout": the list AND every page under it (detail, edit). The bare path refreshed only
   // the list, and the detail kept saying «Activa» after «Terminar ahora», now «Finalizar promoción» (QA of 2026-11-28).
+  revalidatePath("/productos/promociones", "layout");
+  return { ok: true };
+}
+
+// ── «ELIMINAR PROMOCIÓN» (2026-12-11) ────────────────────────────────────
+//
+// Owner's request that day: the ⋮ of each promotion offers «editar, finalizar promoción, y
+// eliminar promoción». Asked what deleting does to one that was already used, he chose «Solo si
+// nadie la usó»: with orders, the app answers «Esta promoción ya tiene pedidos: finalízala en vez
+// de eliminarla»; a scheduled or unused one is deleted after a confirmation.
+//
+// «USED» MEANS ANY OF THREE, and the last two needed saying:
+//   1. An order that carries it (`catalog_orders.promotion_id` / `catalog_order_items`).
+//   2. A sale line sold at its discount (`sale_lines.promo_percent`).
+//   3. A layaway line set aside at its discount (`layaway_lines.promo_percent`).
+// Sale and layaway lines store the percent, not the promotion, so they are matched by date:
+// `promotions_no_overlap` allows one promotion at a time, so a discounted line inside this one's
+// window is this one's. The window is WIDENED by the timezone (dates are the business's day,
+// rows are UTC): a sale a few hours outside it may count as «used» and keep it, never the other
+// way round.
+//
+// WHY REFUSE AT ALL, when deleting would not change those rows (each line keeps its list price
+// and percent, and `promotion_id` is `on delete set null`): the promotion's name and dates would
+// vanish from the owner's list while his history still shows discounts from it, and nothing
+// would say where they came from. Finishing it keeps that trace.
+//
+// A SCHEDULED promotion cannot have been used — it never discounted anything — so it skips the
+// date checks; it still checks orders, which cost nothing to ask.
+export async function deletePromotion(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Tu sesión expiró. Vuelve a entrar." };
+  if (!(await puedeEscribir(supabase, user.id))) return { ok: false, error: MENSAJE_CUENTA_PAUSADA };
+
+  const { data: promo, error: readError } = await supabase
+    .from("promotions")
+    .select("id, starts_on, ends_on, extended_until, ended_at, banner_path")
+    .eq("id", id)
+    .eq("owner_id", user.id)
+    .maybeSingle();
+  if (readError) return { ok: false, error: mensajeDeError("eliminar la promoción", readError, "promociones") };
+  if (!promo) return { ok: false, error: "No encontramos esa promoción." };
+
+  // An ENDED one cannot be «finalized instead», so it says where it stays. Found on 2026-12-11
+  // testing the refusal on an ended promotion, which was told to «finalízala».
+  // The list's own rule (`promotionStatus` with the business's today), so the message and the
+  // chip on the card cannot disagree.
+  const { data: owner } = await supabase.from("owners").select("country").eq("id", user.id).maybeSingle();
+  const country = (owner?.country as string | null) ?? null;
+  const ended =
+    promotionStatus(
+      {
+        startsOn: promo.starts_on as string,
+        endsOn: promo.ends_on as string,
+        extendedUntil: (promo.extended_until as string | null) ?? null,
+        endedOn: promo.ended_at ? businessToday(country, new Date(promo.ended_at as string)) : null,
+      },
+      businessToday(country),
+    ) === "ended";
+  const refuse = (what: "pedidos" | "ventas") =>
+    ended
+      ? `Esta promoción ya tiene ${what}, así que se queda en tu lista como terminada.`
+      : `Esta promoción ya tiene ${what}: finalízala en vez de eliminarla.`;
+  // EVERY LINE COUNTS, THE REMOVED ONES TOO, and that is on purpose: a line the shopkeeper took
+  // off an order can be restored, and it would come back without its promotion (the foreign key
+  // is `on delete set null`, migration 228). The two halves are read apart so each one says
+  // which lines it means: `qa:lineas-borradas` refuses a read of this table that does not, and
+  // one unfiltered count was how this action failed that suite in the v0.19.0 checklist.
+  const [orders, liveItems, removedItems] = await Promise.all([
+    supabase.from("catalog_orders").select("id", { count: "exact", head: true }).eq("owner_id", user.id).eq("promotion_id", id),
+    supabase.from("catalog_order_items").select("id", { count: "exact", head: true }).eq("promotion_id", id).is("deleted_at", null),
+    supabase.from("catalog_order_items").select("id", { count: "exact", head: true }).eq("promotion_id", id).not("deleted_at", "is", null),
+  ]);
+  const orderItemsError = liveItems.error ?? removedItems.error;
+  if (orders.error || orderItemsError) {
+    return { ok: false, error: mensajeDeError("eliminar la promoción", (orders.error ?? orderItemsError)!, "promociones") };
+  }
+  if ((orders.count ?? 0) > 0 || (liveItems.count ?? 0) > 0 || (removedItems.count ?? 0) > 0) {
+    return { ok: false, error: refuse("pedidos") };
+  }
+
+  // Started? Compared on the UTC date with a day of margin: a promotion starting today in
+  // Caracas may still be «tomorrow» in UTC, and treating it as started only costs the checks.
+  const startedFrom = new Date(`${promo.starts_on}T00:00:00Z`);
+  if (startedFrom.getTime() <= Date.now() + 24 * 3600 * 1000) {
+    const lastDate = (promo.extended_until ?? promo.ends_on) as string;
+    // The day after the last one, at 06:00 UTC: past midnight in Venezuela (−4) and Colombia (−5).
+    const until = promo.ended_at
+      ? new Date(promo.ended_at as string)
+      : new Date(new Date(`${lastDate}T06:00:00Z`).getTime() + 24 * 3600 * 1000);
+    const from = startedFrom.toISOString();
+    const to = until.toISOString();
+    const [saleLines, layawayLines] = await Promise.all([
+      supabase
+        .from("sale_lines")
+        .select("id, sales!inner(owner_id)", { count: "exact", head: true })
+        .eq("sales.owner_id", user.id)
+        .not("promo_percent", "is", null)
+        .gte("created_at", from)
+        .lt("created_at", to),
+      supabase
+        .from("layaway_lines")
+        .select("id, layaways!inner(owner_id, created_at)", { count: "exact", head: true })
+        .eq("layaways.owner_id", user.id)
+        .not("promo_percent", "is", null)
+        .gte("layaways.created_at", from)
+        .lt("layaways.created_at", to),
+    ]);
+    if (saleLines.error || layawayLines.error) {
+      return {
+        ok: false,
+        error: mensajeDeError("eliminar la promoción", (saleLines.error ?? layawayLines.error)!, "promociones"),
+      };
+    }
+    if ((saleLines.count ?? 0) > 0 || (layawayLines.count ?? 0) > 0) {
+      return { ok: false, error: refuse("ventas") };
+    }
+  }
+
+  // Groups and items go with it (`on delete cascade`, migration 228).
+  const { data: deleted, error } = await supabase
+    .from("promotions")
+    .delete()
+    .eq("id", id)
+    .eq("owner_id", user.id)
+    .select("id");
+  if (error) return { ok: false, error: mensajeDeError("eliminar la promoción", error, "promociones") };
+  if (!deleted || deleted.length === 0) return { ok: false, error: "No encontramos esa promoción." };
+
+  // The banner's file, after the row is gone. Not the owner's problem if it fails: the nightly
+  // cleanup knows banners and takes it a week later.
+  const banner = (promo.banner_path as string | null) ?? null;
+  if (banner && isOwnPath(user.id, banner)) {
+    const { error: removeError } = await supabase.storage.from("logos").remove([banner]);
+    if (removeError) console.error("deletePromotion: remove banner", removeError);
+  }
+
   revalidatePath("/productos/promociones", "layout");
   return { ok: true };
 }

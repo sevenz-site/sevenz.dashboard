@@ -180,6 +180,8 @@ export type ClienteDelRegistro = {
   documentType: string | null;
   whatsapp: string;
   address: string;
+  // Optional (migration 263): a draft written before 2026-12-11 has none.
+  email?: string;
   // The owner ticked «Confirmo que <nombre> autoriza recibirlas». It is the
   // EVIDENCE of consent, so it is stored as its own fact and not inferred
   // from the phone being present.
