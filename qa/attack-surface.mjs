@@ -332,6 +332,9 @@ export const MANIFEST = {
     // replaced direct service-role reads of owners and catalog_orders, which production refuses.
     push_order_notice: "service",
     push_owner_business: "service",
+    // 269 (MS-5): every business with a live push device and its morning figures. Only the
+    // morning-summary cron calls it, with no owner session; a session gets 42501.
+    push_morning_targets: "service",
     // 200: who gets `account_ready`. Only the sign-in and the cron call them.
     account_ready_target: "service",
     account_ready_pending: "service",
@@ -778,6 +781,9 @@ export const MANIFEST = {
   // Routes under app/api and what stops a stranger.
   routes: {
     "/api/cron/exchange-rate": "cron",
+    // The morning summary push (MS-5). Its own secret, PUSH_CRON_SECRET, not CRON_SECRET: the
+    // Supabase clock's pg_net queue keeps the header readable for a while.
+    "/api/cron/push-morning": "cron",
     "/api/cron/rate-health": "cron",
     "/api/cron/storage-cleanup": "cron",
     "/api/cron/whatsapp": "cron",
