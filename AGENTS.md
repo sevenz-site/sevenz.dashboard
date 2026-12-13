@@ -18,8 +18,8 @@ existe porque la mayoría de esas herramientas cargan `AGENTS.md` solas y no `CL
 
 **Las skills son Markdown**, en `.claude/skills/<nombre>/SKILL.md`, con su `name` y su
 `description` arriba. Cuando la tarea encaje con una `description`, lee esa skill entera y
-síguela. Son cuatro aquí (`qa-regression-checklist`, `help-center-sync`, `new-api-risk-review`,
-`analytics-event`) y dos fuera del repo (`sevenz-ds` en `../.claude/skills/` y
+síguela. Son cinco aquí (`release`, `qa-regression-checklist`, `help-center-sync`,
+`new-api-risk-review`, `analytics-event`) y dos fuera del repo (`sevenz-ds` en `../.claude/skills/` y
 `sevenz-brand-voice`, en el paquete de arranque). Lo que dice cuándo correr cada una está en
 `CLAUDE.md`, «Skills that apply automatically».
 
