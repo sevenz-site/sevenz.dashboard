@@ -156,8 +156,12 @@ siguiente acción) y se sigue con su orden. La `v0.19.0` salió a las 18:06 así
 
 En este orden, y cada paso se comprueba antes del siguiente:
 
-1. **Variables de Vercel** que el código nuevo lee: el dueño las pone antes del push. Si no lo
-   confirma, se dice en el informe; una `NEXT_PUBLIC_` que entre después necesita otro despliegue.
+1. **Variables de Vercel** que el código nuevo lee: el dueño las pone antes del push, **en el
+   entorno Production** (Preview es otro), y se le pide que lo confirme mirando la pantalla de
+   variables de Vercel. Sin esa confirmación no se lanza esa parte, o se le dice qué ve el tendero
+   sin ella: no se supone que «sin la variable no pasa nada». La `v0.19.0` salió con las claves del
+   push solo en Preview y la ventana de avisos volvía a salir en cada apertura. Una `NEXT_PUBLIC_`
+   que entre después necesita otro despliegue, porque se graba al compilar.
 2. **Migraciones en producción** (sección 6), y la verificación después: solo faltan las que no salen.
 3. **`dashboard`**, en el worktree de la rama, nunca en la carpeta principal:
 
