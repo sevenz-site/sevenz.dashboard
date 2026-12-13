@@ -284,14 +284,23 @@ export async function deletePromotion(id: string): Promise<{ ok: true } | { ok: 
     ended
       ? `Esta promoción ya tiene ${what}, así que se queda en tu lista como terminada.`
       : `Esta promoción ya tiene ${what}: finalízala en vez de eliminarla.`;
-  const [orders, orderItems] = await Promise.all([
+  // EVERY LINE COUNTS, THE REMOVED ONES TOO, and that is on purpose: a line the shopkeeper took
+  // off an order can be restored, and it would come back without its promotion (the foreign key
+  // is `on delete set null`, migration 228). The two halves are read apart so each one says
+  // which lines it means: `qa:lineas-borradas` refuses a read of this table that does not, and
+  // one unfiltered count was how this action failed that suite in the v0.19.0 checklist.
+  const [orders, liveItems, removedItems] = await Promise.all([
     supabase.from("catalog_orders").select("id", { count: "exact", head: true }).eq("owner_id", user.id).eq("promotion_id", id),
-    supabase.from("catalog_order_items").select("id", { count: "exact", head: true }).eq("promotion_id", id),
+    supabase.from("catalog_order_items").select("id", { count: "exact", head: true }).eq("promotion_id", id).is("deleted_at", null),
+    supabase.from("catalog_order_items").select("id", { count: "exact", head: true }).eq("promotion_id", id).not("deleted_at", "is", null),
   ]);
-  if (orders.error || orderItems.error) {
-    return { ok: false, error: mensajeDeError("eliminar la promoción", (orders.error ?? orderItems.error)!, "promociones") };
+  const orderItemsError = liveItems.error ?? removedItems.error;
+  if (orders.error || orderItemsError) {
+    return { ok: false, error: mensajeDeError("eliminar la promoción", (orders.error ?? orderItemsError)!, "promociones") };
   }
-  if ((orders.count ?? 0) > 0 || (orderItems.count ?? 0) > 0) return { ok: false, error: refuse("pedidos") };
+  if ((orders.count ?? 0) > 0 || (liveItems.count ?? 0) > 0 || (removedItems.count ?? 0) > 0) {
+    return { ok: false, error: refuse("pedidos") };
+  }
 
   // Started? Compared on the UTC date with a day of margin: a promotion starting today in
   // Caracas may still be «tomorrow» in UTC, and treating it as started only costs the checks.

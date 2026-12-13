@@ -33,11 +33,18 @@ const check = (nombre, pasa, detalle = "") => {
 const M = await import("../lib/payments/methods.ts");
 
 // ── 1. PURE ───────────────────────────────────────────────────────────────
-check("1a. Venezuela: once métodos, en el orden del dueño, con «Otro» al final",
-  M.methodsForBook("USD").map((m) => m.label).join("|") === "Pago móvil|Efectivo|Punto|Biopago|Transferencia|Binance / USDT|Zelle|Paypal|Zinli|Cashea|Otro");
-check("1b. Colombia (COP o null): seis, Efectivo primero y «Otro» al final",
-  M.methodsForBook("COP").map((m) => m.label).join("|") === "Efectivo|Nequi|QR|Punto de venta|Transferencia|Otro"
-  && M.methodsForBook(null).length === 6);
+// ALPHABETICAL SINCE 2026-12-11 (commit 17a35f6, owner's request: «Ordenar las opciones de los
+// métodos de pago por orden alfabético»), «Otro» last by his rule of 2026-11-26. Until the v0.19.0
+// checklist (2026-12-12) these two checks still held the hand-picked order that request replaced,
+// so they were red on a list that was right. The order is asserted twice: the literal list, and a
+// sort done here, so a method added later has to land in its place.
+const alphabetical = (labels) => { const rest = labels.filter((l) => l !== "Otro"); return labels.at(-1) === "Otro" && rest.join("|") === [...rest].sort((a, b) => a.localeCompare(b, "es")).join("|"); };
+check("1a. Venezuela: once métodos, en orden alfabético, con «Otro» al final",
+  M.methodsForBook("USD").map((m) => m.label).join("|") === "Binance / USDT|Biopago|Cashea|Efectivo|Pago móvil|Paypal|Punto|Transferencia|Zelle|Zinli|Otro"
+  && alphabetical(M.methodsForBook("USD").map((m) => m.label)) && alphabetical(M.methodsForBook("EUR").map((m) => m.label)));
+check("1b. Colombia (COP o null): seis, en orden alfabético, con «Otro» al final",
+  M.methodsForBook("COP").map((m) => m.label).join("|") === "Efectivo|Nequi|Punto de venta|QR|Transferencia|Otro"
+  && alphabetical(M.methodsForBook(null).map((m) => m.label)) && M.methodsForBook(null).length === 6);
 // 1c and 1c2 checked the defaults per currency (2026-11-17) and for the abono (2026-11-25). Since
 // 2026-11-26 the field opens empty and is required (owner's request), so no default is left.
 check("1c. ya no hay método por defecto: el campo abre vacío (pedido del 2026-11-26)",
@@ -48,11 +55,12 @@ check("1c2. «Otro» vale en los dos países",
 check("1c3. Biopago vale en Venezuela y no en Colombia",
   M.isMethodForBook("biopago", "USD") && M.isMethodForBook("biopago", "EUR")
   && !M.isMethodForBook("biopago", null) && !M.isMethodForBook("biopago", "COP") && M.methodLabel("biopago", "USD") === "Biopago");
-// Cashea (owner's request of 2026-12-11, migration 255): Venezuela only, and before «Otro».
-check("1c4. Cashea vale en Venezuela y no en Colombia, y va justo antes de «Otro»",
+// Cashea (owner's request of 2026-12-11, migration 255): Venezuela only. It sat right before
+// «Otro» for a few hours that day; the alphabetical order displaced that placement.
+check("1c4. Cashea vale en Venezuela y no en Colombia, y «Otro» sigue al final",
   M.isMethodForBook("cashea", "USD") && M.isMethodForBook("cashea", "EUR")
   && !M.isMethodForBook("cashea", null) && !M.isMethodForBook("cashea", "COP") && M.methodLabel("cashea", "USD") === "Cashea"
-  && M.methodsForBook("USD").at(-2)?.value === "cashea" && M.methodsForBook("USD").at(-1)?.value === "other");
+  && M.methodsForBook("USD").some((m) => m.value === "cashea") && M.methodsForBook("USD").at(-1)?.value === "other");
 check("1d. Pago móvil se puede elegir cobrando en dólares (decisión del dueño)", M.isMethodForBook("mobile_payment", "USD"));
 check("1e. Zelle no vale en Colombia ni Nequi en Venezuela; un valor inventado tampoco",
   !M.isMethodForBook("zelle", null) && !M.isMethodForBook("nequi", "USD") && !M.isMethodForBook("bitcoin", "USD")
