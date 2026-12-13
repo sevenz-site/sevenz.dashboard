@@ -6,6 +6,8 @@
 // end with 0 broken links AND the balance the app shows equal to the sum of the
 // movements. Writes go through the OWNER'S session, like the app's direct
 // inserts (same RLS, same BEFORE INSERT triggers), not through the service role.
+// Since 267 it also checks the other side: a row written with an earlier date
+// keeps it instead of being moved to today.
 //   npm run qa:escrituras-a-la-vez [rounds]
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -120,8 +122,27 @@ async function scenario(label, burst) {
   return { label, ...m, ok: m.broken === 0 && Math.abs(m.shown - m.truth) < 0.0001, errors: errors.slice(0, 3), errorCount: errors.length };
 }
 
+// 267: a row written WITH AN EARLIER DATE keeps it. 261 moved it to today, so an old page of the
+// notebook loaded onto a client with newer movements came out dated today (found by «Release» on
+// 2026-12-12: qa:import 18/19, qa:lecturas-completas 14/17). The service role writes it, as
+// import_libreta does from its security definer function; guard 180 refuses a past date from a
+// session, which is why the app never sends one.
+async function backdated() {
+  const client = await newClient("ZZ fecha hacia atrás");
+  const seed = await write(client, "charge", 1000);
+  if (seed) throw new Error(seed);
+  const past = new Date(Date.now() - 20 * 86400000).toISOString();
+  const { data, error } = await svc.from("movements")
+    .insert({ ...row(client, "payment", 50), created_at: past }).select("created_at").single();
+  if (error) throw error;
+  const kept = Math.abs(new Date(data.created_at).getTime() - new Date(past).getTime()) < 1000;
+  return { label: "fecha hacia atrás se conserva (267)", ok: kept, saved: data.created_at, asked: past };
+}
+
 const out = [];
 try {
+  const bd = await backdated();
+  console.log(`${bd.ok ? "✅" : "❌"} ${bd.label}: pedida ${bd.asked}, guardada ${bd.saved}`);
   out.push(await scenario("fiado + abono a la vez", [["charge", 10], ["payment", 5], ["charge", 10], ["payment", 5]]));
   out.push(await scenario("dos fiados a la vez", [["charge", 10], ["charge", 10], ["charge", 10], ["charge", 10]]));
   out.push(await scenario("dos abonos a la vez (control)", [["payment", 5], ["payment", 5], ["payment", 5], ["payment", 5]]));
@@ -131,7 +152,7 @@ try {
       (r.errorCount ? ` · ${r.errorCount} escrituras rechazadas: ${r.errors.join(" | ")}` : ""));
     if (!r.ok && process.env.QA_DETALLE) console.log(`   mismo padre ${r.sameParent}, invertidos ${r.inverted}\n   ` + r.detail.join("\n   ---\n   "));
   }
-  process.exitCode = out.every((r) => r.ok) ? 0 : 1;
+  process.exitCode = bd.ok && out.every((r) => r.ok) ? 0 : 1;
 } finally {
   for (const c of ids.clients) {
     await svc.from("movements").delete().eq("client_id", c);
