@@ -325,6 +325,45 @@ nombre y el precio es el `<button>` que abre el registro; y el control vive
 FUERA de él, en su propia fila al pie, separado por un borde. Los dos toques
 son inconfundibles y ninguno dispara el otro.
 
+## UNA FOTO PEQUEÑA LLENA SU RECUADRO; LA GRANDE ENSEÑA EL PRODUCTO ENTERO
+
+**Regla del dueño, 2026-12-13**, a la segunda vez que pidió lo mismo. El 2026-12-09, para las
+tarjetas del catálogo: *«Fotos en catálogo no ocupan el ancho total de la card del producto,
+ajústalas»*. El 2026-12-13, para la fila de un pedido: *«Ajusta la imagen para que abarque
+completo el recuadro del pedido y no se vea cortada a los lados»*. A la segunda: *«sí, agrégalo
+como regla en el design system»*.
+
+**La regla**: una foto de producto que se enseña **pequeña**, al lado o encima de su nombre, llena
+su recuadro entero, sin bandas grises a los lados. Una foto que se enseña **grande**, para mirar
+el producto, sale entera aunque deje bandas. En las dos caras: el tendero y su cliente ven la
+misma foto del mismo producto.
+
+| Dónde sale la foto | Cómo | Con qué |
+|---|---|---|
+| La tarjeta de una rejilla: la venta, el pedido, el catálogo del tendero y el del cliente, la tira del enlace de saldo | Llena | `ProductThumbnail fit="card"` |
+| El cuadrito de una lista: filas del pedido, línea de la venta, productos de una transacción o un apartado, Reportes, escáner, promoción, carrito del cliente | Llena | `ProductThumbnail fit="list"` |
+| La foto grande: la página del producto, su hoja en la venta y en el pedido, el paso «verificar» del formulario | Entera | `ProductPhoto` o `ProductThumbnail` sin `fit` |
+| Las vistas previas del campo de fotos al crear o editar un producto | Entera | `ProductThumbnail` sin `fit` |
+
+**Las vistas previas del formulario van enteras a propósito**: ahí el tendero revisa la foto que
+va a publicar, así que tienen que enseñar lo mismo que verá el cliente en grande.
+
+**Una pantalla nueva no elige el ajuste con clases**: pasa el `fit` que le toca según la tabla.
+`object-cover` u `object-contain` escritos a mano no ganan, porque los dos componentes ponen el
+suyo al final. Las razones y las citas viven en `components/product-photo.tsx`, junto a
+`PRODUCT_CARD_FIT`, `PRODUCT_LIST_FIT` y `PRODUCT_PHOTO_FIT`. `qa:fotos` 8d, 8e y 8f fallan si una
+pantalla entra o sale de su lista sin tocar la suite.
+
+**Lo que cuesta, y el dueño lo eligió sabiéndolo**: en un recuadro pequeño, una foto alta o ancha
+pierde sus bordes. Una botella de aceite deja ver sobre todo la etiqueta, y un control remoto
+fotografiado de pie pierde las dos puntas. Por eso la foto grande sigue entera: al tocar el
+producto se ve completo.
+
+**Y desplaza a la regla del 2026-11-15** (*«Sí, siempre el producto entero, también en web»*),
+que vale ahora solo para la foto grande. Se tomó con dos capturas de «Agua oxigenada» en una caja
+ancha y baja, donde recortar dejaba solo la etiqueta; ese problema era del tamaño grande y sigue
+resuelto ahí.
+
 ## La tarjeta de cliente son DOS cajas, no una
 
 `components/dashboard/client-card.tsx`, desde el spec de Figma del 2026-10-04
