@@ -615,7 +615,7 @@ export function PromotionWizard({ ownerId, today, country, initial, products, ca
                         <label className={`flex items-center gap-3 border-b py-2.5 ${disabled ? "opacity-40" : "cursor-pointer"}`}>
                           <Checkbox checked={on} disabled={disabled} onCheckedChange={() => toggleIn(pickerGroup.key, p.id)} />
                           <span className="relative size-10 shrink-0 overflow-hidden rounded-lg bg-muted">
-                            {p.photoPath ? <ProductThumbnail path={p.photoPath} alt="" fill sizes="40px" /> : null}
+                            {p.photoPath ? <ProductThumbnail path={p.photoPath} alt="" fill sizes="40px" fit="list" /> : null}
                           </span>
                           <span className="flex min-w-0 flex-col">
                             <span className="truncate text-sm font-medium">{p.name}</span>
