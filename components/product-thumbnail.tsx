@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Image, { type ImageProps } from "next/image";
 import { cn } from "@/lib/utils";
 import { getProductThumbnailUrl, getPublicProductPhotoUrl } from "@/lib/supabase/storage";
-import { PRODUCT_CARD_FIT, PRODUCT_PHOTO_FIT } from "@/components/product-photo";
+import { PRODUCT_CARD_FIT, PRODUCT_LIST_FIT, PRODUCT_PHOTO_FIT } from "@/components/product-photo";
 
 // THE SMALL PHOTO OF A PRODUCT, IN EVERY GRID AND LIST, on both sides of the app: the
 // shopkeeper's catalogue, sale, orders and reports, and the customer's catalogue and cart.
@@ -38,16 +38,20 @@ import { PRODUCT_CARD_FIT, PRODUCT_PHOTO_FIT } from "@/components/product-photo"
 //
 // EXCEPT A CARD IN A GRID, since 2026-12-09: `fit="card"` fills the box
 // (`PRODUCT_CARD_FIT`). Only the four grids named in `components/product-photo.tsx` pass
-// it; a list, the cart or the scanner keeps the whole product.
+// it.
+//
+// AND A LIST'S SMALL SQUARE, since 2026-12-13: `fit="list"` fills it too
+// (`PRODUCT_LIST_FIT`). The callers and the owner's words are in `components/product-photo.tsx`.
 type Props = Omit<ImageProps, "src" | "unoptimized" | "onError"> & {
   // The photo's path in the `product-photos` bucket, as saved on the product.
   path: string;
-  // "card" only for the card of a product grid. Default: the whole product.
-  fit?: "whole" | "card";
+  // "card" only for the card of a product grid, "list" only for a list's small square.
+  // Default: the whole product.
+  fit?: "whole" | "card" | "list";
 };
 
 export function ProductThumbnail({ path, alt, className, fit = "whole", ...props }: Props) {
-  const fitClass = fit === "card" ? PRODUCT_CARD_FIT : PRODUCT_PHOTO_FIT;
+  const fitClass = fit === "card" ? PRODUCT_CARD_FIT : fit === "list" ? PRODUCT_LIST_FIT : PRODUCT_PHOTO_FIT;
   const ref = useRef<HTMLImageElement>(null);
   // Which path already fell back, rather than a boolean: a list that reuses this element
   // for another product must start that one from its thumbnail again.

@@ -16,6 +16,7 @@ import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 // del lado del dueno (frame 1730:14329) dibuja exactamente las mismas.
 import { BloqueDePrecios, Fila } from "@/components/dashboard/product-detail-rows";
 import { PRODUCT_PHOTO_BOX, ProductPhoto } from "@/components/product-photo";
+import { ProductThumbnail } from "@/components/product-thumbnail";
 import {
   formatPriceAmount,
   type BolivarRates,
@@ -317,12 +318,15 @@ export const OrderProductRowButton = forwardRef<
       className="flex w-full items-center justify-between gap-2 rounded-[10px] border p-2 text-left hover:bg-muted/40"
     >
       <span className="flex min-w-0 flex-1 items-center gap-2">
+        {/* The list's small square, so it fills (owner, 2026-12-13; see `PRODUCT_LIST_FIT`). It
+            drew the full photo until then; the thumbnail is lighter and falls back to it. */}
         {fotoPath ? (
-          <ProductPhoto
+          <ProductThumbnail
             path={fotoPath}
             alt=""
             width={80}
             height={80}
+            fit="list"
             className="size-10 shrink-0 rounded border"
           />
         ) : (
