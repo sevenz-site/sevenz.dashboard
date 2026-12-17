@@ -2427,6 +2427,23 @@ misma medición, y lo que pidió por la tarde fue la barra, no el botón. Son
 dos cosas fijas sobre el mismo borde y se decidieron por separado — que es
 precisamente lo que hizo falta medir una por una para verlas.
 
+## Una elección obligatoria con chips nace vacía y se marca en rojo como un campo
+
+**Regla del dueño, 2026-12-17**, para «¿Cómo paga?» de la venta y del pedido: *«las opciones de
+¿Cómo paga? están todas deseleccionadas por defecto y es obligatorio seleccionar una, sino
+selecciona se marcan en rojo igual a input de método de pago»*.
+
+- **Ningún chip encendido al abrir.** Un chip que ya viene marcado es una decisión que nadie
+  tomó, y un toque en el botón la guarda.
+- **El botón no se deshabilita por eso**: al tocarlo sin elegir, los chips se ponen en rojo con
+  el mismo borde y anillo que un `Select` con `aria-invalid` (`border-destructive ring-3
+  ring-destructive/20`), sale debajo «Selecciona …» en `text-xs text-destructive` con
+  `role="alert"`, y la pantalla sube hasta ellos. Si además falta el método de pago, se marcan
+  los dos a la vez y se sube al primero.
+- **El dibujo es `ChipDePago` con `invalido`.** Nunca se copian sus clases: los dos primeros
+  chips de «¿Cómo paga?» eran una copia, y el rojo habría llegado solo al tercero.
+- **Lo que ya dice cómo se pagó abre elegido**: un pago guardado que se reabre para cambiarlo.
+
 ## Todo campo de DINERO agrupa los miles mientras se teclea
 
 **El tendero escribe `1000000` y tiene que leer `1.000.000`.** Pedido por el

@@ -111,6 +111,7 @@ import {
   clientCardShell,
 } from "@/components/dashboard/client-card";
 import { cn } from "@/lib/utils";
+import { ColumnaDeTotalDelPie } from "@/components/dashboard/columna-de-total-del-pie";
 // TWO SHEETS LOADED ONLY WHEN OPENED, for performance on weak signals (owner's go-ahead
 // of 2026-11-15). The account sheet pulls in recharts through the credit-score chart, and
 // with the quick-create sheet they were ~300 KB the sale screen downloaded before it could
@@ -292,7 +293,7 @@ export function NuevaVenta({
   // 2026-12-17, «Los resultados salen ahí mismo en el carrito»), and a tap adds and shows the cart.
   const [busquedaDelPaso, setBusquedaDelPaso] = useState<{ paso: number; texto: string }>({ paso: 1, texto: "" });
   const busqueda = busquedaDelPaso.paso === paso ? busquedaDelPaso.texto : "";
-  const buscarProducto = (texto: string) => setBusquedaDelPaso({ paso, texto });
+  const buscarEnElPaso = (texto: string) => setBusquedaDelPaso({ paso, texto });
   // The header's «Crear» (the quick product sheet), open.
   const [creandoProducto, setCreandoProducto] = useState(false);
 
@@ -613,6 +614,14 @@ export function NuevaVenta({
   // Steps 1/4 and 2/4 of a sale WITH products: the header with the search box (2026-12-17). A sale
   // that skipped the product has «Monto» as its step 2, which keeps the arrow and «Cancelar».
   const cabeceraDeProducto = paso === 1 || (paso === 2 && !sinProducto);
+  // SCREENS WHOSE FRAMES DROP THE «Nueva venta» TITLE (2026-12-17): the two product steps above,
+  // «Registrar pago» of one currency (frame `2711:27100`) and «Información del cliente» (owner:
+  // «elimina título "Nueva venta"»). The «Pago» cards of a sale in two currencies and the «Monto»
+  // of a sale with no product have no frame of this round, and keep it.
+  const sinTitulo =
+    cabeceraDeProducto ||
+    paso === 4 ||
+    (paso === 3 && (conTarjetas ? cuentas.some((c) => c.currency === cobrando) : cuentas.length > 0));
 
   // ── THE PHONE'S BACK BUTTON GOES BACK ONE STEP, AND STAYS IN THE FLOW ───────────────────────
   //
@@ -1013,13 +1022,13 @@ export function NuevaVenta({
               className="size-8 shrink-0"
               aria-label="Volver"
               onClick={() =>
-                paso === 1 ? router.back() : busqueda !== "" ? buscarProducto("") : setPaso(1)
+                paso === 1 ? router.back() : busqueda !== "" ? buscarEnElPaso("") : setPaso(1)
               }
             >
               <IconoVolver className="text-primary" />
             </Button>
             <div className="min-w-0 flex-1">
-              <SearchField value={busqueda} onChange={buscarProducto} placeholder="Buscar producto" />
+              <SearchField value={busqueda} onChange={buscarEnElPaso} placeholder="Buscar producto" />
             </div>
             {/* DISABLED UNTIL THE CURRENCIES ARE KNOWN: the sheet offers the business's
                 currencies, and opened before them (a fast tap on a slow signal) it offered an
@@ -1033,6 +1042,34 @@ export function NuevaVenta({
             >
               Crear
               <Plus className="size-6" aria-hidden="true" />
+            </Button>
+          </div>
+        </ScreenBackRow>
+      ) : paso === 4 ? (
+        // «INFORMACIÓN DEL CLIENTE»: THE SEARCH BOX BESIDE THE ARROW, as on the product steps
+        // (owner's request of 2026-12-17). «Cancelar» stays on the right, where «Crear» is on the
+        // product steps: the owner kept it on every step after the cart. The arrow goes back to
+        // the payment, as before.
+        <ScreenBackRow soloEnTelefono={false}>
+          <div className="-mx-2 flex w-full min-w-0 items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-8 shrink-0"
+              aria-label="Volver"
+              onClick={() => {
+                setCobrando(null);
+                setPaso(3);
+              }}
+            >
+              <IconoVolver className="text-primary" />
+            </Button>
+            <div className="min-w-0 flex-1">
+              <SearchField value={busqueda} onChange={buscarEnElPaso} placeholder="Buscar cliente" />
+            </div>
+            <Button type="button" variant="ghost" className="h-10 shrink-0 px-2.5" onClick={() => setCancelando(true)}>
+              Cancelar
             </Button>
           </div>
         </ScreenBackRow>
@@ -1085,9 +1122,9 @@ export function NuevaVenta({
           «Continuar con venta» de la pantalla de cliente nuevo— ya lo trae
           puesto y no ve la pregunta en ningún momento. */}
       <div className="flex flex-col gap-2">
-        {/* NO TITLE ON 1/4 AND 2/4 since 2026-12-17: the frames put the search box where the
-            title was (owner, «Se quita»). The steps after the cart keep it. */}
-        {cabeceraDeProducto ? null : <ScreenTitle>Nueva venta</ScreenTitle>}
+        {/* NO TITLE on the screens listed in `sinTitulo` (2026-12-17): the frames put the search
+            box, or nothing, where the title was. */}
+        {sinTitulo ? null : <ScreenTitle>Nueva venta</ScreenTitle>}
         <p className="text-sm text-muted-foreground">
           {pasoEnPantalla}/{pasos} {nombresDePasos[pasoEnPantalla - 1]}
         </p>
@@ -1139,7 +1176,7 @@ export function NuevaVenta({
           onCatalogo={setCatalogo}
           lineas={lineas}
           query={busqueda}
-          onQuery={buscarProducto}
+          onQuery={buscarEnElPaso}
           onAgregar={(l, via) => {
             track("Sale Product Added", { ...contexto, added_via: via, cart_lines: agregar(lineas, l).length });
             agregarYVerCarrito(l);
@@ -1165,7 +1202,18 @@ export function NuevaVenta({
       {paso === 1 && lineas.length === 0 ? (
         <StickyActions>
           <div className="flex justify-end">
-            <Button type="button" variant="ghost" className="h-auto px-1 py-1.5 text-sm font-normal" onClick={omitirProductos}>
+            {/* GRAY AT THE WCAG FLOOR, so it reads as the way out and not as the next step (owner's
+                request of 2026-12-17: «gris con contraste 4.5 exacto de la WCAG para no hacerlo tan
+                visible»). Exactly 4.5:1 does not exist in 8-bit grays: #767676 gives 4.54:1 on the
+                white of `StickyActions` (`bg-background`, the app has no dark theme) and #777777
+                already fails at 4.48:1. So this is the lightest gray that passes. `muted-foreground`
+                (#737373, 4.74:1) is a shade darker. */}
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-auto px-1 py-1.5 text-sm font-normal text-[#767676]"
+              onClick={omitirProductos}
+            >
               Continuar sin producto
               <ChevronRight className="size-5" aria-hidden="true" />
             </Button>
@@ -1303,6 +1351,8 @@ export function NuevaVenta({
 
       {paso === 4 ? (
         <PasoCliente
+          query={busqueda}
+          setQuery={buscarEnElPaso}
           clientes={clientes}
           cliente={cliente}
           onElegirCliente={(c) => {
@@ -1702,21 +1752,7 @@ function PasoCarrito({
           the frame draws them. */}
       <StickyActions>
         <div className="flex items-center gap-4">
-          <div className="flex min-w-0 flex-1 flex-col">
-            <span className="text-sm font-medium text-muted-foreground">Total</span>
-            {totales.map((t, i) => (
-              <span
-                key={t.currency}
-                className={cn(
-                  "flex items-center gap-1 tabular-nums",
-                  i === 0 ? "text-2xl leading-8 font-semibold" : "text-sm",
-                )}
-              >
-                <CurrencyFlagIcon currency={t.currency} className="size-4 shrink-0" />
-                {formatPriceAmount(t.amount, t.currency)}
-              </span>
-            ))}
-          </div>
+          <ColumnaDeTotalDelPie totales={totales} />
           <Button type="button" className="h-10 flex-1" onClick={onIrAPago}>
             <Banknote className="size-6" aria-hidden="true" />
             Ir a pago
@@ -1816,21 +1852,43 @@ function TarjetaDeLinea({
       )}
     >
       <div className="flex items-center gap-2">
-        <span className="relative size-12 shrink-0 overflow-hidden bg-muted">
-          {foto ? (
-            <ProductThumbnail path={foto} alt="" fill sizes="48px" fit="list" />
+        {/* THE PHOTO AND THE NAME OPEN THE PRODUCT SHEET, the same as ⋮ → «Ver producto»
+            (owner's request of 2026-12-17: «al seleccionar la card (foto o nombre del producto)
+            abre la ficha»). Only those two: the quantity buttons beside them keep their own taps.
+            A plain block where no sheet is offered (`onVer` absent). */}
+        {(() => {
+          const contenido = (
+            <>
+              <span className="relative size-12 shrink-0 overflow-hidden bg-muted">
+                {foto ? (
+                  <ProductThumbnail path={foto} alt="" fill sizes="48px" fit="list" />
+                ) : (
+                  <span className="flex h-full items-center justify-center">
+                    <ImageOff className="size-4 text-muted-foreground" aria-hidden="true" />
+                  </span>
+                )}
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="text-base leading-6 font-semibold">{linea.name}</span>
+                {escalon === "wholesale" ? (
+                  <span className="text-xs text-muted-foreground">precio al mayor</span>
+                ) : null}
+              </span>
+            </>
+          );
+          return onVer ? (
+            <button
+              type="button"
+              onClick={onVer}
+              aria-label={`Ver ${linea.name}`}
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {contenido}
+            </button>
           ) : (
-            <span className="flex h-full items-center justify-center">
-              <ImageOff className="size-4 text-muted-foreground" aria-hidden="true" />
-            </span>
-          )}
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="text-base leading-6 font-semibold">{linea.name}</span>
-          {escalon === "wholesale" ? (
-            <span className="text-xs text-muted-foreground">precio al mayor</span>
-          ) : null}
-        </span>
+            <span className="flex min-w-0 flex-1 items-center gap-2">{contenido}</span>
+          );
+        })()}
 
         {/* EL «−» EN EL MÍNIMO QUITA LA LÍNEA, y es la única salida del carrito:
             el frame no dibuja papelera, y sin una, un producto tocado por error
@@ -2169,13 +2227,17 @@ function PasoPago({
     const cuenta = cuentas.find((x) => x.currency === monedaEnPantalla);
     return (
       <div className="flex flex-1 flex-col gap-4">
+        {/* ONLY WITH SOMETHING TO SAY: empty, this block still took the column's gap and left 32px
+            between the step line and «¿Cómo paga?» where the frame has 16 (measured 2026-12-17). */}
+        {orden.length > 1 || (directo && cuenta?.conflicto && !esApartada(monedaEnPantalla)) || (directo && error) ? (
         <div className="flex flex-col gap-1">
           {orden.length > 1 ? (
             <p className="text-sm text-muted-foreground">
               Pago {orden.indexOf(monedaEnPantalla) + 1} de {orden.length} · {NOMBRE[monedaEnPantalla] ?? monedaEnPantalla}
             </p>
           ) : null}
-          <h2 className="mt-1 text-xl font-semibold">Registrar pago</h2>
+          {/* NO «Registrar pago» HEADING since 2026-12-17: frame `2711:27100` goes from the step
+              line («3/4 Registrar pago», which already says it) straight to «¿Cómo paga?». */}
           {/* WHAT THE CARDS SAID, WITHOUT CARDS: why the payment did not end the step, and why the
               sale was not saved. Up here, under the title, where it is read before anything else. */}
           {directo && cuenta?.conflicto && !esApartada(monedaEnPantalla) ? (
@@ -2186,6 +2248,7 @@ function PasoPago({
           ) : null}
           {directo && error ? <p className="text-sm text-destructive">{error}</p> : null}
         </div>
+        ) : null}
         {/* The mode is in the key so switching chips, or moving on to the next currency, mounts
             the fields fresh. */}
         <div key={`${monedaEnPantalla}-${modo}`} className="flex flex-1 flex-col">
@@ -2638,7 +2701,14 @@ function PasoCliente({
   onUsarExistente,
   onEditarFormulario,
   apartado = null,
+  query,
+  setQuery,
 }: {
+  // THE SEARCH BOX LIVES IN THE PARENT'S HEADER since 2026-12-17 (owner: «el search "Buscar
+  // cliente" pásalo al header al lado de la flecha igual que buscar producto»); the results and
+  // what picking one does stay here.
+  query: string;
+  setQuery: (texto: string) => void;
   // CT-186, frame 1b: a layaway is being set aside. The client is mandatory and the card says
   // what is left to collect.
   apartado?: { words: LayawayWords; falta: string } | null;
@@ -2669,7 +2739,6 @@ function PasoCliente({
   onEditarFormulario: () => void;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
-  const [query, setQuery] = useState("");
   const [nombre, setNombre] = useState("");
   const [documentId, setDocumentId] = useState("");
   const [acepta, setAcepta] = useState(false);
@@ -2738,7 +2807,6 @@ function PasoCliente({
     return (
       <div className="flex flex-1 flex-col gap-4">
         {avisoApartado}
-        <SearchField value={query} onChange={setQuery} placeholder="Buscar cliente" />
 
         {/* EL BUSCADOR SIGUE BUSCANDO CON UN CLIENTE YA ELEGIDO, y elegir otro
             lo CAMBIA. Petición del dueño el 2026-10-18.
@@ -2877,7 +2945,6 @@ function PasoCliente({
   return (
     <div className="flex flex-1 flex-col gap-4">
       {avisoApartado}
-      <SearchField value={query} onChange={setQuery} placeholder="Buscar cliente" />
 
       {/* EL MISMO DESPLEGABLE QUE EL BUSCADOR DEL INICIO, a petición del dueño
           el 2026-10-18. Tenía una lista propia: nombre y una flecha, sin

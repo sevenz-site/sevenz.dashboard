@@ -18,7 +18,7 @@
 // sheet, the other a full screen with its own «1/2 · 2/2» chrome.
 
 import { useState } from "react";
-import { CalendarClock, Check, ChevronDown, X } from "lucide-react";
+import { Banknote, CalendarClock, Check, ChevronDown, X } from "lucide-react";
 import { IconoDeFiado } from "@/components/dashboard/iconos-de-movimiento";
 import { ChipDePago } from "@/components/dashboard/chip-de-pago";
 import { Button } from "@/components/ui/button";
@@ -34,7 +34,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { AttachmentUploader } from "@/components/dashboard/attachment-uploader";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
-import { conHoy } from "@/lib/exchange-rate/format";
 import { CuotasSelect } from "@/components/dashboard/cuotas-select";
 import { CuotasCalendario } from "@/components/dashboard/cuotas-calendario";
 import { cuotaDaysError } from "@/lib/cuotas-dates";
@@ -53,6 +52,7 @@ import {
   type PriceCurrency,
 } from "@/lib/products/price";
 import { MovementDescriptionField } from "@/components/dashboard/movement-description-field";
+import { ColumnaDeTotalDelPie } from "@/components/dashboard/columna-de-total-del-pie";
 import { onlyModeNote } from "@/lib/promotions/channels";
 
 // CAPITALISED, UNLIKE `currencyName()` in `lib/products/price.ts`, which
@@ -501,6 +501,26 @@ export function PagoCampos({
   const metodo: PaymentMethod | null = metodoElegido;
   const [faltaMetodo, setFaltaMetodo] = useState(false);
 
+  // ── «¿CÓMO PAGA?» STARTS WITH NOTHING CHOSEN, AND IS REQUIRED ─────────────────────────────
+  //
+  // Owner's rule of 2026-12-17, with frame `2711:27100` drawing the three chips empty: «las
+  // opciones de ¿Cómo paga? están todas deseleccionadas por defecto y es obligatorio seleccionar
+  // una, sino selecciona se marcan en rojo igual a input de método de pago». Until then the chip
+  // was only the consequence of the amount (see `esContado`), so the screen opened with «De
+  // contado» lit and one tap saved a cash sale nobody had decided on.
+  //
+  // WHAT DID NOT CHANGE: the amount still opens with the total (the frame draws it filled), and
+  // once a chip is chosen the lit one still follows the amount, so the case `esContado` prevents
+  // («Cobrado €5,84 · Fiado €2,03» on a 5,84 sale) stays impossible. A payment reopened to be
+  // changed (`inicial`), or a chip touched on the layaway's fields (`tipoInicial`), already says
+  // how it is paid, and opens chosen.
+  const [tipoElegido, setTipoElegido] = useState(inicial != null || tipoInicial != null);
+  const [faltaTipo, setFaltaTipo] = useState(false);
+  // THE CREDIT BRANCH ONLY ONCE «Fiado o crédito» IS CHOSEN: an amount typed under the total
+  // with no chip lit would otherwise open the term and installments under a question nobody
+  // answered.
+  const conCredito = tipoElegido && !esContado;
+
   const plazoDias =
     plazo && plazo !== "sin_especificar" && Number.isFinite(Number(plazo))
       ? Number(plazo)
@@ -521,6 +541,8 @@ export function PagoCampos({
   // dieron — dejarlo con el total sería un chip que dice «no paga todo» sobre
   // una cifra que es todo, y el propio chip saltaría de vuelta.
   function ponerTipo(siguiente: "contado" | "credito") {
+    setTipoElegido(true);
+    setFaltaTipo(false);
     if (siguiente === "contado") {
       setMonto(enEntrega(total));
       return;
@@ -534,7 +556,7 @@ export function PagoCampos({
   const lista = nombres.length > 1 ? `${nombres.slice(0, -1).join(", ")} y ${nombres.at(-1)}` : (nombres[0] ?? "");
   const va = nombres.length > 1 ? "van" : "va";
   const avisoDeModo =
-    avisoPromo && difiere && nombres.length > 0
+    tipoElegido && avisoPromo && difiere && nombres.length > 0
       ? !esContado && aFiado > total
         ? {
             titulo: onlyModeNote("cash", avisoPromo.pcts).replace(/\.$/, ""),
@@ -558,107 +580,67 @@ export function PagoCampos({
       ) : null}
       {/* «TOTAL A FIAR» (frame 29): where the total card is off -- the order's pay step, whose
           card above shows the de-contado total --, a fiado whose total changed says its own. */}
-      {!mostrarTotal && difiere && !esContado ? (
+      {!mostrarTotal && difiere && conCredito ? (
         <div className="flex items-center justify-between gap-2 rounded-[10px] border px-4 py-3">
           <span className="text-sm text-muted-foreground">Total a fiar</span>
           <span className="text-base font-semibold tabular-nums">{formatPriceAmount(aFiado, moneda)}</span>
         </div>
       ) : null}
-      {/* LA TARJETA DEL TOTAL, la misma que la del paso 3. Sirve de
-          recordatorio: la hoja tapa la pantalla entera en un teléfono. Ver
-          `mostrarTotal`: el paso 2/2 del pedido la apaga porque su frame ya
-          abre con la línea sellada. */}
-      {mostrarTotal ? (
-        <div className="flex flex-col justify-center gap-1 rounded-[10px] border px-4 py-2">
-          <span className="text-sm">Total en {NOMBRE[moneda] ?? moneda}</span>
-          <span className="flex items-center gap-1">
-            <CurrencyFlagIcon currency={moneda} className="size-4" />
-            <span className="text-base font-semibold tabular-nums">
-              {formatPriceAmount(totalVigente, moneda)}
-            </span>
-          </span>
-          {tasa ? (
-            <span className="pl-5 text-xs text-muted-foreground tabular-nums">
-              {conHoy(formatPriceAmount(totalVigente * tasa, "VES"))}
-            </span>
+      {/* THE TOTAL MOVED TO THE FOOTER, beside the button (frame `2711:27100`, 2026-12-17). It
+          was a card here, above the payment, since 2026-10-18. `mostrarTotal` still decides
+          whether it is drawn: the order's pay step keeps it off, its page draws its own. */}
+
+      {/* «¿CÓMO PAGA?», A CARD OF ITS OWN (frame `2711:27100`). It was «¿Cuánto paga?», inside
+          one card with the amount under a «Detalles de pago» heading, until 2026-12-17. */}
+      <div id={`pago-tipo-${moneda}`} className="flex flex-col gap-2 rounded-[10px] border p-4">
+        <p className="text-base font-semibold">¿Cómo paga?</p>
+        <div role="group" aria-label="¿Cómo paga?" className="flex flex-wrap gap-2">
+          {[
+            { valor: "contado" as const, texto: "De contado", Icono: Check },
+            { valor: "credito" as const, texto: "Fiado o crédito", Icono: IconoDeFiado },
+          ].map(({ valor, texto, Icono }) => (
+            // `ChipDePago` since 2026-12-17: these two were a hand copy of it, so the red of a
+            // missing choice would have reached only the third.
+            <ChipDePago
+              key={valor}
+              texto={texto}
+              activo={tipoElegido && (valor === "contado") === esContado}
+              invalido={faltaTipo}
+              onClick={() => ponerTipo(valor)}
+            >
+              {/* EL GLIFO DE CADA CHIP: un visto para el contado y la libreta del fiado para el
+                  crédito, en rojo porque es el que deja deuda. ERA UN PORCENTAJE hasta el
+                  2026-10-29, cuando el dueño unificó el icono del fiado en toda la app (ver
+                  `iconos-de-movimiento.tsx`). The frame of 2026-12-17 draws them black; the
+                  colours are that earlier decision, kept. */}
+              <Icono
+                className={`size-4 shrink-0 ${valor === "credito" ? "text-destructive" : "text-money-in"}`}
+                aria-hidden="true"
+              />
+            </ChipDePago>
+          ))}
+          {/* THE THIRD CHIP, «Apartado» / «Plan separe» (CT-186, frame 1). Only where the caller
+              passes it. It is never active here: touching it swaps these fields for
+              `LayawayPaymentFields`, which draws it on. */}
+          {apartado ? (
+            <ChipDePago texto={apartado.texto} activo={false} invalido={faltaTipo} onClick={apartado.onElegir}>
+              <CalendarClock className="size-4 shrink-0" aria-hidden="true" />
+            </ChipDePago>
           ) : null}
         </div>
-      ) : null}
+        {faltaTipo ? (
+          <p role="alert" className="text-xs text-destructive">
+            Selecciona cómo paga.
+          </p>
+        ) : null}
+      </div>
 
       <div className="flex flex-col gap-4">
-        <p className="text-base font-semibold">Detalles de pago</p>
-
         <div className="flex flex-col gap-2 rounded-[10px] border p-4">
-          <div className="flex flex-col gap-2">
-            <p className="text-sm">¿Cuánto paga?</p>
-            <div className="flex flex-wrap gap-2">
-              {[
-                {
-                  valor: "contado" as const,
-                  texto: "De contado",
-                  Icono: Check,
-                },
-                {
-                  valor: "credito" as const,
-                  texto: "Fiado o crédito",
-                  Icono: IconoDeFiado,
-                },
-              ].map(({ valor, texto, Icono }) => {
-                const activo = (valor === "contado") === esContado;
-                return (
-                  <button
-                    key={valor}
-                    type="button"
-                    onClick={() => ponerTipo(valor)}
-                    aria-pressed={activo}
-                    className="flex items-center gap-1 rounded-full border p-2 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={`flex size-4 shrink-0 items-center justify-center rounded-full border-2 ${
-                        activo
-                          ? "border-foreground"
-                          : "border-muted-foreground/40"
-                      }`}
-                    >
-                      {activo ? (
-                        <span className="size-2 rounded-full bg-foreground" />
-                      ) : null}
-                    </span>
-                    {texto}
-                    {/* EL GLIFO DE CADA CHIP: un visto para el contado y la
-                            libreta del fiado para el crédito. En rojo el
-                            segundo porque es el que deja deuda — el mismo
-                            criterio con el que el resto de la app pinta un
-                            cargo.
-
-                            ERA UN PORCENTAJE hasta el 2026-10-29, que es el
-                            glifo del frame. Lo cambió el dueño ese día al
-                            unificar el icono del fiado en toda la app: ver
-                            `iconos-de-movimiento.tsx`. El % además era el
-                            MISMO dibujo que marcaba el abono en la hoja de
-                            «Registrar» -- dos cosas opuestas con un glifo. */}
-                    <Icono
-                      className={`size-4 shrink-0 ${valor === "credito" ? "text-destructive" : "text-money-in"}`}
-                      aria-hidden="true"
-                    />
-                  </button>
-                );
-              })}
-              {/* THE THIRD CHIP, «Apartado» / «Plan separe» (CT-186, frame 1). Only where the caller
-                  passes it: the direct sale with products. Never in a sale with no product, nor in
-                  the catalogue order's pay step (frame 14 is its own work). It is never active
-                  here: touching it swaps this sheet for `LayawayPaymentFields`, which draws it on. */}
-              {apartado ? (
-                <ChipDePago texto={apartado.texto} activo={false} onClick={apartado.onElegir}>
-                  <CalendarClock className="size-4 shrink-0" aria-hidden="true" />
-                </ChipDePago>
-              ) : null}
-            </div>
-          </div>
-
           <div className="flex flex-col gap-1">
-            <Label htmlFor="pago-monto">Monto</Label>
+            <Label htmlFor="pago-monto" className="text-base leading-6 font-semibold">
+              Monto
+            </Label>
             <div className="flex items-start gap-1">
               {/* LA «X» PARA VACIARLO DE UN TOQUE, a petición del dueño el
                       2026-10-18.
@@ -880,7 +862,7 @@ export function PagoCampos({
       ) : null}
 
       {/* ── LA RAMA DEL CRÉDITO ────────────────────────────────────── */}
-      {!esContado ? (
+      {conCredito ? (
         <>
           <PlazoPagoSelect
             value={plazo}
@@ -945,52 +927,70 @@ export function PagoCampos({
         {/* ENCIMA DEL BOTON Y DENTRO DEL PIE. Fuera del pie se quedaria
             arriba, lejos del dedo y del momento en que se decide; y en una
             pantalla que se desplaza, directamente fuera de la vista. */}
-        {!esContado && avisoSiFiado ? avisoSiFiado : null}
-      <Button
-        type="button"
-        className="h-10 w-full"
-        variant={destructivoSiFiado && !esContado ? "destructive" : undefined}
-        disabled={!listo || ocupado}
-        onClick={() => {
-          // REQUIRED WHEREVER IT SHOWS (2026-11-26): any amount above zero, also one worth $0.00.
-          if (pideMetodo && !metodo) {
-            setFaltaMetodo(true);
-            mostrarCampoDeMetodo(`pago-metodo-${moneda}`);
-            return;
-          }
-          onGuardar({
-            // LO QUE ENTRA HOY EN EL LIBRO. Lo que falte hasta el total es
-            // la deuda, y la calcula el servidor: aquí no se teclea.
-            amount: Math.round(enElLibro * 100) / 100,
-            entryCurrency: entregaEnOtraMoneda ? "VES" : null,
-            // LO ENTREGADO SE GUARDA SIEMPRE, no solo en bolívares. Con la
-            // misma moneda coincide con `amount` salvo por el ajuste del
-            // céntimo; en bolívares es la única constancia de cuántos
-            // cambiaron de mano, que es para lo que existe `entry_amount`
-            // desde la migración `022` — una tasa se revisa, un billete
-            // contado no.
-            entryAmount: entregado,
-            // EL PLAZO Y LAS CUOTAS VIAJAN SIEMPRE y el servidor los ignora
-            // cuando no hay deuda que pactar, porque entonces no escribe
-            // ningún cargo. Limpiarlos aquí según el chip obligaría a
-            // volver a elegirlos si el tendero baja el monto y lo sube.
-            // With dates typed by hand the term is the last one (owner: «el plazo pasa a ser el
-            // día 40»), and the days travel with it.
-            plazo: conFechasAMano && cuotaDays ? String(cuotaDays[cuotaDays.length - 1]) : plazo,
-            cuotas,
-            cuotaDays: conFechasAMano ? cuotaDays : null,
-            // ONLY WHILE THE BOX IS ON SCREEN. Ticked and then the currency switched back to the
-            // book's, the box disappears but the state stays true; sent anyway, it would seal the
-            // fiado left over at the prevista with nothing on screen saying so.
-            usarPrevista: usarPrevista && prevista != null && entregaEnOtraMoneda,
-            photoPath,
-            description: descripcion.trim(),
-            paymentMethod: hayCobro ? metodo : null,
-          });
-        }}
-      >
-        {(!esContado && difiere && etiquetaBotonAFiado) || etiquetaBoton || "Pagar"}
-      </Button>
+        {conCredito && avisoSiFiado ? avisoSiFiado : null}
+        {/* «TOTAL» BESIDE THE BUTTON, with the banknote, as the cart's footer (frame `2711:27100`,
+            2026-12-17). The figure is the one this payment adds up to (`totalVigente`: a fiado
+            with a promotion for cash only shows its own). The order's pay step has its total in
+            the page and in its button's label, and keeps the button alone. */}
+        <div className="flex items-center gap-4">
+          {mostrarTotal ? (
+            <ColumnaDeTotalDelPie
+              totales={[{ currency: moneda, amount: totalVigente }]}
+              bolivares={tasa ? totalVigente * tasa : null}
+            />
+          ) : null}
+          <Button
+            type="button"
+            className="h-10 min-w-0 flex-1"
+            variant={destructivoSiFiado && conCredito ? "destructive" : undefined}
+            disabled={!listo || ocupado}
+            onClick={() => {
+              // THE TWO REQUIRED CHOICES, BOTH MARKED AT ONCE, and the screen goes to the first:
+              // the chips sit above the method. The method is required wherever it shows
+              // (2026-11-26): any amount above zero, also one worth $0.00.
+              const faltaElTipo = !tipoElegido;
+              const faltaElMetodo = pideMetodo && !metodo;
+              if (faltaElTipo || faltaElMetodo) {
+                setFaltaTipo(faltaElTipo);
+                setFaltaMetodo(faltaElMetodo);
+                mostrarCampoDeMetodo(faltaElTipo ? `pago-tipo-${moneda}` : `pago-metodo-${moneda}`);
+                return;
+              }
+              onGuardar({
+                // LO QUE ENTRA HOY EN EL LIBRO. Lo que falte hasta el total es
+                // la deuda, y la calcula el servidor: aquí no se teclea.
+                amount: Math.round(enElLibro * 100) / 100,
+                entryCurrency: entregaEnOtraMoneda ? "VES" : null,
+                // LO ENTREGADO SE GUARDA SIEMPRE, no solo en bolívares. Con la
+                // misma moneda coincide con `amount` salvo por el ajuste del
+                // céntimo; en bolívares es la única constancia de cuántos
+                // cambiaron de mano, que es para lo que existe `entry_amount`
+                // desde la migración `022` — una tasa se revisa, un billete
+                // contado no.
+                entryAmount: entregado,
+                // EL PLAZO Y LAS CUOTAS VIAJAN SIEMPRE y el servidor los ignora
+                // cuando no hay deuda que pactar, porque entonces no escribe
+                // ningún cargo. Limpiarlos aquí según el chip obligaría a
+                // volver a elegirlos si el tendero baja el monto y lo sube.
+                // With dates typed by hand the term is the last one (owner: «el plazo pasa a ser el
+                // día 40»), and the days travel with it.
+                plazo: conFechasAMano && cuotaDays ? String(cuotaDays[cuotaDays.length - 1]) : plazo,
+                cuotas,
+                cuotaDays: conFechasAMano ? cuotaDays : null,
+                // ONLY WHILE THE BOX IS ON SCREEN. Ticked and then the currency switched back to the
+                // book's, the box disappears but the state stays true; sent anyway, it would seal the
+                // fiado left over at the prevista with nothing on screen saying so.
+                usarPrevista: usarPrevista && prevista != null && entregaEnOtraMoneda,
+                photoPath,
+                description: descripcion.trim(),
+                paymentMethod: hayCobro ? metodo : null,
+              });
+            }}
+          >
+            {mostrarTotal ? <Banknote className="size-6" aria-hidden="true" /> : null}
+            {(conCredito && difiere && etiquetaBotonAFiado) || etiquetaBoton || "Pagar"}
+          </Button>
+        </div>
       </Pie>
     </div>
   );
