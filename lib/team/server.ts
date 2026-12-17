@@ -34,7 +34,14 @@ export type TeamMember = {
   lastSignInAt: string | null;
 };
 
-export type JobTitle = { id: string; name: string; suggestedPermissions: PermissionKey[] };
+export type JobTitle = {
+  id: string;
+  name: string;
+  suggestedPermissions: PermissionKey[];
+  // Who the suggestion comes from (frame 4: «los mismos permisos de Luis
+  // Herrera, el último Cajero que guardaste»). Null when nobody holds it now.
+  lastMemberName: string | null;
+};
 
 type MemberRow = {
   id: string;
@@ -113,15 +120,29 @@ export async function getMember(ownerId: string, memberId: string): Promise<Team
 
 export async function listJobTitles(ownerId: string): Promise<JobTitle[]> {
   const service = createServiceClient();
-  const { data } = await service
-    .from("business_job_titles")
-    .select("id, name, suggested_permissions")
-    .eq("owner_id", ownerId)
-    .order("name");
+  const [{ data }, { data: members }] = await Promise.all([
+    service
+      .from("business_job_titles")
+      .select("id, name, suggested_permissions")
+      .eq("owner_id", ownerId)
+      .order("name"),
+    service
+      .from("business_members")
+      .select("job_title_id, first_name, last_name, updated_at")
+      .eq("owner_id", ownerId)
+      .neq("status", "removed")
+      .order("updated_at", { ascending: false }),
+  ]);
+  const lastBy = new Map<string, string>();
+  for (const m of members ?? []) {
+    const id = m.job_title_id as string | null;
+    if (id && !lastBy.has(id)) lastBy.set(id, `${m.first_name} ${m.last_name}`);
+  }
   return (data ?? []).map((t) => ({
     id: t.id as string,
     name: t.name as string,
     suggestedPermissions: expandPermissions((t.suggested_permissions as string[]) ?? []),
+    lastMemberName: lastBy.get(t.id as string) ?? null,
   }));
 }
 
