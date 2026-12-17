@@ -784,6 +784,8 @@ export const MANIFEST = {
     // The morning summary push (MS-5). Its own secret, PUSH_CRON_SECRET, not CRON_SECRET: the
     // Supabase clock's pg_net queue keeps the header readable for a while.
     "/api/cron/push-morning": "cron",
+    // The close notices (MS-5), same secret as the morning summary.
+    "/api/cron/push-closes": "cron",
     "/api/cron/rate-health": "cron",
     "/api/cron/storage-cleanup": "cron",
     "/api/cron/whatsapp": "cron",
