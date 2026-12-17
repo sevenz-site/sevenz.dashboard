@@ -400,7 +400,9 @@ export function LayawayPaymentFields({
       <p className="text-base font-semibold">Detalles de pago</p>
 
       <div className="flex flex-col gap-3 rounded-[14px] border p-4">
-        <p className="text-sm">¿Cuánto paga?</p>
+        {/* «¿Cómo paga?» since 2026-12-17, as in `PagoCampos`: the chips below swap the two
+            components on the same screen, so the question cannot change its words between them. */}
+        <p className="text-base font-semibold">¿Cómo paga?</p>
         <div className="flex flex-wrap gap-2">
           <ChipDePago texto="De contado" activo={false} onClick={() => onTipo("contado")}>
             <Check className="size-4 shrink-0 text-money-in" aria-hidden="true" />
