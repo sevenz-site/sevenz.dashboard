@@ -5,7 +5,7 @@ import { conHoy } from "@/lib/exchange-rate/format";
 import { newFlowId } from "@/lib/analytics/flow-client";
 import { useEffect, useRef, useState, useTransition, type Dispatch, type SetStateAction } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, Minus, Plus, Trash2 } from "lucide-react";
+import { Loader2, Minus, Plus, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
 import { Button } from "@/components/ui/button";
@@ -147,6 +147,16 @@ const COST_LABEL: Record<string, string> = {
 //
 // NO HAY CAMPOS NI PATRONES NUEVOS, que fue su condición: el formulario es el
 // mismo, repartido. Lo único que no existía es el 4/4, que relee lo tecleado.
+// What «Crear con AI» hands the form (see the `prefill` prop). Amounts are numbers, as read.
+export type ProductPrefill = {
+  name: string | null;
+  stock: number | null;
+  cost: number | null;
+  costCurrency: CostCurrency | null;
+  supplier: string | null;
+  photoPath: string | null;
+};
+
 export function ProductoFlujo({
   product,
   rates,
@@ -160,7 +170,23 @@ export function ProductoFlujo({
   extraPhotos = [],
   photoCap,
   initialCodes = [],
+  prefill,
+  exitHref = "/productos",
+  exitLabel = "Volver al catálogo",
+  onCreated,
 }: {
+  // «CREAR CON AI» (2026-12-13): a line read from an invoice or a product photo opens this
+  // form already filled. Creating only, and every field stays editable: it is a suggestion.
+  // A value the reading did not have arrives as null and the field stays EMPTY -- never the
+  // form's own default «1» for the quantity, which would read as if the photo said 1.
+  prefill?: ProductPrefill;
+  // Where the back arrow and a successful save go. The catalogue, unless the form was opened
+  // from the «Crear con AI» list, which is where it must come back to (CLAUDE.md, «VOLVER
+  // REGRESA A DONDE SE ENTRÓ»).
+  exitHref?: string;
+  exitLabel?: string;
+  // Called with the new product's id after a successful create, before leaving.
+  onCreated?: (productId: string | null) => void;
   // How many photos this business's plan allows per product (migration 235).
   photoCap: number;
   product: ProductRow | null;
@@ -265,7 +291,7 @@ export function ProductoFlujo({
 
   // ADÓNDE SE VA AL SALIR. Al catálogo, que es de donde se entra por las dos
   // puertas --el botón flotante y el del estado vacío--.
-  const salir = () => router.push("/productos");
+  const salir = () => router.push(exitHref);
 
   // ── THE PHONE'S BACK BUTTON GOES BACK ONE STEP, AND STAYS IN THE FLOW ───────────────────────
   //
@@ -403,7 +429,7 @@ export function ProductoFlujo({
 
   const editing = product != null;
 
-  const [name, setName] = useState(product?.name ?? "");
+  const [name, setName] = useState(product?.name ?? prefill?.name ?? "");
 
   // UN PRODUCTO NUEVO ARRANCA CON 1 EN EL INVENTARIO. Frame 1192:4185,
   // 2026-10-14. Hasta hoy arrancaba vacío.
@@ -415,7 +441,13 @@ export function ProductoFlujo({
   // propósito, y abrirlo para corregir el precio no puede inventarle un 1.
   // Por eso se mira `product` y no `stock`.
   const [stock, setStock] = useState(
-    product != null ? formatAmountForInput(product.stock_opening) : "1",
+    product != null
+      ? formatAmountForInput(product.stock_opening)
+      : // A line read with no quantity (a product photo, an illegible ticket) keeps the
+        // plain form's 1 instead of an empty field that shows as 0.
+        prefill?.stock != null
+        ? formatAmountForInput(prefill.stock)
+        : "1",
   );
   // SE PASO DEL TOPE AL TECLEAR. No es lo mismo que «el valor es demasiado
   // grande»: con el tope puesto, el valor NUNCA llega a serlo, porque la tecla
@@ -432,10 +464,10 @@ export function ProductoFlujo({
     setStock(valor);
   };
 
-  const [cost, setCost] = useState(formatAmountForInput(product?.cost, { miles: true }));
+  const [cost, setCost] = useState(formatAmountForInput(product?.cost ?? prefill?.cost, { miles: true }));
 
   // DÓNDE LO COMPRÓ. Migración 103, frame 1192:4185.
-  const [supplier, setSupplier] = useState(product?.supplier ?? "");
+  const [supplier, setSupplier] = useState(product?.supplier ?? prefill?.supplier ?? "");
   const [categoryId, setCategoryId] = useState<string | null>(product?.category_id ?? null);
   const [categorias, setCategorias] = useState<CategoriaConConteo[]>(categoriasIniciales);
 
@@ -464,7 +496,7 @@ export function ProductoFlujo({
   // cuenta nueva. No hay historial del que tirar, y el país es lo único que se
   // sabe de ese negocio.
   const [costCurrency, setCostCurrency] = useState<CostCurrency>(
-    (product?.cost_currency as CostCurrency | null) ?? lastCostCurrency ?? defaultCurrency,
+    (product?.cost_currency as CostCurrency | null) ?? prefill?.costCurrency ?? lastCostCurrency ?? defaultCurrency,
   );
   // «OTRO» SE QUEDA EN «OTRO», Y NO SE PREGUNTA CUAL. Decisión del dueño el
   // 2026-10-10. Lo que se escribía ahí no servía para nada — no tenemos tasa
@@ -603,7 +635,9 @@ export function ProductoFlujo({
 
   // THE PHOTOS, COVER FIRST (CT-171). One list on screen; on save, the first one is the
   // cover (`photoPath`) and the rest are `extraPhotoPaths`.
-  const [photos, setPhotos] = useState<string[]>(() => photosInOrder(product?.photo_path, extraPhotos));
+  const [photos, setPhotos] = useState<string[]>(() =>
+    product == null && prefill?.photoPath ? [prefill.photoPath] : photosInOrder(product?.photo_path, extraPhotos),
+  );
   const photoPath = photos[0] ?? null;
   const [description, setDescription] = useState(product?.description ?? "");
 
@@ -947,6 +981,7 @@ export function ProductoFlujo({
       // «guardó» de «se arrepintió» y limpiara el formulario solo en el
       // primer caso. Con una pantalla propia ese problema desaparece: salir
       // la desmonta, y volver a entrar la monta vacía.
+      if (!editing) onCreated?.(result.id ?? null);
       salir();
       router.refresh();
       toast.success(editing ? "Producto actualizado." : "Producto creado.");
@@ -982,7 +1017,7 @@ export function ProductoFlujo({
           y lo que el tendero ya aprendió registrando una venta. */}
       <ScreenBackRow
         onClick={() => (paso === 1 ? salir() : setPaso((p) => (p - 1) as 1 | 2 | 3))}
-        label={paso === 1 ? "Volver al catálogo" : "Volver al paso anterior"}
+        label={paso === 1 ? exitLabel : "Volver al paso anterior"}
         soloEnTelefono={false}
         acciones={
           <Button
@@ -1023,6 +1058,23 @@ export function ProductoFlujo({
             of 2026-11-03), and that is untouched. Same action as before -- back to 1/4. */}
         <div className="flex items-center justify-between gap-3">
           <ScreenTitle>{editing ? "Editar producto" : "Crear producto"}</ScreenTitle>
+          {/* «CREAR CON AI», owner's request of 2026-12-13: «Debajo del header alineado a la
+              derecha del título "Crear producto" agrega botón outlined "Crear con AI"». Step 1/4
+              and creating only: 4/4 holds «Editar» in this same spot, and editing has nothing to
+              read. Same size as «Editar» so the row does not jump between steps. Phone and web
+              alike, owner's answer of the same day («Igual que en teléfono»). */}
+          {paso === 1 && !editing ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-8 shrink-0 px-3 text-sm font-semibold"
+              disabled={saving}
+              onClick={() => router.push("/productos/crear-con-ai")}
+            >
+              <Sparkles className="size-4" />
+              Crear con AI
+            </Button>
+          ) : null}
           {paso === 4 && !editing ? (
             <Button
               type="button"

@@ -49,3 +49,12 @@ export const PROMOTIONS_ROUTE = "/productos/promociones";
 export function isPromotionsRoute(pathname: string): boolean {
   return pathname === PROMOTIONS_ROUTE || pathname.startsWith(`${PROMOTIONS_ROUTE}/`);
 }
+
+// «CREAR CON AI» (2026-12-13): the photo upload and the list of what was read. It is a step of
+// creating a product, entered from «Crear producto», so it hides the bottom bar and the floating
+// «Registrar» like the product form does: the floating button would sit on the list's buttons.
+export const CREATE_WITH_AI_ROUTE = "/productos/crear-con-ai";
+
+export function isCreateWithAiRoute(pathname: string): boolean {
+  return pathname === CREATE_WITH_AI_ROUTE;
+}
