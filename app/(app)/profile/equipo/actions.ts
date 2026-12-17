@@ -1,0 +1,298 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { getSessionContext } from "@/lib/auth/session-context";
+import { createServiceClient } from "@/lib/supabase/service";
+import { expandPermissions } from "@/lib/permissions/catalog";
+import {
+  currentInviteLink,
+  findAuthUserIdByEmail,
+  getMember,
+  issueInviteLink,
+  saveJobTitle,
+  sendInviteEmail,
+} from "@/lib/team/server";
+
+// THE TEAM'S SERVER ACTIONS (PL-52 phase 1).
+//
+// Phase 1: only the owner manages the team. Decision D33 (another person with
+// the «Equipo» permissions, within limits) is enforced in phase 2, together
+// with every other permission, so the gate here is `isOwner` and nothing else.
+//
+// Every id that comes from the browser is checked against the owner's own team
+// before anything is written (CLAUDE.md, "Explicit ownership checks"): writes
+// go through the service client, which bypasses RLS, so this is the only lock.
+
+const TEAM_PATH = "/profile/equipo";
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+export type MemberFormState = {
+  error: string | null;
+  fieldErrors: Record<string, string>;
+  // After an invitation: whether the email left, and the link to copy.
+  done: null | { memberId: string; emailSent: boolean; url: string; expiresAt: string };
+};
+
+const EMPTY: MemberFormState = { error: null, fieldErrors: {}, done: null };
+
+async function ownerOnly() {
+  const ctx = await getSessionContext();
+  if (!ctx || !ctx.isOwner) return null;
+  return ctx;
+}
+
+type Fields = {
+  firstName: string;
+  lastName: string;
+  email: string;
+  whatsapp: string;
+  jobTitle: string;
+  permissions: ReturnType<typeof expandPermissions>;
+};
+
+function readFields(formData: FormData): { fields: Fields; fieldErrors: Record<string, string> } {
+  const fields: Fields = {
+    firstName: String(formData.get("first_name") ?? "").trim(),
+    lastName: String(formData.get("last_name") ?? "").trim(),
+    email: String(formData.get("email") ?? "").trim().toLowerCase(),
+    whatsapp: String(formData.get("whatsapp") ?? "").trim(),
+    jobTitle: String(formData.get("job_title") ?? "").trim().replace(/\s+/g, " "),
+    // Expanded here, whatever the browser sent: a requirement unticked by a
+    // tampered form comes back, and an unknown key is dropped.
+    permissions: expandPermissions(formData.getAll("permissions")),
+  };
+  const fieldErrors: Record<string, string> = {};
+  if (!fields.firstName) fieldErrors.first_name = "Completa este campo.";
+  else if (fields.firstName.length > 60) fieldErrors.first_name = "Máximo 60 letras.";
+  if (!fields.lastName) fieldErrors.last_name = "Completa este campo.";
+  else if (fields.lastName.length > 60) fieldErrors.last_name = "Máximo 60 letras.";
+  if (!EMAIL_PATTERN.test(fields.email)) fieldErrors.email = "Escribe un correo válido, por ejemplo nombre@correo.com.";
+  if (!fields.whatsapp) fieldErrors.whatsapp = "Escribe el número de WhatsApp.";
+  if (!fields.jobTitle) fieldErrors.job_title = "Elige un cargo o escribe uno nuevo.";
+  else if (fields.jobTitle.length > 40) fieldErrors.job_title = "Máximo 40 letras.";
+  return { fields, fieldErrors };
+}
+
+// The cap trigger and the guard of 262 speak Postgres; the owner reads this.
+function friendlyDbError(message: string, code?: string): string {
+  if (code === "SZ102" || message.includes("equipo está completo")) {
+    return message.replace(/^.*?(Tu equipo está completo[^"]*).*$/, "$1");
+  }
+  if (code === "SZ101" || message.includes("ya tiene un negocio")) {
+    return "Ese correo ya tiene un negocio en Sevenz. Pídele otro correo.";
+  }
+  if (code === "23505") return "Esa persona ya está en tu equipo.";
+  return "No pudimos guardar. Inténtalo de nuevo.";
+}
+
+export async function inviteMember(_prev: MemberFormState, formData: FormData): Promise<MemberFormState> {
+  const ctx = await ownerOnly();
+  if (!ctx) return { ...EMPTY, error: "Solo el dueño del negocio puede agregar personas." };
+  const { fields, fieldErrors } = readFields(formData);
+  if (Object.keys(fieldErrors).length) return { ...EMPTY, fieldErrors };
+
+  const service = createServiceClient();
+
+  // The owner's own address: not an employee of themselves.
+  const { data: self } = await service.auth.admin.getUserById(ctx.userId);
+  if (self?.user?.email?.toLowerCase() === fields.email) {
+    return { ...EMPTY, fieldErrors: { email: "Ese es tu correo. Usa el de la persona que vas a agregar." } };
+  }
+
+  // Already an account in Sevenz?
+  const existingUserId = await findAuthUserIdByEmail(fields.email);
+  let reuseRowId: string | null = null;
+  if (existingUserId) {
+    const { data: isOwner } = await service.from("owners").select("id").eq("id", existingUserId).maybeSingle();
+    if (isOwner) {
+      return { ...EMPTY, fieldErrors: { email: "Ese correo ya tiene un negocio en Sevenz. Pídele otro correo." } };
+    }
+    const { data: rows } = await service
+      .from("business_members")
+      .select("id, owner_id, status")
+      .eq("user_id", existingUserId);
+    const elsewhere = (rows ?? []).find((r) => r.owner_id !== ctx.ownerId && r.status !== "removed");
+    if (elsewhere) {
+      return { ...EMPTY, fieldErrors: { email: "Esa persona ya está en el equipo de otro negocio." } };
+    }
+    const here = (rows ?? []).find((r) => r.owner_id === ctx.ownerId);
+    if (here && here.status !== "removed") {
+      return { ...EMPTY, fieldErrors: { email: "Esa persona ya está en tu equipo." } };
+    }
+    if (here) reuseRowId = here.id as string;
+    else if ((rows ?? []).length) {
+      // Removed from ANOTHER business: their account stays tied to that row
+      // (it names them on that business's records), and v1 allows one
+      // business per person. Rare enough to refuse plainly.
+      return { ...EMPTY, fieldErrors: { email: "Ese correo estuvo en el equipo de otro negocio. Pídele otro correo." } };
+    }
+  }
+
+  let jobTitleId: string;
+  try {
+    jobTitleId = await saveJobTitle(ctx.ownerId, fields.jobTitle, fields.permissions);
+  } catch (e) {
+    console.error("inviteMember: job title", e);
+    return { ...EMPTY, error: "No pudimos guardar. Inténtalo de nuevo." };
+  }
+
+  const row = {
+    first_name: fields.firstName,
+    last_name: fields.lastName,
+    email: fields.email,
+    whatsapp: fields.whatsapp,
+    job_title_id: jobTitleId,
+    permissions: fields.permissions,
+    status: "invited" as const,
+    invited_at: new Date().toISOString(),
+    activated_at: null,
+    removed_at: null,
+    suspended_from: null,
+  };
+
+  let memberId: string;
+  let inviteKey: string | null = null;
+  if (reuseRowId) {
+    const { error } = await service
+      .from("business_members")
+      .update(row)
+      .eq("id", reuseRowId)
+      .eq("owner_id", ctx.ownerId);
+    if (error) return { ...EMPTY, error: friendlyDbError(error.message, error.code) };
+    memberId = reuseRowId;
+  } else {
+    const { data, error } = await service
+      .from("business_members")
+      .insert({ ...row, owner_id: ctx.ownerId })
+      .select("id, invite_key")
+      .single();
+    if (error || !data) return { ...EMPTY, error: friendlyDbError(error?.message ?? "", error?.code) };
+    memberId = data.id as string;
+    inviteKey = data.invite_key as string;
+  }
+
+  const link = await issueInviteLink(memberId);
+  const emailSent = existingUserId
+    ? false // Supabase will not invite a confirmed account: the owner copies the link.
+    : await sendInviteEmail(
+        { id: memberId, email: fields.email, firstName: fields.firstName, userId: null },
+        inviteKey,
+        link.url,
+      );
+
+  revalidatePath(TEAM_PATH);
+  return { ...EMPTY, done: { memberId, emailSent, ...link } };
+}
+
+export async function updateMember(_prev: MemberFormState, formData: FormData): Promise<MemberFormState> {
+  const ctx = await ownerOnly();
+  if (!ctx) return { ...EMPTY, error: "Solo el dueño del negocio puede editar el equipo." };
+  const memberId = String(formData.get("member_id") ?? "");
+  const member = await getMember(ctx.ownerId, memberId);
+  if (!member) return { ...EMPTY, error: "Esa persona ya no está en tu equipo." };
+
+  const { fields, fieldErrors } = readFields(formData);
+  // The address is how they sign in: it does not change from here.
+  delete fieldErrors.email;
+  if (Object.keys(fieldErrors).length) return { ...EMPTY, fieldErrors };
+
+  const service = createServiceClient();
+  let jobTitleId: string;
+  try {
+    jobTitleId = await saveJobTitle(ctx.ownerId, fields.jobTitle, fields.permissions);
+  } catch (e) {
+    console.error("updateMember: job title", e);
+    return { ...EMPTY, error: "No pudimos guardar. Inténtalo de nuevo." };
+  }
+  const { error } = await service
+    .from("business_members")
+    .update({
+      first_name: fields.firstName,
+      last_name: fields.lastName,
+      whatsapp: fields.whatsapp,
+      job_title_id: jobTitleId,
+      permissions: fields.permissions,
+    })
+    .eq("id", member.id)
+    .eq("owner_id", ctx.ownerId);
+  if (error) return { ...EMPTY, error: friendlyDbError(error.message, error.code) };
+
+  revalidatePath(TEAM_PATH);
+  return { ...EMPTY, done: { memberId: member.id, emailSent: false, url: "", expiresAt: "" } };
+}
+
+export type SimpleResult = { ok: true } | { ok: false; error: string };
+
+// Frame 7: the row stays (it names the person on what they recorded); the
+// access ends now, on the phone already in their hand.
+export async function removeMember(memberId: string): Promise<SimpleResult> {
+  const ctx = await ownerOnly();
+  if (!ctx) return { ok: false, error: "Solo el dueño del negocio puede quitar personas." };
+  const member = await getMember(ctx.ownerId, memberId);
+  if (!member) return { ok: false, error: "Esa persona ya no está en tu equipo." };
+  const service = createServiceClient();
+  const { error } = await service
+    .from("business_members")
+    .update({ status: "removed", removed_at: new Date().toISOString(), suspended_from: null, invite_expires_at: null })
+    .eq("id", member.id)
+    .eq("owner_id", ctx.ownerId);
+  if (error) return { ok: false, error: "No pudimos quitarla. Inténtalo de nuevo." };
+  await service.from("business_member_invite_links").delete().eq("member_id", member.id);
+  if (member.userId) {
+    const { error: e2 } = await service.rpc("end_member_sessions", { p_user: member.userId });
+    if (e2) console.error("removeMember: end_member_sessions", e2.message);
+  }
+  revalidatePath(TEAM_PATH);
+  return { ok: true };
+}
+
+export type LinkResult =
+  | { ok: true; url: string; expiresAt: string; emailSent: boolean }
+  | { ok: false; error: string };
+
+// «Enviar de nuevo» (frame 6): a new link, the old one stops working.
+export async function resendInvite(memberId: string): Promise<LinkResult> {
+  const ctx = await ownerOnly();
+  if (!ctx) return { ok: false, error: "Solo el dueño del negocio puede invitar." };
+  const member = await getMember(ctx.ownerId, memberId);
+  if (!member || member.status !== "invited") return { ok: false, error: "Esa invitación ya no está pendiente." };
+  const link = await issueInviteLink(member.id);
+  const emailSent = await sendInviteEmail(
+    { id: member.id, email: member.email, firstName: member.firstName, userId: member.userId },
+    null,
+    link.url,
+  );
+  revalidatePath(TEAM_PATH);
+  return { ok: true, ...link, emailSent };
+}
+
+// «Copiar enlace» on a live invitation (frame 3): the same link the email
+// carried. An expired one is not copied; the card offers «Enviar de nuevo».
+export async function copyInviteLink(memberId: string): Promise<LinkResult> {
+  const ctx = await ownerOnly();
+  if (!ctx) return { ok: false, error: "Solo el dueño del negocio puede invitar." };
+  const member = await getMember(ctx.ownerId, memberId);
+  if (!member || member.status !== "invited") return { ok: false, error: "Esa invitación ya no está pendiente." };
+  const link = await currentInviteLink(member.id);
+  if (!link) return { ok: false, error: "El enlace venció. Toca «Enviar de nuevo»." };
+  return { ok: true, ...link, emailSent: false };
+}
+
+// Frame 9: after a plan change, the owner picks who stays.
+export async function chooseWhoStays(memberIds: string[]): Promise<SimpleResult> {
+  const ctx = await ownerOnly();
+  if (!ctx) return { ok: false, error: "Solo el dueño del negocio puede elegir." };
+  const ids = [...new Set(memberIds.filter((id) => typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id)))];
+  const service = createServiceClient();
+  const { error } = await service.rpc("choose_team_after_plan_change", {
+    p_owner: ctx.ownerId,
+    p_members: ids,
+  });
+  if (error) {
+    if (error.code === "SZ102" || error.code === "SZ103") return { ok: false, error: error.message };
+    console.error("chooseWhoStays:", error.message);
+    return { ok: false, error: "No pudimos guardar. Inténtalo de nuevo." };
+  }
+  revalidatePath(TEAM_PATH);
+  return { ok: true };
+}
