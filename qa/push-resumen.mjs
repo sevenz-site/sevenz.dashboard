@@ -81,7 +81,9 @@ check("7a. todo en cero: no sale", why(morningDecision(base({ ledgers: {}, open_
 check("7b. solo un libro, sin vencidos ni pedidos", morningBody(base({ ledgers: { USD: libro(50) }, open_orders: 0 })) === "Por cobrar: $50,00.",
   morningBody(base({ ledgers: { USD: libro(50) }, open_orders: 0 })));
 check("7c. solo pedidos, en plural", morningBody(base({ ledgers: {}, open_orders: 3 })) === "3 pedidos por atender.");
-check("7d. pesos colombianos, con el formato de la app y del WhatsApp (formatCurrency)", morningBody(base({ country: "CO", ledgers: { COP: libro(150000, 1, 50000) }, open_orders: 0 })) === "Por cobrar: $ 150.000,00. Vencidos: 1 cliente por $ 50.000,00.",
+// formatCurrency writes a no-break space after «$»; compared with a plain one here.
+const plain = (t) => t?.replace(/\u00a0/g, " ");
+check("7d. pesos colombianos, con el formato de la app y del WhatsApp (formatCurrency)", plain(morningBody(base({ country: "CO", ledgers: { COP: libro(150000, 1, 50000) }, open_orders: 0 }))) === "Por cobrar: $ 150.000,00. Vencidos: 1 cliente por $ 50.000,00.",
   morningBody(base({ country: "CO", ledgers: { COP: libro(150000, 1, 50000) }, open_orders: 0 })));
 check("7e. sin nombre de negocio: «Tu negocio»", morningDecision(base({ business_name: "  " }), TUE_VE_0730, ctx).title === "Tu negocio · Resumen de la mañana");
 
@@ -120,7 +122,9 @@ try {
   await mov(ana, { type: "charge", amount: 100, currency: "USD", plazo_dias: 10, created_at: dias(20) });
   await mov(ana, { type: "charge", amount: 30, currency: "EUR", plazo_dias: 5, created_at: dias(10) });
   const beto = await cliente("beto");
-  await mov(beto, { type: "charge", amount: 50, currency: "USD", plazo_dias: 30, created_at: dias(3) });
+  // 3.5 days, not 3: the local clock can run seconds ahead of the database's, and an exact
+  // 3 days then floors to 2.
+  await mov(beto, { type: "charge", amount: 50, currency: "USD", plazo_dias: 30, created_at: dias(3.5) });
   const caro = await cliente("caro");
   await mov(caro, { type: "charge", amount: 40, currency: "USD", plazo_dias: 10, created_at: dias(15) });
   await mov(caro, { type: "payment", amount: 40, currency: "USD", created_at: dias(4) });
@@ -146,7 +150,7 @@ try {
   check("11c. vencidos: ana en cada libro, beto no", Number(r.ledgers.USD?.overdue_count) === 1 && Number(r.ledgers.USD?.overdue_amount) === 100
     && Number(r.ledgers.EUR?.overdue_count) === 1, JSON.stringify(r.ledgers));
   check("11d. pedidos por atender: el nuevo sí, el registrado no", Number(r.open_orders) === 1, String(r.open_orders));
-  check("11e. días sin registrar: el más reciente fue hace 3", Number(r.days_since_record) === 3, String(r.days_since_record));
+  check("11e. días sin registrar: el más reciente fue hace 3 y medio", Number(r.days_since_record) === 3, String(r.days_since_record));
   check("11f. sin WhatsApp activo", r.whatsapp_active === false);
   check("11g. ningún resumen enviado todavía", r.last_summary_at === null);
 
