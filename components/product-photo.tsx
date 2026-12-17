@@ -43,6 +43,28 @@ export const PRODUCT_PHOTO_FIT = "object-contain bg-muted";
 // label. Opening the product still shows it whole, which is why the fill stops at the card.
 export const PRODUCT_CARD_FIT = "object-cover bg-muted";
 
+// AND THE SMALL SQUARE THUMBNAIL OF A LIST FILLS ITS BOX TOO, since 2026-12-13. The owner,
+// with a capture of an order whose «Aceite» sat between two grey bands: *«Ajusta la imagen
+// para que abarque completo el recuadro del pedido y no se vea cortada a los lados»*. Asked
+// with the two decisions above in front of him, he chose «Todas las miniaturas» and «Igual en
+// las dos caras». It DISPLACES the 2026-11-15 rule for these thumbnails only; the large photo
+// of a product stays whole everywhere, so opening a row still shows the whole bottle.
+//
+// WHERE: the 40-64 px squares beside a product's name, through `ProductThumbnail fit="list"`:
+// the order rows (`order-product-sheet.tsx`, `order-product-card.tsx`), the sale's line
+// (`nueva-venta.tsx`), the product lines of a transaction and a layaway
+// (`foto-de-la-linea.tsx`), Reportes (`reportes-aviso-sheet.tsx`,
+// `reportes-productos-sheet.tsx`), the scanner's card (`scanner-provider.tsx`), the
+// promotion's product picker (`promotion-wizard.tsx`) and the customer's cart
+// (`cart-screen.tsx`). `qa:fotos` 8f checks that list.
+//
+// NOT the previews of the product form's photo field (`product-photo-input.tsx`,
+// `product-photos-input.tsx`): that is where the owner checks the photo he is about to
+// publish, so it shows what the customer's large photo will show, whole.
+//
+// WHAT IT COSTS, the same as the card's: a tall bottle keeps mostly its label in a 40 px box.
+export const PRODUCT_LIST_FIT = "object-cover bg-muted";
+
 // THE BOX OF A LARGE PRODUCT PHOTO on the owner's side: the product page, the sale's product
 // sheet, the order sheets and the «verify» step of the product form. Owner's decisions of
 // 2026-11-15: «todo el mismo componente», then «componentes separados para web y mobile»,

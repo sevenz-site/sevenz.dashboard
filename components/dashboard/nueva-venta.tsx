@@ -1682,7 +1682,7 @@ function TarjetaDeLinea({
       <div className="flex items-center gap-2">
         <span className="relative size-12 shrink-0 overflow-hidden bg-muted">
           {foto ? (
-            <ProductThumbnail path={foto} alt="" fill sizes="48px" />
+            <ProductThumbnail path={foto} alt="" fill sizes="48px" fit="list" />
           ) : (
             <span className="flex h-full items-center justify-center">
               <ImageOff className="size-4 text-muted-foreground" aria-hidden="true" />

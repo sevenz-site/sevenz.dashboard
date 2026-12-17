@@ -174,6 +174,7 @@ export const OrderProductRowButton = forwardRef<
           alt=""
           width={80}
           height={80}
+          fit="list"
           className="size-10 shrink-0 rounded border"
         />
       ) : (

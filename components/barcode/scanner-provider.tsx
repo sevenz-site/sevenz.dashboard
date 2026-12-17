@@ -323,7 +323,7 @@ function ProductCard({ card, threshold, dimmed = false }: { card: Card; threshol
         // by hand with `object-cover`, the one screen that still cropped, and it loaded the
         // full photo for a 56px square. The owner asked for it on that day: «Ajusta la foto
         // recortada en la tarjeta del escáner».
-        <ProductThumbnail path={card.photoPath} alt="" width={56} height={56} className="size-14 shrink-0 rounded-md" />
+        <ProductThumbnail path={card.photoPath} alt="" width={56} height={56} fit="list" className="size-14 shrink-0 rounded-md" />
       ) : (
         <div className="size-14 shrink-0 rounded-md bg-muted" />
       )}
