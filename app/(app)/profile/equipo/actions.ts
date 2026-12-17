@@ -326,20 +326,50 @@ export async function copyInviteLink(memberId: string): Promise<LinkResult> {
   return { ok: true, ...link, emailSent: false };
 }
 
-// Frame 9: after a plan change, the owner picks who stays.
+// Frame 9: after a plan change, the owner picks who stays. The list carries
+// everyone still in the team, so it also changes the pick later («puedes
+// cambiarlas cuando quieras»): whoever is in and not picked steps out first,
+// freeing their place, then the picked ones come back as they were.
 export async function chooseWhoStays(memberIds: string[]): Promise<SimpleResult> {
   const ctx = await ownerOnly();
   if (!ctx) return { ok: false, error: "Solo el dueño del negocio puede elegir." };
   const ids = [...new Set(memberIds.filter((id) => typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id)))];
   const service = createServiceClient();
+  const { data: rows } = await service
+    .from("business_members")
+    .select("id, status")
+    .eq("owner_id", ctx.ownerId)
+    .in("status", ["invited", "active", "suspended"]);
+  const known = new Map((rows ?? []).map((r) => [r.id as string, r.status as string]));
+  if (ids.some((id) => !known.has(id))) return { ok: false, error: "Esa persona ya no está en tu equipo." };
+
+  const stepOut = [...known].filter(([id, st]) => st !== "suspended" && !ids.includes(id)).map(([id]) => id);
+  const comeBack = ids.filter((id) => known.get(id) === "suspended");
+
+  for (const id of stepOut) {
+    const st = known.get(id) as "invited" | "active";
+    await service
+      .from("business_members")
+      .update({ status: "suspended", suspended_from: st })
+      .eq("id", id)
+      .eq("owner_id", ctx.ownerId);
+  }
   const { error } = await service.rpc("choose_team_after_plan_change", {
     p_owner: ctx.ownerId,
-    p_members: ids,
+    p_members: comeBack,
   });
   if (error) {
+    // Put back whoever stepped out, so a refused pick changes nothing.
+    if (stepOut.length) {
+      await service.rpc("choose_team_after_plan_change", { p_owner: ctx.ownerId, p_members: stepOut });
+    }
     if (error.code === "SZ102" || error.code === "SZ103") return { ok: false, error: error.message };
     console.error("chooseWhoStays:", error.message);
     return { ok: false, error: "No pudimos guardar. Inténtalo de nuevo." };
+  }
+  for (const id of stepOut) {
+    const { data: m } = await service.from("business_members").select("user_id").eq("id", id).maybeSingle();
+    if (m?.user_id) await service.rpc("end_member_sessions", { p_user: m.user_id });
   }
   revalidatePath(TEAM_PATH);
   return { ok: true };

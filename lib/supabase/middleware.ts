@@ -58,6 +58,9 @@ export async function updateSession(request: NextRequest) {
     // never bounce them to /dashboard the way other auth routes do —
     // otherwise they'd never reach the "set a new password" form.
     request.nextUrl.pathname.startsWith("/reset-password") ||
+    // PL-52: the employee's invitation link. They have no session yet, and
+    // the token in the link is what lets them in (app/equipo/entrar).
+    request.nextUrl.pathname === "/equipo/entrar" ||
     request.nextUrl.pathname === "/" ||
     // Cron/service routes authenticate via their own Authorization: Bearer
     // $CRON_SECRET header, not a login session — Vercel Cron (and a manual

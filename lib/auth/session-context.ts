@@ -93,9 +93,21 @@ export function can(ctx: SessionContext, key: string): boolean {
 //
 // No session, or a session that belongs to no business: same as today, the
 // sign-in screen.
+//
+// PHASE 1 (2026-12-17): an employee is no longer sent to a 404. An active one
+// goes to their own «Mi perfil» (frame 12), the only screen they have until
+// phase 2 opens the others; one removed or without a place in the plan goes
+// to frame 10 or 9c. Still nobody but the owner gets past this door.
 export async function requirePageContext(): Promise<SessionContext> {
   const ctx = await getSessionContext();
-  if (!ctx) redirect("/login");
-  if (!ctx.isOwner) notFound();
+  if (!ctx || !ctx.isOwner) {
+    const user = await getCurrentUser();
+    if (!user) redirect("/login");
+    const { getMyMembership, memberHome } = await import("@/lib/team/membership");
+    const m = await getMyMembership();
+    if (m) redirect(memberHome(m));
+    if (!ctx) redirect("/login");
+    notFound();
+  }
   return ctx;
 }

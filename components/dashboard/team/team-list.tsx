@@ -162,7 +162,7 @@ export function TeamList(props: TeamListProps) {
         </Notice>
       ) : null}
 
-      {cap > 0 && waiting > 0 ? (
+      {cap > 0 && waiting > 0 && live === 0 ? (
         <Notice title="Tu equipo no puede entrar">
           <p className="text-[13px] leading-[19px]">
             Tu plan cambió a {planName}, que permite {cap === 1 ? "1 persona" : `${cap} personas`} además de ti, y
@@ -265,6 +265,11 @@ export function TeamList(props: TeamListProps) {
             </p>
           ) : null}
           {addButton}
+          {waiting > 0 && live > 0 ? (
+            <Button asChild variant="outline" className="w-full">
+              <Link href="/profile/equipo/elegir">Elegir quién sigue</Link>
+            </Button>
+          ) : null}
         </div>
       ) : null}
 
