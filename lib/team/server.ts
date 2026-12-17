@@ -244,11 +244,38 @@ export async function sendInviteEmail(
   // project's mail sender and hurt its standing. The owner copies the link.
   if (/\.(test|example|invalid|localhost)$/i.test(member.email.trim())) return false;
   const service = createServiceClient();
+  // What the email says (frame 7) and the key that links the account to this
+  // team. The key is read here and never left to the caller: a resend or an
+  // address change used to pass none, and an invitation without it makes
+  // handle_new_user open a business of the employee's own (migration 262).
+  const { data: row } = await service
+    .from("business_members")
+    .select("invite_key, owner_id, business_job_titles(name)")
+    .eq("id", member.id)
+    .maybeSingle();
+  const { data: owner } = row
+    ? await service.from("owners").select("first_name, last_name, business_name").eq("id", row.owner_id).maybeSingle()
+    : { data: null };
+  // Once an account is linked, handle_new_user clears the key: re-inviting an
+  // existing account fires no trigger, so it needs none. Without an account,
+  // the invitation creates one, and then the key is what keeps it out of
+  // handle_new_user's «new business» branch: no key, no email.
+  const key = inviteKey ?? (row?.invite_key as string | null | undefined) ?? null;
+  if (!key && !member.userId) {
+    console.error("sendInviteEmail: no invite key and no account for", member.id);
+    return false;
+  }
+  const title = (row?.business_job_titles as { name?: string } | null)?.name ?? "";
   const data: Record<string, string> = {
     sevenz_invite_link: url,
     first_name: member.firstName,
+    // For the template (frame 7): «Marta González te agregó como Vendedora al
+    // equipo de Bodega La Esquina en Sevenz».
+    sevenz_owner_name: [owner?.first_name, owner?.last_name].filter(Boolean).join(" ") || "Tu jefe",
+    sevenz_business_name: (owner?.business_name as string | null) ?? "su negocio",
+    sevenz_job_title: title,
   };
-  if (inviteKey) data.sevenz_invite_key = inviteKey;
+  if (key) data.sevenz_invite_key = key;
   if (member.userId) {
     // An existing unconfirmed invitee: refresh the link in the metadata the
     // template reads, then ask Supabase to send the invitation again.
