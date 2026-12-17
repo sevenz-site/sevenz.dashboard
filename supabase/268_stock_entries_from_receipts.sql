@@ -44,9 +44,10 @@
 
 create table if not exists public.stock_receipts (
   id uuid primary key default gen_random_uuid(),
-  -- `default auth.uid()` like every table 262 left alone: 262 changed no defaults, and the
-  -- only writer, add_stock_entry, passes `current_owner_id()` explicitly.
-  owner_id uuid not null default auth.uid() references public.owners (id) on delete cascade,
+  -- The business, not the session (advice of the PL-52 session, 2026-12-17): the same as
+  -- auth.uid() while only owners write, and already right when phase 2 lets an employee
+  -- write. Older tables keep auth.uid() until phase 2 sweeps them.
+  owner_id uuid not null default public.current_owner_id() references public.owners (id) on delete cascade,
   -- Normalised supplier + document number, built by `claveDeComprobante()` in
   -- lib/products/ai-reading.ts. The only thing compared.
   receipt_key text not null check (btrim(receipt_key) <> ''),
@@ -60,7 +61,7 @@ create table if not exists public.stock_receipts (
 
 create table if not exists public.stock_entries (
   id uuid primary key default gen_random_uuid(),
-  owner_id uuid not null default auth.uid() references public.owners (id) on delete cascade,
+  owner_id uuid not null default public.current_owner_id() references public.owners (id) on delete cascade,
   product_id uuid not null references public.products (id) on delete cascade,
   receipt_id uuid references public.stock_receipts (id) on delete set null,
   source text not null check (source in ('invoice', 'photo')),
@@ -70,6 +71,11 @@ create table if not exists public.stock_entries (
   raw_text text,
   created_at timestamptz not null default now()
 );
+
+-- `create table if not exists` does not touch a table that already exists, so the default
+-- is set again here: a re-run over a copy created before 2026-12-17 ends the same way.
+alter table public.stock_receipts alter column owner_id set default public.current_owner_id();
+alter table public.stock_entries alter column owner_id set default public.current_owner_id();
 
 create index if not exists stock_entries_product_idx on public.stock_entries (product_id, created_at desc);
 

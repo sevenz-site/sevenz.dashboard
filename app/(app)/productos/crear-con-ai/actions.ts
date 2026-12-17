@@ -27,6 +27,10 @@ export type AddStockInput = {
 // actions»): the product id comes from the browser, so it is looked up with
 // `.eq("owner_id", user.id)` before anything is written, and the function filters by
 // `auth.uid()` again. RLS is the third layer, not the only one.
+// PL-52 phase 2 (employees): this action maps to permission `catalog.stock` («Editar cantidad
+// disponible»), and to `catalog.costs` because the entry stores the invoice cost. Keys from the
+// PL-52 session, 2026-12-17. Do not call member_can yet: until phase 2 only the owner writes,
+// which migration 268's policies already enforce with is_business_owner().
 export async function addStockFromReading(input: AddStockInput): Promise<{ error: string } | { stock: number }> {
   const supabase = await createClient();
   const {
