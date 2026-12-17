@@ -15,10 +15,21 @@ import { expandPermissions, type PermissionKey } from "@/lib/permissions/catalog
 import { inviteMember, updateMember, type MemberFormState } from "@/app/(app)/profile/equipo/actions";
 import { PermissionsPicker } from "./permissions-picker";
 import { JobTitleField } from "./job-title-field";
+import { RemoveMemberCard } from "./remove-member-card";
 
-// «Agregar persona» (frame 4, node 2630:36045). Edit mode reuses it for
-// «Editar persona» (frame 5): the address is how the person signs in, so it is
-// shown and not editable there.
+// «otros Cajeros» (frame 5). Spanish plural of a free-text title: enough for
+// the usual ones (Cajero, Vendedora, Almacén, Encargado); a title that already
+// ends in s stays as it is.
+function pluralTitle(title: string): string {
+  if (/s$/i.test(title)) return title;
+  if (/[aeiouáéó]$/i.test(title)) return `${title}s`;
+  if (/[íú]$/i.test(title)) return `${title}es`;
+  return `${title}es`.replace(/ón(es)$/i, "on$1").replace(/én(es)$/i, "en$1");
+}
+
+// «Agregar persona» (frame 4, node 2630:36045). Edit mode is «Editar persona»
+// (frame 5, node 2630:36385): the same fields, the address editable (decision
+// of 2026-12-11), its own note over the permissions, and «Quitar del equipo».
 
 export type MemberFormTitle = {
   id: string;
@@ -62,7 +73,7 @@ export function MemberForm({
   const { errors, validate, recheck } = useFieldErrors({
     first_name: required,
     last_name: required,
-    ...(editing ? {} : { email: emailRule }),
+    email: emailRule,
     whatsapp: whatsappRule,
     job_title: (v) => (v.trim() ? null : "Elige un cargo o escribe uno nuevo."),
   });
@@ -98,7 +109,13 @@ export function MemberForm({
     }
     if (!result.done) return;
     if (editing) {
-      toast.success("Cambios guardados");
+      toast.success(
+        result.done.url
+          ? result.done.emailSent
+            ? "Cambios guardados. Le enviamos la invitación al correo nuevo."
+            : "Cambios guardados. Copia el enlace nuevo desde la lista."
+          : "Cambios guardados",
+      );
       router.push("/profile/equipo");
     } else {
       const q = new URLSearchParams({ invitada: result.done.memberId });
@@ -151,8 +168,6 @@ export function MemberForm({
             autoComplete="off"
             autoCapitalize="none"
             defaultValue={initial?.email}
-            readOnly={editing}
-            disabled={editing}
             required
             aria-invalid={Boolean(err("email"))}
             onChange={() => {
@@ -164,7 +179,9 @@ export function MemberForm({
             <p className="text-xs text-destructive">{err("email")}</p>
           ) : (
             <p className="text-xs text-muted-foreground">
-              Con este correo entra a Sevenz. No puede ser el de otro negocio.
+              {initial
+                ? `Si lo cambias, ${initial.firstName} entra con el correo nuevo desde su próxima entrada, con la misma contraseña. No puede ser el de otro negocio.`
+                : "Con este correo entra a Sevenz. No puede ser el de otro negocio."}
             </p>
           )}
         </div>
@@ -199,6 +216,15 @@ export function MemberForm({
 
       <div className="flex flex-col gap-3">
         <h2 className="text-base font-semibold">Qué puede ver y hacer</h2>
+        {editing && !suggestedBy ? (
+          <div className="flex items-start gap-2 rounded-[10px] border bg-muted/40 p-3">
+            <InfoIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <p className="text-[13px] leading-[19px]">
+              Cambiar sus permisos no cambia los de otros {jobTitle ? pluralTitle(jobTitle) : "cargos"}. Valen desde
+              su próxima acción.
+            </p>
+          </div>
+        ) : null}
         {suggestedBy?.lastMemberName ? (
           <div className="flex items-start gap-2 rounded-[10px] border bg-muted/40 p-3">
             <InfoIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
@@ -210,6 +236,8 @@ export function MemberForm({
         ) : null}
         <PermissionsPicker selected={selected} onChange={setSelected} />
       </div>
+
+      {initial ? <RemoveMemberCard member={initial} /> : null}
 
       <StickyActions>
         <div className="flex flex-col gap-2">

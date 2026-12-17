@@ -9,13 +9,15 @@ import { mySecondFactor } from "@/lib/security/second-factor";
 import { maskEmail } from "@/lib/security/code-text";
 import { deletionDateText } from "@/lib/account-deletion-read";
 import { requirePageContext } from "@/lib/auth/session-context";
+import { listTeam } from "@/lib/team/server";
+import { teamPlan } from "@/lib/team/plan";
 
 export default async function ProfilePage() {
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
   const ctx = await requirePageContext();
 
-  const [{ data: owner }, { data: paymentMethods }, secondFactor, deletionAt] = await Promise.all([
+  const [{ data: owner }, { data: paymentMethods }, secondFactor, deletionAt, team, plan] = await Promise.all([
     supabase.from("owners").select("*").eq("id", ctx.ownerId).single(),
     // Migration 179. Oldest first, so a new method lands at the bottom of the
     // list where the owner just tapped "Agregar".
@@ -29,7 +31,14 @@ export default async function ProfilePage() {
     // PL-48 step 1.3: the raw date of an open deletion request, formatted below once the
     // owner's country is known.
     supabase.rpc("my_account_deletion"),
+    listTeam(ctx.ownerId),
+    teamPlan(ctx.ownerId),
   ]);
+  const teamSummary = {
+    live: team.filter((m) => m.status === "invited" || m.status === "active").length,
+    cap: plan.cap,
+    chip: plan.kind === "trial" ? "Prueba gratis" : `Plan ${plan.name}`,
+  };
 
   if (!owner) return null;
 
@@ -53,7 +62,7 @@ export default async function ProfilePage() {
       </ScreenBackRow>
       <ScreenTitle>Mi negocio</ScreenTitle>
 
-      <BusinessSettingsForm owner={owner as Owner} logoUrl={logoUrl} paymentMethods={paymentMethods ?? []} secondFactor={secondFactor} deletion={deletion} />
+      <BusinessSettingsForm owner={owner as Owner} logoUrl={logoUrl} paymentMethods={paymentMethods ?? []} secondFactor={secondFactor} deletion={deletion} team={teamSummary} />
     </div>
   );
 }
