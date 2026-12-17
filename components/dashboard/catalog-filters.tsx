@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { FilterChip } from "@/components/dashboard/client-filters";
 import { priceIn, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
 import { isPublished, listPrice, type ProductRow } from "@/lib/products/catalog";
-import { foldForSearch } from "@/lib/search/fold";
+import { forgivingScore, isLiteralMatch } from "@/lib/search/forgiving";
 import { CategoryChips } from "@/components/category-chips";
 import { CategoryManagerSheet, type CategoriaConConteo } from "@/components/dashboard/category-manager";
 import type { Categoria } from "@/lib/products/categories";
@@ -153,12 +153,21 @@ export function CatalogFilterProvider({
   }, [rows, rates, compareCurrency]);
 
   const visible = useMemo(() => {
-    const q = foldForSearch(query.trim());
+    // FORGIVING SINCE 2026-12-17 (owner's go-ahead: «Sí, a todos», after the sale and the
+    // customer's catalogue), `lib/search/forgiving.ts`: typos, spelling slips, word order,
+    // plurals. The score is kept to put, after the sort below, what the old rule found
+    // first, in the order the shopkeeper chose, and only then what the typo rules found.
+    const scores = new Map<string, number>();
+    const q = query.trim();
     const min = minAmount.trim() === "" ? null : Number(minAmount.replace(",", "."));
     const max = maxAmount.trim() === "" ? null : Number(maxAmount.replace(",", "."));
 
     const filtered = rows.filter((p) => {
-      if (q && !foldForSearch(p.name).includes(q)) return false;
+      if (q) {
+        const score = forgivingScore(q, p.name);
+        if (score === 0) return false;
+        scores.set(p.id, score);
+      }
       if (categoryId && p.category_id !== categoryId) return false;
       // «Publicado» es estar en ALGUN catalogo, de mayor o de detal. Separar
       // el filtro en dos haria tres estados donde el tendero piensa en uno:
@@ -182,7 +191,12 @@ export function CatalogFilterProvider({
         (a, b) => dir * ((comparable.get(a.id) ?? 0) - (comparable.get(b.id) ?? 0)),
       );
     }
-    return sorted;
+    if (!q) return sorted;
+    // Stable partition: literal matches keep the chosen order and go first.
+    return [
+      ...sorted.filter((p) => isLiteralMatch(scores.get(p.id) ?? 0)),
+      ...sorted.filter((p) => !isLiteralMatch(scores.get(p.id) ?? 0)),
+    ];
   }, [rows, query, status, minAmount, maxAmount, sortBy, comparable, categoryId]);
 
   const value: CatalogFilterState = {
