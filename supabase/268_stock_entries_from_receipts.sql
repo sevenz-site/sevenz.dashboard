@@ -12,9 +12,10 @@
 --    the server action followed by an update would race the sale trigger of migration 163
 --    (`apply_sale_line_stock`, which locks the row and subtracts): a sale landing between
 --    the read and the write would be undone, and the stock would say more than the shelf.
---    SECURITY INVOKER on purpose: the owner's own RLS applies, so the update policy of
---    migration 170 (`owner_id = auth.uid() and owner_puede_escribir(...)`) decides, exactly
---    as it does for the «−» and «+» of the quick sheet. A paused account is refused here
+--    SECURITY INVOKER on purpose: the caller's own RLS applies, so the products update
+--    policy (170's, as rewritten by 262: the business of this session, writable only by its
+--    owner and only while `owner_puede_escribir`) decides, exactly as it does for the «−»
+--    and «+» of the quick sheet. A paused account is refused here
 --    for the same reason it is refused everywhere else.
 --
 -- 2. `stock_receipts` remembers which receipt (supplier + number) was already added. The
@@ -38,9 +39,13 @@
 --
 -- Re-runnable: `if not exists`, `drop ... if exists` on every policy and on both
 -- signatures the function has ever had (it has one).
+--
+-- Needs 262 (`current_owner_id()`, `is_business_owner()`) to have run first.
 
 create table if not exists public.stock_receipts (
   id uuid primary key default gen_random_uuid(),
+  -- `default auth.uid()` like every table 262 left alone: 262 changed no defaults, and the
+  -- only writer, add_stock_entry, passes `current_owner_id()` explicitly.
   owner_id uuid not null default auth.uid() references public.owners (id) on delete cascade,
   -- Normalised supplier + document number, built by `claveDeComprobante()` in
   -- lib/products/ai-reading.ts. The only thing compared.
@@ -71,27 +76,48 @@ create index if not exists stock_entries_product_idx on public.stock_entries (pr
 alter table public.stock_receipts enable row level security;
 alter table public.stock_entries enable row level security;
 
+-- THE BUSINESS, NOT THE SESSION (fixed 2026-12-17, owner's order «Que la corrija su
+-- sesión»). Migration 262 (PL-52 phase 0) rewrote every policy that existed then so that
+-- a signed-in employee reads as their business and writes stay with the owner; it could
+-- not rewrite policies born after it. A new policy written with auth.uid() would show an
+-- employee these tables empty, or refuse their write, without an error. So these use 262's
+-- exact shape: reads by `current_owner_id()`, writes additionally gated by
+-- `is_business_owner()` until phase 2 opens them by permission.
 drop policy if exists "owners read own stock receipts" on public.stock_receipts;
 drop policy if exists "owners insert own stock receipts" on public.stock_receipts;
 drop policy if exists "owners update own stock receipts" on public.stock_receipts;
 create policy "owners read own stock receipts" on public.stock_receipts
-  for select using (owner_id = auth.uid());
+  for select using (owner_id = (select public.current_owner_id()));
 create policy "owners insert own stock receipts" on public.stock_receipts
-  for insert with check (owner_id = auth.uid() and public.owner_puede_escribir(auth.uid()));
+  for insert with check (
+    (owner_id = (select public.current_owner_id())
+      and public.owner_puede_escribir((select public.current_owner_id())))
+    and (select public.is_business_owner())
+  );
 -- The upsert below touches an existing row to get its id back.
 create policy "owners update own stock receipts" on public.stock_receipts
-  for update using (owner_id = auth.uid() and public.owner_puede_escribir(auth.uid()))
-  with check (owner_id = auth.uid() and public.owner_puede_escribir(auth.uid()));
+  for update using (
+    (owner_id = (select public.current_owner_id())
+      and public.owner_puede_escribir((select public.current_owner_id())))
+    and (select public.is_business_owner())
+  )
+  with check (
+    (owner_id = (select public.current_owner_id())
+      and public.owner_puede_escribir((select public.current_owner_id())))
+    and (select public.is_business_owner())
+  );
 
 drop policy if exists "owners read own stock entries" on public.stock_entries;
 drop policy if exists "owners insert own stock entries" on public.stock_entries;
 create policy "owners read own stock entries" on public.stock_entries
-  for select using (owner_id = auth.uid());
+  for select using (owner_id = (select public.current_owner_id()));
 create policy "owners insert own stock entries" on public.stock_entries
   for insert with check (
-    owner_id = auth.uid()
-    and public.owner_puede_escribir(auth.uid())
-    and exists (select 1 from public.products p where p.id = product_id and p.owner_id = auth.uid())
+    (owner_id = (select public.current_owner_id())
+      and public.owner_puede_escribir((select public.current_owner_id()))
+      and exists (select 1 from public.products p
+                   where p.id = product_id and p.owner_id = (select public.current_owner_id())))
+    and (select public.is_business_owner())
   );
 
 -- THE GRANTS, which migration 108 forgot for `catalog_orders` and cost a screen that said
@@ -125,6 +151,9 @@ as $$
 declare
   v_new numeric(14, 3);
   v_receipt uuid;
+  -- The business of this session (262), not the session itself: the same answer as
+  -- auth.uid() for the owner, and the right one for an employee once phase 2 lets them write.
+  v_owner uuid := public.current_owner_id();
 begin
   if p_quantity is null or p_quantity <= 0 or p_quantity >= 100000000000 then
     raise exception 'invalid quantity' using errcode = '22023';
@@ -135,7 +164,7 @@ begin
      set stock_opening = coalesce(stock_opening, 0) + p_quantity,
          updated_at = now()
    where id = p_product_id
-     and owner_id = auth.uid()
+     and owner_id = v_owner
      and trashed_at is null
   returning stock_opening into v_new;
 
@@ -145,13 +174,13 @@ begin
 
   if p_receipt_key is not null and btrim(p_receipt_key) <> '' then
     insert into public.stock_receipts (owner_id, receipt_key, supplier_name, document_number, document_date, currency)
-    values (auth.uid(), p_receipt_key, p_supplier_name, p_document_number, p_document_date, p_currency)
+    values (v_owner, p_receipt_key, p_supplier_name, p_document_number, p_document_date, p_currency)
     on conflict (owner_id, receipt_key) do update set receipt_key = excluded.receipt_key
     returning id into v_receipt;
   end if;
 
   insert into public.stock_entries (owner_id, product_id, receipt_id, source, quantity, unit_cost, currency, raw_text)
-  values (auth.uid(), p_product_id, v_receipt, p_source, p_quantity, p_unit_cost, p_currency, p_raw_text);
+  values (v_owner, p_product_id, v_receipt, p_source, p_quantity, p_unit_cost, p_currency, p_raw_text);
 
   return v_new;
 end;
@@ -166,5 +195,5 @@ comment on table public.stock_receipts is
   'Comprobantes cuyo inventario ya se sumó, por proveedor y número normalizados. Existe para avisar antes de sumar la misma factura dos veces.';
 
 insert into public.schema_migrations (key, description)
-values ('268_stock_entries_from_receipts', 'Crear con AI: sumar inventario de un producto existente desde una factura leída, sin carreras con la venta, y recordar qué facturas ya se sumaron')
-on conflict (key) do nothing;
+values ('268_stock_entries_from_receipts', 'Crear con AI: sumar inventario de un producto existente desde una factura leída, sin carreras con la venta, y recordar qué facturas ya se sumaron. Políticas con current_owner_id() e is_business_owner(), como las reescritas por la 262.')
+on conflict (key) do update set description = excluded.description;
