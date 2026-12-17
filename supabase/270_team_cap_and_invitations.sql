@@ -349,6 +349,21 @@ $$;
 revoke execute on function public.end_member_sessions(uuid) from public, anon, authenticated;
 grant execute on function public.end_member_sessions(uuid) to service_role;
 
+-- ── 9. Who already has an account with this address ────────────────────────
+-- Inviting a person who was removed (theirs or another business's) finds an
+-- auth user that Supabase will not invite again; the server links it itself.
+create or replace function public.auth_user_id_by_email(p_email text)
+returns uuid
+language sql
+stable
+security definer
+set search_path = public, auth
+as $$
+  select id from auth.users where lower(email) = lower(btrim(p_email)) limit 1;
+$$;
+revoke execute on function public.auth_user_id_by_email(text) from public, anon, authenticated;
+grant execute on function public.auth_user_id_by_email(text) to service_role;
+
 insert into public.schema_migrations (key, description)
 values (
   '270_team_cap_and_invitations',
