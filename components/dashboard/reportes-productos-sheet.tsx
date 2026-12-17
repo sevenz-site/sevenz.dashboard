@@ -22,7 +22,7 @@ import { StockBadge } from "@/components/stock-badge";
 import { formatCantidad } from "@/lib/products/cantidad";
 import type { DineroDeProducto, ProductoDeHoja } from "@/lib/reports/inventario";
 import { esMonedaConocida, formatDinero, type Dinero } from "@/lib/reports/ganancia";
-import { foldForSearch } from "@/lib/search/fold";
+import { forgivingFilter } from "@/lib/search/forgiving";
 
 // ═══════════════════════════════════════════════════════════════════════
 // LA HOJA DE UNA TARJETA DE INVENTARIO — frames `1673:22429`,
@@ -182,11 +182,10 @@ export function ReportesProductosSheet({
   const [abierta, setAbierta] = useHojaDesdeLaUrl(claveDeUrl ?? "");
 
   const visibles = useMemo(() => {
-    const q = foldForSearch(query.trim());
-    if (!q) return productos;
-    // `foldForSearch`, like every other search box: two different searches
-    // in one app is a bug nobody attributes to the search.
-    return productos.filter((p) => foldForSearch(p.nombre).includes(q));
+    // The same search as every other product box, forgiving since 2026-12-17 (owner's
+    // «Sí, a todos»): two different searches in one app is a bug nobody attributes to the
+    // search. `forgivingFilter` keeps this sheet's own order for what the old rule found.
+    return forgivingFilter(query, productos, (p) => p.nombre);
   }, [productos, query]);
   useSearchEvent("report_products_sheet", query, visibles.length);
 

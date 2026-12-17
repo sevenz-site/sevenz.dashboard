@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState, useTransition } from "react";
+import { forgivingFilter } from "@/lib/search/forgiving";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -272,10 +273,13 @@ export function PromotionWizard({ ownerId, today, country, initial, products, ca
     error && error.field && fields.includes(error.field) ? <p className="text-xs leading-[17px] text-destructive">{error.text}</p> : null;
 
   const pickerGroup = picker ? groups.find((g) => g.key === picker.key) ?? null : null;
-  const pickerList = products.filter(
-    (p) =>
-      (!category || p.categoryId === category) &&
-      (!search.trim() || p.name.toLowerCase().includes(search.trim().toLowerCase())),
+  // The product picker searches like every other product box: forgiving since 2026-12-17
+  // (owner's «Sí, a todos»). It used to compare lower-case only, so «azucar» missed «Azúcar»
+  // here while every other box found it.
+  const pickerList = forgivingFilter(
+    search,
+    products.filter((p) => !category || p.categoryId === category),
+    (p) => p.name,
   );
   const toggleIn = (key: string, id: string) =>
     setGroups((gs) =>

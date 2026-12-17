@@ -16,6 +16,7 @@
     "qa:grants": "node qa/grants-verify.mjs",
     "qa:venta-restaurar": "node qa/venta-restaurar.mjs",
     "qa:rate-status": "node --experimental-strip-types --import ./analytics/register-hooks.mjs qa/rate-status.mjs",
+    "qa:buscador-tolerante": "node --experimental-strip-types --import ./analytics/register-hooks.mjs qa/buscador-tolerante.mjs",
     "qa:rate-fetch": "node --experimental-strip-types --import ./analytics/register-hooks.mjs qa/force-rate-fetch.mjs",
     "qa:service-role": "node qa/service-role-reads.mjs",
     "qa:multi-owner": "node qa/admin-multi-owner.mjs",
