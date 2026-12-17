@@ -18,7 +18,18 @@ export const runtime = "nodejs";
 // unauthenticated endpoints»); the result carries counts only, never owners or phones.
 export async function GET(request: Request) {
   const secret = process.env.PUSH_CRON_SECRET;
-  if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`) {
+  const auth = request.headers.get("authorization");
+  if (!secret || auth !== `Bearer ${secret}`) {
+    // Server log only, never the response: tells «the variable never reached this deployment»
+    // apart from «the clock sends another value», which look identical from outside (both 401).
+    // Lengths only, never a character of either value. Added 2026-12-17, when the dev clock got
+    // 401 with a secret the owner had checked by hand against Vault.
+    console.warn("cron push-morning 401:", {
+      secret_configured: Boolean(secret),
+      expected_length: secret?.length ?? 0,
+      received_length: auth?.length ?? 0,
+      received_bearer: auth?.startsWith("Bearer ") ?? false,
+    });
     return NextResponse.json({ error: "No autorizado." }, { status: 401 });
   }
   try {
