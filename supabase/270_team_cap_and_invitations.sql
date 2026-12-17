@@ -19,7 +19,8 @@
 --      app can show the removed or no-access screens (frames 9c and 10) instead
 --      of sending them to /login, which would send them back, forever.
 --   7. The invitation link is Sevenz's own, not Supabase's: D7 wants 48 hours and
---      Supabase caps its links at 24. Only its hash is stored.
+--      Supabase caps its links at 24. Its token lives in a table only the server
+--      reads, so the emailed link and «Copiar enlace» are the same link.
 --
 -- Re-runnable: every function keeps the signature it is created with here (or
 -- in 262), columns use `if not exists`, triggers are dropped first.
@@ -48,13 +49,26 @@ alter table public.business_members
   -- as they were: an invitee who had not entered yet must not come back active.
   add column if not exists suspended_from text
     check (suspended_from is null or suspended_from in ('invited', 'active')),
-  -- sha256 of the link token, hex. The token itself only travels in the email
-  -- and in the copied link; a database read never yields a working link.
-  add column if not exists invite_token_hash text,
+  -- When the current link stops working (D7: 48 hours). The owner reads it
+  -- («El enlace vence el 13 de dic, 10:15»); the token itself is not here.
   add column if not exists invite_expires_at timestamptz;
 
-create unique index if not exists business_members_invite_token
-  on public.business_members (invite_token_hash) where invite_token_hash is not null;
+-- The first DEV run of this file stored a hash here; the token moved to its own
+-- table so the emailed link and the copied one can be the same link.
+drop index if exists public.business_members_invite_token;
+alter table public.business_members drop column if exists invite_token_hash;
+
+-- The live link of each invitee. No grant to anon or authenticated and no
+-- policy: only the server reads it. An owner reading their own team (262's
+-- policy) never gets a working link out of the table, only its expiry.
+create table if not exists public.business_member_invite_links (
+  member_id uuid primary key references public.business_members(id) on delete cascade,
+  token text not null unique check (length(token) >= 32),
+  created_at timestamptz not null default now()
+);
+alter table public.business_member_invite_links enable row level security;
+revoke all on public.business_member_invite_links from anon, authenticated;
+grant all on public.business_member_invite_links to service_role;
 
 -- ── 3. How many people fit ──────────────────────────────────────────────────
 create or replace function public.team_cap(p_owner uuid)
@@ -338,7 +352,7 @@ grant execute on function public.end_member_sessions(uuid) to service_role;
 insert into public.schema_migrations (key, description)
 values (
   '270_team_cap_and_invitations',
-  'PL-52 fase 1: tope del equipo por plan (gratis 0, prueba 2, Pro 2, Max 10; prueba vencida 0), disparador que no deja pasar del tope, cambio de plan que suspende a todos si no caben y los devuelve solos si caben (D2, D29), elegir quién sigue, funciones de sesión que respetan el tope, my_membership() para las pantallas del empleado quitado o sin acceso, enlace de invitación propio de 48 h (solo su hash) y cierre de sesiones del empleado.'
+  'PL-52 fase 1: tope del equipo por plan (gratis 0, prueba 2, Pro 2, Max 10; prueba vencida 0), disparador que no deja pasar del tope, cambio de plan que suspende a todos si no caben y los devuelve solos si caben (D2, D29), elegir quién sigue, funciones de sesión que respetan el tope, my_membership() para las pantallas del empleado quitado o sin acceso, enlace de invitación propio de 48 h (en una tabla que solo lee el servidor) y cierre de sesiones del empleado.'
 )
 on conflict (key) do update set description = excluded.description;
 
