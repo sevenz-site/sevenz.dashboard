@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { readOwnerCountry } from "@/lib/owner-country";
 import { exportarMovimientos } from "@/lib/reports/exportar-movimientos";
+import { getSessionContext } from "@/lib/auth/session-context";
 
 // ═══════════════════════════════════════════════════════════════════════
 // LA DESCARGA DE MOVIMIENTOS
@@ -55,18 +56,22 @@ export async function GET(request: Request) {
     const login = new URL("/login", request.url);
     return NextResponse.redirect(login, 303);
   }
+  // PL-52 (D32): owner-only until phase 2 gives this download its permission.
+  // An employee gets a plain 404, never another business's file.
+  const ctx = await getSessionContext();
+  if (!ctx?.isOwner) return NextResponse.json({ error: "No encontrado." }, { status: 404 });
 
   // La misma guarda que la pantalla, y por la misma razón: no saber el país no
   // es saber que es CO. Aquí además decide el desplazamiento con el que se
   // resuelve el rango, así que adivinarlo desplazaría el fichero entero entre
   // 4 y 5 horas en cada punta.
-  const country = await readOwnerCountry(supabase, user.id);
+  const country = await readOwnerCountry(supabase, ctx.ownerId);
   if (!country) return alError(request, "pais");
 
   const { data: owner } = await supabase
     .from("owners")
     .select("business_name")
-    .eq("id", user.id)
+    .eq("id", ctx.ownerId)
     .single();
 
   const url = new URL(request.url);
@@ -85,14 +90,14 @@ export async function GET(request: Request) {
       .from("clients")
       .select("id")
       .eq("id", clientId)
-      .eq("owner_id", user.id)
+      .eq("owner_id", ctx.ownerId)
       .maybeSingle();
     if (!suyo) return alError(request, "cliente");
   }
 
   const r = await exportarMovimientos({
     supabase,
-    ownerId: user.id,
+    ownerId: ctx.ownerId,
     country,
     nombreDelNegocio: (owner?.business_name as string | undefined) ?? "Mi negocio",
     desde: url.searchParams.get("desde"),
@@ -102,7 +107,7 @@ export async function GET(request: Request) {
   if ("motivo" in r) {
     // HOW MANY DOWNLOADS FAIL. `Report Export Downloaded` fires on the tap, before
     // anyone knows, so this is what makes that number honest. Filed under the owner.
-    trackServer("Report Export Failed", user.id, { que: "facturacion", reason: r.motivo }, user.email);
+    trackServer("Report Export Failed", ctx.ownerId, { que: "facturacion", reason: r.motivo }, user.email);
     return alError(request, r.motivo);
   }
 

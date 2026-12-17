@@ -10,6 +10,7 @@ import type { FiadoAbierto } from "@/components/dashboard/tarjeta-de-fiado";
 import type { BolivarRates, PriceCurrency } from "@/lib/products/price";
 import type { LedgerCurrency } from "@/lib/types";
 import { claveDeLibro } from "@/lib/sale-lines";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export const metadata = { title: "Registrar abono — Sevenz" };
 
@@ -40,6 +41,7 @@ export default async function NuevoAbonoPage({
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
 
   // LA COMPROBACIÓN DE PROPIEDAD, EXPLÍCITA Y NO SOLO POR RLS. `clienteId`
   // llega de la barra de direcciones, así que es exactamente el caso de la
@@ -48,7 +50,7 @@ export default async function NuevoAbonoPage({
     .from("clients")
     .select("id, name, whatsapp")
     .eq("id", clienteId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .is("trashed_at", null)
     .maybeSingle();
   if (!cliente) notFound();
@@ -113,7 +115,7 @@ export default async function NuevoAbonoPage({
   // confundirlos archiva un fiado en el libro equivocado. Aquí no se archiva
   // nada —solo se convierte para enseñar «Bs. … hoy»— así que un `null` se
   // traduce en que esa línea no se dibuja, y ya.
-  const resultado = await getOwnerRateContextResult(supabase, user.id);
+  const resultado = await getOwnerRateContextResult(supabase, ctx.ownerId);
   let rates: BolivarRates | null = null;
   if (resultado.kind === "ve") {
     rates = await getBolivarRates(resultado.context.effectiveRate);
@@ -154,7 +156,7 @@ export default async function NuevoAbonoPage({
 
   return (
     <AbonoReparto
-      ownerId={user.id}
+      ownerId={ctx.ownerId}
       clienteId={cliente.id}
       clienteNombre={cliente.name as string}
       clienteTieneWhatsapp={Boolean((cliente.whatsapp as string | null)?.trim())}

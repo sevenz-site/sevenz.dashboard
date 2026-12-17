@@ -128,6 +128,7 @@ export function ReportesAvisoSheet({
                           alt=""
                           width={48}
                           height={48}
+                          fit="list"
                           className="size-12"
                         />
                       ) : (

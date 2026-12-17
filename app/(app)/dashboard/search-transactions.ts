@@ -2,6 +2,7 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { normalizePartialCode } from "@/lib/transaction-code";
+import { getSessionContext } from "@/lib/auth/session-context";
 
 // THE SEARCH BOX OF INICIO, ASKED FOR A TRANSACTION INSTEAD OF A CLIENT.
 //
@@ -73,6 +74,10 @@ export async function searchTransactionsByCode(
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { error: "Sesión expirada, vuelve a entrar." };
+  // PL-52 (D32): a read, so it moves to the business id in phase 0, and stays
+  // owner-only until phase 2 gives the search its permission.
+  const ctx = await getSessionContext();
+  if (!ctx?.isOwner) return { error: "Tu cuenta no puede buscar aquí." };
 
   // The prefix is letters and digits only, so it carries no `%` or `_` that
   // could widen the match.
@@ -83,7 +88,7 @@ export async function searchTransactionsByCode(
       .from("movements")
       .select("id, type, sale_id, created_at, transaction_code, clients!inner(name, owner_id, trashed_at)")
       .like("transaction_code", prefix)
-      .eq("clients.owner_id", user.id)
+      .eq("clients.owner_id", ctx.ownerId)
       .is("clients.trashed_at", null)
       .is("deleted_at", null)
       .order("created_at", { ascending: false })
@@ -91,7 +96,7 @@ export async function searchTransactionsByCode(
     supabase
       .from("sales")
       .select("id, transaction_code, created_at, clients!inner(name, trashed_at)")
-      .eq("owner_id", user.id)
+      .eq("owner_id", ctx.ownerId)
       .like("transaction_code", prefix)
       .is("clients.trashed_at", null)
       .is("deleted_at", null)
@@ -136,7 +141,7 @@ export async function searchTransactionsByCode(
       .from("movements")
       .select("id, type, sale_id, created_at, transaction_code, clients!inner(name, owner_id)")
       .in("sale_id", unknown)
-      .eq("clients.owner_id", user.id)
+      .eq("clients.owner_id", ctx.ownerId)
       .is("deleted_at", null);
     if (error) {
       console.error("[searchTransactionsByCode] sale movements:", error.message);

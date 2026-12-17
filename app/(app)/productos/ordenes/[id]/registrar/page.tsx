@@ -23,6 +23,7 @@ import {
 import { findOrderClient } from "@/lib/orders/order-client-match";
 import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
 import type { BolivarRates, PriceCurrency } from "@/lib/products/price";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 // STEP `1/4 Pedido` — frame `1652:12752`, read with the desktop bridge on
 // 2026-10-25.
@@ -59,13 +60,14 @@ export default async function RegistrarPedidoPage({
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
 
-  // `.eq("owner_id", user.id)` EXPLÍCITO: el id viene de la URL.
+  // `.eq("owner_id", ctx.ownerId)` EXPLÍCITO: el id viene de la URL.
   const { data: order, error } = await supabase
     .from("catalog_orders")
     .select(ORDER_COLUMNS)
     .eq("id", id)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .maybeSingle();
   if (error) console.error("[orders] 1/4 pedido:", error.message);
   if (!order) notFound();
@@ -94,11 +96,11 @@ export default async function RegistrarPedidoPage({
   const [clienteDelPedido, rateContext] = await Promise.all([
     findOrderClient(
       supabase,
-      user.id,
+      ctx.ownerId,
       pedido.customer_document,
       pedido.customer_document_type,
     ),
-    getOwnerRateContext(supabase, user.id),
+    getOwnerRateContext(supabase, ctx.ownerId),
   ]);
   const rates: BolivarRates | null = rateContext
     ? await getBolivarRates(rateContext.effectiveRate)
@@ -113,7 +115,7 @@ export default async function RegistrarPedidoPage({
       .from("client_summary")
       .select("balance, balance_usd, balance_eur")
       .eq("client_id", clienteDelPedido.cliente.id)
-      .eq("owner_id", user.id)
+      .eq("owner_id", ctx.ownerId)
       .maybeSingle();
     if (saldo) {
       if (saldo.balance_usd != null) deudaAntigua.USD = Number(saldo.balance_usd);

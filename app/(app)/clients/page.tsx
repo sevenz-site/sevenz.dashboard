@@ -1,4 +1,4 @@
-import { getCurrentUser, getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
+import { getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
 import { readAllPages } from "@/lib/supabase/read-all";
 import { ClientTable } from "@/components/dashboard/client-table";
 import { ScreenHeader } from "@/components/dashboard/screen-header";
@@ -11,10 +11,11 @@ import { readOwnerCountry } from "@/lib/owner-country";
 import { computeCreditScoresForClients } from "@/lib/credit-score-batch";
 import { getOwnerRateContext } from "@/lib/exchange-rate/owner-rate";
 import type { ClientSummary, OwnerCountry } from "@/lib/types";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export default async function ClientsPage() {
   const supabase = await getRequestClient();
-  const user = await getCurrentUser();
+  const ctx = await requirePageContext();
 
   const [summaries, { data: owner }, ownerRate] = await Promise.all([
     // PL-34: every row, not the first 1,000 (lib/supabase/read-all.ts).
@@ -23,7 +24,7 @@ export default async function ClientsPage() {
       supabase
         .from("client_summary")
         .select("*", { count: "exact" })
-        .eq("owner_id", user!.id)
+        .eq("owner_id", ctx.ownerId)
         .order("days_since_payment", { ascending: false })
         .order("client_id")
         .range(from, to),
@@ -31,9 +32,9 @@ export default async function ClientsPage() {
       console.error("[clientes] client_summary:", e instanceof Error ? e.message : e);
       return [] as ClientSummary[];
     }),
-    getOwnerShellRow(supabase, user!.id),
+    getOwnerShellRow(supabase, ctx.ownerId),
     // Display only: never waits for the BCV fetch (RefreshWait in ensure-fresh.ts).
-    getOwnerRateContext(supabase, user!.id, { refresh: "background" }),
+    getOwnerRateContext(supabase, ctx.ownerId, { refresh: "background" }),
   ]);
 
   // Mismo criterio que Cartera: no saber el país no es saber que es CO. Esta
@@ -45,7 +46,7 @@ export default async function ClientsPage() {
   // rendirse: un parpadeo de red no debería taparle la pantalla a nadie. Y si
   // tampoco así, deja constancia de que este aviso apareció.
   const ownerCountry =
-    (owner?.country as OwnerCountry | undefined) ?? (await readOwnerCountry(supabase, user!.id));
+    (owner?.country as OwnerCountry | undefined) ?? (await readOwnerCountry(supabase, ctx.ownerId));
   if (!ownerCountry) return <OwnerUnavailableDialog />;
   // LO QUE ESTA PANTALLA YA NO PIDE A LA BASE. Hasta el 2026-10-24 leía además
   // la lista de clientes, la tasa derivada y la moneda habitual, y las tres

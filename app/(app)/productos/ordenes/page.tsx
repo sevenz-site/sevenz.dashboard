@@ -1,4 +1,4 @@
-import { getCurrentUser, getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
+import { getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
 import { readAllPages } from "@/lib/supabase/read-all";
 import { ScreenHeader } from "@/components/dashboard/screen-header";
 import { OrdersEmpty } from "@/components/dashboard/orders-empty";
@@ -20,6 +20,7 @@ import {
   type CatalogOrderItemRow,
 } from "@/lib/orders/catalog-orders";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 // THE CATALOGUE'S ORDERS. Deliverable D, reading half.
 //
@@ -40,7 +41,7 @@ import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 
 export default async function OrdenesPage() {
   const supabase = await getRequestClient();
-  const user = await getCurrentUser();
+  const ctx = await requirePageContext();
 
   const [
     { data: orders, error: errorOrders },
@@ -53,7 +54,7 @@ export default async function OrdenesPage() {
     supabase
       .from("catalog_orders")
       .select(ORDER_COLUMNS)
-      .eq("owner_id", user!.id)
+      .eq("owner_id", ctx.ownerId)
       // ── LOS DESCARTADOS LLEGAN, Y EL FILTRO DECIDE SI SE VEN ──────
       //
       // Aquí había un `.neq("status", "discarded")`: el pedido descartado no
@@ -78,7 +79,7 @@ export default async function OrdenesPage() {
       // shopkeeper needs to see when the screen opens.
       .order("status", { ascending: true })
       .order("created_at", { ascending: false }),
-    readOwnerCountry(supabase, user!.id),
+    readOwnerCountry(supabase, ctx.ownerId),
     // ── LO QUE EL ESTADO VACÍO NECESITA ──────────────────────────────
     //
     // Su botón «Compartir catálogo» es el MISMO de la cabecera de Catálogo, y
@@ -92,16 +93,16 @@ export default async function OrdenesPage() {
     // EL ENLACE VIENE SERVIDO, no se crea al pulsar: `navigator.share` tiene
     // que salir del gesto del dedo, y un `await` entre el toque y la hoja es
     // lo que iOS Safari rechaza. Misma razón escrita en `productos/page.tsx`.
-    getOwnerShellRow(supabase, user!.id),
-    supabase.from("catalog_share_links").select("token").eq("owner_id", user!.id).maybeSingle(),
+    getOwnerShellRow(supabase, ctx.ownerId),
+    supabase.from("catalog_share_links").select("token").eq("owner_id", ctx.ownerId).maybeSingle(),
     // The logo's file, so the shared link changes with it (lib/catalog/link-version.ts).
-    supabase.from("owners").select("logo_path").eq("id", user!.id).maybeSingle(),
+    supabase.from("owners").select("logo_path").eq("id", ctx.ownerId).maybeSingle(),
     // PL-34: every row, not the first 1,000 (lib/supabase/read-all.ts).
     readAllPages<{ published_retail: boolean; published_wholesale: boolean }>((from, to) =>
       supabase
         .from("products")
         .select("published_retail, published_wholesale", { count: "exact" })
-        .eq("owner_id", user!.id)
+        .eq("owner_id", ctx.ownerId)
         // `trashed_at` Y NO `deleted_at`: esa columna NO EXISTE en `products`.
         //
         // Con ella, PostgREST devolvía `42703: column products.deleted_at does

@@ -74,6 +74,16 @@ import { DescriptionField } from "@/components/dashboard/description-field";
 import { DescriptionText } from "@/components/description-text";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { StickyActions } from "@/components/dashboard/sticky-actions";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 const DEFAULT_MARGIN: Record<PriceTier, string> = { retail: "30", wholesale: "15" };
 
@@ -282,6 +292,83 @@ export function ProductoFlujo({
   // ADÓNDE SE VA AL SALIR. Al catálogo, que es de donde se entra por las dos
   // puertas --el botón flotante y el del estado vacío--.
   const salir = () => router.push(exitHref);
+
+  // ── THE PHONE'S BACK BUTTON GOES BACK ONE STEP, AND STAYS IN THE FLOW ───────────────────────
+  //
+  // Owner's request of 2026-12-13: «Al seleccionar el botón nativo del widget "<" atrás, el botón
+  // saca al usuario del flujo, está mal, lo que debería pasar es devolver al usuario al paso
+  // anterior». The rule «VOLVER … NUNCA SACA DE UN FLUJO A MEDIAS» (CLAUDE.md, 2026-12-11) already
+  // said so; this screen was built before it. The steps live in `useState`, so the browser held
+  // ONE entry for the whole flow and its back button left the page with everything typed.
+  //
+  // Same mechanism as the sale (`nueva-venta.tsx`): every step moved FORWARD to pushes a history
+  // entry with no URL, and the back button pops it. A move BACK made inside the flow (the arrow,
+  // «Editar» on 4/4, the repeated-name and below-cost dialogs) rewinds to the entry it already
+  // has instead of pushing, so one tap is always one step. Entries left by an earlier flow are
+  // skipped, so going back after saving does not land on taps that do nothing.
+  const pila = useRef<(1 | 2 | 3 | 4)[]>([]);
+  const indice = useRef(0);
+  useEffect(() => {
+    const actual = pila.current[indice.current];
+    if (actual == null) {
+      pila.current = [paso];
+      indice.current = 0;
+      window.history.replaceState({ ...window.history.state, sevenzProducto: { flujo, i: 0 } }, "");
+      return;
+    }
+    if (actual === paso) return;
+    const atras = pila.current.lastIndexOf(paso, indice.current - 1);
+    if (atras >= 0) {
+      window.history.go(atras - indice.current);
+      indice.current = atras;
+      return;
+    }
+    pila.current = [...pila.current.slice(0, indice.current + 1), paso];
+    indice.current += 1;
+    window.history.pushState({ sevenzProducto: { flujo, i: indice.current } }, "");
+    // Only when the step changes; `flujo` never changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paso]);
+  useEffect(() => {
+    function alRetroceder(e: PopStateEvent) {
+      const marca = (e.state as { sevenzProducto?: { flujo: string; i: number } } | null)?.sevenzProducto;
+      if (!marca) return;
+      if (marca.flujo !== flujo) {
+        window.history.back();
+        return;
+      }
+      const destino = pila.current[marca.i];
+      if (destino == null) return;
+      indice.current = marca.i;
+      setError(null);
+      setPaso(destino);
+    }
+    window.addEventListener("popstate", alRetroceder);
+    return () => window.removeEventListener("popstate", alRetroceder);
+  }, [flujo]);
+
+  // ── «CANCELAR» LEAVES THE FLOW, AFTER ASKING ────────────────────────────────────────────────
+  //
+  // Owner's request of 2026-12-13: «En los 4/4 pasos para crear un producto agrega el botón
+  // "Cancelar" con modal de confirmación, mismo patrón para cancelar una venta». On all four
+  // steps (unlike the sale, whose step 1 keeps «Omitir»), and when editing too, since it is the
+  // same screen; there it discards the changes and the product stays as it was.
+  //
+  // IT REWINDS THE WHOLE FLOW to the page it was opened from (the catalogue, the scanner's
+  // «Código nuevo», a product's detail), like the sale. Opened with nothing before it in the
+  // history, there is nowhere to rewind to, so after a moment it goes to the catalogue.
+  //
+  // Not an analytics event of its own: leaving shows in the funnel as the step nobody completed
+  // («Product Step Completed»).
+  const [cancelando, setCancelando] = useState(false);
+  function cancelarFlujo() {
+    setCancelando(false);
+    const ruta = window.location.pathname;
+    window.history.go(-(indice.current + 1));
+    window.setTimeout(() => {
+      if (window.location.pathname === ruta) router.replace("/productos");
+    }, 600);
+  }
 
   // ── «CONTINUAR» VALIDATES ITS OWN SCREEN ─────────────────────────────
   //
@@ -932,7 +1019,36 @@ export function ProductoFlujo({
         onClick={() => (paso === 1 ? salir() : setPaso((p) => (p - 1) as 1 | 2 | 3))}
         label={paso === 1 ? exitLabel : "Volver al paso anterior"}
         soloEnTelefono={false}
+        acciones={
+          <Button
+            type="button"
+            variant="ghost"
+            className="-my-1 -mr-2 h-10"
+            disabled={saving}
+            onClick={() => setCancelando(true)}
+          >
+            Cancelar
+          </Button>
+        }
       />
+      <AlertDialog open={cancelando} onOpenChange={setCancelando}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{editing ? "¿Cancelar los cambios?" : "¿Cancelar este producto?"}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {editing
+                ? "Se pierde lo que cambiaste. El producto queda como estaba."
+                : "Se pierde lo que escribiste. El producto no se guarda."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{editing ? "Seguir editando" : "Seguir creando"}</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={cancelarFlujo}>
+              {editing ? "Descartar cambios" : "Cancelar producto"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <div className="flex flex-col gap-2">
         {/* «EDITAR» LIVES IN THE HEADER ON 4/4 since 2026-11-12, owner's request with the

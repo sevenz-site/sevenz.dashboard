@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { notFound } from "next/navigation";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
-import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
+import { getRequestClient } from "@/lib/supabase/current-user";
 import {
   OrderProductSheet,
   OrderProductRowButton,
@@ -43,6 +43,7 @@ import { getBolivarRates } from "@/lib/products/catalog";
 import type { BolivarRates, PriceTier } from "@/lib/products/price";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { PromoPrice } from "@/components/public/promo-price";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 // ONE ORDER'S PAGE. Deliverable D, reading half.
 //
@@ -59,9 +60,9 @@ export default async function OrdenPage({
 }) {
   const { id } = await params;
   const supabase = await getRequestClient();
-  const user = await getCurrentUser();
+  const ctx = await requirePageContext();
 
-  // `.eq("owner_id", user.id)` EXPLICITLY. The id arrives from the URL, so
+  // `.eq("owner_id", ctx.ownerId)` EXPLICITLY. The id arrives from the URL, so
   // this is not convenience: without it, changing the identifier in the
   // address bar would show another business's order -- a real person's
   // details, with their document number. The RLS policy is the backstop.
@@ -69,7 +70,7 @@ export default async function OrdenPage({
     .from("catalog_orders")
     .select(ORDER_COLUMNS)
     .eq("id", id)
-    .eq("owner_id", user!.id)
+    .eq("owner_id", ctx.ownerId)
     .maybeSingle();
 
   // A read that FAILED and an order that does not exist both leave `order`
@@ -90,14 +91,14 @@ export default async function OrdenPage({
         .is("deleted_at", null)
         .eq("order_id", pedido.id)
         .order("product_name", { ascending: true }),
-      readOwnerCountry(supabase, user!.id),
+      readOwnerCountry(supabase, ctx.ownerId),
       // WHETHER THIS SHOP ALREADY HAS THIS CUSTOMER. Matched by document, the
       // owner's decision of 2026-10-24 -- see `findOrderClient` for why not by
       // phone and not by name. It goes in the same batch and not after it: the
       // card at the top of the screen cannot be drawn without the answer.
       findOrderClient(
         supabase,
-        user!.id,
+        ctx.ownerId,
         pedido.customer_document,
         pedido.customer_document_type,
       ),
@@ -116,9 +117,9 @@ export default async function OrdenPage({
   // montado, así que pedirlo al tocar pondría una espera justo donde se
   // espera una respuesta inmediata.
   const [productosPorId, rateContext] = await Promise.all([
-    readOrderProducts(supabase, user!.id, items),
+    readOrderProducts(supabase, ctx.ownerId, items),
     // Display only: never waits for the BCV fetch (RefreshWait in ensure-fresh.ts).
-    getOwnerRateContext(supabase, user!.id, { refresh: "background" }),
+    getOwnerRateContext(supabase, ctx.ownerId, { refresh: "background" }),
   ]);
 
   // Un negocio colombiano no tiene Bs/COP y no convierte nada: sin tasas, el
@@ -150,7 +151,7 @@ export default async function OrdenPage({
       .from("client_summary")
       .select("balance, balance_usd, balance_eur")
       .eq("client_id", clienteDelPedido.cliente.id)
-      .eq("owner_id", user!.id)
+      .eq("owner_id", ctx.ownerId)
       .maybeSingle();
     if (saldo) {
       if (saldo.balance_usd != null)

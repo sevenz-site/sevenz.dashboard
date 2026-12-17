@@ -6,6 +6,7 @@ import { ProductoFlujo } from "@/components/dashboard/producto-flujo";
 import { ProductFormFromAi } from "@/components/ai-products/product-form-from-ai";
 import { cargarDatosDelFlujo } from "@/lib/products/datos-del-flujo";
 import { normalizeBarcode } from "@/lib/barcodes/normalize";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export const metadata = { title: "Crear producto — Sevenz" };
 
@@ -30,8 +31,9 @@ export default async function NuevoProductoPage({ searchParams }: { searchParams
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
 
-  const datos = await cargarDatosDelFlujo(supabase, user.id);
+  const datos = await cargarDatosDelFlujo(supabase, ctx.ownerId);
 
   // «Crear con AI» (2026-12-13): the same form, filled from a line that was read. Same props,
   // so nothing the plain form does is lost on this door.
@@ -39,7 +41,7 @@ export default async function NuevoProductoPage({ searchParams }: { searchParams
   return (
     <Form
       product={null}
-      ownerId={user.id}
+      ownerId={ctx.ownerId}
       rates={datos.rates}
       defaultCurrency={datos.defaultCurrency}
       overrides={{ retail: {}, wholesale: {} }}

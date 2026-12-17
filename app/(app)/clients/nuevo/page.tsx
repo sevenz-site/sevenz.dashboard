@@ -6,6 +6,7 @@ import { NewClientForm } from "@/components/dashboard/new-client-form";
 import type { OwnerCountry } from "@/lib/types";
 import { getOwnerRateContextResult } from "@/lib/exchange-rate/owner-rate";
 import type { MovementRateContext } from "@/lib/exchange-rate/convert";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export const metadata = { title: "Nuevo cliente — Sevenz" };
 
@@ -29,17 +30,18 @@ export default async function NuevoClientePage() {
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
 
   // EL PAÍS DEL NEGOCIO decide qué letras ofrece el selector de documento:
   // V/E/J en Venezuela, CC/CE/NIT en Colombia (migración 125). Si no se sabe,
   // `DocumentIdInput` no pinta selector — elegir a ciegas guardaría una «V» en
   // la cédula de un colombiano.
-  const { data: owner } = await getOwnerShellRow(supabase, user.id);
+  const { data: owner } = await getOwnerShellRow(supabase, ctx.ownerId);
 
   // THE RATE IS BACK, for the bolívar equivalent under «Deuda antigua» (owner's request of
   // 2026-11-17). It left on 2026-10-18 with the duplicate-account sheet. Same context the
   // abono's amount screen builds; `null` in a Colombian business, which has no bolívares.
-  const resultado = await getOwnerRateContextResult(supabase, user.id);
+  const resultado = await getOwnerRateContextResult(supabase, ctx.ownerId);
   const rateContext: MovementRateContext | null =
     resultado.kind === "ve"
       ? {
@@ -56,7 +58,7 @@ export default async function NuevoClientePage() {
   return (
     <NewClientForm
       ownerCountry={(owner?.country as OwnerCountry | null) ?? null}
-      ownerId={user.id}
+      ownerId={ctx.ownerId}
       rateContext={rateContext}
     />
   );

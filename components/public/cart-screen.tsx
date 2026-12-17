@@ -307,6 +307,7 @@ export function CartScreen({
                           alt=""
                           fill
                           sizes="64px"
+                          fit="list"
                         />
                       ) : (
                         <div className="flex h-full items-center justify-center text-muted-foreground">

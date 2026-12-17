@@ -9,6 +9,7 @@ import { getOwnerRateContext } from "@/lib/exchange-rate/owner-rate";
 import { loadOwnerPromotion } from "@/lib/promotions/owner";
 import type { PriceCurrency } from "@/lib/products/price";
 import type { ClientSummary, OwnerCountry } from "@/lib/types";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export const metadata = { title: "Nueva venta — Sevenz" };
 
@@ -51,6 +52,7 @@ export default async function NuevaVentaPage({
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
 
   // LA LISTA PARA EL BUSCADOR DEL PASO 3, el de pago, que es donde se pregunta
   // a quién le queda debiendo. Mismos filtros que la del «agregar movimiento»
@@ -68,7 +70,7 @@ export default async function NuevaVentaPage({
   const { data: owner } = await supabase
     .from("owners")
     .select("country, low_stock_threshold")
-    .eq("id", user.id)
+    .eq("id", ctx.ownerId)
     .maybeSingle();
   const ownerCountry = (owner?.country as OwnerCountry | null) ?? null;
   // EL UMBRAL VIAJA CON EL PAÍS, en la misma fila que ya se pide. Lo usa el
@@ -86,8 +88,8 @@ export default async function NuevaVentaPage({
   // prohíbe; se llega a él sin elegirlo, con el botón de finalizar.
   const [{ data: comodin }, rateContext, promocion] = await Promise.all([
     // bounded: the walk-in client, one per business.
-    supabase.from("clients").select("id").eq("owner_id", user.id).eq("is_walk_in", true),
-    getOwnerRateContext(supabase, user.id),
+    supabase.from("clients").select("id").eq("owner_id", ctx.ownerId).eq("is_walk_in", true),
+    getOwnerRateContext(supabase, ctx.ownerId),
     // CT-184: the active promotion, shown in the cart; `registrarVenta` charges it again.
     loadOwnerPromotion(supabase),
   ]);
@@ -119,7 +121,7 @@ export default async function NuevaVentaPage({
       .from("products")
       .select("id, published_retail, description, cost, cost_currency, created_at")
       .eq("id", productoId)
-      .eq("owner_id", user.id)
+      .eq("owner_id", ctx.ownerId)
       .is("trashed_at", null)
       .maybeSingle();
     const unidades = Number(cantidad);
@@ -150,7 +152,7 @@ export default async function NuevaVentaPage({
     supabase
       .from("client_summary")
       .select("*", { count: "exact" })
-      .eq("owner_id", user.id)
+      .eq("owner_id", ctx.ownerId)
       .order("name")
       .order("client_id")
       .range(from, to),
@@ -173,7 +175,7 @@ export default async function NuevaVentaPage({
       // puede traer la marca.
       .select("id, name, is_walk_in, is_flagged")
       .eq("id", clienteId)
-      .eq("owner_id", user.id)
+      .eq("owner_id", ctx.ownerId)
       .is("trashed_at", null)
       .maybeSingle();
     // Un id que no es suyo no da error ni explicación: entra como si no
@@ -192,7 +194,7 @@ export default async function NuevaVentaPage({
             esMostrador: data.is_walk_in,
             marcada: data.is_flagged === true,
           }}
-          ownerId={user.id}
+          ownerId={ctx.ownerId}
           ownerCountry={ownerCountry}
           rateContext={rateContext}
           productoInicial={productoInicial}
@@ -208,7 +210,7 @@ export default async function NuevaVentaPage({
       umbralDeStock={umbralDeStock}
       clientes={clientes}
       inicial={null}
-      ownerId={user.id}
+      ownerId={ctx.ownerId}
       ownerCountry={ownerCountry}
       rateContext={rateContext}
       productoInicial={productoInicial}

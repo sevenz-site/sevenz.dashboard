@@ -178,6 +178,10 @@ export const MANIFEST = {
   tables: {
     applied_data_migrations: { via: "none" },
     bcv_exchange_rate_fetches: { via: "none", note: "public BCV rate; owners read it" },
+    // 262 (PL-52): an owner's team and job titles. Read-only for sessions (the
+    // owner reads the team, a member reads their own row); only the server writes.
+    business_job_titles: { via: "owner" },
+    business_members: { via: "owner" },
     catalog_order_items: { via: "order" },
     catalog_orders: { via: "owner" },
     catalog_share_links: { via: "owner" },
@@ -294,6 +298,17 @@ export const MANIFEST = {
   // A function whose exposure in SQL differs from this list fails
   // `qa:attack-coverage`: either the migration is wrong, or this review is.
   definers: {
+    // 262 (PL-52): who this session is for the business. Public on purpose:
+    // 91 policies of role public call them, so anon must be able to run them
+    // (and gets null/false). They only ever answer about the caller.
+    current_owner_id: "public",
+    is_business_owner: "public",
+    member_can: "public",
+    // 262: the same, in one call, for the server's getSessionContext().
+    my_session_context: "owner",
+    // 260 (PL-52): read-only listing of policies, functions and triggers for
+    // the qa suites. Server only.
+    security_inventory: "service",
     admin_asegura_suscripcion: "service",
     admin_bloquear: "service",
     admin_cambiar_plan: "service",
@@ -317,6 +332,9 @@ export const MANIFEST = {
     // replaced direct service-role reads of owners and catalog_orders, which production refuses.
     push_order_notice: "service",
     push_owner_business: "service",
+    // 269 (MS-5): every business with a live push device and its morning figures. Only the
+    // morning-summary cron calls it, with no owner session; a session gets 42501.
+    push_morning_targets: "service",
     // 200: who gets `account_ready`. Only the sign-in and the cron call them.
     account_ready_target: "service",
     account_ready_pending: "service",
@@ -763,6 +781,9 @@ export const MANIFEST = {
   // Routes under app/api and what stops a stranger.
   routes: {
     "/api/cron/exchange-rate": "cron",
+    // The morning summary push (MS-5). Its own secret, PUSH_CRON_SECRET, not CRON_SECRET: the
+    // Supabase clock's pg_net queue keeps the header readable for a while.
+    "/api/cron/push-morning": "cron",
     "/api/cron/rate-health": "cron",
     "/api/cron/storage-cleanup": "cron",
     "/api/cron/whatsapp": "cron",

@@ -33,6 +33,7 @@ import type { LedgerCurrency, Movement } from "@/lib/types";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { IconoVolver } from "@/components/dashboard/screen-chrome";
 import { roundBs } from "@/lib/exchange-rate/format";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export const metadata = { title: "Detalle de transacción — Sevenz" };
 
@@ -89,6 +90,7 @@ export default async function TransaccionPage({
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
 
   // LA PROPIEDAD SE COMPROBA A TRAVÉS DEL CLIENTE, en código y no solo por RLS.
   // Es la regla de `CLAUDE.md` para toda fila que se toca por un id que llega
@@ -109,7 +111,7 @@ export default async function TransaccionPage({
     document_type: string | null;
     whatsapp: string | null;
   } | null;
-  if (!fila || !cliente || cliente.owner_id !== user.id) notFound();
+  if (!fila || !cliente || cliente.owner_id !== ctx.ownerId) notFound();
   const origen = transactionOriginFrom(volver);
   const volverA = backOf(origen, cliente);
   // WHO BOUGHT, owner's request of 2026-12-11 (`datos-del-comprador.tsx`). Not for the counter
@@ -125,7 +127,7 @@ export default async function TransaccionPage({
 
   // ── LA TASA DEL NEGOCIO ──────────────────────────────────────────────
   // Display only: never waits for the BCV fetch (RefreshWait in ensure-fresh.ts).
-  const resultado = await getOwnerRateContextResult(supabase, user.id, { refresh: "background" });
+  const resultado = await getOwnerRateContextResult(supabase, ctx.ownerId, { refresh: "background" });
   const ledger: LedgerDisplay | null =
     resultado.kind === "ve" ? { rate: resultado.context.effectiveRate } : null;
 
@@ -157,7 +159,7 @@ export default async function TransaccionPage({
   const { data: duenoDelUmbral } = await supabase
     .from("owners")
     .select("low_stock_threshold")
-    .eq("id", user.id)
+    .eq("id", ctx.ownerId)
     .maybeSingle();
   const umbralDeStock = duenoDelUmbral?.low_stock_threshold ?? DEFAULT_LOW_STOCK_THRESHOLD;
   // La tasa solo hace falta para valorar una línea SIN costo congelado, cuyo
@@ -198,14 +200,14 @@ export default async function TransaccionPage({
       .from("sales")
       .select("catalog_order_id")
       .eq("id", m.sale_id)
-      .eq("owner_id", user.id)
+      .eq("owner_id", ctx.ownerId)
       .maybeSingle();
     if (!v?.catalog_order_id) return null;
     const { data: o } = await supabase
       .from("catalog_orders")
       .select("created_at, registered_at")
       .eq("id", v.catalog_order_id)
-      .eq("owner_id", user.id)
+      .eq("owner_id", ctx.ownerId)
       .maybeSingle();
     return o ?? null;
   })();

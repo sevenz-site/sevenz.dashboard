@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
 import { CatalogBrandingForm } from "@/components/dashboard/catalog-branding-form";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 // «PERSONALIZAR CATÁLOGO» (CT-170, phase 1). The form and its reasons are in
 // `components/dashboard/catalog-branding-form.tsx`; this page only reads the owner's row.
@@ -18,6 +19,7 @@ export default async function PersonalizarCatalogoPage({
   const fromProfile = (await searchParams).desde === "negocio";
   const user = await getCurrentUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
   const supabase = await getRequestClient();
   const { data: owner, error } = await supabase
     .from("owners")
@@ -26,7 +28,7 @@ export default async function PersonalizarCatalogoPage({
     .select(
       "business_name, logo_path, address, brand_color, catalog_cover_path, catalog_welcome, brand_description, catalog_show_address, whatsapp, catalog_show_whatsapp, catalog_link_kind, catalog_link_url",
     )
-    .eq("id", user.id)
+    .eq("id", ctx.ownerId)
     .single();
 
   if (error || !owner) {
@@ -43,7 +45,7 @@ export default async function PersonalizarCatalogoPage({
 
   return (
     <CatalogBrandingForm
-      ownerId={user.id}
+      ownerId={ctx.ownerId}
       businessName={owner.business_name ?? ""}
       logoPath={owner.logo_path ?? null}
       address={owner.address ?? null}

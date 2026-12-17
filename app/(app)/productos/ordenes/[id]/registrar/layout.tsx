@@ -3,10 +3,11 @@ import type { ReactNode } from "react";
 import { PantallaCuentaPausada } from "@/components/dashboard/cuenta-pausada";
 import { sesionPausada } from "@/lib/cuenta-pausada-server";
 import { OrderPromoProvider } from "@/components/dashboard/order-promo-context";
-import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
+import { getRequestClient } from "@/lib/supabase/current-user";
 import { loadOwnerPromotion } from "@/lib/promotions/owner";
 import { EVERY_CHANNEL, channelsFromRow, type PromotionChannels } from "@/lib/promotions/channels";
 import type { PromoDelPedido } from "@/lib/orders/promo-del-pedido";
+import { getSessionContext } from "@/lib/auth/session-context";
 
 // A blocked account meets the paused-account screen at the door of this flow
 // instead of being refused at its last step (plan of 2026-10-31, phase B).
@@ -36,11 +37,12 @@ export default async function Layout({
 // soft to list prices -- `registrarVenta` decides the money either way.
 async function promoDelPedido(orderId: string): Promise<PromoDelPedido | null> {
   try {
-    const user = await getCurrentUser();
-    if (!user) return null;
+    // Owner-only until phase 2 (D32), like the page below it.
+    const ctx = await getSessionContext();
+    if (!ctx?.isOwner) return null;
     const supabase = await getRequestClient();
     const [{ data: pedido }, { data: items }, hoy] = await Promise.all([
-      supabase.from("catalog_orders").select("id, promotion_id").eq("id", orderId).eq("owner_id", user.id).maybeSingle(),
+      supabase.from("catalog_orders").select("id, promotion_id").eq("id", orderId).eq("owner_id", ctx.ownerId).maybeSingle(),
       supabase.from("catalog_order_items").select("*").eq("order_id", orderId).is("deleted_at", null),
       loadOwnerPromotion(supabase),
     ]);
@@ -52,7 +54,7 @@ async function promoDelPedido(orderId: string): Promise<PromoDelPedido | null> {
         .from("promotions")
         .select("*")
         .eq("id", pedido.promotion_id)
-        .eq("owner_id", user.id)
+        .eq("owner_id", ctx.ownerId)
         .maybeSingle();
       if (pr && "channel_catalog_cash" in pr) canales = channelsFromRow(pr);
     }

@@ -10,6 +10,7 @@ import { getOwnerRateContext } from "@/lib/exchange-rate/owner-rate";
 import { getBolivarRates } from "@/lib/products/catalog";
 import type { BolivarRates } from "@/lib/products/price";
 import { loadOwnerPromotion, ownerPercent } from "@/lib/promotions/owner";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export const metadata = { title: "Producto — Sevenz" };
 
@@ -40,9 +41,10 @@ export default async function ProductoPage({ params }: { params: Promise<{ id: s
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
 
   const [cargado, { data: owner }, { data: catalogLink }, rateContext] = await Promise.all([
-    cargarProductoParaEditar(supabase, user.id, id),
+    cargarProductoParaEditar(supabase, ctx.ownerId, id),
     // `low_stock_threshold` RIDES ALONG with the name instead of taking a
     // query of its own: the chip under the title needs it to know whether
     // this product is running low, and one more column on a row we already
@@ -50,15 +52,15 @@ export default async function ProductoPage({ params }: { params: Promise<{ id: s
     supabase
       .from("owners")
       .select("business_name, low_stock_threshold")
-      .eq("id", user.id)
+      .eq("id", ctx.ownerId)
       .maybeSingle(),
     // EL ENLACE QUE YA TIENE, LEÍDO SIN CREARLO -- misma razón que en
     // `/productos`: acuñar un token por abrir una pantalla pondría al negocio
     // a una URL de distancia de un catálogo que nunca decidió publicar. Crear
     // es cosa del primer «Compartir».
-    supabase.from("catalog_share_links").select("token").eq("owner_id", user.id).maybeSingle(),
+    supabase.from("catalog_share_links").select("token").eq("owner_id", ctx.ownerId).maybeSingle(),
     // Display only: never waits for the BCV fetch (RefreshWait in ensure-fresh.ts).
-    getOwnerRateContext(supabase, user.id, { refresh: "background" }),
+    getOwnerRateContext(supabase, ctx.ownerId, { refresh: "background" }),
   ]);
 
   // Un producto de otro negocio, o uno en la papelera, no existe para esta

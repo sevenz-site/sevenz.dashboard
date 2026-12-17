@@ -33,6 +33,7 @@ import type { ReturnMenuContext } from "@/components/dashboard/producto-mas-menu
 import type { LedgerCurrency, MovementCurrencyCode } from "@/lib/types";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { IconoVolver } from "@/components/dashboard/screen-chrome";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export const metadata = { title: "Detalle de transacción — Sevenz" };
 
@@ -81,6 +82,7 @@ export default async function VentaDeContadoPage({
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
 
   // LA PROPIEDAD, EN CÓDIGO Y NO SOLO POR RLS. Es la regla de `CLAUDE.md` para
   // toda fila que se toca por un id del navegador. `sales` lleva `owner_id`
@@ -101,7 +103,7 @@ export default async function VentaDeContadoPage({
     document_type: string | null;
     whatsapp: string | null;
   } | null;
-  if (!venta || !cliente || venta.owner_id !== user.id) notFound();
+  if (!venta || !cliente || venta.owner_id !== ctx.ownerId) notFound();
   const volverA = backOf(transactionOriginFrom((await searchParams).volver), cliente);
 
   const [lineas, { data: pagosCrudos }] = await Promise.all([
@@ -164,7 +166,7 @@ export default async function VentaDeContadoPage({
 
   // El libro, solo para formatear. Un negocio colombiano no lo necesita.
   // Display only: never waits for the BCV fetch (RefreshWait in ensure-fresh.ts).
-  const resultado = await getOwnerRateContextResult(supabase, user.id, { refresh: "background" });
+  const resultado = await getOwnerRateContextResult(supabase, ctx.ownerId, { refresh: "background" });
   const ledger: LedgerDisplay | null =
     resultado.kind === "ve" ? { rate: resultado.context.effectiveRate } : null;
   const formatear = (n: number) => formatLedgerAmount(n, moneda, ledger).primary;
@@ -179,7 +181,7 @@ export default async function VentaDeContadoPage({
   const { data: duenoDelUmbral } = await supabase
     .from("owners")
     .select("low_stock_threshold")
-    .eq("id", user.id)
+    .eq("id", ctx.ownerId)
     .maybeSingle();
   const umbralDeStock = duenoDelUmbral?.low_stock_threshold ?? DEFAULT_LOW_STOCK_THRESHOLD;
   const ratesParaCosto = ledger ? await getBolivarRates(ledger.rate) : null;
@@ -226,7 +228,7 @@ export default async function VentaDeContadoPage({
           .from("catalog_orders")
           .select("created_at, registered_at")
           .eq("id", venta.catalog_order_id as string)
-          .eq("owner_id", user!.id)
+          .eq("owner_id", ctx.ownerId)
           .maybeSingle()
       ).data ?? null)
     : null;

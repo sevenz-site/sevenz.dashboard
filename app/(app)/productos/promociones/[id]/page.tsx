@@ -13,6 +13,7 @@ import { coveredIds, dayLabel, groupLine } from "@/lib/promotions/rules";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { channelsLine } from "@/lib/promotions/channels";
 import { layawayWords } from "@/lib/layaways/naming";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 // A PROMOTION'S DETAIL (CT-184, frame 9 of `2300:21627`): its state, dates, %, code and how
 // many catalogue orders it has had; «Editar» and «Finalizar promoción». An ended one is
@@ -25,8 +26,9 @@ export default async function PromocionPage({ params }: { params: Promise<{ id: 
   const { id } = await params;
   const user = await getCurrentUser();
   if (!user) redirect("/login");
+  const ctx = await requirePageContext();
   const supabase = await getRequestClient();
-  const [data, { products }] = await Promise.all([loadPromotions(supabase, user.id), loadPromoProducts(supabase, user.id)]);
+  const [data, { products }] = await Promise.all([loadPromotions(supabase, ctx.ownerId), loadPromoProducts(supabase, ctx.ownerId)]);
   const productIds = products.map((x) => x.id);
   const p = data?.rows.find((r) => r.id === id);
   if (!data || !p) notFound();

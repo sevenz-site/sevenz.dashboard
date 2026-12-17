@@ -4,7 +4,7 @@ import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { OrderLineEditForm } from "@/components/dashboard/order-line-edit-form";
 import { productoParaVentaPorId } from "@/app/(app)/ventas/actions";
-import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
+import { getRequestClient } from "@/lib/supabase/current-user";
 import { StockBadge } from "@/components/stock-badge";
 import { loadLowStockThreshold } from "@/lib/products/low-stock-threshold";
 import type { PriceCurrency } from "@/lib/products/price";
@@ -16,6 +16,7 @@ import {
   type CatalogOrderRow,
   type CatalogOrderItemRow,
 } from "@/lib/orders/catalog-orders";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 // «1/2 EDITA PRODUCTO» — frame `1566:13300`, reached from «Editar» on an order
 // line. Its own arrow in the sitemap, labelled «Selecicona "Editar"».
@@ -39,13 +40,13 @@ export default async function EditarLineaPage({
 }) {
   const { id, itemId } = await params;
   const supabase = await getRequestClient();
-  const user = await getCurrentUser();
+  const ctx = await requirePageContext();
 
   const { data: order, error } = await supabase
     .from("catalog_orders")
     .select(ORDER_COLUMNS)
     .eq("id", id)
-    .eq("owner_id", user!.id)
+    .eq("owner_id", ctx.ownerId)
     .maybeSingle();
 
   if (error) console.error("[orders] editar linea:", error.message);
@@ -54,7 +55,7 @@ export default async function EditarLineaPage({
   // El umbral del aviso de existencias, para el chip de debajo del nombre.
   // Va DESPUÉS del `notFound`: una pantalla que no se va a pintar no tiene por
   // qué pagar una consulta.
-  const umbralDeStock = await loadLowStockThreshold(supabase, user!.id);
+  const umbralDeStock = await loadLowStockThreshold(supabase, ctx.ownerId);
   const pedido = order as CatalogOrderRow;
 
   // THE HARD STOP: an order that is already a sale cannot be walked again.

@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { ordenarHistorial } from "@/lib/orden-del-historial";
 import { notFound } from "next/navigation";
-import { getCurrentUser, getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
+import { getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ClientActionsRow } from "@/components/dashboard/client-actions-row";
@@ -47,6 +47,7 @@ import {
   type Movement,
   type OwnerCountry,
 } from "@/lib/types";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 
 export default async function ClientDetailPage({
@@ -65,7 +66,7 @@ export default async function ClientDetailPage({
   // lo único que quedaba de ese camino.
   const { from } = await searchParams;
   const supabase = await getRequestClient();
-  const user = await getCurrentUser();
+  const ctx = await requirePageContext();
 
   const [
     { data: client },
@@ -77,17 +78,17 @@ export default async function ClientDetailPage({
     { data: cargosAbiertos, error: cargosError },
   ] =
     await Promise.all([
-      supabase.from("clients").select("*").eq("id", id).eq("owner_id", user!.id).maybeSingle(),
+      supabase.from("clients").select("*").eq("id", id).eq("owner_id", ctx.ownerId).maybeSingle(),
       // client_summary_all, not client_summary: this page is reached by id,
       // including from the Papelera, and a hidden client whose balance
       // silently rendered as $0 here would be worse than not opening at all.
       // The filtered view stays the default everywhere a client is *listed*.
       supabase.from("client_summary_all").select("*").eq("client_id", id).maybeSingle(),
       // Display only: never waits for the BCV fetch (RefreshWait in ensure-fresh.ts).
-      getOwnerRateContext(supabase, user!.id, { refresh: "background" }),
+      getOwnerRateContext(supabase, ctx.ownerId, { refresh: "background" }),
       // getOwnerRateContext reads owners.country too, but discards it for a CO
       // owner. Asking again here is cheaper than widening its contract.
-      getOwnerShellRow(supabase, user!.id),
+      getOwnerShellRow(supabase, ctx.ownerId),
       // Si el TELEFONO de este cliente ya acepta avisos -- no la ficha. Decide
       // si el formulario de movimiento ensena la casilla del permiso o solo la
       // linea de estado (MS-34).
@@ -134,7 +135,7 @@ export default async function ClientDetailPage({
   // rendirse: un parpadeo de red no debería taparle la pantalla a nadie. Y si
   // tampoco así, deja constancia de que este aviso apareció.
   const ownerCountry =
-    (ownerRow?.country as OwnerCountry | undefined) ?? (await readOwnerCountry(supabase, user!.id));
+    (ownerRow?.country as OwnerCountry | undefined) ?? (await readOwnerCountry(supabase, ctx.ownerId));
   if (!ownerCountry) return <OwnerUnavailableDialog />;
 
   const rateContext: MovementRateContext | null = ownerRate
@@ -281,7 +282,7 @@ export default async function ClientDetailPage({
         // means on this page.
         owesMoney={rateContext ? balanceUsd > 0 || balanceEur > 0 : balance > 0}
         hasMovements={(movementCount ?? 0) > 0}
-        ownerId={user!.id}
+        ownerId={ctx.ownerId}
         // LOS DOS BOTONES VIAJAN A LA CABECERA (2026-10-18, mockup del dueño):
         // «cuando se haga scrolldown solo se vea el header oscuro más los
         // botones de registrar abono y fiado». Debajo no se podían pegar — un
@@ -381,7 +382,7 @@ export default async function ClientDetailPage({
       {/* «APARTADOS», UNDER THE BALANCE CARDS (frame 5, CT-186 stage 5). Streamed: the rest of
           the profile does not wait for it. Draws nothing when the client has no live layaway. */}
       <Suspense fallback={null}>
-        <ApartadosDelCliente clientId={id} ownerId={user!.id} country={ownerCountry} />
+        <ApartadosDelCliente clientId={id} ownerId={ctx.ownerId} country={ownerCountry} />
       </Suspense>
 
       <div className="rounded-lg border bg-muted/30 px-3 py-2">

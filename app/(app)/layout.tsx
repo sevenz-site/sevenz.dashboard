@@ -33,6 +33,7 @@ import { getBarcodeSettings } from "@/lib/barcodes/setting-server";
 import { BarcodeScannerProvider } from "@/components/barcode/scanner-provider";
 import { hasUnreadAssistantNote } from "@/lib/reports/assistant/unread";
 import { UnreadReportProvider } from "@/components/dashboard/unread-report-context";
+import { requirePageContext } from "@/lib/auth/session-context";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   if (!isSupabaseConfigured()) {
@@ -45,16 +46,19 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   if (!user) {
     redirect("/login");
   }
+  // PL-52 (D32): every screen of the app is the owner's until phase 2 gives
+  // each one its permission. This is the door for all of them at once.
+  const ctx = await requirePageContext();
 
   // The proxy already ran today's refresh on the first page visit of the day
   // and left this cookie; see lib/stock-alerts-day.ts for when it did not.
   const stockAlertsDue =
-    (await cookies()).get(STOCK_ALERTS_DAY_COOKIE)?.value !== stockAlertsDayValue(user.id);
+    (await cookies()).get(STOCK_ALERTS_DAY_COOKIE)?.value !== stockAlertsDayValue(ctx.ownerId);
 
   const [{ data: owner }, unreadCount, importUsage, motivo, mustReset, barcodes, reportUnread] = await Promise.all([
     // Shared with the page and the rate helpers through React cache(): one
     // `owners` read per request instead of one per caller.
-    getOwnerShellRow(supabase, user.id),
+    getOwnerShellRow(supabase, ctx.ownerId),
     // Today's inventory notices (CT-162) before counting, so a product still
     // low since yesterday puts its notice in the badge on the first load of
     // the day. Chained, not parallel: the count has to see the new row.
@@ -62,22 +66,22 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     // the count takes the user already validated above instead of asking Auth
     // again through the server action.
     (stockAlertsDue ? refreshStockAlerts(supabase) : Promise.resolve()).then(() =>
-      countUnreadNotifications(supabase, user.id),
+      countUnreadNotifications(supabase, ctx.ownerId),
     ),
-    getImportUsageForOwner(supabase, user.id),
+    getImportUsageForOwner(supabase, ctx.ownerId),
     // Si la cuenta esta pausada. Va en el layout y no en la cartera porque
     // el aviso tiene que salir se entre por donde se entre, y porque desde
     // aqui lo ve cualquier pantalla que rechace una escritura.
-    motivoDeBloqueo(supabase, user.id),
+    motivoDeBloqueo(supabase, ctx.ownerId),
     // After «No fui yo» (C2 of PL-22): the whole app is replaced by one screen until the
     // password changes. In the layout and not a redirect because /login bounces a signed-in
     // visitor back to /dashboard. A read of one boolean, through `my_security_state`.
     mustResetPassword(supabase),
     // CT-182: whether the scan button, the code field and the gun's sheets are on.
-    getBarcodeSettings(supabase, user.id),
+    getBarcodeSettings(supabase, ctx.ownerId),
     // The red dot on «Reportes» (2026-11-25): two one-row reads. See
     // lib/reports/assistant/unread.ts.
-    hasUnreadAssistantNote(supabase, user.id),
+    hasUnreadAssistantNote(supabase, ctx.ownerId),
   ]);
 
   if (mustReset) {
@@ -91,7 +95,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <CreateWithAiProvider>
     <SearchFocusProvider>
     <RevisionEnCursoProvider>
-      <MixpanelIdentify ownerId={user.id} email={user.email ?? ""} plan={owner?.plan ?? "free"} />
+      <MixpanelIdentify ownerId={ctx.ownerId} email={user.email ?? ""} plan={owner?.plan ?? "free"} />
       {/* MS-5: the till sound when a new-order push arrives with the app on screen. */}
       <PushCashSound />
       <TourProvider active={!owner?.onboarding_completed_at}>
@@ -102,7 +106,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               for every screen, switch or no switch. */}
           <BarcodeScannerProvider
             enabled={barcodes.enabled}
-            ownerId={user.id}
+            ownerId={ctx.ownerId}
             lowStockThreshold={barcodes.lowStockThreshold}
           >
           {/* THE SIDEBAR OPENS AS IT WAS LEFT (web proposal of 2026-11-29, frame 7). The provider
