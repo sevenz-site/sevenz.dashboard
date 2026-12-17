@@ -29,6 +29,7 @@ export function CurrencySheet({
   opciones,
   seleccionada,
   onSeleccionar,
+  onContinuar,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -36,6 +37,10 @@ export function CurrencySheet({
   opciones: { currency: PriceCurrency; subtotal: number }[];
   seleccionada: PriceCurrency;
   onSeleccionar: (c: PriceCurrency) => void;
+  // CHOOSING THE CURRENCY A PRODUCT ENTERS THE CART IN (owner's request of 2026-12-17: «Al
+  // tocarlo se debe mostrar modal preguntándo en qué moneda lo va a agregar»). The row picks,
+  // «Continuar» adds. Without it «Continuar» only closes, as in the cart's «Cambiar moneda».
+  onContinuar?: () => void;
 }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -86,7 +91,7 @@ export function CurrencySheet({
             })}
           </div>
 
-          <Button type="button" className="h-10 w-full" onClick={() => onOpenChange(false)}>
+          <Button type="button" className="h-10 w-full" onClick={() => (onContinuar ? onContinuar() : onOpenChange(false))}>
             Continuar
           </Button>
         </div>
