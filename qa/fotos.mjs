@@ -516,18 +516,19 @@ try {
     conUrlDeFoto.length ? `la dibujan a mano: ${conUrlDeFoto.join(", ")}` : `ajuste «${ajuste}», al final: ${alFinal}`,
   );
   // The owner's 2026-12-09 decision, «Llena solo en tarjetas» and «Igual en las dos caras»: the
-  // photo fills only the cards of these four grids. A fifth screen passing `fit="card"` would
-  // crop a photo the owner chose to keep whole, so the list is exact, not a minimum.
+  // photo fills only the cards of these grids. A screen passing `fit="card"` that is not one of
+  // them would crop a photo the owner chose to keep whole, so the list is exact, not a minimum.
+  // Three since 2026-12-17: the sale's «1/4 Producto» became a list of rows (frame `2703:22670`)
+  // and its photo moved to `fit="list"`, below.
   const tarjetas = [
     "app/c/[token]/page.tsx",
     "components/dashboard/catalog-table.tsx",
-    "components/dashboard/paso-producto.tsx",
     "components/public/catalog-strip.tsx",
   ];
   const conTarjeta = fuentes.filter((f) => codigo(f).includes('fit="card"')).sort();
   const ajusteTarjeta = codigo("components/product-photo.tsx").match(/PRODUCT_CARD_FIT = "([^"]*)"/)?.[1] ?? "";
   check(
-    "8e. la foto llena el cuadro solo en las tarjetas de las cuatro cuadrículas, en las dos caras",
+    "8e. la foto llena el cuadro solo en las tarjetas de las tres cuadrículas, en las dos caras",
     JSON.stringify(conTarjeta) === JSON.stringify(tarjetas) && /\bobject-cover\b/.test(ajusteTarjeta),
     `con fit="card": ${conTarjeta.join(", ") || "ninguna"} · ajuste «${ajusteTarjeta}»`,
   );
@@ -540,6 +541,7 @@ try {
     "components/dashboard/nueva-venta.tsx",
     "components/dashboard/order-product-card.tsx",
     "components/dashboard/order-product-sheet.tsx",
+    "components/dashboard/paso-producto.tsx",
     "components/dashboard/promotion-wizard.tsx",
     "components/dashboard/reportes-aviso-sheet.tsx",
     "components/dashboard/reportes-productos-sheet.tsx",

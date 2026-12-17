@@ -22,6 +22,7 @@ import {
   ChevronRight,
   ImageOff,
   Minus,
+  MoreVertical,
   Plus,
   Trash2,
 } from "lucide-react";
@@ -47,7 +48,15 @@ import { conHoy, formatBs } from "@/lib/exchange-rate/format";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ClientResultList } from "@/components/dashboard/client-result-list";
 import { StickyActions } from "@/components/dashboard/sticky-actions";
-import { PasoProducto, type LineaVenta } from "@/components/dashboard/paso-producto";
+import { CrearProductoParaVenta, PasoProducto, type LineaVenta } from "@/components/dashboard/paso-producto";
+import { ProductSheet } from "@/components/dashboard/product-sheet";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import type { ProductoParaVenta } from "@/app/(app)/ventas/actions";
 import { montoValido, PasoMonto, type MontoTecleado } from "@/components/dashboard/paso-monto";
 import { SaleScanner } from "@/components/barcode/sale-scanner";
 import { lineaParaProducto } from "@/lib/barcodes/sale-line";
@@ -121,12 +130,12 @@ const QuickProductSheet = dynamic(
 );
 import type { OwnerRateContext } from "@/lib/exchange-rate/owner-rate";
 import type { LedgerDisplay } from "@/lib/exchange-rate/movement-display";
-import { ScreenTitle } from "@/components/dashboard/screen-chrome";
+import { IconoVolver, ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { NOMBRE, PagoCampos, type Registro } from "@/components/dashboard/pago-campos";
 import { PromoChip, PromoPrice } from "@/components/public/promo-price";
-import { priceToday, type OwnerPromotion } from "@/lib/promotions/owner";
-import { creditLeavesNothing, modeOf, onlyMode, onlyModeNote, type PaymentMode } from "@/lib/promotions/channels";
+import { ownerPercent, priceToday, type OwnerPromotion } from "@/lib/promotions/owner";
+import { creditLeavesNothing, modeOf, onlyMode, onlyModeNote, reaches, type PaymentMode } from "@/lib/promotions/channels";
 import { foldForSearch } from "@/lib/search/fold";
 import {
   LayawayPaymentFields,
@@ -276,6 +285,16 @@ export function NuevaVenta({
   const [cliente, setCliente] = useState<Elegido | null>(inicial);
   const [lineas, setLineas] = useState<LineaVenta[]>([]);
   const [catalogo, setCatalogo] = useState<ProductosParaVenta | null>(null);
+  // THE HEADER'S «BUSCAR PRODUCTO», on steps 1/4 and 2/4 (frames `2703:22670` and `2703:23105`,
+  // 2026-12-17). The text belongs to the step it was typed on: moving to another step, by any door
+  // (a tap on a product, the arrow, the phone's back button), starts that step with the box empty.
+  // On 1/4 it filters the list; on 2/4 the results show in place of the cart (owner's answer of
+  // 2026-12-17, «Los resultados salen ahí mismo en el carrito»), and a tap adds and shows the cart.
+  const [busquedaDelPaso, setBusquedaDelPaso] = useState<{ paso: number; texto: string }>({ paso: 1, texto: "" });
+  const busqueda = busquedaDelPaso.paso === paso ? busquedaDelPaso.texto : "";
+  const buscarProducto = (texto: string) => setBusquedaDelPaso({ paso, texto });
+  // The header's «Crear» (the quick product sheet), open.
+  const [creandoProducto, setCreandoProducto] = useState(false);
 
   // CT-182: A SALE OPENED BY THE SCANNER starts on the cart with the scanned product. Its
   // rates and currencies come with that product's own fetch and are kept apart from
@@ -370,6 +389,15 @@ export function NuevaVenta({
     if (distintas.size > 0) {
       setRegistros((xs) => Object.fromEntries(Object.entries(xs).filter(([c]) => !distintas.has(c as PriceCurrency))));
     }
+  }
+
+  // A PRODUCT IN, AND THE CART ON SCREEN with the search box empty. From 1/4 this moves to 2/4
+  // (whose box starts empty by itself); from the cart's own search it clears the search.
+  function agregarYVerCarrito(l: LineaVenta) {
+    volverAProductos();
+    setLineas((xs) => agregar(xs, l));
+    setBusquedaDelPaso({ paso: 2, texto: "" });
+    setPaso(2);
   }
 
   // BACK TO PRODUCTS: whatever was agreed to pay was about the typed amounts.
@@ -582,6 +610,9 @@ export function NuevaVenta({
   // are cards: the cards, then «Registrar pago» of one currency (`cobrando`).
   const pasoEnPantalla =
     paso === 4 ? pasos : paso === 3 && conTarjetas && cobrando ? 4 : paso;
+  // Steps 1/4 and 2/4 of a sale WITH products: the header with the search box (2026-12-17). A sale
+  // that skipped the product has «Monto» as its step 2, which keeps the arrow and «Cancelar».
+  const cabeceraDeProducto = paso === 1 || (paso === 2 && !sinProducto);
 
   // ── THE PHONE'S BACK BUTTON GOES BACK ONE STEP, AND STAYS IN THE FLOW ───────────────────────
   //
@@ -945,51 +976,6 @@ export function NuevaVenta({
   }
 
 
-  // A PRODUCT EDITED FROM ITS DETAIL (2026-11-26) RE-PRICES ITS LINES ALREADY IN THE CART.
-  // Rebuilt from the saved row, never from what was typed, as the cart's own «Editar» does
-  // (`alEditar` in `PasoCarrito`): the quantities stay, the currency moves to the first one the
-  // product still offers, and lines that end up equal are merged. A product not in the cart
-  // changes nothing here; the grid refreshes itself.
-  async function reprecioDeLineas(productId: string) {
-    if (!lineas.some((l) => l.productId === productId)) return;
-    for (let intento = 0; intento < 2; intento++) {
-      try {
-        const r = await productoParaVentaPorId(productId);
-        const nuevo = r.productos.find((x) => x.id === productId);
-        if (!nuevo) break;
-        setLineas((xs) =>
-          xs
-            .map((l) => {
-              if (l.productId !== productId) return l;
-              const unidades = Math.max(l.quantity, cantidadMinima(nuevo.producto));
-              const escalon = escalonParaCantidad(nuevo.producto, unidades);
-              const bloque = escalon === "wholesale" ? nuevo.producto.wholesale : nuevo.producto.retail;
-              const ofrecidas = monedasDelBloque(bloque ?? null, r.rates).filter((c) =>
-                r.monedasDelLibro.includes(c),
-              );
-              return {
-                ...l,
-                name: nuevo.name,
-                unit: nuevo.unit,
-                photoPath: nuevo.photoPath,
-                producto: nuevo.producto,
-                quantity: unidades,
-                currency: ofrecidas.includes(l.currency) ? l.currency : ofrecidas[0] ?? l.currency,
-              } satisfies LineaVenta;
-            })
-            .reduce<LineaVenta[]>((acc, l) => agregar(acc, l), []),
-        );
-        return;
-      } catch (e) {
-        console.error("[NuevaVenta] re-price edited product:", e);
-        if (intento === 0) await new Promise((ok) => setTimeout(ok, 1500));
-      }
-    }
-    // Said plainly, as in the cart: the worst case is charging the old price without knowing.
-    toast.error(
-      "Guardamos los cambios del producto, pero el carrito sigue con los datos anteriores. Quítalo y agrégalo de nuevo.",
-    );
-  }
   return (
     // SIN `p-4` PROPIO, desde el 2026-10-18. `AppMain` ya envuelve toda
     // pantalla en 16px; este añadía otros 16 encima y el flujo entero salía
@@ -1008,31 +994,65 @@ export function NuevaVenta({
 
           Y la flecha RETROCEDE UN PASO, no navega: es la diferencia entre
           corregir el carrito y perderlo entero. */}
-      <ScreenBackRow
-        soloEnTelefono={false}
-        onClick={() =>
-          paso === 1
-            ? router.back()
-            : // From «Registrar pago» the arrow goes back to the «Pago» cards, with nothing saved.
-              // Without cards, «Registrar pago» IS step 3 and the arrow goes to the cart.
-              paso === 3 && cobrando && conTarjetas
+      {/* STEPS 1/4 AND 2/4: THE ARROW, «BUSCAR PRODUCTO» AND «CREAR» IN ONE ROW (frames
+          `2703:22670` and `2703:23105`, owner's request of 2026-12-17). The box searches from the
+          cart too, so the cart has no «Agregar más productos» and no «Cancelar» any more (the
+          owner's «Se quita» and «Se elimina solo de estos frames», same day): «Cancelar» stays on
+          the steps after the cart, with its confirmation.
+
+          The arrow still GOES BACK ONE STEP and does not navigate, except on 1/4 where there is
+          no step before. With a search typed on the cart it first clears the search, which is
+          the screen the shopkeeper came from. */}
+      {cabeceraDeProducto ? (
+        <ScreenBackRow soloEnTelefono={false}>
+          <div className="-mx-2 flex w-full min-w-0 items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-8 shrink-0"
+              aria-label="Volver"
+              onClick={() =>
+                paso === 1 ? router.back() : busqueda !== "" ? buscarProducto("") : setPaso(1)
+              }
+            >
+              <IconoVolver className="text-primary" />
+            </Button>
+            <div className="min-w-0 flex-1">
+              <SearchField value={busqueda} onChange={buscarProducto} placeholder="Buscar producto" />
+            </div>
+            {/* DISABLED UNTIL THE CURRENCIES ARE KNOWN: the sheet offers the business's
+                currencies, and opened before them (a fast tap on a slow signal) it offered an
+                empty list and saved the product in dollars. */}
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-10 shrink-0 px-2.5"
+              disabled={monedasDelLibro.length === 0}
+              onClick={() => setCreandoProducto(true)}
+            >
+              Crear
+              <Plus className="size-6" aria-hidden="true" />
+            </Button>
+          </div>
+        </ScreenBackRow>
+      ) : (
+        <ScreenBackRow
+          soloEnTelefono={false}
+          onClick={() =>
+            // From «Registrar pago» the arrow goes back to the «Pago» cards, with nothing saved.
+            // Without cards, «Registrar pago» IS step 3 and the arrow goes to the cart.
+            paso === 3 && cobrando && conTarjetas
               ? setCobrando(null)
               : (setCobrando(null), setPaso((p) => (p - 1) as 1 | 2 | 3))
-        }
-        // ONLY WITH AN EMPTY CART: with products in it, skipping them would throw them away
-        // without a word.
-        acciones={
-          paso === 1 && lineas.length === 0 ? (
-            <Button type="button" variant="ghost" className="-my-1 -mr-2 h-10" onClick={omitirProductos}>
-              Omitir
-            </Button>
-          ) : pasoEnPantalla > 1 ? (
+          }
+          acciones={
             <Button type="button" variant="ghost" className="-my-1 -mr-2 h-10" onClick={() => setCancelando(true)}>
               Cancelar
             </Button>
-          ) : null
-        }
-      />
+          }
+        />
+      )}
       <AlertDialog open={cancelando} onOpenChange={setCancelando}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -1065,7 +1085,9 @@ export function NuevaVenta({
           «Continuar con venta» de la pantalla de cliente nuevo— ya lo trae
           puesto y no ve la pregunta en ningún momento. */}
       <div className="flex flex-col gap-2">
-        <ScreenTitle>Nueva venta</ScreenTitle>
+        {/* NO TITLE ON 1/4 AND 2/4 since 2026-12-17: the frames put the search box where the
+            title was (owner, «Se quita»). The steps after the cart keep it. */}
+        {cabeceraDeProducto ? null : <ScreenTitle>Nueva venta</ScreenTitle>}
         <p className="text-sm text-muted-foreground">
           {pasoEnPantalla}/{pasos} {nombresDePasos[pasoEnPantalla - 1]}
         </p>
@@ -1098,23 +1120,69 @@ export function NuevaVenta({
           volverAProductos();
           setPaso(2);
         }}
+        // CLEAR OF THE BAR UNDER IT: «Continuar sin producto» on 1/4 (about 92px with the safe
+        // area's 40) and the total with «Ir a pago» on 2/4 (about 124px).
+        fabClassName={
+          paso === 2 && busqueda.trim() === ""
+            ? "bottom-[calc(env(safe-area-inset-bottom)+8.5rem)]"
+            : "bottom-[calc(env(safe-area-inset-bottom)+6.5rem)]"
+        }
       />
 
-      {paso === 1 ? (
+      {/* 1/4, AND THE CART'S SEARCH. A tap on a product puts it in and lands on the cart (owner,
+          2026-12-17: «Al seleccionar un producto, se redirigirá automáticamente al carrito»); from
+          the cart's search it shows the cart again with the product in it. */}
+      {paso === 1 || (paso === 2 && !sinProducto && busqueda.trim() !== "") ? (
         <PasoProducto
+          key={paso}
           catalogo={catalogo}
           onCatalogo={setCatalogo}
           lineas={lineas}
+          query={busqueda}
+          onQuery={buscarProducto}
           onAgregar={(l, via) => {
             track("Sale Product Added", { ...contexto, added_via: via, cart_lines: agregar(lineas, l).length });
-            volverAProductos();
-            setLineas((xs) => agregar(xs, l));
+            agregarYVerCarrito(l);
           }}
-          onIrAlCarrito={() => setPaso(2)}
+          onIrAlCarrito={paso === 1 ? () => setPaso(2) : undefined}
           ownerId={ownerId}
           umbralDeStock={umbralDeStock}
-          onProductoEditado={(productId) => void reprecioDeLineas(productId)}
           promocion={promocion}
+        />
+      ) : null}
+      {/* ROOM FOR THE SCAN BUTTON UNDER THE PAGER (phone only, like the button). The owner let it
+          cover rows (2026-12-17, «Está bien»), which scroll out from under it; the pager is the
+          list's last control and cannot scroll further. Measured at 375px on 2026-12-17 with the
+          page scrolled to the end: «Siguiente» ran 12px under the button with the cart pill on
+          screen. With no bar under the list (the cart's search) the list ends lower, so more. */}
+      {paso === 1 || (paso === 2 && !sinProducto && busqueda.trim() !== "") ? (
+        <div aria-hidden="true" className={cn("md:hidden", paso === 1 ? "h-24" : "h-40")} />
+      ) : null}
+
+      {/* «CONTINUAR SIN PRODUCTO», where «Omitir» was in the header until 2026-12-17 (frame
+          `2703:22670`). Only with the cart empty (owner: «El botón debe verse sólo cuando no hay
+          producto seleccionado»): with products in it, skipping them would throw them away. */}
+      {paso === 1 && lineas.length === 0 ? (
+        <StickyActions>
+          <div className="flex justify-end">
+            <Button type="button" variant="ghost" className="h-auto px-1 py-1.5 text-sm font-normal" onClick={omitirProductos}>
+              Continuar sin producto
+              <ChevronRight className="size-5" aria-hidden="true" />
+            </Button>
+          </div>
+        </StickyActions>
+      ) : null}
+
+      {creandoProducto ? (
+        <CrearProductoParaVenta
+          ownerId={ownerId}
+          monedas={monedasDelLibro}
+          onCerrar={() => setCreandoProducto(false)}
+          onCreado={() => {}}
+          onAgregar={(l) => {
+            track("Sale Product Added", { ...contexto, added_via: "quick_create", cart_lines: agregar(lineas, l).length });
+            agregarYVerCarrito(l);
+          }}
         />
       ) : null}
 
@@ -1142,7 +1210,7 @@ export function NuevaVenta({
         />
       ) : null}
 
-      {paso === 2 && !sinProducto ? (
+      {paso === 2 && !sinProducto && busqueda.trim() === "" ? (
         <PasoCarrito
           lineas={lineas}
           resaltado={resaltado?.productId ?? null}
@@ -1152,6 +1220,8 @@ export function NuevaVenta({
           onCambiar={setLineas}
           promocion={promocion}
           onSeguirComprando={() => setPaso(1)}
+          totales={total}
+          umbralDeStock={umbralDeStock}
           onIrAPago={() => {
             track("Sale Cart Confirmed", {
               ...contexto,
@@ -1380,9 +1450,15 @@ function PasoCarrito({
   onCambiar,
   onSeguirComprando,
   onIrAPago,
+  totales,
+  umbralDeStock,
   promocion = null,
 }: {
   promocion?: OwnerPromotion | null;
+  /** One total per currency, the same `totalesPorMoneda` the payment step charges. */
+  totales: { currency: PriceCurrency; amount: number }[];
+  /** For the stock chip of «Ver producto». */
+  umbralDeStock: number;
   lineas: LineaVenta[];
   // CT-182: the product a scan just added a unit to; its line is lit for a moment.
   resaltado?: string | null;
@@ -1425,6 +1501,29 @@ function PasoCarrito({
     setEditando(null);
     setDelCatalogo(null);
   }
+  // ⋮ → «VER PRODUCTO» (owner's request of 2026-12-17): the product sheet the list used to open
+  // before adding, read again from the server because a line carries the prices but not the
+  // stock or the description. Opened to look: no «Agregar», its «Editar» is the line's.
+  const [viendo, setViendo] = useState<{ indice: number; ficha: ProductoParaVenta } | null>(null);
+  const [abriendoFicha, startAbriendoFicha] = useTransition();
+  function verProducto(indice: number, productId: string) {
+    startAbriendoFicha(async () => {
+      try {
+        const r = await productoParaVentaPorId(productId);
+        const ficha = r.productos.find((x) => x.id === productId);
+        if (!ficha) {
+          toast.error("Este producto ya no está en tu catálogo.");
+          return;
+        }
+        setViendo({ indice, ficha });
+      } catch (e) {
+        console.error("[PasoCarrito] view product:", e);
+        toast.error("No pudimos abrir el producto. Revisa tu conexión e intenta de nuevo.");
+      }
+    });
+  }
+  const editarLinea = (i: number, l: LineaVenta) =>
+    l.creadoEnVenta ? setEditando(i) : editarDelCatalogo(i, l.productId);
 
   // AFTER SAVING, EVERY LINE OF THAT PRODUCT IS REBUILT FROM THE SAVED ROW, never from what
   // was typed: the cart prices from the product's whole block (tiers, pinned prices), the
@@ -1488,16 +1587,9 @@ function PasoCarrito({
 
   return (
     <div className="flex flex-1 flex-col gap-4">
-      {/* «AGREGAR MÁS PRODUCTOS», above the lines (owner's request of 2026-11-26, placed
-          where he circled: between the progress bar and the first card). It goes back to
-          1/4, the same as the back arrow. The style is step 1's «Agregar producto» (outline,
-          40 tall, full width, the «+»), but NOT its text: that one creates a new product,
-          and two buttons with the same words doing different things was put to the owner,
-          who chose «Agregar más productos» that day. */}
-      <Button type="button" variant="outline" className="h-10 w-full" onClick={onSeguirComprando}>
-        <Plus className="size-5" aria-hidden="true" />
-        Agregar más productos
-      </Button>
+      {/* NO «AGREGAR MÁS PRODUCTOS» SINCE 2026-12-17: it sat above the lines from 2026-11-26 and
+          went back to 1/4. The header's «Buscar producto» now finds the next product from here,
+          and the arrow still goes back to 1/4 (owner, «Se quita»). */}
       {lineas.map((l, i) => (
         <TarjetaDeLinea
           key={`${l.productId}-${l.currency}`}
@@ -1509,15 +1601,35 @@ function PasoCarrito({
           onCantidad={(q) => onCambiar(lineas.map((x, j) => (j === i ? { ...x, quantity: q } : x)))}
           onMoneda={(c) => onCambiar(lineas.map((x, j) => (j === i ? { ...x, currency: c } : x)))}
           onQuitar={() => onCambiar(lineas.filter((_, j) => j !== i))}
-          onEditar={
-            l.creadoEnVenta
-              ? () => setEditando(i)
-              : abriendo
-                ? undefined
-                : () => editarDelCatalogo(i, l.productId)
-          }
+          onEditar={l.creadoEnVenta || !abriendo ? () => editarLinea(i, l) : undefined}
+          onVer={abriendoFicha ? undefined : () => verProducto(i, l.productId)}
         />
       ))}
+      {viendo ? (
+        <ProductSheet
+          key={viendo.ficha.id}
+          open
+          onOpenChange={(abierto: boolean) => !abierto && setViendo(null)}
+          producto={viendo.ficha}
+          rates={rates}
+          monedasPermitidas={monedasDelLibro}
+          umbralDeStock={umbralDeStock}
+          promoPercent={
+            promocion && reaches(promocion.channels, "sale")
+              ? {
+                  retail: ownerPercent(promocion, viendo.ficha.id, "retail"),
+                  wholesale: ownerPercent(promocion, viendo.ficha.id, "wholesale"),
+                }
+              : undefined
+          }
+          onEditar={() => {
+            const i = viendo.indice;
+            setViendo(null);
+            const l = lineas[i];
+            if (l) editarLinea(i, l);
+          }}
+        />
+      ) : null}
 
       {/* MOUNTED ONLY WHILE EDITING, like the create sheet: Radix leaves a closed sheet in
           the DOM, and its own `useState` would reopen with the previous product's fields. */}
@@ -1584,11 +1696,32 @@ function PasoCarrito({
           subtotal con su bandera, y la pantalla de pago abre con una tarjeta
           por moneda y su total. Ponerlo aquí además sería la misma cifra dicha
           dos veces, y la primera —sin el contexto del cobro— no decide nada. */}
+      {/* «TOTAL» BESIDE «IR A PAGO» (frame `2703:23105`, 2026-12-17). Until then the cart had no
+          total, each line carrying its subtotal. One figure per currency and never one sum:
+          dollars and euros are two ledgers. The first currency large, the others under it, as
+          the frame draws them. */}
       <StickyActions>
-        <Button type="button" className="h-10 w-full" onClick={onIrAPago}>
-          <Banknote className="size-6" aria-hidden="true" />
-          Ir a pago
-        </Button>
+        <div className="flex items-center gap-4">
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="text-sm font-medium text-muted-foreground">Total</span>
+            {totales.map((t, i) => (
+              <span
+                key={t.currency}
+                className={cn(
+                  "flex items-center gap-1 tabular-nums",
+                  i === 0 ? "text-2xl leading-8 font-semibold" : "text-sm",
+                )}
+              >
+                <CurrencyFlagIcon currency={t.currency} className="size-4 shrink-0" />
+                {formatPriceAmount(t.amount, t.currency)}
+              </span>
+            ))}
+          </div>
+          <Button type="button" className="h-10 flex-1" onClick={onIrAPago}>
+            <Banknote className="size-6" aria-hidden="true" />
+            Ir a pago
+          </Button>
+        </div>
       </StickyActions>
     </div>
   );
@@ -1604,9 +1737,12 @@ function TarjetaDeLinea({
   onMoneda,
   onQuitar,
   onEditar,
+  onVer,
   promocion = null,
 }: {
   promocion?: OwnerPromotion | null;
+  /** ⋮ → «Ver producto». Absent while the sheet is being read. */
+  onVer?: () => void;
   linea: LineaVenta;
   resaltada?: boolean;
   rates: BolivarRates | null;
@@ -1768,9 +1904,9 @@ function TarjetaDeLinea({
         </span>
       </div>
 
-      <div className="flex items-center justify-between gap-2 p-2">
-        <span className="text-sm">Subtotal</span>
-        <span className="flex min-w-0 flex-wrap items-center gap-1">
+      <div className="flex items-center justify-between gap-2 py-2 pl-2">
+        <span className="flex min-w-0 flex-wrap items-center gap-1 text-sm">
+          Subtotal:
           {/* THE DISCOUNT IS SEEN (CLAUDE.md, «Todo descuento se ve»): its chip, the subtotal
               and the subtotal before it, struck. */}
           {conPromo?.percent ? <PromoChip percent={conPromo.percent} /> : null}
@@ -1779,48 +1915,51 @@ function TarjetaDeLinea({
               conPromo?.listPrice != null ? formatPriceAmount(conPromo.listPrice * linea.quantity, linea.currency) : null
             }
           >
-            <span className="truncate text-sm tabular-nums">
+            <span className="truncate tabular-nums">
               {unitario != null ? formatPriceAmount(unitario * linea.quantity, linea.currency) : "—"}
             </span>
           </PromoPrice>
           <CurrencyFlagIcon currency={linea.currency} className="size-4 shrink-0" />
         </span>
-        {/* «CAMBIAR» ABRE LA HOJA CON LAS EQUIVALENCIAS, que es lo que el dueño
-            pidió el 2026-10-18: la pregunta real no es «¿dólares o euros?», es
-            «¿cuánto le cobro en cada uno?». Antes esto era un `select` nativo
-            que solo listaba nombres.
-
-            NO SE PINTA CON UNA SOLA MONEDA: un control que abre una hoja con
-            una única opción ya marcada no cambia nada y hace dudar de si faltan
-            precios. Pasa de verdad en un negocio colombiano, donde el libro es
-            pesos y nada más. */}
-        {opciones.length > 1 ? (
-          <Button
-            type="button"
-            variant="ghost"
-            className="h-auto shrink-0 px-1 py-1.5 text-sm font-normal"
-            onClick={() => setEligiendoMoneda(true)}
-          >
-            Cambiar
-            <ChevronRight className="size-5" aria-hidden="true" />
-          </Button>
-        ) : null}
-        {/* «EDITAR», SAME LOOK AS «CAMBIAR», owner's request of 2026-11-16: a product created
-            in this sale had no way back to its sheet, so a typo in its name or price meant
-            removing it and creating it again. It reopens the sheet it was created with. */}
-        {onEditar ? (
-          <Button
-            type="button"
-            variant="ghost"
-            className="h-auto shrink-0 px-1 py-1.5 text-sm font-normal"
-            onClick={onEditar}
-          >
-            Editar
-            <ChevronRight className="size-5" aria-hidden="true" />
-          </Button>
-        ) : null}
+        {/* THE LINE'S ⋮ (frame `2705:23462`, owner's request of 2026-12-17). It gathers what sat
+            beside the subtotal and what the product sheet did before adding:
+            · «Ver producto» -- the sheet, to look (stock, tiers, description).
+            · «Editar producto» -- what «Editar» did since 2026-11-16.
+            · «Cambiar moneda» -- what «Cambiar» did since 2026-10-18, the sheet with the
+              equivalences. NOT LISTED WITH ONE CURRENCY, for the reason «Cambiar» was hidden: a
+              choice with one option, already marked, changes nothing and makes the shopkeeper
+              wonder whether prices are missing (a Colombian business, pesos only).
+            · «Eliminar de carrito» -- the same as the trash at the minimum, from any quantity. */}
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="shrink-0"
+              aria-label={`Más opciones de ${linea.name}`}
+            >
+              <MoreVertical className="size-6 text-muted-foreground" aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem className="text-xs" disabled={!onVer} onSelect={() => onVer?.()}>
+              Ver producto
+            </DropdownMenuItem>
+            <DropdownMenuItem className="text-xs" disabled={!onEditar} onSelect={() => onEditar?.()}>
+              Editar producto
+            </DropdownMenuItem>
+            {opciones.length > 1 ? (
+              <DropdownMenuItem className="text-xs" onSelect={() => setEligiendoMoneda(true)}>
+                Cambiar moneda
+              </DropdownMenuItem>
+            ) : null}
+            <DropdownMenuItem className="text-xs" variant="destructive" onSelect={onQuitar}>
+              Eliminar de carrito
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
-
       {eligiendoMoneda ? (
         <CurrencySheet
           open
