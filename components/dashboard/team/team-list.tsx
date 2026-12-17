@@ -97,21 +97,44 @@ export function TeamList(props: TeamListProps) {
     router.replace("/profile/equipo");
   }, [justInvited, router]);
 
+  // THE LINK IS ASKED FOR AND COPIED IN THE SAME TAP. Safari on iPhone only lets
+  // a page write to the clipboard during the tap itself, and the server's answer
+  // comes after it: `writeText(url)` after the `await` is refused there. A
+  // ClipboardItem built from the pending answer is accepted, because the write
+  // starts inside the tap. Browsers without ClipboardItem fall back to writeText.
   async function copy(m: TeamListMember) {
     setBusy(m.id);
-    const result = await copyInviteLink(m.id);
-    setBusy(null);
+    const pending = copyInviteLink(m.id);
+    // Settles to true/false right away, so a refused write is never an
+    // «unhandled rejection» while the server's answer is still on its way.
+    let written: Promise<boolean> | null = null;
+    if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+      const blob = pending.then((r) => {
+        if (!r.ok) throw new Error("no-link");
+        return new Blob([r.url], { type: "text/plain" });
+      });
+      written = navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]).then(
+        () => true,
+        () => false,
+      );
+    }
+    const result = await pending;
     if (!result.ok) {
+      setBusy(null);
       toast.error(result.error);
       router.refresh();
       return;
     }
-    try {
-      await navigator.clipboard.writeText(result.url);
-    } catch {
-      toast.error("No pudimos copiar el enlace. Inténtalo de nuevo.");
-      return;
+    if (!(written && (await written))) {
+      try {
+        await navigator.clipboard.writeText(result.url);
+      } catch {
+        setBusy(null);
+        toast.error("No pudimos copiar el enlace. Inténtalo de nuevo.");
+        return;
+      }
     }
+    setBusy(null);
     toast("Enlace copiado", {
       icon: <CircleCheckIcon className="size-4" />,
       description: `Mándaselo a ${m.firstName} por WhatsApp. Vence el ${m.expiresText}.`,

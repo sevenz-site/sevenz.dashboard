@@ -239,6 +239,10 @@ export async function sendInviteEmail(
   inviteKey: string | null,
   url: string,
 ): Promise<boolean> {
+  // Reserved top-level domains (RFC 2606) never receive mail. The QA suites
+  // invite such addresses; sending to them would only bounce through the
+  // project's mail sender and hurt its standing. The owner copies the link.
+  if (/\.(test|example|invalid|localhost)$/i.test(member.email.trim())) return false;
   const service = createServiceClient();
   const data: Record<string, string> = {
     sevenz_invite_link: url,

@@ -46,6 +46,8 @@ export type MemberFormInitial = {
   whatsapp: string | null;
   jobTitle: string | null;
   permissions: PermissionKey[];
+  // Still has no password: a new address gets the invitation again.
+  invited: boolean;
 };
 
 const EMPTY: MemberFormState = { error: null, fieldErrors: {}, done: null };
@@ -179,8 +181,11 @@ export function MemberForm({
             <p className="text-xs text-destructive">{err("email")}</p>
           ) : (
             <p className="text-xs text-muted-foreground">
+              {/* The invited case is not in frame 5, which draws someone already in. */}
               {initial
-                ? `Si lo cambias, ${initial.firstName} entra con el correo nuevo desde su próxima entrada, con la misma contraseña. No puede ser el de otro negocio.`
+                ? initial.invited
+                  ? `Si lo cambias, le enviamos la invitación al correo nuevo y el enlace anterior deja de servir. No puede ser el de otro negocio.`
+                  : `Si lo cambias, ${initial.firstName} entra con el correo nuevo desde su próxima entrada, con la misma contraseña. No puede ser el de otro negocio.`
                 : "Con este correo entra a Sevenz. No puede ser el de otro negocio."}
             </p>
           )}
@@ -225,12 +230,17 @@ export function MemberForm({
             </p>
           </div>
         ) : null}
-        {suggestedBy?.lastMemberName ? (
+        {/* Whenever a title just ticked the boxes, say so: with nobody holding that
+            title now (the last one was removed), the boxes still change, and
+            without a word the owner would save permissions she never chose.
+            The second sentence is not in frame 4, which only draws the first. */}
+        {suggestedBy ? (
           <div className="flex items-start gap-2 rounded-[10px] border bg-muted/40 p-3">
             <InfoIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
             <p className="text-[13px] leading-[19px]">
-              Marcamos los mismos permisos de {suggestedBy.lastMemberName}, el último {suggestedBy.name} que
-              guardaste. Puedes cambiarlos.
+              {suggestedBy.lastMemberName
+                ? `Marcamos los mismos permisos de ${suggestedBy.lastMemberName}, el último ${suggestedBy.name} que guardaste. Puedes cambiarlos.`
+                : `Marcamos los permisos que guardaste para ${suggestedBy.name}. Puedes cambiarlos.`}
             </p>
           </div>
         ) : null}

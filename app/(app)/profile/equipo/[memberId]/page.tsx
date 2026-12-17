@@ -47,6 +47,7 @@ export default async function EditMemberPage({ params }: { params: Promise<{ mem
           whatsapp: member.whatsapp,
           jobTitle: member.jobTitle,
           permissions: member.permissions,
+          invited: member.status === "invited",
         }}
       />
     </div>

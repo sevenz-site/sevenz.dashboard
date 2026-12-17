@@ -141,7 +141,11 @@ try {
 
   for (const p of screens) {
     const r = await get(p, memberCookie);
-    check(`Empleado: ${p} cerrada`, r.notFound, `HTTP ${r.status}${r.location ? ` → ${r.location}` : ""}`);
+    // Phase 0 answered 404. Since phase 1 (2026-12-17) an employee is sent to
+    // his own screens under /equipo instead: closed either way, and the
+    // leak check below is what proves no owner data came along.
+    const closed = r.notFound || (r.status >= 300 && r.status < 400 && (r.location ?? "").startsWith("/equipo/"));
+    check(`Empleado: ${p} cerrada`, closed, `HTTP ${r.status}${r.location ? ` → ${r.location}` : ""}`);
     check(`Empleado: ${p} sin datos de la dueña en el HTML`, !r.leak);
   }
   for (const p of downloads) {

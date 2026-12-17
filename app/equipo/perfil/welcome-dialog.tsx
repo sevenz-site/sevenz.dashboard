@@ -40,10 +40,12 @@ export function WelcomeDialog({ businessName, ownerName }: { businessName: strin
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
+          {/* Cancel first in the DOM: the footer stacks in reverse on a phone, so
+              «Activar» lands on top, as frame 8c draws it. */}
+          <AlertDialogCancel onClick={() => close()}>Ahora no</AlertDialogCancel>
           <AlertDialogAction onClick={() => close("/equipo/perfil#seguridad")}>
             Activar verificación en dos pasos
           </AlertDialogAction>
-          <AlertDialogCancel onClick={() => close()}>Ahora no</AlertDialogCancel>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

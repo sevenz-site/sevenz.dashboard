@@ -182,6 +182,9 @@ export const MANIFEST = {
     // owner reads the team, a member reads their own row); only the server writes.
     business_job_titles: { via: "owner" },
     business_members: { via: "owner" },
+    // 270 (PL-52 phase 1): the invitation tokens. No session may read or write
+    // them, not even the owner's: only the server, which checks who asks.
+    business_member_invite_links: { via: "none" },
     catalog_order_items: { via: "order" },
     catalog_orders: { via: "owner" },
     catalog_share_links: { via: "owner" },
@@ -306,6 +309,16 @@ export const MANIFEST = {
     member_can: "public",
     // 262: the same, in one call, for the server's getSessionContext().
     my_session_context: "owner",
+    // 270 (PL-52 phase 1). The cap, the plan-change sync, the pick and the
+    // session ending are the server's (it checks the owner first). The two
+    // «my_» ones answer only about the caller and take no id.
+    team_cap: "service",
+    my_team_cap: "owner",
+    sync_team_to_plan: "service",
+    choose_team_after_plan_change: "service",
+    my_membership: "owner",
+    end_member_sessions: "service",
+    auth_user_id_by_email: "service",
     // 260 (PL-52): read-only listing of policies, functions and triggers for
     // the qa suites. Server only.
     security_inventory: "service",
@@ -572,6 +585,15 @@ export const MANIFEST = {
   //   excluida: -- left out on purpose, reason written
   // A new action with no line here fails qa:attack-coverage.
   actions: {
+    // PL-52 phase 1: the team. Attacked with B's invitee, and by an employee.
+    "app/(app)/profile/equipo/actions.ts#inviteMember": "atacada",
+    "app/(app)/profile/equipo/actions.ts#updateMember": "atacada",
+    "app/(app)/profile/equipo/actions.ts#removeMember": "atacada",
+    "app/(app)/profile/equipo/actions.ts#resendInvite": "atacada",
+    "app/(app)/profile/equipo/actions.ts#copyInviteLink": "atacada",
+    "app/(app)/profile/equipo/actions.ts#chooseWhoStays": "atacada",
+    "app/equipo/entrar/actions.ts#acceptInvite": "atacada",
+    "app/equipo/perfil/actions.ts#saveMyName": "atacada",
     "app/(app)/abonos/actions.ts#registrarAbonoDirigido": "cubierta: qa:abono-accion, abono dirigido a un fiado de OTRO dueño",
     "app/(app)/abonos/actions.ts#registrarAbonoRepartido": "atacada",
     // CT-186: restores a layaway from the bin. It reads the row with `.eq("owner_id", user.id)`
