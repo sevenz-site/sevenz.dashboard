@@ -1919,6 +1919,28 @@ ninguna máquina.
 mira nadie. Una calificación baja afecta al número entero, así que el que bloquea por
 fastidio no se pierde a sí mismo: daña el canal de los que sí lo aprecian.
 
+## Toda notificación push se ve con la app cerrada
+
+**Regla del dueño, 2026-12-18**: *«Todas las notificaciones push deben verse con el app
+cerrada, debe ser una regla de las notificaciones»*.
+
+**La regla**: cualquier aviso al teléfono, los de hoy y los que vengan, llega y se muestra con
+la app cerrada y el teléfono en reposo. Un aviso que solo se ve al abrir la app no avisa de nada.
+
+1. **Sale por `sendPushToOwner`** (`lib/push/send.ts`), la única puerta, que manda todos con
+   urgencia `high`. Ningún tipo de aviso baja a `normal`: Android retiene esos mientras el
+   teléfono está en reposo.
+2. **Se prueba en un teléfono real con la app cerrada y la pantalla apagada un buen rato**, no
+   recién usado. Con el teléfono despierto llegan los dos tipos, y esa prueba no dice nada.
+3. **`push_sends` con `sent` no es prueba de que se vio**: quiere decir que Google o Apple lo
+   aceptaron, no que el teléfono lo mostró.
+
+`qa:push-urgencia` falla si un aviso sale con otra urgencia o si alguien envía por otra puerta.
+
+**Qué pasó.** El resumen de la mañana y los cierres salían con urgencia `normal` y los pedidos
+con `high`. Google aceptó los de las 5:00 p. m. y las 7:00 a. m. en el minuto exacto, las suites
+pasaban enteras, y el dueño solo los vio al abrir la app. Salió así en la `v0.20.0`.
+
 ## UN DESCUENTO VA CON SU PRODUCTO: LO QUE NO LO TENÍA VA A SU PRECIO
 
 **Regla del dueño, 2026-11-28**, al decidir cómo queda una promoción cuando un pedido se
