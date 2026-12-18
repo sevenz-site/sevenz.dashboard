@@ -98,10 +98,18 @@ export async function sendPushToOwner(ownerId: string, message: PushMessage): Pr
 
         try {
           // TTL one day: a summary that arrives two days late, when the phone comes back
-          // online, says something that is no longer true. `high` for what asks to act now.
+          // online, says something that is no longer true.
+          //
+          // URGENCY IS `high` FOR EVERY PUSH, and that is the owner's rule of 2026-12-18
+          // («Todas las notificaciones push deben verse con el app cerrada»). Until that day only
+          // the orders were `high` and the rest `normal`, and Android holds a `normal` push while
+          // the phone rests: the 17:00 close and the 7:00 summary were accepted by Google on the
+          // minute and the owner only saw them on opening the app. Cost: it wakes the phone, which
+          // is what a notice is for; at most two or three a day go out (plan §3 and §5).
+          // `qa:push-urgencia` watches it.
           await sendNotification({ endpoint: d.endpoint, keys: { p256dh: d.p256dh, auth: d.auth } }, payload, {
             TTL: 60 * 60 * 24,
-            urgency: message.group === "orders" ? "high" : "normal",
+            urgency: "high",
           });
           result.sent++;
           await supabase

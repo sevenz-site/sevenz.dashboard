@@ -110,6 +110,7 @@
     "qa:metricas-por-rango": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/metricas-por-rango.mjs",
     "qa:metodo-pago": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/metodo-pago.mjs",
     "qa:push-cierres": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/push-cierres.mjs",
+    "qa:push-urgencia": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/push-urgencia.mjs",
     "qa:push-resumen": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/push-resumen.mjs",
     "qa:negocio-semanal": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/negocio-semanal.mjs",
     "qa:aviso-resumen": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/aviso-resumen.mjs",
