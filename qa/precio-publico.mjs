@@ -95,28 +95,28 @@ const TASA = { usd: 100, eur: 120 };
 
 check(
   "1e. al detal, sin tasa, solo se ofrece la moneda del precio",
-  igual(monedasDelBloque(elCasoDelDueno.retail, SIN_TASA), ["USD"]),
+  igual(monedasDelBloque(elCasoDelDueno.retail, SIN_TASA, 3), ["USD"]),
   "es el «solo la moneda de pago en dólares» del dueño",
 );
 check(
   "1f. al mayor se ofrecen las tres, porque están fijadas a mano",
-  igual(monedasDelBloque(elCasoDelDueno.wholesale, SIN_TASA), TRES),
-  JSON.stringify(monedasDelBloque(elCasoDelDueno.wholesale, SIN_TASA)),
+  igual(monedasDelBloque(elCasoDelDueno.wholesale, SIN_TASA, 3), TRES),
+  JSON.stringify(monedasDelBloque(elCasoDelDueno.wholesale, SIN_TASA, 3)),
 );
 check(
   "1g. CON tasa, el detal ya ofrece el euro: es el fallo que se arregló",
-  igual(monedasDelBloque(elCasoDelDueno.retail, TASA), ["USD", "EUR"]),
-  JSON.stringify(monedasDelBloque(elCasoDelDueno.retail, TASA)),
+  igual(monedasDelBloque(elCasoDelDueno.retail, TASA, 3), ["USD", "EUR"]),
+  JSON.stringify(monedasDelBloque(elCasoDelDueno.retail, TASA, 3)),
 );
 check(
   "1h. el USDT se queda fuera aunque esté activo: su tasa no llega aquí",
-  !monedasDelBloque(elCasoDelDueno.retail, TASA).includes("USDT"),
+  !monedasDelBloque(elCasoDelDueno.retail, TASA, 3).includes("USDT"),
   "CriptoYa no se llama desde una página pública (2026-10-10)",
 );
 check(
   "1i. una moneda sin número NO se ofrece, en vez de ofrecerse sin importe",
   igual(
-    monedasDelBloque({ ...elCasoDelDueno.retail, currencies: ["USD", "USDT"] }, TASA),
+    monedasDelBloque({ ...elCasoDelDueno.retail, currencies: ["USD", "USDT"] }, TASA, 3),
     ["USD"],
   ),
   "ofrecerla mueve el fallo a después de rellenar el formulario",
@@ -139,54 +139,54 @@ const tresYUna = {
 };
 check(
   "1p. al detal se ofrecen las suyas, sin contagiarse del mayor",
-  igual(monedasDelBloque(tresYUna.retail, TASA), ["USD", "EUR"]),
-  `${JSON.stringify(monedasDelBloque(tresYUna.retail, TASA))} — el USDT se cae por no tener tasa, no por el escalón`,
+  igual(monedasDelBloque(tresYUna.retail, TASA, 3), ["USD", "EUR"]),
+  `${JSON.stringify(monedasDelBloque(tresYUna.retail, TASA, 3))} — el USDT se cae por no tener tasa, no por el escalón`,
 );
 check(
   "1q. al mayor se ofrece SOLO la suya, aunque el detal tenga tres",
-  igual(monedasDelBloque(tresYUna.wholesale, TASA), ["EUR"]),
-  JSON.stringify(monedasDelBloque(tresYUna.wholesale, TASA)),
+  igual(monedasDelBloque(tresYUna.wholesale, TASA, 3), ["EUR"]),
+  JSON.stringify(monedasDelBloque(tresYUna.wholesale, TASA, 3)),
 );
 check(
   "1r. y cada escalón se cotiza con SU base, no con la del otro",
-  precioEnMoneda(tresYUna.wholesale, "EUR", TASA) === 4.4 &&
-    precioEnMoneda(tresYUna.retail, "USD", TASA) === 5,
+  precioEnMoneda(tresYUna.wholesale, "EUR", TASA, 3) === 4.4 &&
+    precioEnMoneda(tresYUna.retail, "USD", TASA, 3) === 5,
   "4,40 € al mayor son 4,40 €, no la conversión de 4,40 dólares",
 );
 check(
   "1s. el mayor en euros NO vale 4,40 dólares — es la clase de error que esto evita",
-  precioEnMoneda(tresYUna.wholesale, "USD", TASA) !== 4.4,
-  `convertido da ${precioEnMoneda(tresYUna.wholesale, "USD", TASA)}`,
+  precioEnMoneda(tresYUna.wholesale, "USD", TASA, 3) !== 4.4,
+  `convertido da ${precioEnMoneda(tresYUna.wholesale, "USD", TASA, 3)}`,
 );
 check(
   "1j. la base entra aunque la lista de activas no la traiga",
-  igual(monedasDelBloque(elCasoDelDueno.retail, SIN_TASA), ["USD"]),
+  igual(monedasDelBloque(elCasoDelDueno.retail, SIN_TASA, 3), ["USD"]),
   "una ficha descuadrada no deja un producto sin su propia moneda",
 );
 check(
   "1k. un bloque sin publicar no ofrece ninguna moneda",
-  igual(monedasDelBloque(null, TASA), []),
+  igual(monedasDelBloque(null, TASA, 3), []),
 );
 
 // ── 1bis. `precioEnMoneda`, and the 1:1 fallback that does not come back ─
 check(
   "1l. la base no necesita tasa",
-  precioEnMoneda(elCasoDelDueno.retail, "USD", SIN_TASA) === 5,
+  precioEnMoneda(elCasoDelDueno.retail, "USD", SIN_TASA, 3) === 5,
 );
 check(
   "1m. un precio FIJADO gana sobre la base y sobre la tasa",
-  precioEnMoneda({ price: 5, pinned: { USD: 4 } }, "USD", "USD", TASA) === 4,
+  precioEnMoneda({ price: 5, pinned: { USD: 4 } }, "USD", "USD", 3, TASA) === 4,
   "un candado cerrado es una decisión explícita del tendero",
 );
 check(
   "1n. SIN TASA NO SE INVENTA UNA",
-  precioEnMoneda(elCasoDelDueno.retail, "EUR", SIN_TASA) === null,
+  precioEnMoneda(elCasoDelDueno.retail, "EUR", SIN_TASA, 3) === null,
   "la reserva que la pantalla tenía habría devuelto 5 — euros a la par del dólar",
 );
 check(
   "1o. con tasa, convierte por bolívares igual que `priceIn`",
-  precioEnMoneda(elCasoDelDueno.retail, "EUR", TASA) === 4.167, // three decimals since 2026-12-17
-  `5 USD a 100/120 = ${precioEnMoneda(elCasoDelDueno.retail, "EUR", TASA)}`,
+  precioEnMoneda(elCasoDelDueno.retail, "EUR", TASA, 3) === 4.167, // three decimals since 2026-12-17
+  `5 USD a 100/120 = ${precioEnMoneda(elCasoDelDueno.retail, "EUR", TASA, 3)}`,
 );
 
 // ── 2. Sin cantidad mínima: NUNCA el mayor ───────────────────────────────

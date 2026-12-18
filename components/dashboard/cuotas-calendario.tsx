@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useState } from "react";
 import { RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -44,6 +45,7 @@ export function CuotasCalendario({
   onDiasChange: (dias: number[] | null) => void;
   idPrefix: string;
 }) {
+  const usdEur = useUsdEurDecimals();
   const zona = useZonaDelNegocio();
   // One «now» per mount: the automatic dates must not drift while the screen is open.
   const [ahora] = useState(() => new Date());
@@ -82,7 +84,7 @@ export function CuotasCalendario({
               onChange={(e) => cambiar(i, e.target.value)}
               className="h-9 min-w-0 flex-1 rounded-md border bg-transparent px-2 text-base tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-xs"
             />
-            <span className="flex-1 text-right tabular-nums">{formatPriceAmount(montos[i] ?? 0, moneda)}</span>
+            <span className="flex-1 text-right tabular-nums">{formatPriceAmount(montos[i] ?? 0, moneda, usdEur)}</span>
           </div>
         ))}
       </div>

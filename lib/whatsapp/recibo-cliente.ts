@@ -1,3 +1,4 @@
+import { widenDecimals, type UsdEurDecimals } from "@/lib/money/decimals";
 import { createServiceClient } from "@/lib/supabase/service";
 import { formatCurrency } from "@/lib/format";
 import { formatDisplayCurrency } from "@/lib/exchange-rate/format";
@@ -43,9 +44,9 @@ type Objetivo = {
 
 // `currency` null es el libro de pesos: un negocio colombiano. Es la misma
 // convención que usa toda la app y no se traduce aquí.
-function formatear(monto: number, currency: "USD" | "EUR" | null): string {
+function formatear(monto: number, currency: "USD" | "EUR" | null, usdEur: UsdEurDecimals): string {
   if (currency === null) return formatCurrency(monto);
-  return formatDisplayCurrency(monto, currency);
+  return formatDisplayCurrency(monto, currency, widenDecimals(usdEur, [monto]));
 }
 
 // EL INTERRUPTOR, Y NO ES PARANOIA.
@@ -82,7 +83,7 @@ async function enviarRecibo(
   movementId: string,
   // `clave` SOLO LA PONE EL REPARTO QUE CRUZA LIBROS. Ausente, la clave de
   // idempotencia es el grupo, que es lo de siempre.
-  grupo: { groupId: string; total: number; clave?: string } | null,
+  grupo: { groupId: string; total: number; clave?: string } | null, usdEur: UsdEurDecimals,
 ): Promise<ResultadoRecibo> {
   const supabase = createServiceClient();
 
@@ -192,10 +193,10 @@ async function enviarRecibo(
     // que es falso.
     {
       nombre: "payment_amount",
-      texto: formatear(grupo ? grupo.total : Number(objetivo.amount), objetivo.currency),
+      texto: formatear(grupo ? grupo.total : Number(objetivo.amount), objetivo.currency, usdEur),
     },
     { nombre: "business_display", texto: objetivo.business_display },
-    { nombre: "new_balance", texto: formatear(saldo, objetivo.currency) },
+    { nombre: "new_balance", texto: formatear(saldo, objetivo.currency, usdEur) },
   ];
 
   // MS-56: the marker that tells the bell this client opened his balance from THIS receipt.
@@ -243,7 +244,7 @@ async function enviarRecibo(
 // igual, porque lo encontró la fila de control `7d` de `qa:recibo` y lo que
 // costaría el día que alguien añada un reintento es un mensaje de más a una
 // persona real sobre su dinero.
-export async function enviarReciboAlCliente(movementId: string): Promise<ResultadoRecibo> {
+export async function enviarReciboAlCliente(movementId: string, usdEur: UsdEurDecimals): Promise<ResultadoRecibo> {
   if (!clientNoticesEnabled()) return { estado: "omitido", motivo: "desactivado" };
 
   const { data: grupo } = await createServiceClient().rpc("payment_group_of", {
@@ -253,9 +254,9 @@ export async function enviarReciboAlCliente(movementId: string): Promise<Resulta
   // Un fallo al preguntarlo NO para el recibo: el caso normal es que no haya
   // grupo, y perder el comprobante de un abono suelto porque esta consulta
   // falló sería cambiar un problema raro por uno corriente.
-  if (typeof grupo === "string" && grupo !== "") return enviarReciboDeGrupo(grupo);
+  if (typeof grupo === "string" && grupo !== "") return enviarReciboDeGrupo(grupo, usdEur);
 
-  return enviarRecibo(movementId, null);
+  return enviarRecibo(movementId, null, usdEur);
 }
 
 // UN REPARTO: UN SOLO RECIBO, POR EL TOTAL.
@@ -276,7 +277,7 @@ export async function enviarReciboAlCliente(movementId: string): Promise<Resulta
 // `movement_notice_target` —el permiso, el número, la papelera, `MS-7`— que es
 // quien lo sabe y a quien el compositor le pregunta. Aquí solo se averigua a
 // qué línea preguntar y por cuánto.
-export async function enviarReciboDeGrupo(groupId: string): Promise<ResultadoRecibo> {
+export async function enviarReciboDeGrupo(groupId: string, usdEur: UsdEurDecimals): Promise<ResultadoRecibo> {
   if (!clientNoticesEnabled()) return { estado: "omitido", motivo: "desactivado" };
 
   const supabase = createServiceClient();
@@ -338,7 +339,7 @@ export async function enviarReciboDeGrupo(groupId: string): Promise<ResultadoRec
           // LA CLAVE LLEVA LA MONEDA: ver `whatsapp_send_begin` más arriba.
           // Sin ella el segundo recibo se lee como un duplicado del primero.
           clave: `${groupId}:${libro.currency ?? "COP"}`,
-        }),
+        }, usdEur),
       );
     }
 
@@ -361,5 +362,5 @@ export async function enviarReciboDeGrupo(groupId: string): Promise<ResultadoRec
   return enviarRecibo(resumen.last_movement_id, {
     groupId,
     total: Number(resumen.total),
-  });
+  }, usdEur);
 }

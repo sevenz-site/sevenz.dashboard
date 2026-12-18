@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useActionState, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Pencil, UserRoundSearch } from "lucide-react";
@@ -75,6 +76,7 @@ export function EditClientDialog({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   const [openInterno, setOpenInterno] = useState(false);
   const controlado = onOpenChange !== undefined;
@@ -294,7 +296,7 @@ export function EditClientDialog({
                       nombre={d.name}
                       documento={d.document_id}
                       whatsapp={d.whatsapp}
-                      debe={loQueDebe(d)}
+                      debe={loQueDebe(d, usdEur)}
                       oculto={d.hidden}
                     />
                     {/* Misma salida que ofrece el alta: poder ir a mirar la otra

@@ -91,6 +91,8 @@
     "qa:puntaje": "node --experimental-strip-types --import ./analytics/register-hooks.mjs qa/puntaje-reparte-igual.mjs",
     "qa:pedido-direccion": "node qa/pedido-con-direccion.mjs",
     "qa:agrupado": "node --experimental-strip-types --import ./analytics/register-hooks.mjs qa/monto-agrupado.mjs",
+    "qa:decimales": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/decimales.mjs",
+    "qa:decimales-accion": "node qa/decimales-accion.mjs",
     "qa:bolivares": "node --experimental-strip-types --import ./analytics/register-hooks.mjs qa/monto-bolivares.mjs",
     "qa:documento-cliente": "node qa/documento-del-cliente.mjs",
     "qa:orden-letra": "node qa/orden-con-letra.mjs",

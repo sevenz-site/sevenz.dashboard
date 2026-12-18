@@ -1,5 +1,7 @@
 "use client";
 
+import { widenDecimals } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
@@ -39,6 +41,7 @@ export function MovementDeletionDialog({
   onOpenChange: (open: boolean) => void;
   onRestored: (id: string) => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   const [restoring, setRestoring] = useState(false);
   // Cuenta pausada: restaurar un movimiento cambia saldos.
@@ -69,7 +72,7 @@ export function MovementDeletionDialog({
   // instante del borrado, y traducirlo a los bolívares de hoy mezclaría dos
   // momentos en una sola cifra.
   const enSuMoneda = (n: number) =>
-    currency ? formatDisplayCurrency(n, currency) : formatCurrency(n);
+    currency ? formatDisplayCurrency(n, currency, widenDecimals(usdEur, [n])) : formatCurrency(n);
 
   const montoGuardado = enSuMoneda(notification.amount);
   const saldo = enSuMoneda(notification.runningBalance);

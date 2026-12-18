@@ -22,7 +22,7 @@
 // "Vencida" printed on a cuota the client actually paid would be worse than no
 // label at all. See `CT-89` in PENDIENTES.md.
 
-import { roundMoney } from "@/lib/money/decimals";
+import { roundMoney, widenDecimals } from "@/lib/money/decimals";
 
 export type Cuota = {
   /** 1-based, as the owner counts them. */
@@ -102,7 +102,14 @@ export function calcularCuotas({
   // THE LAST ONE ABSORBS THE REMAINDER. 100 in 3 cuotas is 33,33 + 33,33 +
   // 33,34, not three times 33,33 -- which would add up to 99,99 and leave the
   // owner looking for a cent that was never missing.
-  const base = roundMoney(amount / cuotas, currency);
+  //
+  // TWO DECIMALS WHATEVER THE BUSINESS CHOSE, three only when the fiado itself has a third one.
+  // The split is not stored: every screen, the client's link and the WhatsApp notice work it out
+  // again. Tied to the option, a fiado of $10 in 3 already paid $3,33 + $3,33 would grow a debt
+  // of $0,003 per cuota the day the shopkeeper moves to three, and read «Plazo vencido» for it.
+  // Tied to the amount, it can never move. (From 2026-12-17 to the 18th, v0.20.0, it was 3,333.)
+  const decimals = widenDecimals(2, [amount]);
+  const base = roundMoney(amount / cuotas, currency, decimals);
 
   return Array.from({ length: cuotas }, (_, i) => {
     const numero = i + 1;
@@ -113,7 +120,7 @@ export function calcularCuotas({
       fecha: new Date(inicio + dias * 86_400_000),
       monto:
         numero === cuotas
-          ? roundMoney(amount - base * (cuotas - 1), currency)
+          ? roundMoney(amount - base * (cuotas - 1), currency, decimals)
           : base,
     };
   });

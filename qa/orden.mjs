@@ -574,6 +574,10 @@ try {
       ? { usd: Number(ajustes.custom_rate_usd), eur: Number(ajustes.custom_rate_eur) }
       : { usd: Number(bcv.usd), eur: Number(bcv.eur) };
 
+  // The business's own decimals (migration 278), by which both sides round the conversion.
+  const { data: dueno278 } = await admin.from("owners").select("usd_eur_decimals").eq("id", ownerId).single();
+  const decimalesDelNegocio = dueno278.usd_eur_decimals;
+
   const fichaTs = {
     retail: { price: 10, pinned: {}, base: "USD", currencies: ["USD", "EUR"] },
     wholesale: { price: 8, pinned: {}, base: "USD", currencies: ["USD", "EUR"] },
@@ -584,7 +588,7 @@ try {
     [1, "retail"],
     [6, "wholesale"],
   ]) {
-    const esperado = precioEnMoneda(fichaTs[escalon], "EUR", rates);
+    const esperado = precioEnMoneda(fichaTs[escalon], "EUR", rates, decimalesDelNegocio);
     const r = await pedir(token, [
       { product_id: convertible.id, quantity: cantidad, currency: "EUR" },
     ]);
@@ -720,7 +724,7 @@ try {
       base: "USD",
       currencies: ["USD", "EUR"],
     };
-    const ofrecidas = monedasDelBloque(bloqueCo, null);
+    const ofrecidas = monedasDelBloque(bloqueCo, null, 3);
     check(
       "15b. y la PANTALLA tampoco se lo ofrece — las dos mitades dicen lo mismo",
       !ofrecidas.includes("EUR") && ofrecidas.includes("USD"),
@@ -773,7 +777,7 @@ try {
 
     // Y la pantalla, otra vez, de acuerdo: el precio fijado hace que el euro
     // SÍ se ofrezca, sin tasa y en Colombia.
-    const ofrecidasFijada = monedasDelBloque({ ...bloqueCo, pinned: { EUR: 9.2 } }, null);
+    const ofrecidasFijada = monedasDelBloque({ ...bloqueCo, pinned: { EUR: 9.2 } }, null, 3);
     check(
       "15e. y entonces la pantalla sí lo ofrece — siguen diciendo lo mismo",
       ofrecidasFijada.includes("EUR"),

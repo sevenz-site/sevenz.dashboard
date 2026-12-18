@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { normalizeClientEmail } from "@/lib/clients/email";
 import { useOrderPromo } from "@/components/dashboard/order-promo-context";
 
@@ -141,6 +142,7 @@ export function OrderClientStep({
   ledger: LedgerDisplay | null;
   lineas: LineaDelPedido[];
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   // ── LA SEGUNDA PASADA NO VUELVE A PREGUNTAR LO MISMO ────────────────
   //
@@ -225,7 +227,7 @@ export function OrderClientStep({
   // que el aviso sale donde de verdad se decide.
   const fichaMarcada = ficha != null && !cuentaSeparada && ficha.is_flagged;
   const promoDelPedido = useOrderPromo();
-  const debeAvisar = fichaMarcada && quedaFiado(lineas, borradorActual, promoDelPedido);
+  const debeAvisar = fichaMarcada && quedaFiado(lineas, borradorActual, usdEur, promoDelPedido);
   const [avisando, setAvisando] = useState(false);
   // ── SIN `!`, PORQUE HAY UN TERCER ESTADO DESDE HOY ──────────────────
   //

@@ -44,7 +44,7 @@ import {
 } from "./plantillas-esperadas.mjs";
 
 // EL FORMATO DE LOS IMPORTES CAMBIÓ EL 2026-10-24, y por eso estas cadenas
-// llevan coma decimal: el dólar y el euro pasaron de «$20.00» a «$20,000»
+// llevan coma decimal: el dólar y el euro pasaron de «$20.00» a «$20,00»
 // cuando el punto de miles se volvió el estándar de toda la app (decisión del
 // dueño, ver `DESIGN-SYSTEM.md`). Esta suite fue una de las dos que lo
 // cazaron, que es justo lo que tenía que pasar — compara el texto que de
@@ -97,7 +97,7 @@ globalThis.fetch = async (url, init) => {
 // EL INTERRUPTOR SE PRUEBA EN SUS DOS POSICIONES, y se enciende aqui a mano
 // --no en .env.local-- para que correr esta suite nunca pueda dejarlo puesto.
 const { enviarReciboAlCliente, enviarReciboDeGrupo } = await import("../lib/whatsapp/recibo-cliente.ts");
-const apagado = await enviarReciboAlCliente("00000000-0000-4000-8000-000000000000");
+const apagado = await enviarReciboAlCliente("00000000-0000-4000-8000-000000000000", 2);
 process.env.WHATSAPP_CLIENT_NOTICES = "on";
 
 const ESPERADO = PLANTILLAS_ESPERADAS.abono_confirmation_v3.cuerpo;
@@ -149,7 +149,7 @@ try {
   );
 
   // ── 1. Sin permiso no sale nada ────────────────────────────────────────
-  const sinPermiso = await enviarReciboAlCliente(abono.id);
+  const sinPermiso = await enviarReciboAlCliente(abono.id, 2);
   check(
     "1. sin permiso del cliente no sale recibo, y dice por qué",
     sinPermiso.estado === "omitido" && sinPermiso.motivo === "no_consent",
@@ -164,7 +164,7 @@ try {
   });
 
   // ── 2. MS-7 por este camino ────────────────────────────────────────────
-  const deFoto = await enviarReciboAlCliente(abonoFoto.id);
+  const deFoto = await enviarReciboAlCliente(abonoFoto.id, 2);
   check(
     "2. un abono venido de una FOTO no genera recibo, aunque haya permiso",
     deFoto.estado === "omitido" && deFoto.motivo === "photo_import",
@@ -172,7 +172,7 @@ try {
   );
 
   // ── 3. Un fiado no es un abono ─────────────────────────────────────────
-  const esFiado = await enviarReciboAlCliente(fiado.id);
+  const esFiado = await enviarReciboAlCliente(fiado.id, 2);
   check(
     "3. un FIADO no genera recibo",
     esFiado.estado === "omitido" && esFiado.motivo === "no_es_abono",
@@ -180,7 +180,7 @@ try {
   );
 
   // ── 4. El abono de verdad ──────────────────────────────────────────────
-  const enviado = await enviarReciboAlCliente(abono.id);
+  const enviado = await enviarReciboAlCliente(abono.id, 2);
   check("4a. el abono manual sí genera recibo", enviado.estado === "enviado", JSON.stringify(enviado));
 
   const msg = interceptados.at(-1);
@@ -198,7 +198,7 @@ try {
     .flatMap((c) => c.parameters.map((p) => p.text));
   check(
     "4c. y sus valores son los del movimiento, no inventados",
-    valores[0] === "QA Recibo" && valores[1] === "$20,000" && valores[3] === "$30,000",
+    valores[0] === "QA Recibo" && valores[1] === "$20,00" && valores[3] === "$30,00",
     JSON.stringify(valores),
   );
 
@@ -252,7 +252,7 @@ try {
 
   // ── 5. El mismo abono dos veces ────────────────────────────────────────
   const antes = interceptados.length;
-  const repetido = await enviarReciboAlCliente(abono.id);
+  const repetido = await enviarReciboAlCliente(abono.id, 2);
   check(
     "5. el mismo abono dos veces manda UN solo mensaje",
     repetido.estado === "omitido" &&
@@ -287,7 +287,7 @@ try {
       .single();
 
     const antesDelGrupo = interceptados.length;
-    const unoSolo = await enviarReciboDeGrupo(grupo);
+    const unoSolo = await enviarReciboDeGrupo(grupo, 2);
     check(
       "7a. un reparto manda UN solo recibo",
       unoSolo.estado === "enviado" && interceptados.length === antesDelGrupo + 1,
@@ -300,11 +300,11 @@ try {
       .flatMap((x) => x.parameters.map((p) => p.text));
     check(
       "7b. y dice el TOTAL del reparto, no el de una línea",
-      vals[1] === "$34,000",
+      vals[1] === "$34,00",
       `${vals[1]} — las líneas son 4 y 30, ninguna es 34`,
     );
 
-    const repetidoGrupo = await enviarReciboDeGrupo(grupo);
+    const repetidoGrupo = await enviarReciboDeGrupo(grupo, 2);
     check(
       "7c. el mismo grupo dos veces no manda un segundo recibo",
       repetidoGrupo.estado === "omitido" && repetidoGrupo.motivo === "ya_enviado",
@@ -315,7 +315,7 @@ try {
     // pasaría igual si la clave de idempotencia fuera la del MOVIMIENTO y
     // simplemente nadie hubiera pedido las otras líneas. Pedir el recibo de
     // una línea suelta del grupo tiene que chocar con el del grupo.
-    const porLinea = await enviarReciboAlCliente(l1.id);
+    const porLinea = await enviarReciboAlCliente(l1.id, 2);
     check(
       "7d. control: pedir el recibo de UNA línea del grupo no abre un segundo envío",
       porLinea.estado === "omitido",
@@ -340,7 +340,7 @@ try {
     await admin.from("movements").insert({ ...comunes, amount: 11, currency: "EUR" });
 
     const antes = interceptados.length;
-    const mixto = await enviarReciboDeGrupo(grupo);
+    const mixto = await enviarReciboDeGrupo(grupo, 2);
     const salieron = interceptados.length - antes;
     check(
       "8a. un reparto MIXTO manda DOS recibos, uno por moneda",
@@ -357,14 +357,14 @@ try {
     );
     check(
       "8b. cada uno dice el total de SU libro, no la suma de los dos",
-      importes.includes("$7,000") &&
-        importes.includes("€11,000") &&
-        !importes.some((v) => v === "$18,000" || v === "€18,000"),
+      importes.includes("$7,00") &&
+        importes.includes("€11,00") &&
+        !importes.some((v) => v === "$18,00" || v === "€18,00"),
       `${importes.join(" · ")} — la suma sería 18, que es falsa en las dos monedas`,
     );
 
     const antesDeRepetir = interceptados.length;
-    const repetido = await enviarReciboDeGrupo(grupo);
+    const repetido = await enviarReciboDeGrupo(grupo, 2);
     check(
       "8c. repetir el grupo mixto no abre una segunda ráfaga",
       interceptados.length === antesDeRepetir,

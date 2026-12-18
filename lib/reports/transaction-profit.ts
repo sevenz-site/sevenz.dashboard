@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { BolivarRates } from "@/lib/products/price";
 import type { ProductoDeLaLinea } from "@/components/dashboard/foto-de-la-linea";
@@ -102,7 +103,7 @@ export async function gananciaDeLaTransaccion(
   /** El libro que la ficha enseña: decide QUÉ LÍNEAS se detallan, no el total. */
   moneda: Parameters<typeof lineasDe>[2],
   rates: BolivarRates | null,
-  umbralDeStock: number,
+  umbralDeStock: number, usdEur: UsdEurDecimals,
 ): Promise<GananciaDeLaTransaccion> {
   const vacio: GananciaDeLaTransaccion = { porLinea: {}, totales: [], fichas: {} };
   if (!saleId) return vacio;
@@ -168,7 +169,7 @@ export async function gananciaDeLaTransaccion(
   const porLinea: Record<string, CuentaDeLinea> = {};
   for (const l of delLibro) {
     if (!l.id || !l.productId) continue;
-    const cuenta = cuentasPorProducto([comoVendida(l)], costos, rates).get(l.productId);
+    const cuenta = cuentasPorProducto([comoVendida(l)], costos, rates, usdEur).get(l.productId);
     const moneda = l.currency ?? "COP";
     const unidades = unidadesQueSeQuedo(l);
     const costoTotal = cuenta?.costo[moneda];
@@ -183,7 +184,7 @@ export async function gananciaDeLaTransaccion(
   }
 
   // ── EL TOTAL DE LA VENTA, POR MONEDA ────────────────────────────────
-  const total = sumarCuentas([...cuentasPorProducto(deLaVenta.map(comoVendida), costos, rates).values()]);
+  const total = sumarCuentas([...cuentasPorProducto(deLaVenta.map(comoVendida), costos, rates, usdEur).values()]);
   const monedas = [...new Set(deLaVenta.map((l) => l.currency ?? "COP"))];
   const totales: TotalDeMoneda[] = monedas
     .map((c) => ({

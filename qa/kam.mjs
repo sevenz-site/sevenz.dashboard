@@ -96,18 +96,18 @@ const pago = (on, amount_usd = 19.5) => ({ on, amount_usd });
   check("4f. precio $0 en un acuerdo sobre el catálogo: NO avisa", d({ priceUsd: 0, periodicity: null }).length === 0);
   check("4g. un acuerdo cerrado no avisa", commissionDrift({ ...base, closed_on: "2027-01-20" }, { demoEndsOn: "2026-11-30", priceUsd: 25, periodicity: "mensual" }).length === 0);
 
-  check("5a. el dinero sale en dólares con coma", usd(9.75) === "$9,750", usd(9.75));
+  check("5a. el dinero sale en dólares con coma", usd(9.75, 2) === "$9,75", usd(9.75, 2));
   check("5b. una fecha de calendario no se mueve con la zona", formatYmd("2026-11-17").startsWith("17 nov"), formatYmd("2026-11-17"));
   check("5c. el rótulo nuevo del correo", auditTitle({ action: "recovery_email_resent", detail: {} }) === "Correo para recuperar contraseña reenviado");
   check("5d. los campos del negocio se nombran", auditTitle({ action: "business_profile_changed", detail: { fields: ["logo", "nombre"] } }) === "Datos del negocio cambiados: logo, nombre");
   check("5e. el correo sale enmascarado en el detalle", auditDetail({ actor: "a@x.y", detail: { from: "viejo@example.com", to: "nuevo@example.com" } }) === "a@x.y · v***@example.com → n***@example.com");
-  check("5f. el pago al KAM dice a quién y cómo", commercialTitle({ action: "commission_paid", detail: { kam_name: "Ana Pérez", amount_usd: 9.75, method: "zelle" } }) === "Pago a Ana Pérez: $9,750 por Zelle");
+  check("5f. el pago al KAM dice a quién y cómo", commercialTitle({ action: "commission_paid", detail: { kam_name: "Ana Pérez", amount_usd: 9.75, method: "zelle" } }, 2) === "Pago a Ana Pérez: $9,75 por Zelle");
 
   const linea = (over) => ({ id: "1", ocurrido_el: "2026-11-01T10:00:00Z", actor_email: "a@b.c", desde_estado: "demo", hasta_estado: "demo", desde_plan: "free", hasta_plan: "free", motivo: null, metodo_pago: null, monto_usd: null, comprobante_path: null, ...over });
   const h = mergeHistory(
     [linea({ motivo: "Marcado como negocio de prueba" })],
     [{ action: "not_me_confirmed", actor: "owner", at: "2026-11-03T10:00:00Z", detail: {} }],
-    [{ id: "9", action: "kam_assigned", actor_email: "a@b.c", detail: { to: "Ana Pérez" }, proof_path: null, at: "2026-11-02T10:00:00Z" }],
+    [{ id: "9", action: "kam_assigned", actor_email: "a@b.c", detail: { to: "Ana Pérez" }, proof_path: null, at: "2026-11-02T10:00:00Z" }], 3,
   );
   check("6a. las tres tablas en una línea de tiempo, lo más nuevo arriba", h.map((x) => x.title).join("|") === "«No fui yo»: sesiones cerradas|KAM asignado: Ana Pérez|Marcado como negocio de prueba", h.map((x) => x.title).join("|"));
   check("6b. ninguna fila dice «Cambio sin efecto visible» si tiene motivo", !h.some((x) => x.title.includes("sin efecto")));
@@ -311,7 +311,7 @@ if (!env.NEXT_PUBLIC_SUPABASE_URL?.includes("vzqppwrwnmlbrxizskdh")) {
     const tarjeta = await rpc("admin_cuenta_seguridad", { p_owner_id: B.id });
     check("12a. el historial tiene las 12; la tarjeta de Seguridad sigue en 10", bitacora.length === 12 && tarjeta.audit.length === 10, `${bitacora.length} y ${tarjeta.audit?.length}`);
     const planB = await rpc("admin_cuenta_historial", { p_owner: B.id });
-    const unido = mergeHistory(planB, bitacora, conAdjunto.events);
+    const unido = mergeHistory(planB, bitacora, conAdjunto.events, 3);
     check("12b. las tres fuentes salen juntas", unido.length === planB.length + 12 + conAdjunto.events.length && unido.some((l) => l.title === "Feedback: Queja") && unido.some((l) => l.title === "KAM asignado: Ana María Pérez" || l.title.startsWith("KAM asignado")), String(unido.length));
   } catch (e) {
     check("suite completa", false, e instanceof Error ? e.message : String(e));

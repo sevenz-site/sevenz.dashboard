@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { cargarDevoluciones, lineasDevueltas } from "@/lib/reports/devoluciones";
 import type { createClient } from "@/lib/supabase/server";
 import { readAllByIds, readAllPages } from "@/lib/supabase/read-all";
@@ -147,7 +148,7 @@ export async function cargarProveedores({
    * «MAKRO» volverían a ser dos proveedores.
    */
   proveedorClave?: string | null;
-}): Promise<ProveedorEnReporte[]> {
+}, usdEur: UsdEurDecimals): Promise<ProveedorEnReporte[]> {
   // SE MIRA EL ERROR DE LAS DOS, por la misma lección del 2026-10-27 que
   // `inventario.ts` recoge: un error descartado dibuja ceros creíbles.
   // The paged reads throw on any page's error; same message as before.
@@ -251,7 +252,7 @@ export async function cargarProveedores({
     lineasDe.set(clave, entrada);
   }
   const cuentasDe = new Map(
-    [...lineasDe.entries()].map(([clave, e]) => [clave, cuentasPorProducto(e.lineas, costos, rates)]),
+    [...lineasDe.entries()].map(([clave, e]) => [clave, cuentasPorProducto(e.lineas, costos, rates, usdEur)]),
   );
 
   // ── AGRUPAR ──────────────────────────────────────────────────────────
@@ -307,7 +308,7 @@ export async function cargarProveedores({
     iniciales: clave === "" ? "—" : iniciales(g.nombre),
     sinProveedor: clave === "",
     productos: g.filas.length,
-    margenPct: margenReal(sumarCuentas(g.cuentas), rates),
+    margenPct: margenReal(sumarCuentas(g.cuentas), rates, usdEur),
     lista: g.filas,
   }));
 

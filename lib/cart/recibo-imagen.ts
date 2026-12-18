@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { formatBs } from "@/lib/exchange-rate/format";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { formatPriceAmount, priceIn, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
@@ -249,15 +250,15 @@ function tarjeta(ctx: CanvasRenderingContext2D, y: number, alto: number) {
  * strip under it, and which one happens depends on how many products were
  * ordered.
  */
-export function dibujarRecibo(datos: DatosDelRecibo): Blob | null {
+export function dibujarRecibo(datos: DatosDelRecibo, usdEur: UsdEurDecimals): Blob | null {
   try {
-    const alto = recorrer(null, datos);
+    const alto = recorrer(null, datos, usdEur);
     const canvas = document.createElement("canvas");
     canvas.width = ANCHO;
     canvas.height = alto;
     const ctx = canvas.getContext("2d");
     if (ctx == null) return null;
-    recorrer(ctx, datos);
+    recorrer(ctx, datos, usdEur);
     return desdeDataUrl(canvas.toDataURL("image/png"));
   } catch {
     // A receipt that cannot be drawn must never break the screen that is
@@ -271,7 +272,7 @@ export function dibujarRecibo(datos: DatosDelRecibo): Blob | null {
 // Keeping two in step by hand is how the second one quietly stops matching: a
 // row added to the drawing and forgotten in the measuring clips the picture,
 // and the clipping only shows up with the right number of products.
-function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelRecibo): number {
+function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelRecibo, usdEur: UsdEurDecimals): number {
   const medidor = ctx ?? medirCon();
   let y = 0;
 
@@ -385,7 +386,7 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelRecibo): 
   for (const bloque of datos.resumen) {
     const enBs =
       datos.rates && bloque.currency !== "VES"
-        ? priceIn("VES", { amount: bloque.total, currency: bloque.currency }, datos.rates).amount
+        ? priceIn("VES", { amount: bloque.total, currency: bloque.currency }, datos.rates, usdEur).amount
         : null;
 
     const altoBloque =
@@ -441,7 +442,7 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelRecibo): 
         ctx.fillText(nombreCorto, xIzq, by);
         ctx.textAlign = "right";
         ctx.fillText(formatCantidad(item.quantity), xCant, by);
-        ctx.fillText(formatPriceAmount(item.total, bloque.currency), xDer, by);
+        ctx.fillText(formatPriceAmount(item.total, bloque.currency, usdEur), xDer, by);
         ctx.textAlign = "left";
       }
       // CT-184: A DISCOUNTED LINE SAYS SO UNDER ITS AMOUNT -- the % and the price before it,
@@ -453,7 +454,7 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelRecibo): 
           ctx.font = fuente(11);
           ctx.fillStyle = TENUE;
           ctx.textAlign = "right";
-          const antes = formatPriceAmount(item.listTotal, bloque.currency);
+          const antes = formatPriceAmount(item.listTotal, bloque.currency, usdEur);
           ctx.fillText(antes, xDer, by);
           const ancho = ctx.measureText(antes).width;
           ctx.strokeStyle = TENUE;
@@ -487,7 +488,7 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelRecibo): 
       ctx.fillText(`Total en ${nombre}`, xIzq, by);
       ctx.textAlign = "right";
       ctx.font = fuente(15, "700");
-      ctx.fillText(formatPriceAmount(bloque.total, bloque.currency), xDer, by);
+      ctx.fillText(formatPriceAmount(bloque.total, bloque.currency, usdEur), xDer, by);
       ctx.textAlign = "left";
     }
     if (enBs != null) {

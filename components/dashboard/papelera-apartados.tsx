@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { moneyTolerance } from "@/lib/money/decimals";
 // THE LAYAWAYS IN THE TRASH (CT-186, stage 4; owner's decision of 2026-12-04, «Construir
 // restaurar»).
@@ -43,6 +44,7 @@ export type ApartadoEnPapelera = {
 };
 
 export function PapeleraApartados({ apartados, country }: { apartados: ApartadoEnPapelera[]; country: string | null }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   const zona = useZonaDelNegocio();
   const guardia = useGuardiaDeCuentaPausada();
@@ -94,8 +96,8 @@ export function PapeleraApartados({ apartados, country }: { apartados: ApartadoE
                 <div key={t.currency} className="flex items-center justify-between gap-2 text-xs">
                   <span className="text-muted-foreground">Total</span>
                   <span className="tabular-nums">
-                    {formatPriceAmount(t.total, t.currency)}
-                    {t.paid > moneyTolerance(t.currency) ? ` · abonó ${formatPriceAmount(t.paid, t.currency)}` : ""}
+                    {formatPriceAmount(t.total, t.currency, usdEur)}
+                    {t.paid > moneyTolerance(t.currency) ? ` · abonó ${formatPriceAmount(t.paid, t.currency, usdEur)}` : ""}
                   </span>
                 </div>
               ))}

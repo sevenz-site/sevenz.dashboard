@@ -1,3 +1,4 @@
+import { DEFAULT_USD_EUR_DECIMALS } from "@/lib/money/decimals";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronLeft, FileText, Paperclip } from "lucide-react";
@@ -83,7 +84,7 @@ export default async function CuentaDetallePage({
 
   // Point 4 of the owner's request of 2026-11-07: everything done to the account, on
   // one line of time. The sentences live in `lib/admin/history.ts`.
-  const lineas = mergeHistory(historial, bitacora, comercial.events);
+  const lineas = mergeHistory(historial, bitacora, comercial.events, DEFAULT_USD_EUR_DECIMALS);
 
   // Las URLs se firman aqui, todas de una vez, y caducan en una hora.
   //

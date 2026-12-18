@@ -161,9 +161,9 @@ try {
   }
 
   const dueno = await comoDueno(owner);
-  const tarjeta = await C.cargarCierreDelMes(dueno, owner, "VE", mes);
+  const tarjeta = await C.cargarCierreDelMes(dueno, owner, "VE", mes, 3);
   const filasDelMes = await T.leerTramo(dueno, owner, mes.desdeUtc, mes.hastaExclusivoUtc);
-  const semanas = T.filasDeTramos(filasDelMes, T.semanasDelMes(mes.year, mes.month, ahora, "VE"), "VE");
+  const semanas = T.filasDeTramos(filasDelMes, T.semanasDelMes(mes.year, mes.month, ahora, "VE"), "VE", 3);
   const suma = (l) => Math.round(semanas.reduce((s, f) => s + (f.libros.find((x) => x.libro === l)?.vendido ?? 0), 0) * 100) / 100;
   check("2a. COMO EL DUEÑO: la tarjeta del mes cuenta 3 ventas en $ y 1 en €; $ vendido 20 + 5 + 8 − 10 = 23",
     tarjeta.libros.USD?.ventas === 3 && tarjeta.libros.EUR?.ventas === 1 && tarjeta.libros.USD?.vendido === 23,
@@ -178,7 +178,7 @@ try {
   const dias = T.filasDeTramos(
     await T.leerTramo(dueno, owner, sDel3.tramo.desdeUtc, sDel3.tramo.hastaExclusivoUtc),
     T.diasDelTramo(T.diaDeIso(sDel3.tramo.desde), T.diaDeIso(sDel3.tramo.hasta), ahora, "VE"),
-    "VE",
+    "VE", 3,
   );
   const delDia = (d) => dias.find((f) => f.tramo.desde === iso(d));
   check("2c. el día 3 cuenta la venta de las 11 p. m. (sigue siendo el 3 en Caracas): 1 en $ y 1 en €",
@@ -192,15 +192,15 @@ try {
     const dias5 = T.filasDeTramos(
       await T.leerTramo(dueno, owner, sDel5.tramo.desdeUtc, sDel5.tramo.hastaExclusivoUtc),
       T.diasDelTramo(T.diaDeIso(sDel5.tramo.desde), T.diaDeIso(sDel5.tramo.hasta), ahora, "VE"),
-      "VE",
+      "VE", 3,
     );
     const d5 = dias5.find((f) => f.tramo.desde === iso(5));
     check("2d. el día 5, solo un fiado a mano y su abono: tiene movimientos y ninguna venta («Sin ventas», se abre)",
       d5?.actividad && d5.libros.length === 0, JSON.stringify(d5));
   }
-  const vacio = T.filasDeTramos(filasDelMes, T.diasDelTramo(T.diaDeIso(iso(12)), T.diaDeIso(iso(12)), ahora, "VE"), "VE")[0];
+  const vacio = T.filasDeTramos(filasDelMes, T.diasDelTramo(T.diaDeIso(iso(12)), T.diaDeIso(iso(12)), ahora, "VE"), "VE", 3)[0];
   check("2e. el día 12, sin nada: «Sin movimientos»", vacio && !vacio.actividad && vacio.libros.length === 0, JSON.stringify(vacio));
-  const transacciones = await C.cargarVentasDelDia(dueno, owner, "VE", C.diaDelNegocio(mes.year, mes.month, 3, "VE"));
+  const transacciones = await C.cargarVentasDelDia(dueno, owner, "VE", C.diaDelNegocio(mes.year, mes.month, 3, "VE"), 3);
   check("2f. las transacciones del día 3: dos ventas y la devolución, como «Ver todo» las lista hoy",
     transacciones.length === 3 && transacciones.filter((t) => t.tipo === "Devolución").length === 1,
     transacciones.map((t) => `${t.tipo} ${t.total}`).join(", "));

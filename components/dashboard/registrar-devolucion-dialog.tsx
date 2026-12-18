@@ -1,5 +1,6 @@
 "use client";
 
+import { useDecimalsMadeWith, useUsdEurDecimals } from "@/components/money-decimals";
 import { track } from "@/lib/mixpanel";
 import type { PaymentMethod } from "@/lib/payments/methods";
 import { FALTA_METODO, mostrarCampoDeMetodo } from "@/lib/payments/required-method";
@@ -29,7 +30,7 @@ import {
 } from "@/lib/returns/options";
 import type { SaleLineRow } from "@/lib/sale-lines";
 import type { LedgerCurrency } from "@/lib/types";
-import { roundMoney } from "@/lib/money/decimals";
+import { roundMoney, tidyMoney } from "@/lib/money/decimals";
 
 // THE POPUP OF A RETURN — one, owner's decision of 2026-11-04: *«sinteticemos todo
 // a una modal»*. Section `1988:16553` for a cash sale, frames `1988:16505` and
@@ -91,6 +92,9 @@ export function RegistrarDevolucionDialog({
   currency: LedgerCurrency | null;
   ledger: LedgerDisplay | null;
 }) {
+  const usdEur = useUsdEurDecimals();
+  // What the units are worth is worked out as the database does, with the sale's own decimals.
+  const madeWith = useDecimalsMadeWith();
   // HOW MANY RETURNS ARE STARTED AND NOT FINISHED. The modal writes as soon as an
   // option is chosen, so the only way to leave is to close it. Filed under the owner.
   // A new id each time it opens: closing and coming back is a second attempt. A ref and
@@ -115,9 +119,11 @@ export function RegistrarDevolucionDialog({
   const [metodo, setMetodo] = useState<PaymentMethod | null>(null);
   const [faltaMetodo, setFaltaMetodo] = useState(false);
 
-  const money = (n: number) => formatLedgerAmount(n, currency, ledger);
+  const money = (n: number) => formatLedgerAmount(n, currency, ledger, usdEur);
   // Money at the book's precision: USD/EUR 3, pesos (null) 2. Owner's decision of 2026-12-17.
-  const roundBook = (n: number) => roundMoney(n, currency);
+  const roundBook = (n: number) => roundMoney(n, currency, madeWith);
+  // Balances and fiados are already stored: adding them never drops a third decimal (`tidyMoney`).
+  const tidy = (n: number) => tidyMoney(n, currency);
   const tolerance = returnTolerance(currency);
   const value = returnValue(
     quantity,
@@ -125,7 +131,7 @@ export function RegistrarDevolucionDialog({
     line.devuelto ?? 0,
     line.devueltoValor ?? 0,
     context.ceiling,
-    currency,
+    currency, madeWith,
   );
   // A sale charged below its lines: the units are worth what is left of it, and
   // the notice says so before anything is pressed. Owner's rule of checking the
@@ -150,7 +156,7 @@ export function RegistrarDevolucionDialog({
   const amount = (n: number) => money(n).primary;
   const worth = amount(value);
   // What the saldo adds up to afterwards: a client may already hold one.
-  const saldoAfter = amount(roundBook(rest + Math.max(-balance, 0)));
+  const saldoAfter = amount(tidy(rest + Math.max(-balance, 0)));
 
   function buttonLabel(kind: ReturnChoice["kind"]) {
     switch (kind) {
@@ -177,7 +183,7 @@ export function RegistrarDevolucionDialog({
       const lines = [
         `Por cobrar ${book(balance)}`,
         `Total de este fiado ${amount(context.pendingOfFiado)}`,
-        `Este fiado baja a ${amount(roundBook(context.pendingOfFiado - own))} y por cobrar a ${amount(Math.max(roundBook(balance - own - toFiados), 0))}`,
+        `Este fiado baja a ${amount(tidy(context.pendingOfFiado - own))} y por cobrar a ${amount(Math.max(tidy(balance - own - toFiados), 0))}`,
       ];
       // No frame had these two when the cash button came in: they are the cash
       // sale's, saying «abonos» because that is what falls on a fiado.
@@ -206,11 +212,11 @@ export function RegistrarDevolucionDialog({
       ];
     }
     if (rest <= 0) {
-      return [porCobrar, `Abonar ${worth} a lo que debe, quedaría debiendo ${book(roundBook(balance - value))}.`, stays];
+      return [porCobrar, `Abonar ${worth} a lo que debe, quedaría debiendo ${book(tidy(balance - value))}.`, stays];
     }
     return [
       porCobrar,
-      `Abonar ${amount(toFiados)} y devolver ${amount(rest)} por cobrar queda en ${book(roundBook(balance - toFiados))}`,
+      `Abonar ${amount(toFiados)} y devolver ${amount(rest)} por cobrar queda en ${book(tidy(balance - toFiados))}`,
       `Abonar ${amount(toFiados)} y dejar a favor ${amount(rest)} al cliente le quedan disponibles ${amount(rest)} para otra compra.`,
       stays,
     ];

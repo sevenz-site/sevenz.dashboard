@@ -367,12 +367,17 @@ try {
   );
 
   // ── 8. EL CLIENTE MOSTRADOR, uno por negocio ────────────────────────
-  const { data: mostrador } = await admin
-    .from("clients")
-    .insert({ owner_id: ve.id, name: `${MARCA} mostrador`, is_walk_in: true })
-    .select("id")
-    .single();
-  clientes.push(mostrador.id);
+  // A BUSINESS THAT ALREADY SOLD WITHOUT A CLIENT HAS ITS OWN, and then the first insert is the one
+  // refused (it stopped this suite at 11 of 12 on 2026-12-18). That one serves, and is never deleted.
+  const { data: yaTiene } = await admin.from("clients").select("id").eq("owner_id", ve.id).eq("is_walk_in", true).limit(1);
+  if (!yaTiene?.length) {
+    const { data: mostrador } = await admin
+      .from("clients")
+      .insert({ owner_id: ve.id, name: `${MARCA} mostrador`, is_walk_in: true })
+      .select("id")
+      .single();
+    clientes.push(mostrador.id);
+  }
   const { error: eSegundo } = await admin
     .from("clients")
     .insert({ owner_id: ve.id, name: `${MARCA} mostrador 2`, is_walk_in: true })

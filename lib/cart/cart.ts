@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import type { BolivarRates, PriceCurrency } from "@/lib/products/price";
 import { applyPromotion } from "@/lib/promotions/pricing";
 import {
@@ -140,7 +141,7 @@ export function cuantosArticulos(lineas: LineaCarrito[]): number {
 export function precioUnitario(
   producto: ProductoDelCarrito,
   linea: LineaCarrito,
-  rates: BolivarRates | null,
+  rates: BolivarRates | null, usdEur: UsdEurDecimals,
 ): {
   amount: number;
   currency: PriceCurrency;
@@ -188,14 +189,14 @@ export function precioUnitario(
     return null;
   }
 
-  const lista = precioEnMoneda(bloque, linea.currency, rates);
+  const lista = precioEnMoneda(bloque, linea.currency, rates, usdEur);
   if (lista == null) return null;
   // CT-184: THE SAME RULE AS `create_catalog_order_core`, applied to the price already
   // resolved (pinned bolívares included), so the cart total is the stored one.
   const percent = producto.promoPercent?.[tier] ?? null;
   if (percent) {
     return {
-      amount: applyPromotion(lista, percent, linea.currency),
+      amount: applyPromotion(lista, percent, linea.currency, usdEur),
       currency: linea.currency,
       tier,
       listAmount: lista,
@@ -231,7 +232,7 @@ export function precioUnitario(
 export function resumenPorMoneda(
   lineas: LineaCarrito[],
   productos: Map<string, ProductoDelCarrito>,
-  rates: BolivarRates | null,
+  rates: BolivarRates | null, usdEur: UsdEurDecimals,
 ): {
   currency: PriceCurrency;
   // CT-184: `listTotal` and `percent` when the line carries the promotion, so the confirmation,
@@ -249,7 +250,7 @@ export function resumenPorMoneda(
   for (const l of lineas) {
     const p = productos.get(l.productId);
     if (p == null) continue;
-    const precio = precioUnitario(p, l, rates);
+    const precio = precioUnitario(p, l, rates, usdEur);
     if (precio == null) continue;
     const lista = porMoneda.get(precio.currency) ?? [];
     lista.push({
@@ -275,13 +276,13 @@ export function resumenPorMoneda(
 export function subtotales(
   lineas: LineaCarrito[],
   productos: Map<string, ProductoDelCarrito>,
-  rates: BolivarRates | null,
+  rates: BolivarRates | null, usdEur: UsdEurDecimals,
 ): { currency: PriceCurrency; amount: number }[] {
   const porMoneda = new Map<PriceCurrency, number>();
   for (const l of lineas) {
     const p = productos.get(l.productId);
     if (p == null) continue;
-    const precio = precioUnitario(p, l, rates);
+    const precio = precioUnitario(p, l, rates, usdEur);
     if (precio == null) continue;
     porMoneda.set(precio.currency, (porMoneda.get(precio.currency) ?? 0) + precio.amount * l.quantity);
   }

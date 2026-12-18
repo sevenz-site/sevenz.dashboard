@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { costoDeLaFicha } from "@/lib/products/margin-price";
 import { useState } from "react";
 import Link from "next/link";
@@ -96,6 +97,7 @@ export function ProductDetail({
   /** `owners.low_stock_threshold`, so the chip knows what «running low» means here. */
   lowStockThreshold: number;
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   const [confirmarBorrado, setConfirmarBorrado] = useState(false);
   const [borrando, setBorrando] = useState(false);
@@ -207,7 +209,7 @@ export function ProductDetail({
                 ? // La moneda «Otro» se escribe a mano y no tiene bandera ni
                   // formato: se enseña tal cual la tecleó el tendero.
                   `${product.cost} ${product.cost_currency_other ?? ""}`.trim()
-                : formatPriceAmount(Number(product.cost), product.cost_currency as PriceCurrency)}
+                : formatPriceAmount(Number(product.cost), product.cost_currency as PriceCurrency, usdEur)}
           </Fila>
           <Fila nombre="Proveedor">{product.supplier?.trim() || "No registrado"}</Fila>
         </div>
@@ -250,9 +252,9 @@ export function ProductDetail({
               base && pct ? (
                 <span key={rotulo} className="flex flex-wrap items-center gap-1.5 text-sm">
                   <PromoChip percent={pct} />
-                  <PromoPrice before={formatPriceAmount(base.amount, base.currency)}>
+                  <PromoPrice before={formatPriceAmount(base.amount, base.currency, usdEur)}>
                     <span className="font-medium tabular-nums">
-                      {formatPriceAmount(applyPromotion(base.amount, pct, base.currency), base.currency)}
+                      {formatPriceAmount(applyPromotion(base.amount, pct, base.currency, usdEur), base.currency, usdEur)}
                     </span>
                   </PromoPrice>
                   <span className="text-xs text-muted-foreground">{rotulo}</span>

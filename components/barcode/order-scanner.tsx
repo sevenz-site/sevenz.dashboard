@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { ScanBarcode } from "lucide-react";
@@ -47,6 +48,7 @@ export function OrderScanner({
   lineasDelBloque: { id: string; productId: string | null; cantidadPedida: number }[];
   lineasDelPedido: LineaDelPedidoParaEditar[];
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   const { enabled, registerSaleHandler } = useBarcodeScanner();
   const [camera, setCamera] = useState(false);
@@ -62,7 +64,7 @@ export function OrderScanner({
     const p = r.productos[0];
     if (!p) return "No pudimos leer ese producto. Intenta de nuevo.";
     const bloque = escalonParaCantidad(p.producto, cantidad) === "wholesale" ? p.producto.wholesale : p.producto.retail;
-    if (precioEnMoneda(bloque ?? null, moneda, r.rates) == null) {
+    if (precioEnMoneda(bloque ?? null, moneda, r.rates, usdEur) == null) {
       return `${p.name} no tiene precio en ${currencyName(moneda)}, la moneda de este pedido.`;
     }
     agregarAlBloque({
@@ -75,7 +77,7 @@ export function OrderScanner({
       rates: r.rates,
       lineasDelBloque,
       lineasDelPedido,
-    });
+    }, usdEur);
     // Over the camera while it is open; a toast otherwise (the gun, the quick sheet).
     const texto = `${p.name} · agregado al pedido`;
     if (cameraRef.current) setAviso(texto);

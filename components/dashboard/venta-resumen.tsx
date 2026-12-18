@@ -1,5 +1,7 @@
 "use client";
 
+import { moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { track } from "@/lib/mixpanel";
 import Link from "next/link";
 import { Share2 } from "lucide-react";
@@ -11,7 +13,6 @@ import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { dibujarResumenDeVenta } from "@/lib/sales/resumen-imagen";
 import { formatBs, formatBsDeLaVenta } from "@/lib/exchange-rate/format";
 import { formatCantidad } from "@/lib/products/cantidad";
-import { moneyTolerance } from "@/lib/money/decimals";
 import { formatPriceAmount, priceIn, type BolivarRates } from "@/lib/products/price";
 import type { BloqueDelResumen, CompradorDelResumen } from "@/app/(app)/ventas/actions";
 import { PromoChip, PromoPrice } from "@/components/public/promo-price";
@@ -63,6 +64,7 @@ export function VentaResumen({
   // migración `147`: entonces no se dibuja nada. Ver `resumenDeVenta`.
   codigo: string | null;
 }) {
+  const usdEur = useUsdEurDecimals();
   // SIN UN SOLO `await` ANTES DE `navigator.share`, y es deliberado: iOS
   // bloquea la hoja cuando la llamada no viene de un gesto, y un `await`
   // rompe esa cadena -- este repo ya perdió así el `wa.me`. Por eso
@@ -78,7 +80,7 @@ export function VentaResumen({
   //   3. El texto -> si el dibujo falla. Un canvas puede no estar disponible,
   //      y quedarse sin compartir nada por eso sería peor que compartir texto.
   function compartir() {
-    const blob = dibujarResumenDeVenta({ comprador, bloques, rates, fecha, codigo });
+    const blob = dibujarResumenDeVenta({ comprador, bloques, rates, fecha, codigo }, usdEur);
 
     if (blob != null) {
       const fichero = new File([blob], "venta-sevenz.png", { type: "image/png" });
@@ -104,7 +106,7 @@ export function VentaResumen({
     }
 
     track("Sale Receipt Shared", { sale_id: saleId, method: "text" });
-    const texto = textoDelResumen(comprador, bloques, codigo);
+    const texto = textoDelResumen(comprador, bloques, codigo, usdEur);
     if (navigator.share) {
       void navigator.share({ text: texto }).catch(() => {});
       return;
@@ -204,13 +206,14 @@ export function VentaResumen({
 
 
 function TarjetaDeMoneda({ bloque, rates }: { bloque: BloqueDelResumen; rates: BolivarRates | null }) {
+  const usdEur = useUsdEurDecimals();
   const nombre = NOMBRE_MONEDA[bloque.currency] ?? bloque.currency;
   // Half a unit of the block's currency: $0,0005 since the owner's decision of 2026-12-17.
   const hayDeuda = bloque.debe > moneyTolerance(bloque.currency);
   const totalDeuda = bloque.debe + (bloque.deudaAntigua ?? 0);
   const enBs =
     rates && hayDeuda
-      ? priceIn("VES", { amount: totalDeuda, currency: bloque.currency }, rates).amount
+      ? priceIn("VES", { amount: totalDeuda, currency: bloque.currency }, rates, usdEur).amount
       : null;
 
   return (
@@ -242,9 +245,9 @@ function TarjetaDeMoneda({ bloque, rates }: { bloque: BloqueDelResumen; rates: B
                 <span className="inline-flex flex-wrap items-center justify-end gap-1">
                   {l.promoPercent ? <PromoChip percent={l.promoPercent} /> : null}
                   <PromoPrice
-                    before={l.promoPercent && l.listTotal != null ? formatPriceAmount(l.listTotal, bloque.currency) : null}
+                    before={l.promoPercent && l.listTotal != null ? formatPriceAmount(l.listTotal, bloque.currency, usdEur) : null}
                   >
-                    {formatPriceAmount(l.total, bloque.currency)}
+                    {formatPriceAmount(l.total, bloque.currency, usdEur)}
                   </PromoPrice>
                 </span>
                 {/* Typed in bolívares (migration 271): as typed, without «hoy». */}
@@ -259,7 +262,7 @@ function TarjetaDeMoneda({ bloque, rates }: { bloque: BloqueDelResumen; rates: B
 
       <Fila
         etiqueta={`Total en ${nombre}`}
-        valor={formatPriceAmount(bloque.total, bloque.currency)}
+        valor={formatPriceAmount(bloque.total, bloque.currency, usdEur)}
         bolivares={bloque.totalBs ? formatBsDeLaVenta(bloque.totalBs) : null}
       />
 
@@ -271,20 +274,20 @@ function TarjetaDeMoneda({ bloque, rates }: { bloque: BloqueDelResumen; rates: B
           // sigue viva, y llamarlas igual borraría esa diferencia justo donde
           // el cliente la mira.
           etiqueta={hayDeuda ? `Abonó en ${nombre}` : "Pago de contado"}
-          valor={formatPriceAmount(bloque.cobrado, bloque.currency)}
+          valor={formatPriceAmount(bloque.cobrado, bloque.currency, usdEur)}
           bolivares={bloque.cobradoBs ? formatBsDeLaVenta(bloque.cobradoBs) : null}
         />
       ) : null}
 
       {bloque.saldoUsado > moneyTolerance(bloque.currency) ? (
-        <Fila etiqueta="Saldo a favor" valor={formatPriceAmount(bloque.saldoUsado, bloque.currency)} />
+        <Fila etiqueta="Saldo a favor" valor={formatPriceAmount(bloque.saldoUsado, bloque.currency, usdEur)} />
       ) : null}
 
       {hayDeuda ? (
         <div className="flex flex-col gap-2 border-t pt-3">
           <div className="flex items-center justify-between gap-1 text-xs">
             <span>Debe (esta venta)</span>
-            <span className="tabular-nums">{formatPriceAmount(bloque.debe, bloque.currency)}</span>
+            <span className="tabular-nums">{formatPriceAmount(bloque.debe, bloque.currency, usdEur)}</span>
           </div>
 
           {/* SOLO CUANDO HAY CUENTA QUE MIRAR. En una venta de mostrador no
@@ -295,7 +298,7 @@ function TarjetaDeMoneda({ bloque, rates }: { bloque: BloqueDelResumen; rates: B
             <div className="flex items-center justify-between gap-1 text-xs">
               <span>Deuda antigua</span>
               <span className="tabular-nums">
-                {formatPriceAmount(bloque.deudaAntigua, bloque.currency)}
+                {formatPriceAmount(bloque.deudaAntigua, bloque.currency, usdEur)}
               </span>
             </div>
           ) : null}
@@ -304,7 +307,7 @@ function TarjetaDeMoneda({ bloque, rates }: { bloque: BloqueDelResumen; rates: B
             <span className="text-base font-semibold">Deuda total</span>
             <span className="flex flex-col items-end gap-1">
               <span className="text-base font-semibold tabular-nums">
-                {formatPriceAmount(totalDeuda, bloque.currency)}
+                {formatPriceAmount(totalDeuda, bloque.currency, usdEur)}
               </span>
               {enBs != null ? (
                 <span className="text-xs tabular-nums text-muted-foreground">{formatBs(enBs)}</span>
@@ -348,7 +351,7 @@ const NOMBRE_MONEDA: Record<string, string> = {
 function textoDelResumen(
   comprador: CompradorDelResumen | null,
   bloques: BloqueDelResumen[],
-  codigo: string | null,
+  codigo: string | null, usdEur: UsdEurDecimals,
 ): string {
   const lineas = ["Transacción registrada"];
   // También en el respaldo de texto: es el camino que se usa cuando el canvas
@@ -366,35 +369,35 @@ function textoDelResumen(
     lineas.push("", `Resumen de compra en ${nombre}`);
     for (const l of b.lineas) {
       lineas.push(
-        `· ${l.name} x${formatCantidad(l.quantity)} — ${formatPriceAmount(l.total, b.currency)}` +
+        `· ${l.name} x${formatCantidad(l.quantity)} — ${formatPriceAmount(l.total, b.currency, usdEur)}` +
           // CT-184: WhatsApp's `~struck~` and the % (frame 26, approved 2026-11-28).
           (l.promoPercent && l.listTotal != null
-            ? ` ~${formatPriceAmount(l.listTotal, b.currency)}~ (−${String(l.promoPercent).replace(".", ",")}%)`
+            ? ` ~${formatPriceAmount(l.listTotal, b.currency, usdEur)}~ (−${String(l.promoPercent).replace(".", ",")}%)`
             : "") +
           // Typed in bolívares (migration 271): the figure as typed.
           (l.entryBs != null ? ` (${formatBs(l.entryBs)})` : ""),
       );
     }
     lineas.push(
-      `Total en ${nombre}: ${formatPriceAmount(b.total, b.currency)}` +
+      `Total en ${nombre}: ${formatPriceAmount(b.total, b.currency, usdEur)}` +
         (b.totalBs ? ` (${formatBsDeLaVenta(b.totalBs)})` : ""),
     );
     if (b.cobrado > 0) {
       lineas.push(
-        `${b.debe > moneyTolerance(b.currency) ? `Abonó en ${nombre}` : "Pago de contado"}: ${formatPriceAmount(b.cobrado, b.currency)}` +
+        `${b.debe > moneyTolerance(b.currency) ? `Abonó en ${nombre}` : "Pago de contado"}: ${formatPriceAmount(b.cobrado, b.currency, usdEur)}` +
           (b.cobradoBs ? ` (${formatBsDeLaVenta(b.cobradoBs)})` : ""),
       );
     }
     if (b.saldoUsado > moneyTolerance(b.currency)) {
-      lineas.push(`Saldo a favor: ${formatPriceAmount(b.saldoUsado, b.currency)}`);
+      lineas.push(`Saldo a favor: ${formatPriceAmount(b.saldoUsado, b.currency, usdEur)}`);
     }
     if (b.debe > moneyTolerance(b.currency)) {
-      lineas.push(`Debe (esta venta): ${formatPriceAmount(b.debe, b.currency)}`);
+      lineas.push(`Debe (esta venta): ${formatPriceAmount(b.debe, b.currency, usdEur)}`);
       if (b.deudaAntigua != null) {
-        lineas.push(`Deuda antigua: ${formatPriceAmount(b.deudaAntigua, b.currency)}`);
+        lineas.push(`Deuda antigua: ${formatPriceAmount(b.deudaAntigua, b.currency, usdEur)}`);
       }
       lineas.push(
-        `Deuda total: ${formatPriceAmount(b.debe + (b.deudaAntigua ?? 0), b.currency)}`,
+        `Deuda total: ${formatPriceAmount(b.debe + (b.deudaAntigua ?? 0), b.currency, usdEur)}`,
       );
     }
   }

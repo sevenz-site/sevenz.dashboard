@@ -1,5 +1,7 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { TriangleAlert } from "lucide-react";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { toBs, type MovementRateContext } from "@/lib/exchange-rate/convert";
@@ -62,8 +64,8 @@ function saldoFinalPorCliente(rows: ReviewRow[]) {
   return [...acc.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
 }
 
-function importe(monto: number, moneda: LedgerCurrency | null): string {
-  return moneda ? formatDisplayCurrency(monto, moneda) : formatCurrency(monto);
+function importe(monto: number, moneda: LedgerCurrency | null, usdEur: UsdEurDecimals): string {
+  return moneda ? formatDisplayCurrency(monto, moneda, usdEur) : formatCurrency(monto);
 }
 
 export function ResumenImportacion({
@@ -76,6 +78,7 @@ export function ResumenImportacion({
   // inventa una tasa para poder enseñar la conversión.
   rateContext: MovementRateContext | null;
 }) {
+  const usdEur = useUsdEurDecimals();
   const netos = netoPorMoneda(rows);
   const porCliente = saldoFinalPorCliente(rows);
   const noCuadran = rows.filter((r) => r.review_reason === "no_cuadra").length;
@@ -104,7 +107,7 @@ export function ResumenImportacion({
                   sube ? "text-destructive" : "text-money-in"
                 }`}
               >
-                {importe(Math.abs(n.total), n.moneda)}
+                {importe(Math.abs(n.total), n.moneda, usdEur)}
               </span>
               {bs !== null ? (
                 <span className="text-xs text-muted-foreground">≈ {formatBs(bs)}</span>
@@ -132,7 +135,7 @@ export function ResumenImportacion({
               className="flex items-center justify-between gap-3 px-3 py-1.5 text-left"
             >
               <span className="truncate">{c.nombre}</span>
-              <span className="shrink-0 tabular-nums">{importe(c.saldo, c.moneda)}</span>
+              <span className="shrink-0 tabular-nums">{importe(c.saldo, c.moneda, usdEur)}</span>
             </li>
           ))}
         </ul>

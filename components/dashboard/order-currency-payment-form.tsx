@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { moneyTolerance } from "@/lib/money/decimals";
 import { leerUnaVezAlEntrar } from "@/lib/suscripcion-de-almacenamiento";
 import { useRouter } from "next/navigation";
@@ -152,6 +153,7 @@ export function OrderCurrencyPaymentForm({
     debe?: number;
   }[];
 }) {
+  const usdEur = useUsdEurDecimals();
   const zona = useZonaDelNegocio();
   const [cerrando, setCerrando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -168,7 +170,7 @@ export function OrderCurrencyPaymentForm({
   // holds for one payment kind only. `PagoCampos` decides the chip against the first and
   // computes a fiado's debt on the second -- the rule `registrarVenta` charges by.
   const promoDelPedido = useOrderPromo();
-  const totales = totalesDelBloque(lineas, moneda, borradorDeLineas, promoDelPedido);
+  const totales = totalesDelBloque(lineas, moneda, borradorDeLineas, usdEur, promoDelPedido);
   const total = totales.cash;
   const router = useRouter();
 
@@ -277,7 +279,7 @@ export function OrderCurrencyPaymentForm({
     //    momento, no con el del render.
     const marcadaAhora =
       fichas.find((f) => f.id === borrador.cliente?.fichaId)?.marcada === true;
-    if (marcadaAhora && quedaFiado(lineasDelPedido, borrador, promoDelPedido)) {
+    if (marcadaAhora && quedaFiado(lineasDelPedido, borrador, usdEur, promoDelPedido)) {
       setAvisando(true);
       return;
     }
@@ -356,7 +358,7 @@ export function OrderCurrencyPaymentForm({
         }).format(new Date(fichaParaElAviso.marcadaEl))}`
       : "";
     const debe = Number(fichaParaElAviso.debe ?? 0);
-    const deuda = debe > 0 ? ` Debe ${formatPriceAmount(debe, moneda)}.` : "";
+    const deuda = debe > 0 ? ` Debe ${formatPriceAmount(debe, moneda, usdEur)}.` : "";
     return (
       <p className="text-xs leading-4 text-destructive" role="status">
         {fichaParaElAviso.name} fue marcado como mala paga{cuando}.{deuda}
@@ -456,12 +458,12 @@ export function OrderCurrencyPaymentForm({
           etiquetaBoton={
             cerrando
               ? "Registrando…"
-              : `Pagar ${formatPriceAmount(total, moneda)}`
+              : `Pagar ${formatPriceAmount(total, moneda, usdEur)}`
           }
           // CT-184: a fiado that loses the discount shows its own total in the button and in a
           // «Total a fiar» card (frame 29), not the de-contado one of the card above.
           etiquetaBotonAFiado={
-            cerrando ? "Registrando…" : `Pagar ${formatPriceAmount(totales.credit, moneda)}`
+            cerrando ? "Registrando…" : `Pagar ${formatPriceAmount(totales.credit, moneda, usdEur)}`
           }
         />
       ) : null}

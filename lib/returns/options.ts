@@ -120,7 +120,7 @@
 // by name: that client paid real money too, but still owes more than comes back,
 // and cash would leave the till for someone in debt.
 
-import { moneyDecimals, moneyTolerance, roundMoney } from "@/lib/money/decimals";
+import { moneyDecimals, tidyMoney, moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
 
 export type OtherFiado = {
   id: string;
@@ -141,7 +141,7 @@ export type OtherFiado = {
 // `currency` is the ledger's own spelling (null for pesos), as `moneyDecimals` reads it.
 type Book = string | null | undefined;
 
-const roundIn = (n: number, currency: Book) => roundMoney(n, currency);
+const roundIn = (n: number, currency: Book) => tidyMoney(n, currency);
 
 // Half a unit of the book's currency, the tolerance the abonos use (was a flat half cent).
 export function returnTolerance(currency: Book): number {
@@ -151,8 +151,8 @@ export function returnTolerance(currency: Book): number {
 // Exact on halves, unlike `roundIn`: 3 x 3,335 is 10,004999… as a float and has to
 // land where Postgres puts it, or the screen and the ledger part by a cent. Shifts by the
 // book's own number of decimals (e3 for USD/EUR, e2 for pesos), mirroring Postgres `round(x, d)`.
-const roundHalfUp = (n: number, currency: Book) => {
-  const d = moneyDecimals(currency);
+const roundHalfUp = (n: number, currency: Book, usdEur: UsdEurDecimals) => {
+  const d = moneyDecimals(currency, usdEur);
   return Number(`${Math.round(Number(`${n.toFixed(6)}e${d}`))}e-${d}`);
 };
 
@@ -168,9 +168,9 @@ export function returnValue(
   returnedQuantity: number,
   returnedValue: number,
   ceiling: number,
-  currency: Book,
+  currency: Book, usdEur: UsdEurDecimals,
 ) {
-  const value = roundIn(roundHalfUp((returnedQuantity + quantity) * unitPrice, currency) - returnedValue, currency);
+  const value = roundIn(roundHalfUp((returnedQuantity + quantity) * unitPrice, currency, usdEur) - returnedValue, currency);
   return Math.max(0, Math.min(value, roundIn(ceiling, currency)));
 }
 

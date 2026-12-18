@@ -1,3 +1,6 @@
+import { MoneyDecimalsProvider } from "@/components/money-decimals";
+import { recordDecimals } from "@/lib/money/decimals";
+import { linkUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { PublicEventOnMount } from "@/components/public/public-event";
 import { ZonaDelNegocioProvider } from "@/components/fecha";
 import Link from "next/link";
@@ -39,6 +42,8 @@ type SharedMovement = {
   // El código de su transacción — migración 148. Opcional: sin ella la ficha
   // sale sin esa línea, como salía hasta hoy.
   transaction_code?: string | null;
+  // The decimals of the sale it came from (migration 278); null with no sale.
+  usd_eur_decimals?: number | null;
   amount: number;
   currency: LedgerCurrency | null;
   description: string | null;
@@ -91,6 +96,8 @@ type FiadoAbonadoJson = {
   // despliegue el código y la base no coinciden; sin él la tarjeta sale sin
   // pie, que es como salía hasta hoy.
   transaction_code?: string | null;
+  // The decimals of the sale it came from (migration 278); null with no sale.
+  usd_eur_decimals?: number | null;
   movement_id: string;
   sale_id: string | null;
   fecha: string;
@@ -121,6 +128,8 @@ type AbonoDirigidoJson = {
   // Llega con la `148`, y opcional por lo mismo: sin ella la tarjeta sale sin
   // pie, como salía hasta hoy.
   transaction_code?: string | null;
+  // The decimals of the sale it came from (migration 278); null with no sale.
+  usd_eur_decimals?: number | null;
   // EN QUÉ SE TECLEÓ Y CUÁNTO — migración `149`. Con ellos la tarjeta enseña
   // los bolívares que el cliente entregó; sin ellos, la conversión a la tasa
   // sellada, que es lo que hacía que esta pantalla y la del tendero dieran
@@ -218,6 +227,12 @@ export default async function DetalleDelClientePage({
   const movimientos = shared.movements ?? [];
   const m = movimientos.find((x) => x.id === movementId);
   if (!m) notFound();
+  // The decimals its sale was made with, the same as on the owner's screen.
+  const usdEur = recordDecimals(
+    m.usd_eur_decimals,
+    await linkUsdEurDecimals(supabase, token),
+    (m.productos ?? []).map((l) => ({ quantity: Number(l.quantity), unitPrice: Number(l.unit_price) })),
+  );
 
   // ── LA TASA, armada igual que en la pantalla de la que se viene ──────
   const effectiveRate =
@@ -397,6 +412,7 @@ export default async function DetalleDelClientePage({
 
   return (
     <ZonaDelNegocioProvider country={shared.owner_country}>
+    <MoneyDecimalsProvider value={usdEur}>
     <PublicEventOnMount
       token={token}
       code="client_transaction_opened"
@@ -440,7 +456,7 @@ export default async function DetalleDelClientePage({
               (x.currency ?? null) === (m.currency ?? null),
           );
           return (
-            <DetalleDeDevolucion
+            <DetalleDeDevolucion usdEur={usdEur}
               createdAt={m.created_at}
               devolucion={devolucion}
               currency={m.currency}
@@ -491,7 +507,7 @@ export default async function DetalleDelClientePage({
           a favor ahora lee «Total por cobrar −$20.00». `getBalanceLabel` sigue
           existiendo y la tarjeta de saldo de `/s/[token]` lo sigue usando, así
           que volver es pasar la prop otra vez. */}
-      <DetalleDeTransaccion
+      <DetalleDeTransaccion usdEur={usdEur}
         // Igual que en la del tendero, con la ruta del enlace. Decisión del
         // dueño el 2026-10-23, preguntada: la misma pantalla, sin acciones.
         hrefDeUnAbono={(id) => `/s/${token}/t/${id}`}
@@ -574,6 +590,7 @@ export default async function DetalleDelClientePage({
       </>
       )}
     </div>
+    </MoneyDecimalsProvider>
     </ZonaDelNegocioProvider>
   );
 }

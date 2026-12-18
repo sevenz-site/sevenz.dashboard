@@ -1,5 +1,7 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { track } from "@/lib/mixpanel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -131,10 +133,10 @@ function notaDeDesajuste(r: {
   read_balance: number | null;
   page_balance: number;
   currency: LedgerCurrency | null;
-}): string | null {
+}, usdEur: UsdEurDecimals): string | null {
   if (r.review_reason !== "no_cuadra" || r.read_balance === null) return null;
   const importe = (n: number) =>
-    r.currency ? formatDisplayCurrency(n, r.currency) : formatCurrency(n);
+    r.currency ? formatDisplayCurrency(n, r.currency, usdEur) : formatCurrency(n);
   return `Importado aunque la suma no cuadraba: tu libreta decía ${importe(r.read_balance)} y con estos montos daba ${importe(r.page_balance)}.`;
 }
 
@@ -167,6 +169,7 @@ export function ImportFlow({
   // propósito, para que el valor por defecto silencioso no pueda volver.
   ownerCountry: string;
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   // CON EL TECLADO ARRIBA, LA BARRA DE ABAJO NO. Esta pantalla tiene un campo
   // de texto —el nombre del cliente de la libreta— y esa barra encima del
@@ -637,11 +640,11 @@ export function ImportFlow({
       else porClave.set(clave, [f]);
     }
     for (const [clave, filas] of porClave) {
-      const d = detectarApertura(filas);
+      const d = detectarApertura(filas, usdEur);
       if (d) salida.set(clave, d);
     }
     return salida;
-  }, [filasSinApertura]);
+  }, [filasSinApertura, usdEur]);
 
   const aperturasDerivadas = useMemo(() => {
     const salida = new Map<string, { movimiento: ExtractedMovement; indice: number }>();
@@ -1617,7 +1620,7 @@ export function ImportFlow({
       porMoneda.set(k, (porMoneda.get(k) ?? 0) + (r.type === "charge" ? r.amount : -r.amount));
     }
     const partes = [...porMoneda.entries()].map(([k, total]) =>
-      k === "COP" ? formatCurrency(total) : formatDisplayCurrency(total, k as LedgerCurrency),
+      k === "COP" ? formatCurrency(total) : formatDisplayCurrency(total, k as LedgerCurrency, usdEur),
     );
     return partes.length ? partes.join(" · ") : "—";
   }
@@ -1634,7 +1637,7 @@ export function ImportFlow({
       document_id: r.document_id,
       whatsapp: r.whatsapp,
       currency: r.currency,
-      owner_note: uidsDeAjuste.has(r.rowId) ? NOTA_DE_AJUSTE : notaDeDesajuste(r),
+      owner_note: uidsDeAjuste.has(r.rowId) ? NOTA_DE_AJUSTE : notaDeDesajuste(r, usdEur),
       created_at: isoDeLaFecha(r.date),
       // CT-29b. "Si, ya se que esa cedula es de alguien, abrele otra cuenta."
       //

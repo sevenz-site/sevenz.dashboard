@@ -105,9 +105,9 @@ check("1b. un producto distinto sí añade línea", carrito.length === 2);
 // Tres y tres son seis, y seis ya es precio de mayor. Si una línea guardara
 // el precio del momento de añadir, esta se habría quedado en 5 por unidad.
 let c2 = agregarLinea([], linea("arroz", 3));
-const antes = precioUnitario(ARROZ, c2[0], SIN_TASA);
+const antes = precioUnitario(ARROZ, c2[0], SIN_TASA, 3);
 c2 = agregarLinea(c2, linea("arroz", 3));
-const despues = precioUnitario(ARROZ, c2[0], SIN_TASA);
+const despues = precioUnitario(ARROZ, c2[0], SIN_TASA, 3);
 check(
   "2. añadir 3 y 3 cruza al precio de MAYOR, no se queda en el de detal",
   antes.amount === 5 && antes.tier === "retail" && despues.amount === 4 && despues.tier === "wholesale",
@@ -117,40 +117,40 @@ check(
 // ── 3. LA MONEDA ─────────────────────────────────────────────────────────
 check(
   "3a. una moneda fijada en el escalón que aplica da su importe exacto",
-  precioUnitario(ARROZ, linea("arroz", 6, "EUR"), SIN_TASA).amount === 3.6,
-  String(precioUnitario(ARROZ, linea("arroz", 6, "EUR"), SIN_TASA)?.amount),
+  precioUnitario(ARROZ, linea("arroz", 6, "EUR"), SIN_TASA, 3).amount === 3.6,
+  String(precioUnitario(ARROZ, linea("arroz", 6, "EUR"), SIN_TASA, 3)?.amount),
 );
 check(
   "3b. esa misma moneda con 3 unidades NO vale: el detal no la tiene",
-  precioUnitario(ARROZ, linea("arroz", 3, "EUR"), SIN_TASA) === null,
+  precioUnitario(ARROZ, linea("arroz", 3, "EUR"), SIN_TASA, 3) === null,
   "devuelve null para que la pantalla caiga a la moneda base",
 );
 check(
   "3c. la moneda base siempre vale, en los dos escalones",
-  precioUnitario(ARROZ, linea("arroz", 1, "USD"), SIN_TASA).amount === 5 &&
-    precioUnitario(ARROZ, linea("arroz", 9, "USD"), SIN_TASA).amount === 4,
+  precioUnitario(ARROZ, linea("arroz", 1, "USD"), SIN_TASA, 3).amount === 5 &&
+    precioUnitario(ARROZ, linea("arroz", 9, "USD"), SIN_TASA, 3).amount === 4,
 );
 
 // ── 4. SUBTOTALES POR MONEDA ─────────────────────────────────────────────
 const mezclado = [linea("arroz", 6, "EUR"), linea("cafe", 2, "USD")];
 check(
   "4a. con monedas mezcladas hay DOS subtotales, no un total inventado",
-  igual(subtotales(mezclado, CATALOGO, SIN_TASA), [
+  igual(subtotales(mezclado, CATALOGO, SIN_TASA, 3), [
     { currency: "EUR", amount: 21.6 },
     { currency: "USD", amount: 5 },
   ]),
-  JSON.stringify(subtotales(mezclado, CATALOGO, SIN_TASA)),
+  JSON.stringify(subtotales(mezclado, CATALOGO, SIN_TASA, 3)),
 );
 check(
   "4b. dos líneas en la misma moneda se suman en UN subtotal",
-  igual(subtotales([linea("arroz", 2), linea("cafe", 2)], CATALOGO, SIN_TASA), [
+  igual(subtotales([linea("arroz", 2), linea("cafe", 2)], CATALOGO, SIN_TASA, 3), [
     { currency: "USD", amount: 15 },
   ]),
-  JSON.stringify(subtotales([linea("arroz", 2), linea("cafe", 2)], CATALOGO, SIN_TASA)),
+  JSON.stringify(subtotales([linea("arroz", 2), linea("cafe", 2)], CATALOGO, SIN_TASA, 3)),
 );
 check(
   "4c. un producto que ya no está en el catálogo no rompe el subtotal",
-  igual(subtotales([linea("arroz", 2), linea("borrado", 5)], CATALOGO, SIN_TASA), [
+  igual(subtotales([linea("arroz", 2), linea("borrado", 5)], CATALOGO, SIN_TASA, 3), [
     { currency: "USD", amount: 10 },
   ]),
   "se ignora la línea huérfana en vez de reventar",
@@ -207,7 +207,7 @@ check(
 const resumen = resumenPorMoneda(
   [linea("arroz", 6, "EUR"), linea("cafe", 2, "USD"), linea("arroz2", 1, "USD")],
   new Map([...CATALOGO, ["arroz2", { ...ARROZ, id: "arroz2", name: "Arroz grande" }]]),
-  SIN_TASA,
+  SIN_TASA, 3,
 );
 check(
   "8a. agrupa por moneda y conserva las líneas",
@@ -230,7 +230,7 @@ check(
 );
 check(
   "8d. un producto que ya no está no aparece ni descuadra el total",
-  resumenPorMoneda([linea("arroz", 2), linea("fantasma", 9)], CATALOGO, SIN_TASA)[0].total === 10,
+  resumenPorMoneda([linea("arroz", 2), linea("fantasma", 9)], CATALOGO, SIN_TASA, 3)[0].total === 10,
   "la línea huérfana se ignora",
 );
 
@@ -260,22 +260,22 @@ const CON_CASCO = new Map([[CASCO.id, CASCO]]);
 
 check(
   "9a. una línea en euros SÍ tiene precio, convertido con la tasa",
-  precioUnitario(CASCO, linea("casco", 1, "EUR"), TASA)?.amount === 37.917, // three decimals since 2026-12-17
-  `45,50 USD a 100/120 = ${precioUnitario(CASCO, linea("casco", 1, "EUR"), TASA)?.amount}`,
+  precioUnitario(CASCO, linea("casco", 1, "EUR"), TASA, 3)?.amount === 37.917, // three decimals since 2026-12-17
+  `45,50 USD a 100/120 = ${precioUnitario(CASCO, linea("casco", 1, "EUR"), TASA, 3)?.amount}`,
 );
 check(
   "9b. y antes del arreglo era null, que es lo que la borraba del carrito",
-  precioUnitario(CASCO, linea("casco", 1, "EUR"), SIN_TASA) === null,
+  precioUnitario(CASCO, linea("casco", 1, "EUR"), SIN_TASA, 3) === null,
   "sin tasa no hay número, y sin número no se ofrece",
 );
 check(
   "9c. SIN TASA NO SE INVENTA UNA: el euro no vale lo mismo que el dólar",
-  precioUnitario(CASCO, linea("casco", 1, "EUR"), SIN_TASA)?.amount !== 45.5,
+  precioUnitario(CASCO, linea("casco", 1, "EUR"), SIN_TASA, 3)?.amount !== 45.5,
   "la reserva 1:1 que la pantalla tenía habría devuelto 45,5 aquí",
 );
 check(
   "9d. el USDT no se puede pedir aunque esté activo: no hay tasa de USDT",
-  precioUnitario(CASCO, linea("casco", 1, "USDT"), TASA) === null,
+  precioUnitario(CASCO, linea("casco", 1, "USDT"), TASA, 3) === null,
   "CriptoYa no se llama desde una página pública (2026-10-10)",
 );
 check(
@@ -283,7 +283,7 @@ check(
   precioUnitario(
     { ...CASCO, retail: { ...CASCO.retail, currencies: ["USD"] } },
     linea("casco", 1, "EUR"),
-    TASA,
+    TASA, 3,
   ) === null,
   "la línea puede llevar días en localStorage; el servidor la rechazaría",
 );
@@ -292,31 +292,31 @@ check(
   precioUnitario(
     { ...CASCO, retail: { ...CASCO.retail, currencies: [] } },
     linea("casco", 1, "USD"),
-    TASA,
+    TASA, 3,
   )?.amount === 45.5,
   "una ficha descuadrada no deja un producto sin su propia moneda",
 );
 check(
   "9g. el escalón sigue mandando sobre el importe convertido",
-  precioUnitario(CASCO, linea("casco", 6, "EUR"), TASA)?.amount === 33.542,
-  `40,25 al mayor, no 45,50: ${precioUnitario(CASCO, linea("casco", 6, "EUR"), TASA)?.amount}`,
+  precioUnitario(CASCO, linea("casco", 6, "EUR"), TASA, 3)?.amount === 33.542,
+  `40,25 al mayor, no 45,50: ${precioUnitario(CASCO, linea("casco", 6, "EUR"), TASA, 3)?.amount}`,
 );
 check(
   "9h. un precio FIJADO gana sobre la conversión, también aquí",
   precioUnitario(
     { ...CASCO, retail: { ...CASCO.retail, pinned: { EUR: 39 } } },
     linea("casco", 1, "EUR"),
-    TASA,
+    TASA, 3,
   )?.amount === 39,
   "un candado cerrado es una decisión del tendero; la tasa es el valor de partida",
 );
 check(
   "9i. los subtotales mezclan convertido y base sin inventar un total único",
-  igual(subtotales([linea("casco", 1, "EUR"), linea("casco", 1, "USD")], CON_CASCO, TASA), [
+  igual(subtotales([linea("casco", 1, "EUR"), linea("casco", 1, "USD")], CON_CASCO, TASA, 3), [
     { currency: "EUR", amount: 37.917 },
     { currency: "USD", amount: 45.5 },
   ]),
-  JSON.stringify(subtotales([linea("casco", 1, "EUR"), linea("casco", 1, "USD")], CON_CASCO, TASA)),
+  JSON.stringify(subtotales([linea("casco", 1, "EUR"), linea("casco", 1, "USD")], CON_CASCO, TASA, 3)),
 );
 
 const fallos = filas.filter((f) => !f.pasa).length;

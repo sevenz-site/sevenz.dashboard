@@ -153,8 +153,8 @@ try {
     : null;
   check(
     "1d. CO: el detalle ofrece pesos y NADA más, con tasa nula",
-    JSON.stringify(monedasDelBloque(bloqueCoDetal, null)) === JSON.stringify(["COP"]),
-    JSON.stringify(monedasDelBloque(bloqueCoDetal, null)),
+    JSON.stringify(monedasDelBloque(bloqueCoDetal, null, 3)) === JSON.stringify(["COP"]),
+    JSON.stringify(monedasDelBloque(bloqueCoDetal, null, 3)),
   );
 
   const rCo = await pedir(enlaceCo.token, [
@@ -202,8 +202,8 @@ try {
   ]);
   check(
     "1h. CO: una segunda moneda activada NO se ofrece ni se acepta — coherente, pero el tendero no se entera",
-    !monedasDelBloque(bloqueCo2, null).includes("USD") && !rCoUsd2.ok,
-    `ofrecidas ${JSON.stringify(monedasDelBloque(bloqueCo2, null))} · orden ${rCoUsd2.reason}`,
+    !monedasDelBloque(bloqueCo2, null, 3).includes("USD") && !rCoUsd2.ok,
+    `ofrecidas ${JSON.stringify(monedasDelBloque(bloqueCo2, null, 3))} · orden ${rCoUsd2.reason}`,
   );
   await admin
     .from("product_currencies")

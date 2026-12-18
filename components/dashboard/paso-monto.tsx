@@ -1,5 +1,7 @@
 "use client";
 
+import { moneyDecimals, roundMoney, type UsdEurDecimals } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useState } from "react";
 import { ChevronDown, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -17,7 +19,6 @@ import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { NOMBRE } from "@/components/dashboard/pago-campos";
 import { StickyActions } from "@/components/dashboard/sticky-actions";
 import { formatBsHoy } from "@/lib/exchange-rate/format";
-import { moneyDecimals, roundMoney } from "@/lib/money/decimals";
 import { bolivaresEnLibro } from "@/lib/exchange-rate/monto-en-bolivares";
 import type { LedgerCurrency } from "@/lib/types";
 import { useGroupedAmount } from "@/hooks/use-grouped-amount";
@@ -69,12 +70,12 @@ export function libroDelMonto(m: MontoTecleado): PriceCurrency | null {
 }
 
 /** What the ledger keeps for a typed amount, converted when it was typed in bolívares. */
-export function montoEnLibro(m: MontoTecleado, rates: BolivarRates | null): number | null {
-  const valor = montoValido(m.text, m.currency);
+export function montoEnLibro(m: MontoTecleado, rates: BolivarRates | null, usdEur: UsdEurDecimals): number | null {
+  const valor = montoValido(m.text, usdEur, m.currency);
   if (valor == null) return null;
   if (m.currency !== "VES") return valor;
   if (!m.destino || !rates) return null;
-  const enLibro = bolivaresEnLibro(valor, m.destino, rates);
+  const enLibro = bolivaresEnLibro(valor, m.destino, rates, usdEur);
   return enLibro != null && enLibro > 0 ? enLibro : null;
 }
 
@@ -84,7 +85,7 @@ const MAX_DESCRIPCION = 120;
 const SINGULAR: Partial<Record<PriceCurrency, string>> = { USD: "Dólar", EUR: "Euro" };
 
 /** What each field holds as a number; `null` when there is nothing that can be charged. */
-export function montoValido(text: string, currency?: PriceCurrency): number | null {
+export function montoValido(text: string, usdEur: UsdEurDecimals, currency?: PriceCurrency): number | null {
   // `parseMoneyInput`, not `parseAmount`: this is a grouped field, and with dollars and euros at
   // three decimals (owner's decision of 2026-12-17) a typed «12,345» is twelve dollars, never
   // twelve thousand.
@@ -92,7 +93,7 @@ export function montoValido(text: string, currency?: PriceCurrency): number | nu
   if (n == null || !Number.isFinite(n)) return null;
   // Bolívares keep four decimals (owner's rule of 2026-11-17, `BS_DECIMALS`); dollars and euros
   // three (owner's decision of 2026-12-17); the rest, two. `roundMoney` knows each.
-  const redondeado = roundMoney(n, currency);
+  const redondeado = roundMoney(n, currency, usdEur);
   return redondeado > 0 ? redondeado : null;
 }
 
@@ -118,6 +119,7 @@ export function PasoMonto({
   onReintentar: () => void;
   onContinuar: () => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   // A bolívares amount whose ledger was not chosen when «Continuar» was tapped.
   const [faltaDestino, setFaltaDestino] = useState(false);
 
@@ -142,9 +144,9 @@ export function PasoMonto({
   const libre = monedas.find((m) => !montos.some((x) => libroDelMonto(x) === m));
   // Bolívares are offered only where they can be converted: a Venezuelan business with a rate.
   const opcionesDeMoneda: PriceCurrency[] = rates && monedas.some((m) => m !== "COP") ? [...monedas, "VES"] : monedas;
-  const montosEscritos = montos.length > 0 && montos.every((m) => montoValido(m.text, m.currency) != null);
+  const montosEscritos = montos.length > 0 && montos.every((m) => montoValido(m.text, usdEur, m.currency) != null);
   const sinDestino = montos.some((m) => m.currency === "VES" && !m.destino);
-  const listo = montosEscritos && !sinDestino && montos.every((m) => montoEnLibro(m, rates) != null);
+  const listo = montosEscritos && !sinDestino && montos.every((m) => montoEnLibro(m, rates, usdEur) != null);
 
   return (
     <div className="flex flex-1 flex-col gap-4">
@@ -255,9 +257,10 @@ function CampoDeMonto({
   onCurrency: (c: PriceCurrency) => void;
   onQuitar?: () => void;
 }) {
-  const { ref, onChange } = useGroupedAmount(monto.text, onText, moneyDecimals(monto.currency));
+  const usdEur = useUsdEurDecimals();
+  const { ref, onChange } = useGroupedAmount(monto.text, onText, moneyDecimals(monto.currency, usdEur));
   const id = `venta-monto-${monto.currency}`;
-  const valor = montoValido(monto.text, monto.currency);
+  const valor = montoValido(monto.text, usdEur, monto.currency);
   const enBolivares = monto.currency === "VES";
   const tasa = rates && !enBolivares ? (monto.currency === "EUR" ? rates.eur : rates.usd) : null;
   const nombre = nombreDe(monto.currency);
@@ -327,11 +330,11 @@ function CampoDeMonto({
         <div id="venta-monto-destino" className="flex flex-col gap-2">
           <div role="radiogroup" aria-label="¿En qué moneda se guarda?" className="flex flex-col items-start gap-2">
             {destinos.map((d) => {
-              const enLibro = valor != null && rates ? bolivaresEnLibro(valor, d, rates) : null;
+              const enLibro = valor != null && rates ? bolivaresEnLibro(valor, d, rates, usdEur) : null;
               return (
                 <ChipDePago
                   key={d}
-                  texto={`Guardar en ${d === "EUR" ? "euros" : "dólares"}${enLibro != null ? ` · ${formatPriceAmount(enLibro, d)}` : ""}`}
+                  texto={`Guardar en ${d === "EUR" ? "euros" : "dólares"}${enLibro != null ? ` · ${formatPriceAmount(enLibro, d, usdEur)}` : ""}`}
                   activo={monto.destino === d}
                   invalido={faltaDestino && !monto.destino}
                   onClick={() => onDestino(d)}

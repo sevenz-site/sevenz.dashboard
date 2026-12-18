@@ -1,5 +1,7 @@
 "use client";
 
+import { widenDecimals } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { track } from "@/lib/mixpanel";
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
@@ -38,6 +40,7 @@ export function NotificationList({
   notifications: NotificationItem[] | null;
   loading?: boolean;
 }) {
+  const usdEur = useUsdEurDecimals();
   const [items, setItems] = useState(notifications);
   const [lastGiven, setLastGiven] = useState(notifications);
 
@@ -136,7 +139,7 @@ export function NotificationList({
                           arregló la FICHA que se abre al pulsar «Ver», pero no
                           esta línea, que es la que se lee sin abrir nada. */}
                       {n.type === "charge" ? "Fiado" : n.type === "return" ? "Devolución" : "Abono"} ·{" "}
-                      {n.currency ? formatDisplayCurrency(n.amount, n.currency) : formatCurrency(n.amount)} ·{" "}
+                      {n.currency ? formatDisplayCurrency(n.amount, n.currency, widenDecimals(usdEur, [n.amount])) : formatCurrency(n.amount)} ·{" "}
                       <Fecha iso={n.occurredAt} formato="hora" />
                     </p>
                     <Button
@@ -493,6 +496,7 @@ function SaleDeletedRow({
 }: {
   notification: Extract<NotificationItem, { kind: "sale_deleted" }>;
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [restored, setRestored] = useState(n.restored);
@@ -514,7 +518,7 @@ function SaleDeletedRow({
 
   // One figure per ledger, never a sum across dollars and euros.
   const montos = n.totals
-    .map((t) => (t.currency ? formatDisplayCurrency(t.amount, t.currency) : formatCurrency(t.amount)))
+    .map((t) => (t.currency ? formatDisplayCurrency(t.amount, t.currency, widenDecimals(usdEur, [t.amount])) : formatCurrency(t.amount)))
     .join(" + ");
 
   return (

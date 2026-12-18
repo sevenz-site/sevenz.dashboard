@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { track } from "@/lib/mixpanel";
 import { useState } from "react";
 import Link from "next/link";
@@ -79,6 +80,7 @@ export function ReportesAvisoSheet({
   /** El «Ver productos» que la abre. */
   children: React.ReactNode;
 }) {
+  const usdEur = useUsdEurDecimals();
   const [abierta, setAbierta] = useState(false);
 
   return (
@@ -139,7 +141,7 @@ export function ReportesAvisoSheet({
                       <span className="truncate text-sm font-medium">{p.nombre}</span>
                       {p.precio != null ? (
                         <span className="truncate text-xs text-muted-foreground tabular-nums">
-                          {formatPriceAmount(p.precio, (p.moneda as PriceCurrency) ?? "USD")}
+                          {formatPriceAmount(p.precio, (p.moneda as PriceCurrency) ?? "USD", usdEur)}
                           {p.unidad ? ` · ${p.unidad}` : ""}
                         </span>
                       ) : (

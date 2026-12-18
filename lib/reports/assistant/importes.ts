@@ -1,4 +1,5 @@
-import type { PriceCurrency } from "@/lib/products/price";
+import { roundMoney, type UsdEurDecimals } from "@/lib/money/decimals";
+import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 
 // ═══════════════════════════════════════════════════════════════════════
 // RECONOCER LOS IMPORTES DENTRO DE LA FRASE, PARA PONERLES SU BANDERA
@@ -77,4 +78,14 @@ export function partirPorImportes(frase: string): Trozo[] {
   }
   if (ultimo < frase.length) trozos.push({ texto: frase.slice(ultimo), moneda: null });
   return trozos;
+}
+
+// A NOTE IS WRITTEN ONCE A DAY AND KEPT, so on the day a business goes from three decimals to two
+// its note still says «$822,500» above a total of «$822,50» (seen on 2026-12-18). The amounts are
+// rewritten as the note is read. Only towards two: a third decimal that was never written cannot be
+// recovered, and that note reads right again tomorrow. Pesos («$ 60.000») and bolívares do not match.
+export function amountsWithDecimals(text: string, usdEur: UsdEurDecimals): string {
+  if (usdEur === 3) return text;
+  return text.replace(/([$€])(\d[\d.]*),(\d{3})(?!\d)/g, (_, sign: string, whole: string, cents: string) =>
+    formatPriceAmount(roundMoney(Number(`${whole.replace(/\./g, "")}.${cents}`), sign === "€" ? "EUR" : "USD", 2), sign === "€" ? "EUR" : "USD", 2));
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { useState } from "react";
 import { useKeyboardOpen } from "@/hooks/use-keyboard-open";
 import {
@@ -71,8 +73,8 @@ import type {
 // movimiento —tipo, monto, moneda, descripción— vive en su propia hoja
 // (`EditarMovimiento`), porque una libreta de seis páginas son cuarenta
 // renglones y con cuatro campos abiertos en cada uno la pantalla mide metros.
-function importeDe(n: number, currency: LedgerCurrency | null): string {
-  return currency ? formatDisplayCurrency(n, currency) : formatCurrency(n);
+function importeDe(n: number, currency: LedgerCurrency | null, usdEur: UsdEurDecimals): string {
+  return currency ? formatDisplayCurrency(n, currency, usdEur) : formatCurrency(n);
 }
 
 export type EleccionDeTotal = "libreta" | "suma";
@@ -119,6 +121,7 @@ function DecisionDelTotal({
   decidido: DecisionDeTotal | undefined;
   onElegir: (cual: EleccionDeTotal) => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   // Las dos cifras llegan YA RESUELTAS: cuando hay decision, `import-flow` las
   // saca del libro sombra —el que se calcula sin las lineas de ajuste— en vez
   // de las que se guardaron al decidir. Congelarlas dejaba el panel diciendo
@@ -134,7 +137,7 @@ function DecisionDelTotal({
       importe: esc,
       // Se dice ANTES de marcarlo lo que va a pasar, porque lo que pasa es que
       // aparece un movimiento nuevo en la cuenta de una persona.
-      pie: `Agregaremos una transacción por valor de ${importeDe(Math.abs(diferencia), currency)} para que cuadren las cuentas`,
+      pie: `Agregaremos una transacción por valor de ${importeDe(Math.abs(diferencia), currency, usdEur)} para que cuadren las cuentas`,
     },
     {
       cual: "suma" as const,
@@ -149,8 +152,8 @@ function DecisionDelTotal({
       <p className="flex items-start gap-1.5 text-sm text-destructive">
         <CircleAlert className="mt-0.5 size-4 shrink-0" />
         <span>
-          Tu libreta subida dice <strong>{importeDe(esc, currency)}</strong> para un total de{" "}
-          <strong>{importeDe(cal, currency)}</strong>. ¿Cuál es el correcto?
+          Tu libreta subida dice <strong>{importeDe(esc, currency, usdEur)}</strong> para un total de{" "}
+          <strong>{importeDe(cal, currency, usdEur)}</strong>. ¿Cuál es el correcto?
         </span>
       </p>
 
@@ -169,7 +172,7 @@ function DecisionDelTotal({
             {o.pie ? <span className="text-xs text-muted-foreground">{o.pie}</span> : null}
           </span>
           <span className="shrink-0 font-semibold tabular-nums">
-            {importeDe(o.importe, currency)}
+            {importeDe(o.importe, currency, usdEur)}
           </span>
         </label>
       ))}
@@ -192,6 +195,7 @@ function Totales({
   // pulsar y no hace nada.
   subido?: boolean;
 }) {
+  const usdEur = useUsdEurDecimals();
   return (
     <div className="flex flex-col gap-2">
       {libros.map((l) => {
@@ -210,13 +214,13 @@ function Totales({
 
               <div className="flex items-center justify-between text-sm text-muted-foreground">
                 <span>Debía en Sevenz</span>
-                <span className="tabular-nums">{importeDe(l.saldoPrevio, l.currency)}</span>
+                <span className="tabular-nums">{importeDe(l.saldoPrevio, l.currency, usdEur)}</span>
               </div>
               <div className="flex items-center justify-between text-sm text-muted-foreground">
                 <span>Subido desde libreta</span>
                 <span className="tabular-nums">
                   {l.totalPagina >= 0 ? "+" : "-"}
-                  {importeDe(Math.abs(l.totalPagina), l.currency)}
+                  {importeDe(Math.abs(l.totalPagina), l.currency, usdEur)}
                 </span>
               </div>
               {/* El nombre del total depende del signo: "Queda debiendo -€30,00"
@@ -231,7 +235,7 @@ function Totales({
                       : "Queda sin deuda"}
                 </span>
                 <span className="tabular-nums">
-                  {l.saldoFinal === 0 ? "" : importeDe(Math.abs(l.saldoFinal), l.currency)}
+                  {l.saldoFinal === 0 ? "" : importeDe(Math.abs(l.saldoFinal), l.currency, usdEur)}
                 </span>
               </div>
 
@@ -280,6 +284,7 @@ function FilaMovimiento({
   onEmpezarSeleccion?: () => void;
   onAlternar?: () => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   const fecha = fechaDeLaLibreta(fila.date);
   const esCargo = fila.type === "charge";
   // La pulsación larga solo arma el modo; una vez dentro, un toque normal marca
@@ -341,7 +346,7 @@ function FilaMovimiento({
             petición del dueño. Él había visto el de «Registrar abono»; este
             no lo había visto nadie. */}
         {esCargo ? "-" : "+"}
-        {importeDe(fila.amount, fila.currency)}
+        {importeDe(fila.amount, fila.currency, usdEur)}
         {fila.currency ? <CurrencyFlagIcon currency={fila.currency} className="size-4" /> : null}
       </span>
 
@@ -502,6 +507,7 @@ export function DetalleDelCliente({
   // "Eliminar" sobre algo que ya existe es prometer un deshacer que no hay.
   subido?: boolean;
 }) {
+  const usdEur = useUsdEurDecimals();
   const [editando, setEditando] = useState<string | null>(null);
   // ── CT-21: la seleccion VIVE EN EL PADRE, y no fue la primera idea ──────
   //
@@ -729,7 +735,7 @@ export function DetalleDelCliente({
                     nombre={emparejadoCon.name}
                     documento={emparejadoCon.document_id}
                     whatsapp={emparejadoCon.whatsapp}
-                    debe={loQueDebe(emparejadoCon)}
+                    debe={loQueDebe(emparejadoCon, usdEur)}
                     oculto={emparejadoCon.hidden ?? null}
                   />
                 </div>
@@ -975,7 +981,7 @@ export function DetalleDelCliente({
                       Se actualizó a{" "}
                       {importeDe(
                         decisionesDeTotal[e.fila.currency ?? "COP"]!.rehechoA!,
-                        e.fila.currency,
+                        e.fila.currency, usdEur,
                       )}{" "}
                       al cambiar un monto.
                     </>
@@ -994,8 +1000,8 @@ export function DetalleDelCliente({
                 <p className="flex items-start gap-1.5 px-1 text-xs text-destructive">
                   <TriangleAlert className="mt-px size-3.5 shrink-0" />
                   No cuadra: tu libreta dice{" "}
-                  {importeDe(e.fila.read_balance!, e.fila.currency)} y con estos montos da{" "}
-                  {importeDe(e.fila.page_balance, e.fila.currency)}.
+                  {importeDe(e.fila.read_balance!, e.fila.currency, usdEur)} y con estos montos da{" "}
+                  {importeDe(e.fila.page_balance, e.fila.currency, usdEur)}.
                 </p>
               ) : e.fila.review_reason === "lectura_dudosa" ? (
                 <p className="flex items-start gap-1.5 px-1 text-xs text-amber-700 dark:text-amber-400">

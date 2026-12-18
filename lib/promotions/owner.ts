@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { applyPromotion, type PromoCurrency } from "@/lib/promotions/pricing";
 import { channelsFromDb, holds, reaches, type ChannelLine, type ChannelOrigin, type PromotionChannels } from "@/lib/promotions/channels";
@@ -52,12 +53,12 @@ export function priceToday(
   productId: string,
   tier: "retail" | "wholesale",
   listPrice: number,
-  currency: PromoCurrency,
+  currency: PromoCurrency, usdEur: UsdEurDecimals,
 ): { unitPrice: number; listPrice: number | null; percent: number | null; cash: boolean; credit: boolean; layaway: boolean } {
   const pct = promo && reaches(promo.channels, origin) ? ownerPercent(promo, productId, tier) : null;
   if (!pct || !promo) return { unitPrice: listPrice, listPrice: null, percent: null, cash: true, credit: true, layaway: true };
   return {
-    unitPrice: applyPromotion(listPrice, pct, currency),
+    unitPrice: applyPromotion(listPrice, pct, currency, usdEur),
     listPrice,
     percent: pct,
     cash: holds(promo.channels, origin, "cash"),

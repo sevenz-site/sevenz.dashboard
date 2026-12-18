@@ -102,7 +102,7 @@ try {
     // no tienen nada que ver con lo que vigila.
     effectiveRate: { usd: 1, eur: 1 },
     rates: { usd: 1, eur: 1, usdt: null },
-  });
+  }, 3);
   const json = JSON.stringify(hechos);
 
   // ── 1. PARADA DURA: NI UN NOMBRE ────────────────────────────────────
@@ -163,7 +163,7 @@ try {
     empty: false,
   };
 
-  const critico = buildFallbackNote({ ...base, clients: { ...base.clients, critical: 2, overdue: 5 } });
+  const critico = buildFallbackNote({ ...base, clients: { ...base.clients, critical: 2, overdue: 5 } }, 3);
   check(
     "3. motivador 1 · un cliente crítico manda sobre uno con el plazo vencido",
     /crítico/i.test(critico.recommendations[0] ?? ""),
@@ -173,21 +173,21 @@ try {
   const estante = buildFallbackNote({
     ...base,
     stock: { ...base.stock, bestSellersRunningLow: 3, outOfStock: 9 },
-  });
+  }, 3);
   check(
     "4. motivador 2 · lo más vendido por agotarse manda sobre lo ya agotado",
     /más vendidos que están por agotarse/i.test(estante.recommendations[0] ?? ""),
     estante.recommendations[0],
   );
 
-  const pedidos = buildFallbackNote({ ...base, unhandledOrders: 4 });
+  const pedidos = buildFallbackNote({ ...base, unhandledOrders: 4 }, 3);
   check(
     "5. motivador 3 · los pedidos sin atender salen cuando no hay nada peor",
     /pedidos del catálogo/i.test(pedidos.recommendations[0] ?? ""),
     pedidos.recommendations[0],
   );
 
-  const dormidos = buildFallbackNote({ ...base, dormantGoodPayers: 1 });
+  const dormidos = buildFallbackNote({ ...base, dormantGoodPayers: 1 }, 3);
   check(
     "6. motivador 4 · un buen pagador que dejó de comprar",
     /mejores pagadores/i.test(dormidos.recommendations[0] ?? ""),
@@ -200,7 +200,7 @@ try {
     stock: { ...base.stock, bestSellersRunningLow: 3 },
     unhandledOrders: 4,
     dormantGoodPayers: 2,
-  });
+  }, 3);
   check(
     "7. con los cuatro a la vez, el orden lo decide la prelación y no el azar",
     /crítico/i.test(todoJunto.recommendations[0] ?? "") &&
@@ -227,14 +227,14 @@ try {
         { texto: "Revisa tus pedidos.", enlace: "https://otro-sitio.example" },
       ],
     },
-    { ...base, clients: { ...base.clients, critical: 2 } },
+    { ...base, clients: { ...base.clients, critical: 2 } }, 3,
   );
   check(
     "7d. un enlace sin datos detrás, o que no está en la lista, se queda en nada",
     conEnlaces.ok && JSON.stringify(conEnlaces.note.links) === JSON.stringify(["criticos", null, null]),
     conEnlaces.ok ? JSON.stringify(conEnlaces.note.links) : conEnlaces.detalle,
   );
-  const comoTexto = validarNota({ summary: "Vas bien.", recommendations: ["Escríbele a tus clientes."] }, base);
+  const comoTexto = validarNota({ summary: "Vas bien.", recommendations: ["Escríbele a tus clientes."] }, base, 3);
   check(
     "7e. una recomendación escrita como texto suelto se lee igual, sin enlace",
     comoTexto.ok && comoTexto.note.recommendations[0] === "Escríbele a tus clientes." && comoTexto.note.links?.[0] === null,
@@ -247,7 +247,7 @@ try {
     `${recortada.recommendations.length} recomendaciones, ${(recortada.links ?? []).length} enlaces`,
   );
 
-  const sano = buildFallbackNote(base);
+  const sano = buildFallbackNote(base, 3);
   check(
     "7b. sin nada preocupante, habla igual pero de lo bueno",
     /vas al día/i.test(sano.summary) && sano.recommendations.length === 0,
@@ -269,8 +269,8 @@ try {
   );
   check(
     "8b. y el texto real de un negocio de verdad cabe",
-    noteLength(buildFallbackNote(hechos)) <= MAX_CHARS,
-    `${noteLength(buildFallbackNote(hechos))} caracteres`,
+    noteLength(buildFallbackNote(hechos, 3)) <= MAX_CHARS,
+    `${noteLength(buildFallbackNote(hechos, 3))} caracteres`,
   );
 
   // ── 8c-8e. LA VALIDACIÓN DE CIFRAS, Y MI PROPIO FALLO ──────────────
@@ -288,7 +288,7 @@ try {
 
   check(
     "8c. una cifra que NO está en los hechos se rechaza",
-    validarNota({ summary: "Tienes $999.999,99 por cobrar.", recommendations: [] }, hechosReales).ok === false,
+    validarNota({ summary: "Tienes $999.999,99 por cobrar.", recommendations: [] }, hechosReales, 3).ok === false,
     "rechazada",
   );
 
@@ -308,7 +308,7 @@ try {
   const prestado = conMoneda?.[1];
   const decimales = conMoneda?.[0] === "COP" ? 2 : 3;
   const conComa = `La cifra es ${Number(prestado ?? 0).toLocaleString("es-VE", { minimumFractionDigits: decimales, maximumFractionDigits: decimales })}, y eso pesa.`;
-  const vComa = validarNota({ summary: conComa, recommendations: [] }, hechosReales);
+  const vComa = validarNota({ summary: conComa, recommendations: [] }, hechosReales, 3);
   check(
     "8d. una cifra REAL seguida de coma NO se rechaza (mi fallo del 2026-10-30)",
     prestado != null && vComa.ok === true,
@@ -317,7 +317,7 @@ try {
 
   check(
     "8e. y un texto que parece nombrar a alguien se rechaza",
-    validarNota({ summary: "Cóbrale al cliente Pedro.", recommendations: [] }, hechosReales).ok === false,
+    validarNota({ summary: "Cóbrale al cliente Pedro.", recommendations: [] }, hechosReales, 3).ok === false,
     "rechazado",
   );
 
@@ -356,7 +356,7 @@ try {
   );
 
   // ── 9. UN NEGOCIO SIN NADA NO LLAMA AL MODELO ───────────────────────
-  const vacio = buildFallbackNote({ ...base, empty: true });
+  const vacio = buildFallbackNote({ ...base, empty: true }, 3);
   check(
     "9. un negocio sin nada no tiene nada que resumir",
     vacio.recommendations.length === 0 && /todavía no has registrado/i.test(vacio.summary),

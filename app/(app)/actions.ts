@@ -1,5 +1,6 @@
 "use server";
 
+import { tidyMoney } from "@/lib/money/decimals";
 import { trackServer } from "@/lib/mixpanel-server";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
@@ -9,7 +10,6 @@ import { refreshStockAlerts } from "@/lib/stock-alerts";
 import { countUnreadNotifications } from "@/lib/notifications/unread-count";
 import type { LedgerCurrency, MovementCurrencyCode } from "@/lib/types";
 import { roundBs } from "@/lib/exchange-rate/format";
-import { roundMoney } from "@/lib/money/decimals";
 
 // ── WHERE THE SESSION ENDS: THIS DEVICE OR ALL OF THEM ──────────────────
 //
@@ -479,8 +479,7 @@ export async function getNotifications(): Promise<NotificationItem[]> {
     const cruzaLibros = delLibro.length !== lineas.length;
     return {
       lineas: lineas.length,
-      // At the book's precision: three decimals in dollars and euros (owner's decision of 2026-12-17).
-      amount: roundMoney(
+      amount: tidyMoney(
         delLibro.reduce((s, l) => s + Number(l.amount), 0),
         mv.currency ?? null,
       ),
@@ -830,9 +829,7 @@ export async function getNotifications(): Promise<NotificationItem[]> {
           clientName: client?.name ?? "Cliente",
           totals: [...porLibro].map(([currency, amount]) => {
             const book = currency === "USD" || currency === "EUR" ? currency : null;
-            // At the book's precision: three decimals in dollars and euros (owner's decision of
-            // 2026-12-17), two in pesos.
-            return { currency: book, amount: roundMoney(amount, book) };
+            return { currency: book, amount: tidyMoney(amount, book) };
           }),
           restored,
           canRestore: !restored && !client?.deleted_at,

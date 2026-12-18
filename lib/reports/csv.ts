@@ -26,7 +26,7 @@
 //    el fichero se abre en la máquina de otra persona.
 // ═══════════════════════════════════════════════════════════════════════
 
-import { moneyDecimals, roundMoney } from "@/lib/money/decimals";
+import { moneyDecimals, roundMoney, widenDecimals, type UsdEurDecimals } from "@/lib/money/decimals";
 
 const BOM = "﻿";
 const EOL = "\r\n";
@@ -68,9 +68,14 @@ export function fila(celdas: Array<string | number | null | undefined>): string 
 // app shows. Rounded with `roundMoney` first, because `toFixed` alone works on the binary value
 // and writes 1.0005 as "1,000". The currency is required so a new export cannot fall back to
 // two decimals by forgetting it; a figure that is not money (a %) goes through `decimal`.
-export function importe(n: number, currency: string | null): string {
-  const d = moneyDecimals(currency);
-  return roundMoney(n, currency).toFixed(d).replace(".", ",");
+export function importe(n: number, currency: string | null, usdEur: UsdEurDecimals): string {
+  const d = moneyDecimals(currency, usdEur);
+  return roundMoney(n, currency, usdEur).toFixed(d).replace(".", ",");
+}
+
+/** An amount already stored: with a third decimal when it has one, so the file adds up to the app. */
+export function importeGuardado(n: number, currency: string | null, usdEur: UsdEurDecimals): string {
+  return importe(n, currency, widenDecimals(usdEur, [n]));
 }
 
 /** A number that is not money (a margin %), with two decimals and COMMA, as before. */

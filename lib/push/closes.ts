@@ -1,3 +1,5 @@
+import { usdEurDecimalsByOwner } from "@/lib/money/owner-decimals";
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import "server-only";
 import { createServiceClient } from "@/lib/supabase/service";
 import { ownersPendingDeletion } from "@/lib/account-deletion";
@@ -98,10 +100,10 @@ function sales(c: CierreDelMes): number {
 }
 
 /** «Hasta ahora: 5 ventas por $340,00 y 3 ventas por €50,00. Ganancia: $120,00 y €15,00.» */
-export function closeBody(country: string | null, c: CierreDelMes): string {
+export function closeBody(country: string | null, c: CierreDelMes, usdEur: UsdEurDecimals): string {
   const t = { country } as WeeklyTarget;
-  const base = `Hasta ahora: ${monthlySalesSummary(t, c)}.`;
-  return c.completo ? `${base} Ganancia: ${profitSummary(t, c)}.` : base;
+  const base = `Hasta ahora: ${monthlySalesSummary(t, c, usdEur)}.`;
+  return c.completo ? `${base} Ganancia: ${profitSummary(t, c, usdEur)}.` : base;
 }
 
 export type CloseDecision = { skip: CloseSkip } | { kind: CloseKind; title: string; body: string; url: string };
@@ -113,7 +115,7 @@ export type CloseDecision = { skip: CloseSkip } | { kind: CloseKind; title: stri
 export function closeDecision(
   t: MorningTarget,
   now: Date,
-  ctx: { sentToday: boolean; leaving: boolean; cierre: CierreDelMes | null },
+  ctx: { sentToday: boolean; leaving: boolean; cierre: CierreDelMes | null }, usdEur: UsdEurDecimals,
 ): CloseDecision {
   const slot = slotOf(now, t.country);
   if (!slot) return { skip: "fuera_de_hora" };
@@ -124,7 +126,7 @@ export function closeDecision(
 
   const name = t.business_name?.trim() || "Tu negocio";
   if (sales(ctx.cierre) > 0) {
-    return { kind: slot.kind, title: `${name} · ${TITLE[slot.kind]}`, body: closeBody(t.country, ctx.cierre), url: URL[slot.kind] };
+    return { kind: slot.kind, title: `${name} · ${TITLE[slot.kind]}`, body: closeBody(t.country, ctx.cierre, usdEur), url: URL[slot.kind] };
   }
   if (t.days_since_record == null || t.days_since_record >= 15) return { skip: "poco_uso" };
   const weekday = localClock(now, t.country).weekday;
@@ -180,8 +182,10 @@ export async function sendCloses(now = new Date(), onlyOwners?: string[]): Promi
     throw new Error("No se pudo leer lo enviado.");
   }
   const leaving = await ownersPendingDeletion();
+  const decimalsOf = await usdEurDecimalsByOwner(service);
 
   for (const t of targets) {
+    const usdEur = decimalsOf(t.owner_id);
     const slot = slotOf(now, t.country);
     if (!slot) { skip("fuera_de_hora"); continue; }
     const today = localClock(now, t.country).date;
@@ -190,12 +194,12 @@ export async function sendCloses(now = new Date(), onlyOwners?: string[]): Promi
     let cierre: CierreDelMes | null = null;
     if (!sentToday && !t.paused && !leaving.has(t.owner_id)) {
       try {
-        cierre = await cargarCierreDelMesServidor(service, t.owner_id, t.country, spanOf(slot.kind, now, t.country));
+        cierre = await cargarCierreDelMesServidor(service, t.owner_id, t.country, spanOf(slot.kind, now, t.country), usdEur);
       } catch (e) {
         console.error("[push cierres] cierre:", e instanceof Error ? e.message : e);
       }
     }
-    const d = closeDecision(t, now, { sentToday, leaving: leaving.has(t.owner_id), cierre });
+    const d = closeDecision(t, now, { sentToday, leaving: leaving.has(t.owner_id), cierre }, usdEur);
     if ("skip" in d) { skip(d.skip); continue; }
 
     const r = await sendPushToOwner(t.owner_id, { kind: d.kind, group: "summaries", title: d.title, body: d.body, url: d.url, tag: d.kind });

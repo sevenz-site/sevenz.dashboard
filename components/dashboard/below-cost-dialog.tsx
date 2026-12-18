@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -46,6 +47,7 @@ export function BelowCostDialog({
   // Closing by any means: Escape, outside, or «Cambiar precio».
   onCancel: () => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   // The tier is named only when the product has both: with a single price, «Al detal» says
   // nothing the owner did not just type.
   const twoTiers = bothTiers || new Set(losses.map((l) => l.tier)).size > 1;
@@ -59,7 +61,7 @@ export function BelowCostDialog({
               <p>
                 {cost != null && costCurrency != null ? (
                   <>
-                    Te costó <strong className="text-foreground">{formatPriceAmount(cost, costCurrency)}</strong>.{" "}
+                    Te costó <strong className="text-foreground">{formatPriceAmount(cost, costCurrency, usdEur)}</strong>.{" "}
                   </>
                 ) : null}
                 A este precio pierdes dinero en cada venta:
@@ -75,7 +77,7 @@ export function BelowCostDialog({
                         {l.promo.startsOn ? `, desde el ${dayLabel(l.promo.startsOn)}` : ""}):{" "}
                       </>
                     ) : null}
-                    <strong>{formatPriceAmount(l.price, l.currency)}</strong>, pierdes {formatPercent(l.lossPct)}.
+                    <strong>{formatPriceAmount(l.price, l.currency, usdEur)}</strong>, pierdes {formatPercent(l.lossPct)}.
                   </li>
                 ))}
               </ul>

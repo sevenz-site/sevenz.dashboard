@@ -1,8 +1,8 @@
+import { roundMoney, tidyMoney, type UsdEurDecimals } from "@/lib/money/decimals";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readAllByIds, readAllPages } from "@/lib/supabase/read-all";
 import { methodLabel } from "@/lib/payments/methods";
 import { cargarDineroDeApartados } from "@/lib/reports/dinero-de-apartados";
-import { roundMoney } from "@/lib/money/decimals";
 
 // THE CLOSE OF A MONTH: WHAT WAS SOLD AND WHAT IT LEFT, IN ONE PLACE.
 //
@@ -160,14 +160,16 @@ export type CierreDelMes = {
 };
 
 // At the book's precision: USD/EUR 3, COP 2 (owner's decision of 2026-12-17). Was a flat 2.
-const roundBook = (n: number, book: string) => roundMoney(n, book);
+// For what is worked out from the lines. An amount already stored goes through `tidyMoney`: the
+// close shows it as its movement does, third decimal included.
+const roundBook = (n: number, book: string, usdEur: UsdEurDecimals) => roundMoney(n, book, usdEur);
 
 /** Pure: no database, so `qa:cierre-mensual` can feed it every edge. */
 export function calcularCierre(
   mes: MesCerrado,
   country: string | null,
   lineas: readonly LineaDelCierre[],
-  devoluciones: readonly DevolucionDelCierre[],
+  devoluciones: readonly DevolucionDelCierre[], usdEur: UsdEurDecimals,
 ): CierreDelMes {
   const books = ledgersOfCountry(country);
   const acc = new Map<CierreLedger, { sales: Set<string>; vendido: number; ganancia: number; conCosto: number }>();
@@ -205,7 +207,7 @@ export function calcularCierre(
   for (const l of books) {
     const b = acc.get(l);
     if (!b) continue;
-    libros[l] = { ventas: b.sales.size, vendido: roundBook(b.vendido, l), ganancia: roundBook(b.ganancia, l), conCosto: b.conCosto };
+    libros[l] = { ventas: b.sales.size, vendido: roundBook(b.vendido, l, usdEur), ganancia: roundBook(b.ganancia, l, usdEur), conCosto: b.conCosto };
   }
   return {
     mes,
@@ -227,7 +229,7 @@ export async function cargarCierreDelMes(
   supabase: SupabaseClient,
   ownerId: string,
   country: string | null,
-  mes: MesCerrado,
+  mes: MesCerrado, usdEur: UsdEurDecimals,
 ): Promise<CierreDelMes> {
   const ventas = await readAllPages<{ id: string }>((from, to) =>
     supabase
@@ -275,7 +277,7 @@ export async function cargarCierreDelMes(
     return devolucionDesdeFila(d, linea?.unit_cost ?? null);
   });
 
-  return calcularCierre(mes, country, lineas, devoluciones);
+  return calcularCierre(mes, country, lineas, devoluciones, usdEur);
 }
 
 /**
@@ -291,7 +293,7 @@ export async function cargarCierreDelMesServidor(
   service: SupabaseClient,
   ownerId: string,
   country: string | null,
-  mes: MesCerrado,
+  mes: MesCerrado, usdEur: UsdEurDecimals,
 ): Promise<CierreDelMes> {
   const { data, error } = await service.rpc("whatsapp_monthly_close_rows", {
     p_owner_id: ownerId,
@@ -309,7 +311,7 @@ export async function cargarCierreDelMesServidor(
     (filas.lineas ?? []).map(lineaDesdeFila),
     (filas.devoluciones ?? []).map((d) =>
       devolucionDesdeFila(d, (d.unit_cost as number | string | null | undefined) ?? null),
-    ),
+    ), usdEur,
   );
 }
 
@@ -404,7 +406,7 @@ export async function cargarCierreDelDia(
   supabase: SupabaseClient,
   ownerId: string,
   country: string | null,
-  dia: DiaDelNegocio,
+  dia: DiaDelNegocio, usdEur: UsdEurDecimals,
 ): Promise<CierreDelDia> {
   // The loader only reads the bounds; the month fields are filled so the type holds.
   const { mes: _mes, ...resto } = await cargarCierreDelMes(supabase, ownerId, country, {
@@ -413,7 +415,7 @@ export async function cargarCierreDelDia(
     monthName: MONTHS[dia.month - 1],
     desdeUtc: dia.desdeUtc,
     hastaExclusivoUtc: dia.hastaExclusivoUtc,
-  });
+  }, usdEur);
   void _mes;
   return { ...resto, dia };
 }
@@ -450,7 +452,7 @@ export async function cargarVentasDelDia(
   supabase: SupabaseClient,
   ownerId: string,
   country: string | null,
-  dia: DiaDelNegocio,
+  dia: DiaDelNegocio, usdEur: UsdEurDecimals,
 ): Promise<FilaDelDia[]> {
   const books = ledgersOfCountry(country);
   const ventas = await readAllPages<Record<string, unknown>>((from, to) =>
@@ -516,7 +518,7 @@ export async function cargarVentasDelDia(
         libro,
         total: roundBook(
           delLibro.reduce((s, l) => s + Number(l.quantity) * Number(l.unit_price), 0),
-          libro,
+          libro, usdEur,
         ),
         href: layaway
           ? `/apartados/${layaway}`
@@ -563,7 +565,7 @@ export async function cargarVentasDelDia(
       tipo: "Devolución",
       detalle: `${d.product_name} ×${cantidad(Number(d.quantity))}`,
       libro,
-      total: -roundBook(Number(d.amount), libro),
+      total: -tidyMoney(Number(d.amount), libro),
       href: mov ? `/transacciones/${mov.id}` : "/reportes",
     });
   }
@@ -596,7 +598,7 @@ export async function cargarVentasDelDia(
       const clave = `payment:${(m.payment_group_id as string | null) ?? m.id}:${libro}`;
       const previa = abonos.get(clave);
       if (previa) {
-        previa.total = roundBook(previa.total + Number(m.amount), libro);
+        previa.total = tidyMoney(previa.total + Number(m.amount), libro);
         continue;
       }
       abonos.set(clave, {
@@ -609,7 +611,7 @@ export async function cargarVentasDelDia(
         detalle:
           methodLabel(m.payment_method as string | null, libro) ?? ((m.description as string | null)?.trim() || "Abono"),
         libro,
-        total: roundBook(Number(m.amount), libro),
+        total: tidyMoney(Number(m.amount), libro),
         href: `/transacciones/${m.id}`,
       });
     } else if (m.type === "charge" && !m.sale_id && !m.paid_with_credit) {
@@ -622,7 +624,7 @@ export async function cargarVentasDelDia(
         tipo: "Fiado",
         detalle: (m.description as string | null)?.trim() || "Fiado",
         libro,
-        total: roundBook(Number(m.amount), libro),
+        total: tidyMoney(Number(m.amount), libro),
         href: `/transacciones/${m.id}`,
       });
     }
@@ -664,7 +666,7 @@ export async function cargarVentasDelDia(
             ? `Apartado${metodo ? ` · ${metodo}` : ""}`
             : `Devuelto al cancelar el apartado${metodo ? ` · ${metodo}` : ""}`,
         libro,
-        total: d.kind === "payment" ? roundBook(d.amount, libro) : -roundBook(d.amount, libro),
+        total: d.kind === "payment" ? tidyMoney(d.amount, libro) : -tidyMoney(d.amount, libro),
         href: `/apartados/${d.layawayId}`,
       });
     });

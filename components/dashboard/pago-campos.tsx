@@ -17,6 +17,8 @@
 // only thing the two callers do not share is their frame: one is a bottom
 // sheet, the other a full screen with its own «1/2 · 2/2» chrome.
 
+import { moneyDecimals, roundMoney, tidyMoney, moneyTolerance, moneyUnit, splitMoney, widenDecimals } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useState } from "react";
 import { Banknote, CalendarClock, Check, ChevronDown, X } from "lucide-react";
 import { IconoDeFiado } from "@/components/dashboard/iconos-de-movimiento";
@@ -55,7 +57,6 @@ import { MovementDescriptionField } from "@/components/dashboard/movement-descri
 import { ColumnaDeTotalDelPie } from "@/components/dashboard/columna-de-total-del-pie";
 import { onlyModeNote } from "@/lib/promotions/channels";
 import { bolivaresEnLibro } from "@/lib/exchange-rate/monto-en-bolivares";
-import { moneyTolerance, moneyUnit, roundMoney, splitMoney, moneyDecimals } from "@/lib/money/decimals";
 
 // CAPITALISED, UNLIKE `currencyName()` in `lib/products/price.ts`, which
 // returns a lowercase word for use inside a sentence. Here it is a label on
@@ -156,7 +157,7 @@ function calendarioDeCuotas(
   currency: PriceCurrency,
 ): { numero: number; vence: string | null; monto: number }[] {
   const n = Math.max(1, cuotas);
-  const partes = splitMoney(monto, n, currency);
+  const partes = splitMoney(monto, n, currency, widenDecimals(2, [monto]));
   const hoy = Date.now();
   return Array.from({ length: n }, (_, i) => ({
     numero: i + 1,
@@ -285,13 +286,14 @@ export function PagoCampos({
   // Bs. 10.001,87 for Bs. 10.000 typed (CLAUDE.md, «SIEMPRE MANDA EL MONTO QUE TECLEÓ»).
   bolivaresTecleados?: number | null;
 }) {
+  const usdEur = useUsdEurDecimals();
   const tasa = rates ? (moneda === "EUR" ? rates.eur : rates.usd) : null;
   // Null once saldo a favor, a promotion or anything else makes `total` another figure.
   const bsDelTotal =
     bolivaresTecleados != null &&
     rates &&
     (moneda === "USD" || moneda === "EUR") &&
-    bolivaresEnLibro(bolivaresTecleados, moneda, rates) === total
+    bolivaresEnLibro(bolivaresTecleados, moneda, rates, usdEur) === total
       ? bolivaresTecleados
       : null;
   // THE PREVISTA'S RATE FOR THIS BOOK. Until 2026-11-29 the sheet only had the prevista's date:
@@ -385,12 +387,12 @@ export function PagoCampos({
   // agrupación a los campos de dinero que faltaban: estas líneas estaban
   // copiadas en tres pantallas, idénticas, y un diff entre ellas no enseñaba
   // nada. Es la lección de `StickyActions` escrita en CLAUDE.md.
-  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
+  // The cap follows the currency being typed: the business's two or three decimals in dollars and euros,
   // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
   const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(
     monto,
     setMonto,
-    moneyDecimals(monedaEntrega),
+    moneyDecimals(monedaEntrega, usdEur),
   );
 
   const [usarPrevista, setUsarPrevista] = useState(
@@ -459,9 +461,9 @@ export function PagoCampos({
   // The snap is one unit of the ledger and the rounding its precision: $0,001 for dollars and
   // euros since the owner's decision of 2026-12-17 (it was one cent).
   const enElLibro =
-    total > 0 && Math.abs(convertido - total) <= moneyUnit(moneda)
+    total > 0 && Math.abs(convertido - total) <= moneyUnit(moneda, usdEur)
       ? total
-      : roundMoney(convertido, moneda);
+      : roundMoney(convertido, moneda, usdEur);
 
   // ── EL CHIP NO SE ELIGE: SE DEDUCE DEL MONTO ──────────────────────
   //
@@ -558,7 +560,7 @@ export function PagoCampos({
       ? Number(plazo)
       : null;
   // LO QUE QUEDARÁ DEBIENDO, que es sobre lo que se reparten las cuotas.
-  const debe = roundMoney(totalVigente - enElLibro, moneda);
+  const debe = tidyMoney(totalVigente - enElLibro, moneda);
   const calendario = esContado
     ? []
     : calendarioDeCuotas(debe, plazoDias, Number(cuotas) || 1, moneda);
@@ -592,12 +594,12 @@ export function PagoCampos({
       ? !esContado && aFiado > total
         ? {
             titulo: onlyModeNote("cash", avisoPromo.pcts).replace(/\.$/, ""),
-            texto: `A fiado, ${lista} ${va} a su precio de siempre: el total pasa de ${formatPriceAmount(total, moneda)} a ${formatPriceAmount(aFiado, moneda)}.`,
+            texto: `A fiado, ${lista} ${va} a su precio de siempre: el total pasa de ${formatPriceAmount(total, moneda, usdEur)} a ${formatPriceAmount(aFiado, moneda, usdEur)}.`,
           }
         : esContado && total > aFiado
           ? {
               titulo: onlyModeNote("credit", avisoPromo.pcts).replace(/\.$/, ""),
-              texto: `De contado, ${lista} ${va} a su precio de siempre: el total es ${formatPriceAmount(total, moneda)}.`,
+              texto: `De contado, ${lista} ${va} a su precio de siempre: el total es ${formatPriceAmount(total, moneda, usdEur)}.`,
             }
           : null
       : null;
@@ -615,7 +617,7 @@ export function PagoCampos({
       {!mostrarTotal && difiere && conCredito ? (
         <div className="flex items-center justify-between gap-2 rounded-[10px] border px-4 py-3">
           <span className="text-sm text-muted-foreground">Total a fiar</span>
-          <span className="text-base font-semibold tabular-nums">{formatPriceAmount(aFiado, moneda)}</span>
+          <span className="text-base font-semibold tabular-nums">{formatPriceAmount(aFiado, moneda, usdEur)}</span>
         </div>
       ) : null}
       {/* THE TOTAL MOVED TO THE FOOTER, beside the button (frame `2711:27100`, 2026-12-17). It
@@ -786,7 +788,7 @@ export function PagoCampos({
                                 : actual / t,
                               // The target currency's decimals: three in dollars and euros
                               // since 2026-12-17, four in bolívares.
-                              { miles: true, maxDecimales: moneyDecimals(siguiente) },
+                              { miles: true, maxDecimales: moneyDecimals(siguiente, usdEur) },
                             ),
                           );
                           setMonedaEntrega(siguiente);
@@ -857,7 +859,7 @@ export function PagoCampos({
             <span className="flex flex-col justify-center gap-[3px]">
               <span className="text-xs font-medium">Equivalencia</span>
               <span className="text-xl font-semibold tabular-nums text-money-in">
-                {formatPriceAmount(enElLibro, moneda)}
+                {formatPriceAmount(enElLibro, moneda, usdEur)}
               </span>
             </span>
             <span className="flex shrink-0 items-center gap-1 text-xs">
@@ -868,13 +870,13 @@ export function PagoCampos({
 
           {deMas ? (
             <p className="text-xs text-destructive">
-              No puedes cobrar más de {formatPriceAmount(total, moneda)}.
+              No puedes cobrar más de {formatPriceAmount(total, moneda, usdEur)}.
             </p>
           ) : null}
           {fiadoSinDeuda ? (
             <p className="text-xs text-destructive">
               Ese descuento es solo para ventas a fiado: tiene que quedar algo por pagar. Si paga todo hoy, son{" "}
-              {formatPriceAmount(total, moneda)} de contado.
+              {formatPriceAmount(total, moneda, usdEur)} de contado.
             </p>
           ) : null}
         </div>
@@ -996,7 +998,7 @@ export function PagoCampos({
               onGuardar({
                 // LO QUE ENTRA HOY EN EL LIBRO. Lo que falte hasta el total es
                 // la deuda, y la calcula el servidor: aquí no se teclea.
-                amount: roundMoney(enElLibro, moneda),
+                amount: roundMoney(enElLibro, moneda, usdEur),
                 entryCurrency: entregaEnOtraMoneda ? "VES" : null,
                 // LO ENTREGADO SE GUARDA SIEMPRE, no solo en bolívares. Con la
                 // misma moneda coincide con `amount` salvo por el ajuste del

@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { MoreVertical, Trash2 } from "lucide-react";
@@ -73,6 +74,7 @@ export function AbonoAcciones({
   monedaTecleada: "VES" | PriceCurrency | null;
   monedaDelLibro: PriceCurrency | null;
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   const guardia = useGuardiaDeCuentaPausada();
   const [confirmando, setConfirmando] = useState(false);
@@ -80,7 +82,7 @@ export function AbonoAcciones({
 
   const enBolivares = monedaTecleada === "VES";
   const formatear = (n: number) =>
-    enBolivares ? formatBs(n) : formatPriceAmount(n, (monedaDelLibro ?? "COP") as PriceCurrency);
+    enBolivares ? formatBs(n) : formatPriceAmount(n, (monedaDelLibro ?? "COP") as PriceCurrency, usdEur);
 
   async function borrar() {
     if (guardia()) return;

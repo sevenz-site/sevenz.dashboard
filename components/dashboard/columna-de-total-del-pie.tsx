@@ -1,3 +1,4 @@
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { conHoy, formatBs } from "@/lib/exchange-rate/format";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
@@ -24,6 +25,7 @@ export function ColumnaDeTotalDelPie({
   bolivaresTecleados?: boolean;
   className?: string;
 }) {
+  const usdEur = useUsdEurDecimals();
   return (
     <div className={cn("flex min-w-0 flex-1 flex-col", className)}>
       <span className="text-sm font-medium text-muted-foreground">Total</span>
@@ -33,11 +35,11 @@ export function ColumnaDeTotalDelPie({
           className={cn("flex items-center gap-1 tabular-nums", i === 0 ? "text-2xl leading-8 font-semibold" : "text-sm")}
         >
           <CurrencyFlagIcon currency={t.currency} className="size-4 shrink-0" />
-          {formatPriceAmount(t.amount, t.currency)}
+          {formatPriceAmount(t.amount, t.currency, usdEur)}
         </span>
       ))}
       {bolivares != null ? (
-        <span className="text-xs text-muted-foreground tabular-nums">{bolivaresTecleados ? formatBs(bolivares) : conHoy(formatPriceAmount(bolivares, "VES"))}</span>
+        <span className="text-xs text-muted-foreground tabular-nums">{bolivaresTecleados ? formatBs(bolivares) : conHoy(formatPriceAmount(bolivares, "VES", usdEur))}</span>
       ) : null}
     </div>
   );

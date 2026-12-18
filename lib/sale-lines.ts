@@ -26,7 +26,7 @@
 // anterior nombraba una tabla que ya no existe, y un módulo que miente sobre
 // dónde vive el dato es la clase de pista falsa que cuesta una tarde.
 
-import { roundMoney } from "@/lib/money/decimals";
+import { roundMoney, type UsdEurDecimals } from "@/lib/money/decimals";
 
 export type LineaDeProducto = {
   // null = a product the shopkeeper typed on the spot and that does not exist
@@ -56,10 +56,10 @@ export type LineaDeProducto = {
 // rounds to two, as it always did, rather than guess.
 export function totalDeLineas(
   lineas: { quantity: number; unitPrice: number }[],
-  currency?: string | null,
+  usdEur: UsdEurDecimals, currency?: string | null,
 ): number {
   const total = lineas.reduce((acc, l) => acc + l.quantity * l.unitPrice, 0);
-  return currency === undefined ? Math.round(total * 100) / 100 : roundMoney(total, currency);
+  return currency === undefined ? Math.round(total * 100) / 100 : roundMoney(total, currency, usdEur);
 }
 
 // UNA LÍNEA YA GUARDADA, tal como la pinta la ficha del movimiento. Es la

@@ -1,3 +1,4 @@
+import { asUsdEurDecimals, type UsdEurDecimals } from "@/lib/money/decimals";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { IDS_PER_BATCH, readAllPages } from "@/lib/supabase/read-all";
 import { layawayBook, layawayRound } from "@/lib/layaways/book";
@@ -35,18 +36,20 @@ export type PorLibro = Partial<Record<"USD" | "EUR" | "COP", number>>;
 
 export type LayawayForPeriod = {
   stored: "open" | "delivered" | "cancelled";
+  // The decimals it was made with (`layaways.usd_eur_decimals`, migration 278).
+  usdEur: 2 | 3;
   lines: { currency: string; quantity: number; unitPrice: number; deliveredAt: string | null; releasedAt: string | null; chargedAmount: number | null }[];
   payments: { currency: string; amount: number; createdAt: string }[];
   retained: { currency: string; amount: number }[];
 };
 
 /** Pure: the figure for a set of layaways and a period. No imports beyond `book.ts`. */
-export function heldFromPeriod(layaways: LayawayForPeriod[], rango: Rango): PorLibro {
+export function heldFromPeriod(layaways: LayawayForPeriod[], rango: Rango, usdEur: 2 | 3): PorLibro {
   const desde = rango.desde.getTime();
   const hasta = rango.hasta.getTime();
   const out: Record<string, number> = {};
   for (const l of layaways) {
-    const book = layawayBook(l.lines, l.payments);
+    const book = layawayBook(l.lines, l.payments, l.usdEur);
     for (const b of book) {
       if (b.paid <= 0) continue;
       const kept =
@@ -68,9 +71,8 @@ export function heldFromPeriod(layaways: LayawayForPeriod[], rango: Rango): PorL
     }
   }
   const result: PorLibro = {};
-  // Each book at its currency's precision: 3 decimals for dollars and euros, 2 for pesos (owner's
-  // decision of 2026-12-17).
-  for (const [c, v] of Object.entries(out)) result[c as keyof PorLibro] = layawayRound(v, c);
+  // A share worked out here, so at the decimals the business chose (2026-12-18).
+  for (const [c, v] of Object.entries(out)) result[c as keyof PorLibro] = layawayRound(v, c, usdEur);
   return result;
 }
 
@@ -87,17 +89,19 @@ export async function cargarAbonosAApartados({
   ownerId,
   rango,
   clientId,
+  usdEur,
 }: {
   supabase: SupabaseClient;
   ownerId: string;
   rango: Rango;
   clientId: string | null;
+  usdEur: UsdEurDecimals;
 }): Promise<{ porLibro: PorLibro; hayApartados: boolean }> {
-  type RawLayaway = { id: string; status: "open" | "delivered" | "cancelled" };
+  type RawLayaway = { id: string; status: "open" | "delivered" | "cancelled"; usd_eur_decimals: number };
   const layaways = await readAllPages<RawLayaway>((from, to) => {
     let q = supabase
       .from("layaways")
-      .select("id, status", { count: "exact" })
+      .select("id, status, usd_eur_decimals", { count: "exact" })
       .eq("owner_id", ownerId)
       .is("deleted_at", null)
       // A layaway created after the period cannot hold a payment from it.
@@ -160,6 +164,7 @@ export async function cargarAbonosAApartados({
   const porLibro = heldFromPeriod(
     layaways.map((l) => ({
       stored: l.status,
+      usdEur: asUsdEurDecimals(l.usd_eur_decimals),
       lines: lines
         .filter((x) => x.layaway_id === l.id)
         .map((x) => ({
@@ -178,6 +183,7 @@ export async function cargarAbonosAApartados({
         .map((c) => ({ currency: c.currency, amount: Number(c.retained) })),
     })),
     rango,
+    usdEur,
   );
   return { porLibro, hayApartados: true };
 }

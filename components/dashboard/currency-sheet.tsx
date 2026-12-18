@@ -1,10 +1,11 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ETIQUETA_MONEDA } from "@/components/public/product-detail";
-import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
+import { formatComputedAmount, type PriceCurrency } from "@/lib/products/price";
 
 // EN QUÉ MONEDA SE COBRA ESTA LÍNEA — frame `1389:8910`.
 //
@@ -42,6 +43,7 @@ export function CurrencySheet({
   // «Continuar» adds. Without it «Continuar» only closes, as in the cart's «Cambiar moneda».
   onContinuar?: () => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="bottom" className="max-h-[90dvh] overflow-y-auto rounded-t-xl">
@@ -84,7 +86,7 @@ export function CurrencySheet({
                     <span className="truncate text-xs">{ETIQUETA_MONEDA[currency] ?? currency}</span>
                   </span>
                   <span className="shrink-0 text-xs tabular-nums">
-                    {formatPriceAmount(subtotal, currency)}
+                    {formatComputedAmount(subtotal, currency, usdEur)}
                   </span>
                 </button>
               );

@@ -1,9 +1,10 @@
+import { moneyTolerance, widenDecimals, type UsdEurDecimals } from "@/lib/money/decimals";
+import { usdEurDecimalsByOwner } from "@/lib/money/owner-decimals";
 import { createServiceClient } from "@/lib/supabase/service";
 import { formatCurrency, zonaDelNegocio } from "@/lib/format";
 import { formatDisplayCurrency } from "@/lib/exchange-rate/format";
 import { formatBalanceSummaryOfBooks } from "@/lib/exchange-rate/movement-display";
 import { estadosDelFiado, pagadoDelFiado } from "@/lib/estado-del-plazo";
-import { moneyTolerance } from "@/lib/money/decimals";
 import { enviarPlantilla } from "@/lib/whatsapp/kapso";
 import { pushFailedClientNotice } from "@/lib/push/notices";
 import { buttonSuffix, stampClientNotice } from "@/lib/whatsapp/client-notice-marker";
@@ -142,8 +143,8 @@ function longDate(instant: Date, tz: string): string {
   return new Intl.DateTimeFormat("es-CO", { day: "numeric", month: "long", timeZone: tz }).format(instant);
 }
 
-function formatAmount(amount: number, currency: "USD" | "EUR" | null): string {
-  return currency === null ? formatCurrency(amount) : formatDisplayCurrency(amount, currency);
+function formatAmount(amount: number, currency: "USD" | "EUR" | null, usdEur: UsdEurDecimals): string {
+  return currency === null ? formatCurrency(amount) : formatDisplayCurrency(amount, currency, widenDecimals(usdEur, [amount]));
 }
 
 // How early the early notice goes: a quarter of the cuota's length, between 1 and 7 days. The
@@ -157,7 +158,12 @@ export function daysBefore(plazoDias: number, cuotas: number): number {
  * Who gets which notice today. Pure: no database, no clock of its own, so the suite can feed it
  * invented fiados and a chosen «now».
  */
-export function planInstallmentNotices(rows: CandidateRow[], now: Date): PlanResult {
+export function planInstallmentNotices(
+  rows: CandidateRow[],
+  now: Date,
+  // Each business's own decimals (`owners.usd_eur_decimals`): one run writes to many businesses.
+  decimalsOf: (ownerId: string) => UsdEurDecimals,
+): PlanResult {
   type Candidate = PlannedNotice & { createdAt: string };
   // Keyed by business + phone since migration 223; by client when the row carries no phone.
   const byRecipient = new Map<string, Candidate[]>();
@@ -165,6 +171,7 @@ export function planInstallmentNotices(rows: CandidateRow[], now: Date): PlanRes
   let heldByFlag = 0;
 
   for (const r of rows) {
+    const usdEur = decimalsOf(r.owner_id);
     const key = r.phone ? `${r.owner_id}:${r.phone}` : `client:${r.client_id}`;
     const tz = zonaDelNegocio(r.country);
     const today = dayIn(now, tz);
@@ -191,7 +198,7 @@ export function planInstallmentNotices(rows: CandidateRow[], now: Date): PlanRes
       Number(r.balance ?? 0),
       Number(r.balance_usd ?? 0),
       Number(r.balance_eur ?? 0),
-      r.country === "VE",
+      r.country === "VE", usdEur,
     );
 
     for (const c of cuotas) {
@@ -226,7 +233,7 @@ export function planInstallmentNotices(rows: CandidateRow[], now: Date): PlanRes
           ...(kind === "soon"
             ? { due_date: longDate(c.fecha, tz) }
             : { days_overdue: String(kind === "d7" ? OVERDUE_DAYS[0] : OVERDUE_DAYS[1]) }),
-          installment_due: formatAmount(c.pendiente, r.currency),
+          installment_due: formatAmount(c.pendiente, r.currency, usdEur),
           amount_due: amountDue,
         },
       });
@@ -322,7 +329,7 @@ export async function sendInstallmentNotices(now: Date = new Date()): Promise<In
   if (rows.length > 0 && !("phone" in rows[0])) {
     console.warn("[avisos de cuota] whatsapp_cuotas_candidatas no devuelve phone: la base no tiene la 223, el tope sigue por cliente");
   }
-  const plan = planInstallmentNotices(rows, now);
+  const plan = planInstallmentNotices(rows, now, await usdEurDecimalsByOwner(supabase));
   summary.candidatos = plan.notices.length;
   skip("tope_semanal", plan.heldByWeeklyCap);
   skip("mismo_numero", plan.heldBySharedPhone);

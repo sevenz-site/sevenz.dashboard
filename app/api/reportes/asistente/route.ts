@@ -1,3 +1,6 @@
+import { amountsWithDecimals } from "@/lib/reports/assistant/importes";
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -92,6 +95,7 @@ export async function GET() {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "No autenticado." }, { status: 401 });
+  const usdEur = await ownerUsdEurDecimals(supabase, user.id);
 
   // Venezuela's date, not UTC's, since 2026-11-25: see `lib/reports/assistant/day.ts`.
   const hoy = assistantDay();
@@ -108,12 +112,12 @@ export async function GET() {
   // UNA NOTA BUENA CIERRA EL DÍA. Una degradada no: se vuelve a intentar
   // mientras queden intentos, y si no quedan se devuelve la que hay.
   if (guardada && !guardada.degraded) {
-    return NextResponse.json(aRespuesta(guardada));
+    return NextResponse.json(aRespuesta(guardada, usdEur));
   }
 
   if (!(await quedaIntento(service, user.id))) {
     return NextResponse.json(
-      guardada ? aRespuesta(guardada) : await notaDeRespaldo(supabase, service, user.id, hoy, "quota"),
+      guardada ? aRespuesta(guardada, usdEur) : await notaDeRespaldo(supabase, service, user.id, hoy, "quota", usdEur),
     );
   }
 
@@ -128,7 +132,7 @@ export async function GET() {
       dosLibros: ownerRate !== null,
       effectiveRate: ownerRate?.effectiveRate ?? null,
       rates,
-    });
+    }, usdEur);
   } catch (e) {
     // SI NI SIQUIERA HAY HECHOS, no hay nada que resumir ni con IA ni sin
     // ella, y tampoco se guarda nada: el problema es de lectura, no del
@@ -141,20 +145,20 @@ export async function GET() {
   // UN NEGOCIO SIN NADA NO LLAMA AL MODELO. No hay nada que resumir, y gastar
   // una llamada en decirlo es gastar la cuota de otro.
   if (hechos.empty) {
-    const note = buildFallbackNote(hechos);
+    const note = buildFallbackNote(hechos, usdEur);
     await guardar(service, user.id, hoy, note, { degraded: false, modelo: null, motivo: null });
     return NextResponse.json({ ...note, degraded: false, rating: null, empty: true });
   }
 
   // ── 3. GEMINI ─────────────────────────────────────────────────────
-  const r = await generarNota(hechos);
+  const r = await generarNota(hechos, usdEur);
   if (r.ok) {
     await guardar(service, user.id, hoy, r.note, { degraded: false, modelo: r.modelo, motivo: null });
     return NextResponse.json({ ...r.note, degraded: false, rating: null, empty: false });
   }
 
   registrarCaida(user.id, r.motivo, r.detalle);
-  const note = buildFallbackNote(hechos);
+  const note = buildFallbackNote(hechos, usdEur);
   await guardar(service, user.id, hoy, note, { degraded: true, modelo: null, motivo: r.motivo });
   return NextResponse.json({ ...note, degraded: true, rating: null, empty: false });
 }
@@ -166,10 +170,10 @@ function aRespuesta(fila: {
   degraded: boolean;
   rating?: string | null;
   model?: string | null;
-}): Respuesta {
+}, usdEur: UsdEurDecimals): Respuesta {
   return {
-    summary: fila.summary,
-    recommendations: fila.recommendations ?? [],
+    summary: amountsWithDecimals(fila.summary, usdEur),
+    recommendations: (fila.recommendations ?? []).map((r) => amountsWithDecimals(r, usdEur)),
     // A note stored before migration 215 has none: its recommendations show without links.
     links: (fila.recommendations ?? []).map((_, i) => comoEnlace(fila.recommendation_links?.[i])),
     degraded: fila.degraded,
@@ -209,7 +213,7 @@ async function notaDeRespaldo(
   service: ReturnType<typeof createServiceClient>,
   ownerId: string,
   hoy: string,
-  motivo: "quota",
+  motivo: "quota", usdEur: UsdEurDecimals,
 ): Promise<Respuesta> {
   try {
     const ownerRate = await getOwnerRateContext(supabase, ownerId);
@@ -220,8 +224,8 @@ async function notaDeRespaldo(
       dosLibros: ownerRate !== null,
       effectiveRate: ownerRate?.effectiveRate ?? null,
       rates,
-    });
-    const note = buildFallbackNote(hechos);
+    }, usdEur);
+    const note = buildFallbackNote(hechos, usdEur);
     await guardar(service, ownerId, hoy, note, { degraded: true, modelo: null, motivo });
     return { ...note, degraded: true, rating: null, empty: false };
   } catch (e) {

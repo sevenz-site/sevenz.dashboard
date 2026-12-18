@@ -1,3 +1,5 @@
+import { MoneyDecimalsProvider } from "@/components/money-decimals";
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { ZonaDelNegocioProvider } from "@/components/fecha";
 import { redirect } from "next/navigation";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
@@ -50,7 +52,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const stockAlertsDue =
     (await cookies()).get(STOCK_ALERTS_DAY_COOKIE)?.value !== stockAlertsDayValue(user.id);
 
-  const [{ data: owner }, unreadCount, importUsage, motivo, mustReset, barcodes, reportUnread] = await Promise.all([
+  const [{ data: owner }, unreadCount, importUsage, motivo, mustReset, barcodes, reportUnread, usdEur] = await Promise.all([
     // Shared with the page and the rate helpers through React cache(): one
     // `owners` read per request instead of one per caller.
     getOwnerShellRow(supabase, user.id),
@@ -77,6 +79,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     // The red dot on «Reportes» (2026-11-25): two one-row reads. See
     // lib/reports/assistant/unread.ts.
     hasUnreadAssistantNote(supabase, user.id),
+    // Two or three decimals in dollars and euros, chosen in Mi negocio (2026-12-18).
+    ownerUsdEurDecimals(supabase, user.id),
   ]);
 
   if (mustReset) {
@@ -85,6 +89,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   return (
     <ZonaDelNegocioProvider country={owner?.country ?? null}>
+    <MoneyDecimalsProvider value={usdEur}>
     <CuentaPausadaProvider pausada={motivo !== null} motivo={motivo} correo={user.email ?? null}>
     <ImportProvider initialUsage={importUsage}>
     <SearchFocusProvider>
@@ -166,6 +171,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     </SearchFocusProvider>
     </ImportProvider>
     </CuentaPausadaProvider>
+    </MoneyDecimalsProvider>
     </ZonaDelNegocioProvider>
   );
 }

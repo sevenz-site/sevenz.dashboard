@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { maskEmail } from "@/lib/security/code-text";
 import { formatDisplayCurrency } from "@/lib/exchange-rate/format";
 import { planLabel } from "@/lib/plans";
@@ -44,7 +45,7 @@ export function formatYmd(ymd: string | null | undefined): string {
   );
 }
 
-export const usd = (amount: number) => formatDisplayCurrency(amount, "USD");
+export const usd = (amount: number, usdEur: UsdEurDecimals) => formatDisplayCurrency(amount, "USD", usdEur);
 
 export type PlanEvent = {
   id: string;
@@ -113,11 +114,11 @@ export function auditDetail(e: Pick<SecurityEvent, "actor" | "detail">): string 
 // A line that changed neither plan nor state still says something: its reason.
 // «Cambio sin efecto visible» stood here until 2026-11-07, over the test mark and
 // the price change of 173, which are exactly what someone comes looking for.
-function planTitle(e: PlanEvent): string {
+function planTitle(e: PlanEvent, usdEur: UsdEurDecimals): string {
   const cambioDePlan = e.desde_plan && e.hasta_plan && e.desde_plan !== e.hasta_plan;
   const cambioDeEstado = e.desde_estado && e.hasta_estado && e.desde_estado !== e.hasta_estado;
   if (e.monto_usd != null && e.metodo_pago) {
-    return `Pagó ${usd(e.monto_usd)} por ${METODO[e.metodo_pago] ?? e.metodo_pago}`;
+    return `Pagó ${usd(e.monto_usd, usdEur)} por ${METODO[e.metodo_pago] ?? e.metodo_pago}`;
   }
   if (cambioDePlan) return `Cambió de ${planLabel(e.desde_plan)} a ${planLabel(e.hasta_plan)}`;
   if (cambioDeEstado) return `Pasó de ${ESTADO[e.desde_estado!] ?? e.desde_estado} a ${ESTADO[e.hasta_estado!] ?? e.hasta_estado}`;
@@ -138,9 +139,9 @@ function planDetail(e: PlanEvent, title: string): string {
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const num = (v: unknown) => (typeof v === "number" ? v : Number(v ?? 0));
 
-export function commercialTitle(e: Pick<CommercialEvent, "action" | "detail">): string {
+export function commercialTitle(e: Pick<CommercialEvent, "action" | "detail">, usdEur: UsdEurDecimals): string {
   const d = e.detail ?? {};
-  const term = `${usd(num(d.amount_usd))} ${str(d.periodicidad)}, del ${formatYmd(str(d.starts_on))} al ${formatYmd(str(d.ends_on))}`;
+  const term = `${usd(num(d.amount_usd), usdEur)} ${str(d.periodicidad)}, del ${formatYmd(str(d.starts_on))} al ${formatYmd(str(d.ends_on))}`;
   switch (e.action) {
     case "kam_assigned":
       return `KAM asignado: ${str(d.to)}`;
@@ -157,7 +158,7 @@ export function commercialTitle(e: Pick<CommercialEvent, "action" | "detail">): 
     case "commission_closed":
       return `Comisión de ${str(d.kam_name)} cerrada el ${formatYmd(str(d.closed_on))}`;
     case "commission_paid":
-      return `Pago a ${str(d.kam_name)}: ${usd(num(d.amount_usd))} por ${METODO[str(d.method)] ?? str(d.method)}`;
+      return `Pago a ${str(d.kam_name)}: ${usd(num(d.amount_usd), usdEur)} por ${METODO[str(d.method)] ?? str(d.method)}`;
     case "feedback_logged":
       return `Feedback: ${FEEDBACK_KIND[str(d.kind)] ?? str(d.kind)}`;
     default:
@@ -173,10 +174,10 @@ function commercialDetail(e: CommercialEvent): string {
   return parts.join(" · ");
 }
 
-export function mergeHistory(plan: PlanEvent[], security: SecurityEvent[], commercial: CommercialEvent[]): HistoryItem[] {
+export function mergeHistory(plan: PlanEvent[], security: SecurityEvent[], commercial: CommercialEvent[], usdEur: UsdEurDecimals): HistoryItem[] {
   const items: HistoryItem[] = [
     ...plan.map((e) => {
-      const title = planTitle(e);
+      const title = planTitle(e, usdEur);
       return { key: `p-${e.id}`, at: e.ocurrido_el, title, detail: planDetail(e, title), proofPath: e.comprobante_path };
     }),
     ...security.map((e, i) => ({
@@ -189,7 +190,7 @@ export function mergeHistory(plan: PlanEvent[], security: SecurityEvent[], comme
     ...commercial.map((e) => ({
       key: `c-${e.id}`,
       at: e.at,
-      title: commercialTitle(e),
+      title: commercialTitle(e, usdEur),
       detail: commercialDetail(e),
       proofPath: e.proof_path,
     })),

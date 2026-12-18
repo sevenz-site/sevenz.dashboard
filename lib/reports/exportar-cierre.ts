@@ -1,7 +1,7 @@
+import { roundMoney, type UsdEurDecimals } from "@/lib/money/decimals";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readAllByIds, readAllPages } from "@/lib/supabase/read-all";
 import { documento, fila, importe } from "@/lib/reports/csv";
-import { roundMoney } from "@/lib/money/decimals";
 import type { Exportacion } from "@/lib/reports/exportar-movimientos";
 import { cargarFacturacion, type Facturacion } from "@/lib/reports/facturacion";
 import {
@@ -34,14 +34,14 @@ function resumen(
   libros: Partial<Record<CierreLedger, LibroDelCierre>>,
   country: string | null,
   lineasSinCosto: number,
-  desglose: Facturacion,
+  desglose: Facturacion, usdEur: UsdEurDecimals,
 ): string[] {
   const out = [fila(["Moneda", "Total vendido", "Ventas", "Ganancia estimada"])];
   for (const l of ledgersOfCountry(country)) {
     const b = libros[l];
     if (!b || b.ventas === 0) continue;
     // No line with a cost: the profit is unknown, not zero («Vacío no es cero», CLAUDE.md).
-    out.push(fila([NOMBRE[l], importe(b.vendido, l), b.ventas, b.conCosto === 0 ? "—" : importe(b.ganancia, l)]));
+    out.push(fila([NOMBRE[l], importe(b.vendido, l, usdEur), b.ventas, b.conCosto === 0 ? "—" : importe(b.ganancia, l, usdEur)]));
   }
   if (out.length === 1) out.push(fila(["Sin ventas"]));
   // THE FOUR TYPES, as on the card (owner's request of 2026-11-17): the Facturación cards'
@@ -59,7 +59,7 @@ function resumen(
     for (const [rotulo, clave, monto] of tipos) {
       const cuenta = desglose.recuentos[l]?.[clave] ?? 0;
       const valor = Number(desglose[monto][l] ?? 0);
-      out.push(fila([NOMBRE[l], rotulo, cuenta, importe(Math.abs(valor), l)]));
+      out.push(fila([NOMBRE[l], rotulo, cuenta, importe(Math.abs(valor), l, usdEur)]));
     }
   }
   out.push("");
@@ -82,12 +82,12 @@ export async function exportarCierre({
   nombreDelNegocio: string;
   que: "dia" | "mes";
   ahora?: Date;
-}): Promise<Exportacion> {
+}, usdEur: UsdEurDecimals): Promise<Exportacion> {
   if (que === "dia") {
     const hoy = hoyDelNegocio(ahora, country);
     const [cierre, ventas, desglose] = await Promise.all([
-      cargarCierreDelDia(supabase, ownerId, country, hoy),
-      cargarVentasDelDia(supabase, ownerId, country, hoy),
+      cargarCierreDelDia(supabase, ownerId, country, hoy, usdEur),
+      cargarVentasDelDia(supabase, ownerId, country, hoy, usdEur),
       desgloseDe(supabase, ownerId, country, hoy.desdeUtc, hoy.hastaExclusivoUtc),
     ]);
     const lineas = [
@@ -95,7 +95,7 @@ export async function exportarCierre({
       fila(["Negocio", nombreDelNegocio]),
       fila(["Lo que va del día. Ya descuenta las devoluciones."]),
       "",
-      ...resumen(cierre.libros, country, cierre.lineasSinCosto, desglose),
+      ...resumen(cierre.libros, country, cierre.lineasSinCosto, desglose, usdEur),
       "",
       // RETURNS IN THEIR OWN COLUMN, POSITIVE. A «-3,80» cell is escaped as «'-3,80» by the
       // CSV's formula guard (`lib/reports/csv.ts`), and Excel then reads it as text and leaves it
@@ -112,8 +112,8 @@ export async function exportarCierre({
           v.cliente,
           v.detalle,
           NOMBRE[v.libro],
-          v.total >= 0 ? importe(v.total, v.libro) : "",
-          v.total < 0 ? importe(-v.total, v.libro) : "",
+          v.total >= 0 ? importe(v.total, v.libro, usdEur) : "",
+          v.total < 0 ? importe(-v.total, v.libro, usdEur) : "",
         ]),
       ),
     ];
@@ -123,16 +123,16 @@ export async function exportarCierre({
 
   const mes = ultimoMesCerrado(ahora, country);
   const [cierre, desglose] = await Promise.all([
-    cargarCierreDelMes(supabase, ownerId, country, mes),
+    cargarCierreDelMes(supabase, ownerId, country, mes, usdEur),
     desgloseDe(supabase, ownerId, country, mes.desdeUtc, mes.hastaExclusivoUtc),
   ]);
-  const productos = await productosDelPeriodo(supabase, ownerId, country, mes.desdeUtc, mes.hastaExclusivoUtc);
+  const productos = await productosDelPeriodo(supabase, ownerId, country, mes.desdeUtc, mes.hastaExclusivoUtc, usdEur);
   const lineas = [
     fila(["Cierre de " + mes.monthName, String(mes.year)]),
     fila(["Negocio", nombreDelNegocio]),
     fila(["El mes completo. Ya descuenta las devoluciones."]),
     "",
-    ...resumen(cierre.libros, country, cierre.lineasSinCosto, desglose),
+    ...resumen(cierre.libros, country, cierre.lineasSinCosto, desglose, usdEur),
     "",
     // NET OF THE MONTH'S RETURNS, per product. A product returned more than it sold in the
     // month (a sale of September given back in October) would come out negative and be escaped
@@ -141,8 +141,8 @@ export async function exportarCierre({
     fila(["Producto", "Moneda", "Cantidad", "Vendido", "Devuelto"]),
     ...productos.map((p) =>
       p.vendido >= 0
-        ? fila([p.nombre, NOMBRE[p.libro], p.cantidad, importe(p.vendido, p.libro), ""])
-        : fila([p.nombre, NOMBRE[p.libro], Math.abs(p.cantidad), "", importe(-p.vendido, p.libro)]),
+        ? fila([p.nombre, NOMBRE[p.libro], p.cantidad, importe(p.vendido, p.libro, usdEur), ""])
+        : fila([p.nombre, NOMBRE[p.libro], Math.abs(p.cantidad), "", importe(-p.vendido, p.libro, usdEur)]),
     ),
   ];
   return {
@@ -169,7 +169,7 @@ async function productosDelPeriodo(
   ownerId: string,
   country: string | null,
   desde: string,
-  hasta: string,
+  hasta: string, usdEur: UsdEurDecimals,
 ): Promise<{ nombre: string; libro: CierreLedger; cantidad: number; vendido: number }[]> {
   const books = ledgersOfCountry(country);
   const ventas = await readAllPages<{ id: string }>((from, to) =>
@@ -225,6 +225,6 @@ async function productosDelPeriodo(
   }
   return [...acc.values()]
     // `vendido` at the book's precision (USD/EUR 3, COP 2: owner's decision of 2026-12-17).
-    .map((p) => ({ ...p, cantidad: Math.round(p.cantidad * 1000) / 1000, vendido: roundMoney(p.vendido, p.libro) }))
+    .map((p) => ({ ...p, cantidad: Math.round(p.cantidad * 1000) / 1000, vendido: roundMoney(p.vendido, p.libro, usdEur) }))
     .sort((a, b) => b.vendido - a.vendido);
 }

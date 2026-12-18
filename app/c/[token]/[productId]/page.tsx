@@ -1,3 +1,4 @@
+import { linkUsdEurDecimals } from "@/lib/money/owner-decimals";
 import Image from "next/image";
 import Link from "next/link";
 import type { Metadata } from "next";
@@ -132,13 +133,14 @@ export async function generateMetadata({
           ? { usd: d.custom_rate_usd, eur: d.custom_rate_eur }
           : { usd: d.current_bcv_usd, eur: d.current_bcv_eur }
         : null;
+    const usdEur = await linkUsdEurDecimals(supabase, token);
     const precio = previewPriceLine({
       retail: d.retail ?? null,
       wholesale: d.wholesale ?? null,
       wholesale_min_quantity: d.wholesale_min_quantity ?? null,
       base_currency: d.base_currency ?? "USD",
       rates: tasas,
-    });
+    }, usdEur);
     //
     // `?? null` Y NO `?? undefined`, y la diferencia se vio en una captura:
     // `undefined` deja que Next herede la descripción del layout raíz, así

@@ -24,6 +24,7 @@
 //     read as a sub-section of «Pendiente».
 // ===========================================================================
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { Fragment, useState } from "react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
@@ -117,6 +118,7 @@ function TarjetaDelCliente({
   layaway: SharedLayaway;
   country: string | null;
 }) {
+  const usdEur = useUsdEurDecimals();
   const words = layawayWords(country);
   const vivo = isLive(l.status);
   const pagado = l.status === "paid_to_deliver";
@@ -164,13 +166,13 @@ function TarjetaDelCliente({
           {abonado.length === 0
             ? formatPriceAmount(
                 0,
-                (libro[0]?.currency ?? "USD") as PriceCurrency,
+                (libro[0]?.currency ?? "USD") as PriceCurrency, usdEur,
               )
             : abonado.map((b, i) => (
                 <Fragment key={b.currency}>
                   {i > 0 ? " y " : null}
                   <span className="whitespace-nowrap">
-                    {formatPriceAmount(b.paid, b.currency as PriceCurrency)}
+                    {formatPriceAmount(b.paid, b.currency as PriceCurrency, usdEur)}
                     <span className="text-muted-foreground">
                       {" "}
                       ({percentLabel(b.paid, b.total)})
@@ -198,7 +200,7 @@ function TarjetaDelCliente({
                       <span className="whitespace-nowrap">
                         {formatPriceAmount(
                           b.remaining,
-                          b.currency as PriceCurrency,
+                          b.currency as PriceCurrency, usdEur,
                         )}
                         <span className="font-normal text-muted-foreground">
                           {" "}
@@ -213,7 +215,7 @@ function TarjetaDelCliente({
             <Fila rotulo="Próxima cuota">
               {/* What is LEFT of it, not its whole amount (owner's decision of 2026-12-09):
                   «$1,50» once $3 of a $4,50 installment is paid, the figure she has to bring. */}
-              {dayLabel(proxima.dueDate)} · {quedaDeCuota(proxima.parts)}
+              {dayLabel(proxima.dueDate)} · {quedaDeCuota(proxima.parts, usdEur)}
             </Fila>
           ) : null}
           <Fila rotulo="Fecha límite">
@@ -221,7 +223,7 @@ function TarjetaDelCliente({
           </Fila>
           <p className="rounded-lg bg-muted p-3 text-sm text-foreground">
             Si cancelas:{" "}
-            {lowerFirst(retentionPhraseForClient(l.retentions, totalDe, sinEntregarDe))}.
+            {lowerFirst(retentionPhraseForClient(l.retentions, totalDe, sinEntregarDe, usdEur))}.
           </p>
         </>
       ) : null}

@@ -1,5 +1,7 @@
 "use client";
 
+import { roundMoney, moneyTolerance } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import Link from "next/link";
 import { Pencil, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,14 +14,13 @@ import { formatCantidad } from "@/lib/products/cantidad";
 import { useOrderPromo } from "@/components/dashboard/order-promo-context";
 import { partesDeLaLinea, totalesDeLasPartes } from "@/lib/orders/promo-del-pedido";
 import { PromoChip, PromoPrice } from "@/components/public/promo-price";
-import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 import {
   tieneAlgoQueCobrar,
   type BloqueDeMoneda,
 } from "@/lib/orders/bloques-de-moneda";
 import {
   currencyName,
-  formatPriceAmount,
+  formatComputedAmount, formatPriceAmount,
   priceIn,
   type BolivarRates,
 } from "@/lib/products/price";
@@ -79,6 +80,7 @@ export function OrderCurrencyBlockCard({
   // que todavía dibuja dos.
   sePuedeQuitar: boolean;
 }) {
+  const usdEur = useUsdEurDecimals();
   const borrador = useBorrador(pedidoId);
   const yaTieneMonto = borrador?.monedas?.[bloque.moneda] != null;
   const registrable = tieneAlgoQueCobrar(bloque);
@@ -104,8 +106,8 @@ export function OrderCurrencyBlockCard({
         precioDeHoy: a.unitPrice ?? 0,
         tier: a.tier,
         promo,
-      }),
-      bloque.moneda,
+      }, usdEur),
+      usdEur, bloque.moneda,
     );
   const pctDeAgregada = (a: (typeof agregadas)[number]) =>
     a.productId && promo?.hoy ? (promo.hoy[a.tier ?? "retail"][a.productId] ?? null) : null;
@@ -113,14 +115,14 @@ export function OrderCurrencyBlockCard({
   // 2026-12-17. A flat 2 here also cut bolívar blocks to céntimos.
   const total = roundMoney(
     bloque.total + agregadas.reduce((s, a) => s + deAgregada(a).cash, 0),
-    bloque.moneda,
+    bloque.moneda, usdEur,
   );
   const sinDescuento = roundMoney(
     bloque.lineas.reduce(
       (s, l) => s + (l.productId ? (sellada(l.id)?.listPrice ?? l.precioUnitario) * l.cantidad : 0),
       0,
     ) + agregadas.reduce((s, a) => s + deAgregada(a).list, 0),
-    bloque.moneda,
+    bloque.moneda, usdEur,
   );
 
   // `?.amount ?? null`: `priceIn` devuelve null cuando no hay tasa para esa
@@ -128,7 +130,7 @@ export function OrderCurrencyBlockCard({
   // enseñar— y en uno venezolano es el rato en que el BCV no contesta. Las
   // dos salen igual: sin la línea de abajo, no con un cero.
   const enBs = rates
-    ? (priceIn("VES", { amount: total, currency: bloque.moneda }, rates)
+    ? (priceIn("VES", { amount: total, currency: bloque.moneda }, rates, usdEur)
         ?.amount ?? null)
     : null;
 
@@ -172,9 +174,9 @@ export function OrderCurrencyBlockCard({
                 <span className="inline-flex flex-wrap items-center justify-end gap-1">
                   {sellada(l.id) ? <PromoChip percent={sellada(l.id)!.percent} /> : null}
                   <PromoPrice
-                    before={sellada(l.id) ? formatPriceAmount(sellada(l.id)!.listPrice * l.cantidad, bloque.moneda) : null}
+                    before={sellada(l.id) ? formatComputedAmount(sellada(l.id)!.listPrice * l.cantidad, bloque.moneda, usdEur) : null}
                   >
-                    {formatPriceAmount(l.precioUnitario * l.cantidad, bloque.moneda)}
+                    {formatComputedAmount(l.precioUnitario * l.cantidad, bloque.moneda, usdEur)}
                   </PromoPrice>
                 </span>
               )}
@@ -195,9 +197,9 @@ export function OrderCurrencyBlockCard({
             <span className="inline-flex flex-1 flex-wrap items-center justify-end gap-1 tabular-nums">
               {pctDeAgregada(a) && deAgregada(a).list > deAgregada(a).cash ? <PromoChip percent={pctDeAgregada(a)!} /> : null}
               <PromoPrice
-                before={deAgregada(a).list > deAgregada(a).cash + moneyTolerance(bloque.moneda) ? formatPriceAmount(deAgregada(a).list, bloque.moneda) : null}
+                before={deAgregada(a).list > deAgregada(a).cash + moneyTolerance(bloque.moneda) ? formatPriceAmount(deAgregada(a).list, bloque.moneda, usdEur) : null}
               >
-                {formatPriceAmount(deAgregada(a).cash, bloque.moneda)}
+                {formatPriceAmount(deAgregada(a).cash, bloque.moneda, usdEur)}
               </PromoPrice>
             </span>
           </div>
@@ -207,9 +209,9 @@ export function OrderCurrencyBlockCard({
       <div className="flex items-start justify-between gap-1 border-t pt-2">
         <span className="text-base font-semibold">Total</span>
         <div className="flex flex-col items-end gap-1">
-          <PromoPrice before={sinDescuento > total + moneyTolerance(bloque.moneda) ? formatPriceAmount(sinDescuento, bloque.moneda) : null}>
+          <PromoPrice before={sinDescuento > total + moneyTolerance(bloque.moneda) ? formatPriceAmount(sinDescuento, bloque.moneda, usdEur) : null}>
             <span className="text-base font-semibold tabular-nums">
-              {formatPriceAmount(total, bloque.moneda)}
+              {formatPriceAmount(total, bloque.moneda, usdEur)}
             </span>
           </PromoPrice>
           {enBs != null ? (

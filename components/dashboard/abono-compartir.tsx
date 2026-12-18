@@ -1,6 +1,7 @@
 "use client";
 
-import { moneyTolerance } from "@/lib/money/decimals";
+import { moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { track } from "@/lib/mixpanel";
 import { Share2 } from "lucide-react";
 import { toast } from "sonner";
@@ -61,8 +62,9 @@ export function AbonoCompartir({
   // Para que la pantalla que lo monta pueda anclarlo al fondo. Ver allí por
   // qué hace falta y por qué el `pb` de `app-main` no bastaba.
 }) {
+  const usdEur = useUsdEurDecimals();
   function compartir() {
-    const blob = dibujarResumenDeAbono({ comprador, abono, rates, fecha });
+    const blob = dibujarResumenDeAbono({ comprador, abono, rates, fecha }, usdEur);
 
     if (blob != null) {
       const fichero = new File([blob], "abono-sevenz.png", { type: "image/png" });
@@ -87,7 +89,7 @@ export function AbonoCompartir({
     }
 
     track("Payment Receipt Shared", { movement_id: movementId, method: "text" });
-    const texto = textoDelAbono(comprador.nombre, abono, fecha);
+    const texto = textoDelAbono(comprador.nombre, abono, fecha, usdEur);
     if (navigator.share) {
       void navigator.share({ text: texto }).catch(() => {});
       return;
@@ -113,7 +115,7 @@ export function AbonoCompartir({
 
 // El respaldo en texto. Dice lo mismo que la imagen y en el mismo orden, para
 // que quien lo reciba por este camino no lea una cuenta distinta.
-function textoDelAbono(nombre: string, a: AbonoDelResumen, fecha: string | null): string {
+function textoDelAbono(nombre: string, a: AbonoDelResumen, fecha: string | null, usdEur: UsdEurDecimals): string {
   const lineas = [`Abono de ${nombre}`];
   // LA FECHA TAMBIÉN EN EL RESPALDO DE TEXTO. Es el camino por el que se
   // comparte cuando el dibujo falla, y dejarlo sin fecha haría que el recibo
@@ -132,13 +134,13 @@ function textoDelAbono(nombre: string, a: AbonoDelResumen, fecha: string | null)
     const moneda = NOMBRE[l.currency] ?? l.currency;
     lineas.push(
       l.abonadoBs != null
-        ? `Abonó en ${moneda}: ${formatBs(l.abonadoBs)} (${formatPriceAmount(l.abonado, l.currency)})`
-        : `Abonó en ${moneda}: ${formatPriceAmount(l.abonado, l.currency)}`,
+        ? `Abonó en ${moneda}: ${formatBs(l.abonadoBs)} (${formatPriceAmount(l.abonado, l.currency, usdEur)})`
+        : `Abonó en ${moneda}: ${formatPriceAmount(l.abonado, l.currency, usdEur)}`,
     );
     if (a.entregadoBs != null) lineas.push(`Entregó: ${formatBs(a.entregadoBs)}`);
     lineas.push(
       l.deuda > moneyTolerance(l.currency)
-        ? `Deuda total en ${moneda}: ${formatPriceAmount(l.deuda, l.currency)}`
+        ? `Deuda total en ${moneda}: ${formatPriceAmount(l.deuda, l.currency, usdEur)}`
         : `Sin deuda en ${moneda}`,
     );
   }
@@ -152,7 +154,7 @@ function textoDelAbono(nombre: string, a: AbonoDelResumen, fecha: string | null)
   // ver lo que debe en el otro libro.
   for (const o of a.otrosLibros ?? []) {
     const moneda = NOMBRE[o.currency] ?? o.currency;
-    lineas.push(`Deuda total en ${moneda}: ${formatPriceAmount(o.deuda, o.currency)}`);
+    lineas.push(`Deuda total en ${moneda}: ${formatPriceAmount(o.deuda, o.currency, usdEur)}`);
   }
   return lineas.join("\n");
 }

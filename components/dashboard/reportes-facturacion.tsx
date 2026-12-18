@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -20,7 +21,7 @@ import { EmptyState } from "@/components/dashboard/empty-state";
 import { Button } from "@/components/ui/button";
 import { RegisterSheet } from "@/components/dashboard/register-sheet";
 import { marcarPantallaVacia } from "@/components/dashboard/pantalla-vacia";
-import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
+import { formatComputedAmount, type PriceCurrency } from "@/lib/products/price";
 import { cn } from "@/lib/utils";
 import { PlazosSheet } from "@/components/dashboard/reportes-plazos-sheet";
 import { MetodosDePago } from "@/components/dashboard/reportes-metodos-de-pago";
@@ -74,6 +75,7 @@ function Monto({
   oculto: boolean;
   className?: string;
 }) {
+  const usdEur = useUsdEurDecimals();
   return (
     <span className={cn("flex items-center gap-1 tabular-nums", className)}>
       {/* THE FLAG BEFORE THE AMOUNT since the frame of 2026-11-17 (2189:28237); it went after
@@ -81,7 +83,7 @@ function Monto({
       <CurrencyFlagIcon currency={libro as PriceCurrency} />
       {/* OCULTAR ES SUSTITUIR, NO BORRAR: el hueco conserva su sitio, así que
           la tarjeta no cambia de alto al taparse y la pantalla no salta. */}
-      {oculto ? "•••••" : formatPriceAmount(valor, libro as PriceCurrency)}
+      {oculto ? "•••••" : formatComputedAmount(valor, libro as PriceCurrency, usdEur)}
     </span>
   );
 }

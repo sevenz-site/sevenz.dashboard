@@ -1,3 +1,4 @@
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { conHoy } from "@/lib/exchange-rate/format";
 import { formatPriceAmount, priceIn, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
 
@@ -20,10 +21,11 @@ export function BolivarHint({
   rates: BolivarRates | null;
   className?: string;
 }) {
+  const usdEur = useUsdEurDecimals();
   if (!rates || amount == null || !(amount > 0) || currency === "VES") return null;
-  const bs = priceIn("VES", { amount, currency }, rates).amount;
+  const bs = priceIn("VES", { amount, currency }, rates, usdEur).amount;
   if (bs == null || !Number.isFinite(bs)) return null;
   return (
-    <p className={className ?? "text-xs text-muted-foreground tabular-nums"}>{conHoy(formatPriceAmount(bs, "VES"))}</p>
+    <p className={className ?? "text-xs text-muted-foreground tabular-nums"}>{conHoy(formatPriceAmount(bs, "VES", usdEur))}</p>
   );
 }

@@ -1,3 +1,4 @@
+import { tidyMoney, moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
 import Image from "next/image";
 import Link from "next/link";
 import { MetodoDePagoFila } from "@/components/dashboard/metodo-de-pago-fila";
@@ -24,7 +25,6 @@ import { formatLedgerAmount, type LedgerDisplay } from "@/lib/exchange-rate/move
 import type { SaleLineRow } from "@/lib/sale-lines";
 import type { ReturnMenuContext } from "@/components/dashboard/producto-mas-menu";
 import { estadosDelFiado, pagadoDelFiado } from "@/lib/estado-del-plazo";
-import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 import type { LedgerCurrency, MovementCurrencyCode, MovementType } from "@/lib/types";
 
 // EL CUERPO DEL DETALLE DE UNA TRANSACCIÓN — frames `1465:18349` (abono) y
@@ -57,6 +57,8 @@ import type { LedgerCurrency, MovementCurrencyCode, MovementType } from "@/lib/t
 // ES UN COMPONENTE DE SERVIDOR, sin estado. Todo lo interactivo —el menú, la
 // confirmación de borrado, el compartir— vive en la cabecera de cada página.
 export type DatosDelDetalle = {
+  /** Decimals for dollars and euros: the sale's, the layaway's or the business's own. */
+  usdEur: UsdEurDecimals;
   type: MovementType;
   amount: number;
   // El libro al que pertenece (USD/EUR), o `null` en un negocio colombiano.
@@ -196,6 +198,7 @@ export type DatosDelDetalle = {
 };
 
 export function DetalleDeTransaccion({
+  usdEur,
   type,
   amount,
   currency = null,
@@ -234,7 +237,7 @@ export function DetalleDeTransaccion({
   // no se dibujan: el resumen en caja y el grupo de plazo y cuotas, que era el
   // de UN fiado. Ver `PaymentSummary`.
   const conReparto = type === "payment" && lineasDelAbono != null && lineasDelAbono.length > 0;
-  const ledgerAmount = formatLedgerAmount(amount, currency, ledger);
+  const ledgerAmount = formatLedgerAmount(amount, currency, ledger, usdEur);
 // ── UN SALDO A FAVOR NO SE ESCRIBE CON UN MENOS ────────────────────
   //
   // Reportado por el dueño el 2026-10-23, con la captura de un abono antiguo:
@@ -251,7 +254,7 @@ export function DetalleDeTransaccion({
   // equivalencia»*. El verde se queda, y ahora dice lo mismo que el chip en
   // vez de contradecir al rótulo.
   const aFavor = runningBalance < 0;
-  const balance = formatLedgerAmount(Math.abs(runningBalance), currency, ledger);
+  const balance = formatLedgerAmount(Math.abs(runningBalance), currency, ledger, usdEur);
 
   // En qué moneda se escribió este movimiento. Solo tiene sentido en un negocio
   // que lleva divisas; en uno colombiano hay una sola moneda y decirlo sería
@@ -456,7 +459,7 @@ export function DetalleDeTransaccion({
     <dl className="flex flex-col gap-4">
 
       {conReparto ? (
-        <PaymentSummary
+        <PaymentSummary usdEur={usdEur}
           createdAt={createdAt}
           currency={currency}
           ledger={ledger}
@@ -492,7 +495,7 @@ export function DetalleDeTransaccion({
         {productos.length > 0 && !deudaAntigua ? (
           <ProductosDelMovimiento
             productos={productos}
-            formatearMonto={(n) => formatLedgerAmount(n, currency, ledger).primary}
+            formatearMonto={(n) => formatLedgerAmount(n, currency, ledger, usdEur).primary}
             devolucion={devolucion}
             numeros={numerosDeLinea}
             fichas={fichasDeProducto}
@@ -546,7 +549,7 @@ export function DetalleDeTransaccion({
             hiding the row there would hide the figure. */}
         {type === "charge" && pendienteDelFiado != null ? (
           (() => {
-            const t = formatLedgerAmount(pendienteDelFiado, currency, ledger);
+            const t = formatLedgerAmount(pendienteDelFiado, currency, ledger, usdEur);
             return (
               <FilaDeTotal
                 rotulo="Total"
@@ -714,8 +717,8 @@ export function DetalleDeTransaccion({
                 // orden en que hay que ir restando.
                 let queda = amount ?? 0;
                 for (const a of abonosEnOrden) {
-                  // At the book's precision (three decimals in dollars and euros, 2026-12-17).
-                  queda = roundMoney(queda - a.amount, currency);
+                  // At the book's precision (the business's two or three decimals in dollars and euros).
+                  queda = tidyMoney(queda - a.amount, currency);
                   porAbono.set(a.movementId, queda);
                 }
                 return abonosEnOrden.map((a, i) => (
@@ -894,7 +897,7 @@ export function DetalleDeTransaccion({
             cuotas={acuerdo.cuotas ?? 1}
             cuotaDays={acuerdo.cuotaDays}
             amount={acuerdo.importe}
-            formatearMonto={(n) => formatLedgerAmount(n, currency, ledger).primary}
+            formatearMonto={(n) => formatLedgerAmount(n, currency, ledger, usdEur).primary}
             // LO ABONADO A ESTE FIADO, para la columna «Estado». Son las dos
             // cosas que lo pagan: el abono del momento de la venta (la `129`)
             // y los dirigidos que vinieron después.

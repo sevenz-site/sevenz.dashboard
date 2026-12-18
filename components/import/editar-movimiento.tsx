@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { moneyDecimals } from "@/lib/money/decimals";
 import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -57,6 +58,7 @@ export function EditarMovimiento({
   onUpdate: (rowId: string, patch: Partial<ExtractedMovement>) => void;
   onEliminar: (rowId: string) => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   const [borrador, setBorrador] = useState<{
     type: "charge" | "payment";
     amount: number;
@@ -92,9 +94,9 @@ export function EditarMovimiento({
     // `|| 0` que había aquí lo convertía en CERO — el monto de un movimiento
     // de la libreta se vaciaba al pasar de tres cifras, sin decir nada.
     cambiar({ amount: parseTypedAmount(t) ?? 0 });
-    // The cap follows the row's currency: three decimals in dollars and euros (owner, 2026-12-17),
+    // The cap follows the row's currency: the business's two or three decimals in dollars and euros,
     // two in pesos. A fourth decimal typed in dollars was rounded away on save.
-  }, moneyDecimals(fila.currency));
+  }, moneyDecimals(fila.currency, usdEur));
 
   function confirmar() {
     onUpdate(fila.rowId, borrador);

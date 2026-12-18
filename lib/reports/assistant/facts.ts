@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import type { createClient } from "@/lib/supabase/server";
 import type { BolivarRates } from "@/lib/products/price";
 import type { EffectiveRate } from "@/lib/exchange-rate/convert";
@@ -161,15 +162,15 @@ export async function buildFacts({
   effectiveRate: EffectiveRate | null;
   rates: BolivarRates | null;
   now?: Date;
-}): Promise<FactsForTheModel> {
+}, usdEur: UsdEurDecimals): Promise<FactsForTheModel> {
   const rango = assistantWindow(now);
 
   // IN PARALLEL. They share no state and the slowest one sets the floor; run
   // in sequence this would be three waves of waiting for no reason.
   const [facturacion, inventario, proveedores] = await Promise.all([
     cargarFacturacion({ supabase, ownerId, rango, dosLibros, effectiveRate }),
-    cargarInventario({ supabase, ownerId, rango, rates }),
-    cargarProveedores({ supabase, ownerId, rango, rates }),
+    cargarInventario({ supabase, ownerId, rango, rates }, usdEur),
+    cargarProveedores({ supabase, ownerId, rango, rates }, usdEur),
   ]);
 
   // ── THE BEST SELLERS THAT ARE RUNNING OUT ──────────────────────────

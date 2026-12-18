@@ -48,44 +48,44 @@ const ctx = { whatsappToday: false, leaving: false };
 const why = (d) => ("skip" in d ? d.skip : "envía");
 
 {
-  const d = morningDecision(base(), TUE_VE_0730, ctx);
+  const d = morningDecision(base(), TUE_VE_0730, ctx, 3);
   check("1. el texto del frame 5, tal cual", d.body === "Por cobrar: $340,000 y €55,000. Vencidos: 2 clientes por $120,000 y 1 cliente por €30,000. 1 pedido por atender.", d.body);
   check("1b. el título lleva el negocio", d.title === "Bodega QA · Resumen de la mañana", d.title);
 }
-check("2a. 6:59 en Venezuela: todavía no", why(morningDecision(base(), at("2026-12-15T10:59:00Z"), ctx)) === "fuera_de_hora");
-check("2b. 7:00 en Venezuela: sale", why(morningDecision(base(), at("2026-12-15T11:00:00Z"), ctx)) === "envía");
-check("2c. 8:59 en Venezuela: todavía sale (reintento)", why(morningDecision(base(), at("2026-12-15T12:59:00Z"), ctx)) === "envía");
-check("2d. 9:00 en Venezuela: ya no", why(morningDecision(base(), at("2026-12-15T13:00:00Z"), ctx)) === "fuera_de_hora");
-check("2e. 6:30 en Colombia (7:30 en Venezuela): todavía no", why(morningDecision(base({ country: "CO" }), TUE_VE_0730, ctx)) === "fuera_de_hora");
-check("2f. 7:30 en Colombia: sale", why(morningDecision(base({ country: "CO", ledgers: { COP: libro(150000, 1, 50000) } }), at("2026-12-15T12:30:00Z"), ctx)) === "envía");
-check("3a. ya salió hoy: no repite", why(morningDecision(base({ last_summary_at: "2026-12-15T11:02:00Z" }), TUE_VE_0730, ctx)) === "ya_enviado");
+check("2a. 6:59 en Venezuela: todavía no", why(morningDecision(base(), at("2026-12-15T10:59:00Z"), ctx, 3)) === "fuera_de_hora");
+check("2b. 7:00 en Venezuela: sale", why(morningDecision(base(), at("2026-12-15T11:00:00Z"), ctx, 3)) === "envía");
+check("2c. 8:59 en Venezuela: todavía sale (reintento)", why(morningDecision(base(), at("2026-12-15T12:59:00Z"), ctx, 3)) === "envía");
+check("2d. 9:00 en Venezuela: ya no", why(morningDecision(base(), at("2026-12-15T13:00:00Z"), ctx, 3)) === "fuera_de_hora");
+check("2e. 6:30 en Colombia (7:30 en Venezuela): todavía no", why(morningDecision(base({ country: "CO" }), TUE_VE_0730, ctx, 3)) === "fuera_de_hora");
+check("2f. 7:30 en Colombia: sale", why(morningDecision(base({ country: "CO", ledgers: { COP: libro(150000, 1, 50000) } }), at("2026-12-15T12:30:00Z"), ctx, 3)) === "envía");
+check("3a. ya salió hoy: no repite", why(morningDecision(base({ last_summary_at: "2026-12-15T11:02:00Z" }), TUE_VE_0730, ctx, 3)) === "ya_enviado");
 check("3b. el de ayer a las 23:00 (ya hoy en UTC) no cuenta como de hoy",
-  why(morningDecision(base({ last_summary_at: "2026-12-15T03:00:00Z" }), TUE_VE_0730, ctx)) === "envía");
-check("4a. cuenta pausada: no", why(morningDecision(base({ paused: true }), TUE_VE_0730, ctx)) === "cuenta_pausada");
-check("4b. cuenta pedida a borrar: no", why(morningDecision(base(), TUE_VE_0730, { ...ctx, leaving: true })) === "cuenta_por_borrar");
+  why(morningDecision(base({ last_summary_at: "2026-12-15T03:00:00Z" }), TUE_VE_0730, ctx, 3)) === "envía");
+check("4a. cuenta pausada: no", why(morningDecision(base({ paused: true }), TUE_VE_0730, ctx, 3)) === "cuenta_pausada");
+check("4b. cuenta pedida a borrar: no", why(morningDecision(base(), TUE_VE_0730, { ...ctx, leaving: true }, 3)) === "cuenta_por_borrar");
 const WED = at("2026-12-16T11:30:00Z");
-check("5a. 6 días sin registrar, miércoles: sale", why(morningDecision(base({ days_since_record: 6 }), WED, ctx)) === "envía");
-check("5b. 7 días sin registrar, miércoles: no", why(morningDecision(base({ days_since_record: 7 }), WED, ctx)) === "poco_uso");
-check("5c. 14 días sin registrar, martes: sale", why(morningDecision(base({ days_since_record: 14 }), TUE_VE_0730, ctx)) === "envía");
-check("5d. 15 días con WhatsApp activo, martes: no", why(morningDecision(base({ days_since_record: 15 }), TUE_VE_0730, ctx)) === "poco_uso");
+check("5a. 6 días sin registrar, miércoles: sale", why(morningDecision(base({ days_since_record: 6 }), WED, ctx, 3)) === "envía");
+check("5b. 7 días sin registrar, miércoles: no", why(morningDecision(base({ days_since_record: 7 }), WED, ctx, 3)) === "poco_uso");
+check("5c. 14 días sin registrar, martes: sale", why(morningDecision(base({ days_since_record: 14 }), TUE_VE_0730, ctx, 3)) === "envía");
+check("5d. 15 días con WhatsApp activo, martes: no", why(morningDecision(base({ days_since_record: 15 }), TUE_VE_0730, ctx, 3)) === "poco_uso");
 check("5e. 20 días SIN WhatsApp, miércoles: sale (decisión del 2026-12-13, «Diario»)",
-  why(morningDecision(base({ days_since_record: 20, whatsapp_active: false }), WED, ctx)) === "envía");
-check("5f. nunca registró nada (null) y tiene cifras: sale", why(morningDecision(base({ days_since_record: null }), WED, ctx)) === "envía");
+  why(morningDecision(base({ days_since_record: 20, whatsapp_active: false }), WED, ctx, 3)) === "envía");
+check("5f. nunca registró nada (null) y tiene cifras: sale", why(morningDecision(base({ days_since_record: null }), WED, ctx, 3)) === "envía");
 const MON = at("2026-12-14T11:30:00Z");
 const THU = at("2026-12-17T11:30:00Z");
-check("6a. lunes con su WhatsApp hoy: cede", why(morningDecision(base(), MON, { ...ctx, whatsappToday: true })) === "cede_whatsapp");
-check("6b. jueves con su WhatsApp hoy: cede", why(morningDecision(base(), THU, { ...ctx, whatsappToday: true })) === "cede_whatsapp");
-check("6c. lunes sin WhatsApp hoy: sale", why(morningDecision(base(), MON, ctx)) === "envía");
-check("6d. lunes sin los WhatsApp activos: sale", why(morningDecision(base({ whatsapp_active: false }), MON, { ...ctx, whatsappToday: true })) === "envía");
-check("7a. todo en cero: no sale", why(morningDecision(base({ ledgers: {}, open_orders: 0 }), TUE_VE_0730, ctx)) === "sin_cifras");
-check("7b. solo un libro, sin vencidos ni pedidos", morningBody(base({ ledgers: { USD: libro(50) }, open_orders: 0 })) === "Por cobrar: $50,000.",
-  morningBody(base({ ledgers: { USD: libro(50) }, open_orders: 0 })));
-check("7c. solo pedidos, en plural", morningBody(base({ ledgers: {}, open_orders: 3 })) === "3 pedidos por atender.");
+check("6a. lunes con su WhatsApp hoy: cede", why(morningDecision(base(), MON, { ...ctx, whatsappToday: true }, 3)) === "cede_whatsapp");
+check("6b. jueves con su WhatsApp hoy: cede", why(morningDecision(base(), THU, { ...ctx, whatsappToday: true }, 3)) === "cede_whatsapp");
+check("6c. lunes sin WhatsApp hoy: sale", why(morningDecision(base(), MON, ctx, 3)) === "envía");
+check("6d. lunes sin los WhatsApp activos: sale", why(morningDecision(base({ whatsapp_active: false }), MON, { ...ctx, whatsappToday: true }, 3)) === "envía");
+check("7a. todo en cero: no sale", why(morningDecision(base({ ledgers: {}, open_orders: 0 }), TUE_VE_0730, ctx, 3)) === "sin_cifras");
+check("7b. solo un libro, sin vencidos ni pedidos", morningBody(base({ ledgers: { USD: libro(50) }, open_orders: 0 }), 3) === "Por cobrar: $50,000.",
+  morningBody(base({ ledgers: { USD: libro(50) }, open_orders: 0 }), 3));
+check("7c. solo pedidos, en plural", morningBody(base({ ledgers: {}, open_orders: 3 }), 3) === "3 pedidos por atender.");
 // formatCurrency writes a no-break space after «$»; compared with a plain one here.
 const plain = (t) => t?.replace(/\u00a0/g, " ");
-check("7d. pesos colombianos, con el formato de la app y del WhatsApp (formatCurrency)", plain(morningBody(base({ country: "CO", ledgers: { COP: libro(150000, 1, 50000) }, open_orders: 0 }))) === "Por cobrar: $ 150.000,00. Vencidos: 1 cliente por $ 50.000,00.",
-  morningBody(base({ country: "CO", ledgers: { COP: libro(150000, 1, 50000) }, open_orders: 0 })));
-check("7e. sin nombre de negocio: «Tu negocio»", morningDecision(base({ business_name: "  " }), TUE_VE_0730, ctx).title === "Tu negocio · Resumen de la mañana");
+check("7d. pesos colombianos, con el formato de la app y del WhatsApp (formatCurrency)", plain(morningBody(base({ country: "CO", ledgers: { COP: libro(150000, 1, 50000) }, open_orders: 0 }), 3)) === "Por cobrar: $ 150.000,00. Vencidos: 1 cliente por $ 50.000,00.",
+  morningBody(base({ country: "CO", ledgers: { COP: libro(150000, 1, 50000) }, open_orders: 0 }), 3));
+check("7e. sin nombre de negocio: «Tu negocio»", morningDecision(base({ business_name: "  " }), TUE_VE_0730, ctx, 3).title === "Tu negocio · Resumen de la mañana");
 
 // ── 2. AGAINST DEV ────────────────────────────────────────────────────────
 const admin = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
@@ -168,7 +168,7 @@ try {
   const res1 = await sendMorningSummaries(siete, [A]);
   const { data: s1 } = await admin.from("push_sends").select("kind, push_group, title, body, url, status").eq("owner_id", A);
   check("14a. el lote lo intenta: una fila en push_sends", s1?.length === 1, JSON.stringify(res1));
-  check("14b. con el texto del frame", s1?.[0]?.body === "Por cobrar: $150,000 y €30,000. Vencidos: 1 cliente por $100,000 y 1 cliente por €30,000. 1 pedido por atender.", s1?.[0]?.body);
+  check("14b. con el texto del frame", s1?.[0]?.body === "Por cobrar: $150,00 y €30,00. Vencidos: 1 cliente por $100,00 y 1 cliente por €30,00. 1 pedido por atender.", s1?.[0]?.body);
   check("14c. título, tipo y destino", s1?.[0]?.title === `ZZ QA push ${tag} · Resumen de la mañana` && s1?.[0]?.kind === "morning_summary"
     && s1?.[0]?.push_group === "summaries" && s1?.[0]?.url === "/dashboard", JSON.stringify(s1?.[0]));
   check("14d. el aparato falso no recibe nada (status failed)", s1?.[0]?.status === "failed", s1?.[0]?.status);

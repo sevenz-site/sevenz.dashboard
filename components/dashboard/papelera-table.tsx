@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { EyeOff, RotateCcw } from "lucide-react";
@@ -47,6 +48,7 @@ export function PapeleraTable({
   rows: ClientSummaryAll[];
   rateContext?: OwnerRateContext | null;
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   const zona = useZonaDelNegocio();
   // The client currently being hidden for good, or null. Held as the row
@@ -228,7 +230,7 @@ export function PapeleraTable({
                     hiding.trashed_balance ?? 0,
                     hiding.trashed_balance_usd ?? 0,
                     hiding.trashed_balance_eur ?? 0,
-                    ledger,
+                    ledger, usdEur,
                   )}. `
                 : null}
               Deja de aparecer también en la Papelera y no vas a poder restaurarlo tú mismo. Su historial no se

@@ -1,3 +1,4 @@
+import { linkUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { withLogoVersion } from "@/lib/catalog/link-version";
 import { CatalogOpenedEvent } from "@/components/public/public-event";
 import type { Metadata } from "next";
@@ -315,6 +316,8 @@ export default async function CatalogoPublicoPage({
   const esVistaPrevia = previa === "1";
 
   if (!isSupabaseConfigured()) return <SetupNotice />;
+  // The business's two or three decimals; a failed read is two (`linkUsdEurDecimals`).
+  const usdEur = await linkUsdEurDecimals(await createClient(), token);
 
   // ERRORES ENMASCARADOS, que es la regla de CLAUDE.md para todo lo que se
   // puede llamar sin sesion: el detalle real va a `console.error` y nunca a la
@@ -384,7 +387,7 @@ export default async function CatalogoPublicoPage({
         "VES",
         { amount: p.price, currency: p.base_currency },
         rates,
-        p.pinned,
+        usdEur, p.pinned,
       );
       if (row.amount != null) {
         bolivares.set(p.id, {
@@ -549,7 +552,7 @@ export default async function CatalogoPublicoPage({
             items={shared.products.map((p) => {
               // CT-184: the tier this card shows, at the promotion's % if it has one.
               const pct = promotionPercentFor(promo, p.id, p.tier);
-              const precioPromo = applyPromotion(p.price, pct, p.base_currency);
+              const precioPromo = applyPromotion(p.price, pct, p.base_currency, usdEur);
               return {
                 id: p.id,
                 name: p.name,
@@ -599,7 +602,7 @@ export default async function CatalogoPublicoPage({
                         wholesale_min_quantity: null,
                         base_currency: p.base_currency,
                         rates: tasaBase,
-                      })}
+                      }, usdEur)}
                       initialToken={token}
                       sinServidor
                     />
@@ -701,12 +704,12 @@ export default async function CatalogoPublicoPage({
                         {/* CT-184: in a promotion the price is the discounted one, in the
                             primary text so it reads as the price, with the old one struck
                             after it (frame 10 of `2300:21627`). */}
-                        <PromoPrice before={pct ? formatPriceAmount(p.price, p.base_currency) : null}>
+                        <PromoPrice before={pct ? formatPriceAmount(p.price, p.base_currency, usdEur) : null}>
                           <span
                             className={`flex items-center gap-1 text-sm font-semibold tabular-nums ${pct ? "text-foreground" : "text-muted-foreground"}`}
                           >
                             <CurrencyFlagIcon currency={p.base_currency} className="size-4 shrink-0" />
-                            {formatPriceAmount(precioPromo, p.base_currency)}
+                            {formatPriceAmount(precioPromo, p.base_currency, usdEur)}
                           </span>
                         </PromoPrice>
 

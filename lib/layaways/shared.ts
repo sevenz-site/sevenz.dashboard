@@ -8,6 +8,7 @@
 //
 // Imports through `@/` only, which `analytics/alias-hooks.mjs` resolves, so `qa/` can load it.
 
+import { asUsdEurDecimals, recordDecimals, type UsdEurDecimals } from "@/lib/money/decimals";
 import { layawayBook, layawayRound, layawayStatus, type LayawayBookRow, type LayawayStatus } from "@/lib/layaways/book";
 import { installmentStatuses, type InstallmentRowStatus } from "@/lib/layaways/installment-status";
 
@@ -47,6 +48,9 @@ export type SharedLayawayPayment = {
 
 export type SharedLayaway = {
   id: string;
+  // The decimals it was made with (`layaways.usd_eur_decimals`, migration 278), so its totals never
+  // move when the business changes the option. `recordDecimals` drops a third one nobody needs.
+  usdEur: UsdEurDecimals;
   code: string | null;
   createdAt: string;
   deadline: string;
@@ -104,7 +108,7 @@ export function parseSharedLayaways(data: unknown, today: string): SharedLayaway
       isInitial: p.is_initial === true,
       createdAt: String(p.created_at),
     }));
-    const book = layawayBook(lines, payments);
+    const book = layawayBook(lines, payments, asUsdEurDecimals(l.usd_eur_decimals));
     const status = layawayStatus({
       stored: l.status as "open" | "delivered" | "cancelled",
       deadline: String(l.deadline),
@@ -118,6 +122,7 @@ export function parseSharedLayaways(data: unknown, today: string): SharedLayaway
     for (const b of book) remaining[b.currency] = b.remaining;
     return {
       id: String(l.id),
+      usdEur: recordDecimals(nOrNull(l.usd_eur_decimals), asUsdEurDecimals(l.owner_usd_eur_decimals ?? l.usd_eur_decimals), lines),
       code: sOrNull(l.transaction_code),
       createdAt: String(l.created_at),
       deadline: String(l.deadline),
@@ -164,13 +169,13 @@ export function parseSharedLayaways(data: unknown, today: string): SharedLayaway
  */
 export function totalDelApartado(l: SharedLayaway, c: string): number {
   const cancelado = l.status === "cancelled";
-  // Rounded at the currency's precision (3 decimals for dollars and euros, 2 for pesos: owner's
-  // decision of 2026-12-17), the same as `layawayBook`.
+  // Rounded with the decimals the layaway was made with, the same as `layawayBook`.
   return layawayRound(
     l.lines
       .filter((x) => x.currency === c && (cancelado || !x.releasedAt))
-      .reduce((s, x) => s + layawayRound(x.quantity * x.unitPrice, c), 0),
+      .reduce((s, x) => s + layawayRound(x.quantity * x.unitPrice, c, l.usdEur), 0),
     c,
+    3,
   );
 }
 
@@ -183,7 +188,8 @@ export function sinEntregarDelApartado(l: SharedLayaway, c: string): number {
   return layawayRound(
     l.lines
       .filter((x) => x.currency === c && !x.deliveredAt)
-      .reduce((s, x) => s + layawayRound(x.quantity * x.unitPrice, c), 0),
+      .reduce((s, x) => s + layawayRound(x.quantity * x.unitPrice, c, l.usdEur), 0),
     c,
+    3,
   );
 }

@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import {
   edicionDeLinea,
   esLineaAgregada,
@@ -76,7 +77,7 @@ export function aplicarEdicionDeLinea({
   rates: BolivarRates | null;
   /** Todas las del pedido: hacen falta para saber qué monedas quedan vivas. */
   lineasDelPedido: LineaDelPedidoParaEditar[];
-}): void {
+}, usdEur: UsdEurDecimals): void {
   // LAS MONEDAS QUE QUEDAN VIVAS se calculan aquí y no dentro del borrador:
   // el borrador no conoce las líneas del pedido, solo la pantalla que las
   // recibió del servidor.
@@ -96,7 +97,7 @@ export function aplicarEdicionDeLinea({
 
   const escalon = escalonParaCantidad(producto, quantity);
   const bloque = escalon === "wholesale" ? producto.wholesale : producto.retail;
-  const unitPrice = escalon ? precioEnMoneda(bloque, currency, rates) : null;
+  const unitPrice = escalon ? precioEnMoneda(bloque, currency, rates, usdEur) : null;
 
   // AN ADDED LINE IS EDITED THROUGH THE SAME DOOR, so the stepper and the
   // «Cambiar» sheet need no second code path: only where it is stored differs.
@@ -165,7 +166,7 @@ export function agregarAlBloque({
   /** The order lines the server drew in this block, with what they ordered. */
   lineasDelBloque: { id: string; productId: string | null; cantidadPedida: number }[];
   lineasDelPedido: LineaDelPedidoParaEditar[];
-}): void {
+}, usdEur: UsdEurDecimals): void {
   const borrador = leerBorrador(pedidoId);
 
   const delPedido = lineasDelBloque.find((l) => {
@@ -183,7 +184,7 @@ export function agregarAlBloque({
       producto,
       rates,
       lineasDelPedido,
-    });
+    }, usdEur);
     return;
   }
 
@@ -197,13 +198,13 @@ export function agregarAlBloque({
       producto,
       rates,
       lineasDelPedido,
-    });
+    }, usdEur);
     return;
   }
 
   const escalon = escalonParaCantidad(producto, quantity);
   const bloque = escalon === "wholesale" ? producto.wholesale : producto.retail;
-  const unitPrice = escalon ? precioEnMoneda(bloque, moneda, rates) : null;
+  const unitPrice = escalon ? precioEnMoneda(bloque, moneda, rates, usdEur) : null;
   const vivas = new Set<string>([
     ...lineasDelPedido.map((l) => String(borrador?.editadas?.[l.id]?.currency ?? l.moneda)),
     ...Object.values(borrador?.agregadas ?? {}).map((a) => String(a.currency)),

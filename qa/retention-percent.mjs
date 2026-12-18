@@ -114,28 +114,28 @@ check("14. una retención acordada de cero no convierte en «0 %» un monto rete
   const pedro = [{ currency: "USD", amount: 0.4575, percent: 15, entryCurrency: null, entryAmount: null }];
   const total = () => 3.05;
   check("24. sin entregas: «Retienes $0,4575 (15 %)», el 15 % exacto de $3,050",
-    ...es(retentionPhrase(pedro, total, () => 3.05), "Retienes $0,4575 (15 %)"));
+    ...es(retentionPhrase(pedro, total, () => 3.05, 3), "Retienes $0,4575 (15 %)"));
   check("25. Pedro se llevó la harina ($1,600) y queda el arroz ($1,450): «Retienes $0,2175 (15 %)», no $0,4575",
-    ...es(retentionPhrase(pedro, total, () => 1.45), "Retienes $0,2175 (15 %)"));
+    ...es(retentionPhrase(pedro, total, () => 1.45, 3), "Retienes $0,2175 (15 %)"));
   check("26. lo mismo en la voz del cliente: «El negocio se queda con $0,2175 (15 %)»",
-    ...es(retentionPhraseForClient(pedro, total, () => 1.45), "El negocio se queda con $0,2175 (15 %)"));
+    ...es(retentionPhraseForClient(pedro, total, () => 1.45, 3), "El negocio se queda con $0,2175 (15 %)"));
   check("27. todo entregado: la fila queda como constancia del acuerdo, no pasa a «Devuelves todo»",
-    ...es(retentionPhrase(pedro, total, () => 0), "Retienes $0,4575 (15 %)"));
+    ...es(retentionPhrase(pedro, total, () => 0, 3), "Retienes $0,4575 (15 %)"));
   const enBs = [{ currency: "USD", amount: 0.46, percent: 15.082, entryCurrency: "VES", entryAmount: 430 }];
   check("28. retención tecleada en bolívares: entera sale como se tecleó; tras una entrega, en dólares",
-    retentionPhrase(enBs, total, () => 3.05) === "Retienes Bs. 430,0000 (15,1 %)" && retentionPhrase(enBs, total, () => 1.45) === "Retienes $0,2187 (15,1 %)",
-    `${retentionPhrase(enBs, total, () => 3.05)} · ${retentionPhrase(enBs, total, () => 1.45)}`);
+    retentionPhrase(enBs, total, () => 3.05, 3) === "Retienes Bs. 430,0000 (15,1 %)" && retentionPhrase(enBs, total, () => 1.45, 3) === "Retienes $0,2187 (15,1 %)",
+    `${retentionPhrase(enBs, total, () => 3.05, 3)} · ${retentionPhrase(enBs, total, () => 1.45, 3)}`);
   const dos = [...pedro, { currency: "EUR", amount: 1.5, percent: 10, entryCurrency: null, entryAmount: null }];
   check("29. dos monedas, entrega solo en dólares: cada una con lo suyo",
-    ...es(retentionPhrase(dos, (c) => (c === "USD" ? 3.05 : 15), (c) => (c === "USD" ? 1.45 : 15)), "Retienes $0,2175 (15 %) y €1,500 (10 %)"));
+    ...es(retentionPhrase(dos, (c) => (c === "USD" ? 3.05 : 15), (c) => (c === "USD" ? 1.45 : 15), 3), "Retienes $0,2175 (15 %) y €1,500 (10 %)"));
   check("31. dos monedas y los euros ya entregados del todo: la frase deja de nombrarlos, porque ahí ya no se retiene nada",
-    ...es(retentionPhrase(dos, (c) => (c === "USD" ? 3.05 : 15), (c) => (c === "USD" ? 3.05 : 0)), "Retienes $0,4575 (15 %)"));
+    ...es(retentionPhrase(dos, (c) => (c === "USD" ? 3.05 : 15), (c) => (c === "USD" ? 3.05 : 0), 3), "Retienes $0,4575 (15 %)"));
   check("32. dos monedas y TODO entregado: queda el acuerdo entero como constancia",
-    ...es(retentionPhrase(dos, (c) => (c === "USD" ? 3.05 : 15), () => 0), "Retienes $0,4575 (15 %) y €1,500 (10 %)"));
+    ...es(retentionPhrase(dos, (c) => (c === "USD" ? 3.05 : 15), () => 0, 3), "Retienes $0,4575 (15 %) y €1,500 (10 %)"));
   check("33. solo había retención en la moneda que ya se entregó entera: «Devuelves todo lo abonado»",
-    ...es(retentionPhrase([dos[1]], (c) => (c === "USD" ? 3.05 : 15), (c) => (c === "USD" ? 3.05 : 0)), "Devuelves todo lo abonado"));
+    ...es(retentionPhrase([dos[1]], (c) => (c === "USD" ? 3.05 : 15), (c) => (c === "USD" ? 3.05 : 0), 3), "Devuelves todo lo abonado"));
   check("30. sin retención acordada sigue diciendo «Devuelves todo lo abonado»",
-    ...es(retentionPhrase([{ currency: "USD", amount: 0, percent: 0, entryCurrency: null, entryAmount: null }], total, () => 1.45), "Devuelves todo lo abonado"));
+    ...es(retentionPhrase([{ currency: "USD", amount: 0, percent: 0, entryCurrency: null, entryAmount: null }], total, () => 1.45, 3), "Devuelves todo lo abonado"));
 }
 
 // THE EXACT RETENTION (owner's decision of 2026-12-10, «Exacta, $0,145»): Ana's rice of $1,450 at
@@ -151,25 +151,25 @@ check("14. una retención acordada de cero no convierte en «0 %» un monto rete
   check("38. Gustavo, $3,050 al 10 %: $0,305, donde antes se guardaba $0,310", ...es(String(retentionAmountOfPercent(3.05, 10)), "0.305"));
   check("39. un total redondo no cambia: el 10 % de $60 sigue siendo $6", ...es(String(retentionAmountOfPercent(60, 10)), "6"));
   check("40. se escribe con los decimales que tiene: $0,145, $0,2175, $1,305",
-    formatExactAmount(0.145, "USD") === "$0,145" && formatExactAmount(0.2175, "USD") === "$0,2175" && formatExactAmount(1.305, "USD") === "$1,305",
-    `${formatExactAmount(0.145, "USD")} · ${formatExactAmount(0.2175, "USD")} · ${formatExactAmount(1.305, "USD")}`);
+    formatExactAmount(0.145, "USD", 3) === "$0,145" && formatExactAmount(0.2175, "USD", 3) === "$0,2175" && formatExactAmount(1.305, "USD", 3) === "$1,305",
+    `${formatExactAmount(0.145, "USD", 3)} · ${formatExactAmount(0.2175, "USD", 3)} · ${formatExactAmount(1.305, "USD", 3)}`);
   check("41. y nunca con menos de dos: $6,000, $0,100, €1,500",
-    formatExactAmount(6, "USD") === "$6,000" && formatExactAmount(0.1, "USD") === "$0,100" && formatExactAmount(1.5, "EUR") === "€1,500",
-    `${formatExactAmount(6, "USD")} · ${formatExactAmount(0.1, "USD")} · ${formatExactAmount(1.5, "EUR")}`);
+    formatExactAmount(6, "USD", 3) === "$6,000" && formatExactAmount(0.1, "USD", 3) === "$0,100" && formatExactAmount(1.5, "EUR", 3) === "€1,500",
+    `${formatExactAmount(6, "USD", 3)} · ${formatExactAmount(0.1, "USD", 3)} · ${formatExactAmount(1.5, "EUR", 3)}`);
   let distintos = 0;
   for (let cents = 0; cents <= 300_000; cents++) {
-    for (const c of ["USD", "EUR", "COP"]) if (formatExactAmount(cents / 100, c) !== formatPriceAmount(cents / 100, c)) distintos++;
+    for (const c of ["USD", "EUR", "COP"]) if (formatExactAmount(cents / 100, c, 3) !== formatPriceAmount(cents / 100, c, 3)) distintos++;
   }
   check("42. un monto en céntimos se escribe igual que siempre, en dólares, euros y pesos (de 0,00 a 3.000,00)",
     distintos === 0, `${distintos} distintos`);
   check("43. en pesos también: el 15 % de $ 1.255,55 conserva sus cuatro decimales",
-    formatExactAmount(retentionAmountOfPercent(1255.55, 15), "COP") === `${formatPriceAmount(188.33, "COP")}25`,
-    formatExactAmount(retentionAmountOfPercent(1255.55, 15), "COP"));
+    formatExactAmount(retentionAmountOfPercent(1255.55, 15), "COP", 3) === `${formatPriceAmount(188.33, "COP", 3)}25`,
+    formatExactAmount(retentionAmountOfPercent(1255.55, 15), "COP", 3));
   const ana = [{ currency: "USD", amount: retentionAmountOfPercent(1.45, 10), percent: 10, entryCurrency: null, entryAmount: null }];
-  check("44. «Si cancela» de Ana: «Retienes $0,145 (10 %)»", ...es(retentionPhrase(ana, () => 1.45, () => 1.45), "Retienes $0,145 (10 %)"));
+  check("44. «Si cancela» de Ana: «Retienes $0,145 (10 %)»", ...es(retentionPhrase(ana, () => 1.45, () => 1.45, 3), "Retienes $0,145 (10 %)"));
   check("45. Ana pagó el arroz entero y cancela: devuelve $1,305 y retiene $0,145, que suman $1,450",
-    r4(1.45 - 0.145) === 1.305 && formatExactAmount(r4(1.45 - 0.145), "USD") === "$1,305" && r4(1.305 + 0.145) === 1.45,
-    `${formatExactAmount(r4(1.45 - 0.145), "USD")} + ${formatExactAmount(0.145, "USD")}`);
+    r4(1.45 - 0.145) === 1.305 && formatExactAmount(r4(1.45 - 0.145), "USD", 3) === "$1,305" && r4(1.305 + 0.145) === 1.45,
+    `${formatExactAmount(r4(1.45 - 0.145), "USD", 3)} + ${formatExactAmount(0.145, "USD", 3)}`);
 }
 
 // ── «OTRO PORCENTAJE»: A PERCENTAGE TYPED BY THE SHOPKEEPER (owner's request of 2026-12-11) ──

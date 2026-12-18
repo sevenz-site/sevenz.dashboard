@@ -52,7 +52,7 @@ const TASAS = { usd: 160, eur: 180 };
 const BASE = { amount: 12, currency: "USD" };
 
 // ── 1. La moneda base se devuelve tal cual ────────────────────────────────
-const enUsd = priceIn("USD", BASE, TASAS);
+const enUsd = priceIn("USD", BASE, TASAS, 3);
 check(
   "1. la moneda tecleada se devuelve sin tocar, marcada como base",
   enUsd.amount === 12 && enUsd.origin === "base",
@@ -61,8 +61,8 @@ check(
 
 // ── 2. Las conversiones pivotan sobre el bolívar ──────────────────────────
 // $12 × 160 = Bs 1.920. Entre 180 = €10,67.
-const enEur = priceIn("EUR", BASE, TASAS);
-const enVes = priceIn("VES", BASE, TASAS);
+const enEur = priceIn("EUR", BASE, TASAS, 3);
+const enVes = priceIn("VES", BASE, TASAS, 3);
 check("2a. a euros: 12 × 160 ÷ 180 = 10,667 (tres decimales desde el 2026-12-17)", enEur.amount === 10.667, String(enEur.amount));
 check("2b. a bolívares: 12 × 160 = 1.920", enVes.amount === 1920, String(enVes.amount));
 check(
@@ -71,7 +71,7 @@ check(
 );
 
 // Ida y vuelta: euros → dólares tiene que devolver lo mismo.
-const vuelta = priceIn("USD", { amount: enEur.amount, currency: "EUR" }, TASAS);
+const vuelta = priceIn("USD", { amount: enEur.amount, currency: "EUR" }, TASAS, 3);
 check(
   "2e. ida y vuelta USD → EUR → USD devuelve el original",
   Math.abs(vuelta.amount - 12) < 0.01,
@@ -79,20 +79,20 @@ check(
 );
 
 // ── 3. El candado manda ───────────────────────────────────────────────────
-const fijado = priceIn("EUR", BASE, TASAS, { EUR: 9.5 });
+const fijado = priceIn("EUR", BASE, TASAS, 3, { EUR: 9.5 });
 check(
   "3a. un precio fijado a mano NO se recalcula",
   fijado.amount === 9.5 && fijado.origin === "manual",
   JSON.stringify(fijado),
 );
-const otraSinFijar = priceIn("VES", BASE, TASAS, { EUR: 9.5 });
+const otraSinFijar = priceIn("VES", BASE, TASAS, 3, { EUR: 9.5 });
 check(
   "3b. y fijar uno no afecta a los demás",
   otraSinFijar.amount === 1920 && otraSinFijar.origin === "derived",
 );
 // B, según el dueño, es "todos los candados cerrados" — no hay interruptor
 // aparte que construir.
-const todosFijados = allPrices(BASE, TASAS, { USD: 10, EUR: 9.5, VES: 2000 });
+const todosFijados = allPrices(BASE, TASAS, 3, { USD: 10, EUR: 9.5, VES: 2000 });
 check(
   "3c. con todos los candados cerrados, todos son manuales",
   todosFijados.every((p) => p.origin === "manual"),
@@ -100,18 +100,18 @@ check(
 );
 
 // ── 4. Una tasa que falta devuelve null, no un número ─────────────────────
-const sinEuro = priceIn("EUR", BASE, { ...TASAS, eur: 0 });
+const sinEuro = priceIn("EUR", BASE, { ...TASAS, eur: 0 }, 3);
 check(
   "4a. sin tasa del euro devuelve null, no 0 ni NaN",
   sinEuro.amount === null,
   String(sinEuro.amount),
 );
-const sinEuroPeroFijado = priceIn("EUR", BASE, { ...TASAS, eur: 0 }, { EUR: 11 });
+const sinEuroPeroFijado = priceIn("EUR", BASE, { ...TASAS, eur: 0 }, 3, { EUR: 11 });
 check(
   "4b. pero si estaba fijado a mano, se enseña igual",
   sinEuroPeroFijado.amount === 11,
 );
-const filaConHueco = allPrices(BASE, { ...TASAS, eur: 0 });
+const filaConHueco = allPrices(BASE, { ...TASAS, eur: 0 }, 3);
 check(
   "4c. la moneda sin tasa viene con null en vez de omitirse",
   filaConHueco.length === VE_PRICE_CURRENCIES.length &&
@@ -120,7 +120,7 @@ check(
 );
 
 // ── 5. Colombia no recibe equivalencias ───────────────────────────────────
-const colombia = allPrices({ amount: 50000, currency: "COP" }, TASAS);
+const colombia = allPrices({ amount: 50000, currency: "COP" }, TASAS, 3);
 check(
   "5. un negocio colombiano recibe UNA entrada, la suya",
   colombia.length === 1 && colombia[0].currency === "COP" && colombia[0].amount === 50000,
@@ -128,9 +128,9 @@ check(
 );
 
 // ── 6. Costo y margen ─────────────────────────────────────────────────────
-check("6a. costo 12 con 30 % sugiere 15,60", suggestedPrice(12, 30) === 15.6);
-check("6b. costo 12 con 0 % sugiere 12", suggestedPrice(12, 0) === 12);
-check("6c. sin costo no se sugiere nada", suggestedPrice(0, 30) === null);
+check("6a. costo 12 con 30 % sugiere 15,60", suggestedPrice(12, 30, 3) === 15.6);
+check("6b. costo 12 con 0 % sugiere 12", suggestedPrice(12, 0, 3) === 12);
+check("6c. sin costo no se sugiere nada", suggestedPrice(0, 30, 3) === null);
 check(
   "6d. el margen es SOBRE EL COSTO: de 10 a 13 son 30 %, no 23 %",
   marginFromPrice(10, "USD", 13, "USD", TASAS) === 30,
@@ -154,25 +154,25 @@ check(
 // The bolívar still converts: Bs. 1.000 is not $1.000.
 check(
   "6f. dólar y euro: un costo de $10 al 30 % escribe €13, el mismo número",
-  priceFromCost(10, "USD", 30, "EUR", TASAS) === 13,
-  String(priceFromCost(10, "USD", 30, "EUR", TASAS)),
+  priceFromCost(10, "USD", 30, "EUR", TASAS, 3) === 13,
+  String(priceFromCost(10, "USD", 30, "EUR", TASAS, 3)),
 );
 check(
   "6f2. y €13 se lee de vuelta como 30 %, así que el desplegable encuentra su preajuste",
   marginFromPrice(10, "USD", 13, "EUR", TASAS) === 30 &&
     [10, 15, 20, 30, 40, 50].find(
-      (m) => Math.abs(priceFromCost(10, "USD", m, "EUR", TASAS) - 13) < 0.005,
+      (m) => Math.abs(priceFromCost(10, "USD", m, "EUR", TASAS, 3) - 13) < 0.005,
     ) === 30,
   String(marginFromPrice(10, "USD", 13, "EUR", TASAS)),
 );
 check(
   "6g. al revés también: un costo de €10 al 30 % escribe $13",
-  priceFromCost(10, "EUR", 30, "USD", TASAS) === 13 && marginFromPrice(10, "EUR", 13, "USD", TASAS) === 30,
+  priceFromCost(10, "EUR", 30, "USD", TASAS, 3) === 13 && marginFromPrice(10, "EUR", 13, "USD", TASAS) === 30,
 );
 check(
   "6g2. el bolívar SÍ convierte: Bs. 1.600 al 30 % no son $2.080",
-  priceFromCost(1600, "VES", 30, "USD", TASAS) === 13 && marginFromPrice(1600, "VES", 13, "USD", TASAS) === 30,
-  `precio ${priceFromCost(1600, "VES", 30, "USD", TASAS)} · margen ${marginFromPrice(1600, "VES", 13, "USD", TASAS)}`,
+  priceFromCost(1600, "VES", 30, "USD", TASAS, 3) === 13 && marginFromPrice(1600, "VES", 13, "USD", TASAS) === 30,
+  `precio ${priceFromCost(1600, "VES", 30, "USD", TASAS, 3)} · margen ${marginFromPrice(1600, "VES", 13, "USD", TASAS)}`,
 );
 check(
   "6h. un costo en «Otro» no tiene margen: no hay tasa con que convertirlo",
@@ -449,13 +449,13 @@ check(
 );
 check(
   "9b. un USDT que llegue de datos viejos no se convierte: null, no un número",
-  priceIn("USDT", BASE, TASAS).amount === null,
-  String(priceIn("USDT", BASE, TASAS).amount),
+  priceIn("USDT", BASE, TASAS, 3).amount === null,
+  String(priceIn("USDT", BASE, TASAS, 3).amount),
 );
 check(
   "9c. una línea vieja en USDT se sigue leyendo, no sale «undefined»",
-  formatPriceAmount(12, "USDT") === "12,00 USDT",
-  formatPriceAmount(12, "USDT"),
+  formatPriceAmount(12, "USDT", 3) === "12,00 USDT",
+  formatPriceAmount(12, "USDT", 3),
 );
 
 const fallos = filas.filter((f) => !f.pasa).length;

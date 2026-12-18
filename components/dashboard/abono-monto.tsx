@@ -1,5 +1,7 @@
 "use client";
 
+import { moneyDecimals, tidyMoney, moneyTolerance, widenDecimals } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { track } from "@/lib/mixpanel";
 import { newFlowId } from "@/lib/analytics/flow-client";
 import { leerUnaVezAlEntrar } from "@/lib/suscripcion-de-almacenamiento";
@@ -43,7 +45,6 @@ import {
   parseMoneyInput,
   type PriceCurrency,
 } from "@/lib/products/price";
-import { moneyTolerance, roundMoney, moneyDecimals } from "@/lib/money/decimals";
 import { useGroupedAmount } from "@/hooks/use-grouped-amount";
 import type { LedgerCurrency, MonedaTecleada } from "@/lib/types";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
@@ -124,6 +125,7 @@ export function AbonoMonto({
   // The owner's last abono was typed in bolívares (2026-12-17): the amount opens in them.
   abrirEnBolivares?: boolean;
 }) {
+  const usdEur = useUsdEurDecimals();
   // THE DIRECTED PAYMENT, from «Pagar» on a fiado. Inside a split this screen saves
   // nothing and belongs to that flow, so it sends nothing. Filed under the owner.
   const [flujo] = useState(newFlowId);
@@ -168,9 +170,10 @@ export function AbonoMonto({
   // agrupación a los campos de dinero que faltaban: estas líneas estaban
   // copiadas en tres pantallas, idénticas, y un diff entre ellas no enseñaba
   // nada. Es la lección de `StickyActions` escrita en CLAUDE.md.
-  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
-  // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
-  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(monto, setMonto, moneyDecimals(monedaTecleada));
+  // The cap follows the currency being typed: the business's two or three decimals in dollars and
+  // euros (three if this fiado owes one, or it could not be paid whole), four in bolívares, two in
+  // pesos.
+  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(monto, setMonto, moneyDecimals(monedaTecleada, widenDecimals(usdEur, [pendiente])));
 
   const [usarPrevista, setUsarPrevista] = useState(false);
   // IN A SPLIT, THE DESCRIPTION IS THE SPLIT'S: one bill, one note on every line. This screen
@@ -229,7 +232,7 @@ export function AbonoMonto({
   // informa, el otro decide, y el que decide nunca viaja en la petición.
   const enElLibro =
     monedaTecleada === "VES" && libro && rateContext
-      ? (montoConvertido(monto, libro, rateContext, usarPrevista) ?? 0)
+      ? (montoConvertido(monto, libro, rateContext, usarPrevista, usdEur, pendiente) ?? 0)
       : escrito;
 
   // ===========================================================================
@@ -286,7 +289,7 @@ export function AbonoMonto({
         (s, [id, v]) => (id === fiadoId ? s : s + v),
         0,
       );
-      return Math.max(0, roundMoney(b.totalEnLibro - otras, moneda));
+      return Math.max(0, tidyMoney(b.totalEnLibro - otras, moneda));
     },
     () => DESCONOCIDO,
   );
@@ -313,7 +316,7 @@ export function AbonoMonto({
         : null;
 
   const topeLegible =
-    monedaTecleada === "VES" ? formatBs(topeTecleado ?? 0) : formatPriceAmount(topeEnLibro, moneda);
+    monedaTecleada === "VES" ? formatBs(topeTecleado ?? 0) : formatPriceAmount(topeEnLibro, moneda, usdEur);
 
   // Half a unit of the ledger's currency: 0.0005 in dollars and euros since the owner's
   // decision of 2026-12-17, or $0,004 over the cap would pass as nothing.
@@ -462,7 +465,7 @@ export function AbonoMonto({
           {/* LA BANDERA AL BORDE DERECHO: esta columna es `items-end`. Ver
               `DESIGN-SYSTEM.md`, regla del dueño del 2026-10-24. */}
           <span className="flex items-center gap-1.5 text-base font-semibold tabular-nums">
-            {formatPriceAmount(pendiente, moneda)}
+            {formatPriceAmount(pendiente, moneda, usdEur)}
             {llevaDivisas ? <CurrencyFlagIcon currency={libro} className="size-4 shrink-0" /> : null}
           </span>
           {/* LA EQUIVALENCIA, SIEMPRE Y DEBAJO — frame `1564:11409`, y encargo
@@ -607,8 +610,8 @@ export function AbonoMonto({
             ? "Ya repartiste todo el abono. Vuelve atrás y deshaz otro fiado, o escribe un abono mayor."
             : deMas
               ? mandaElAbono
-                ? `Del abono quedan ${formatPriceAmount(restanteDelAbono ?? 0, moneda)}. Escribe esa cantidad o menos.`
-                : `Ese fiado solo debe ${formatPriceAmount(pendiente, moneda)}. Escribe esa cantidad o menos.`
+                ? `Del abono quedan ${formatPriceAmount(restanteDelAbono ?? 0, moneda, usdEur)}. Escribe esa cantidad o menos.`
+                : `Ese fiado solo debe ${formatPriceAmount(pendiente, moneda, usdEur)}. Escribe esa cantidad o menos.`
               : `Máximo ${topeLegible} — ${mandaElAbono ? "lo que queda del abono" : "lo que debe este fiado"}.`}
         </p>
 
@@ -735,7 +738,7 @@ export function AbonoMonto({
           {guardando
             ? "Guardando…"
             : enElLibro > 0
-              ? `Pagar ${formatPriceAmount(enElLibro, moneda)}`
+              ? `Pagar ${formatPriceAmount(enElLibro, moneda, usdEur)}`
               : "Pagar"}
         </Button>
       </StickyActions>

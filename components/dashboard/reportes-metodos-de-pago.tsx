@@ -1,6 +1,7 @@
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { moneyTolerance } from "@/lib/money/decimals";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
-import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
+import { formatComputedAmount, type PriceCurrency } from "@/lib/products/price";
 import { methodLabel, SIN_METODO } from "@/lib/payments/methods";
 
 // «¿Cuáles son los métodos de pago que generan mayor ingreso?», owner's request of 2026-11-17.
@@ -28,6 +29,7 @@ export function MetodosDePago({
   porMetodo: Partial<Record<Libro, Record<string, number>>>;
   oculto: boolean;
 }) {
+  const usdEur = useUsdEurDecimals();
   const conDatos = libros.filter((l) =>
     Object.values(porMetodo[l] ?? {}).some((v) => Math.abs(v) >= moneyTolerance(l)),
   );
@@ -77,7 +79,7 @@ export function MetodosDePago({
                           : "text-sm font-medium tabular-nums"
                       }
                     >
-                      {oculto ? "•••••" : formatPriceAmount(f.valor, libro as PriceCurrency)}
+                      {oculto ? "•••••" : formatComputedAmount(f.valor, libro as PriceCurrency, usdEur)}
                     </span>
                   </div>
                   <div className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden>

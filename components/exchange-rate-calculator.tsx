@@ -1,5 +1,7 @@
 "use client";
 
+import { moneyDecimals, type UsdEurDecimals } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { track } from "@/lib/mixpanel";
 import { useState, type ChangeEvent, type ReactNode } from "react";
 import { ArrowUpDown, Share2, XIcon } from "lucide-react";
@@ -19,7 +21,6 @@ import {
 } from "@/lib/exchange-rate/convert";
 import { BS_DECIMALS, formatBs, formatBsAmount, formatDisplayCurrency, formatPlainAmount } from "@/lib/exchange-rate/format";
 import type { LedgerCurrency } from "@/lib/types";
-import { moneyDecimals } from "@/lib/money/decimals";
 
 // THE RATE CALCULATOR, SHARED BY BOTH FACES OF THE APP since 2026-11-19.
 //
@@ -58,13 +59,13 @@ export type SaldoDelCliente = Partial<Record<LedgerCurrency, number>>;
 // HOW MANY DIGITS OF THE MASK ARE DECIMALS, per currency: three in dollars and euros (owner's
 // decision of 2026-12-17), four in bolívars (`BS_DECIMALS`), two in USDT. The same table as the
 // rest of the app, so the field reads back exactly the figure `formatDisplayCurrency` printed.
-function maskDecimals(currency: string): number {
-  return moneyDecimals(currency);
+function maskDecimals(currency: string, usdEur: UsdEurDecimals): number {
+  return moneyDecimals(currency, usdEur);
 }
 
 // The digits the mask holds for an amount: $23,000 -> "23000", 23,00 USDT -> "2300".
-function digitsOf(amount: number, currency: string): string {
-  return String(Math.round(amount * 10 ** maskDecimals(currency)));
+function digitsOf(amount: number, currency: string, usdEur: UsdEurDecimals): string {
+  return String(Math.round(amount * 10 ** maskDecimals(currency, usdEur)));
 }
 
 // ===========================================================================
@@ -199,13 +200,14 @@ export function RateCalculator({
   // Client only: what they owe per book. Ignored by the owner's variant.
   saldo?: SaldoDelCliente;
 }) {
+  const usdEur = useUsdEurDecimals();
   const isClient = variant === "client";
   // The client's balance in the book a tab names, as mask digits. Null for
   // USDT and for a book they owe nothing in.
   const saldoDigits = (c: MonedaCalculadora): string | null => {
     if (!isClient || c === "USDT") return null;
     const amount = saldo?.[c];
-    return amount && amount > 0 ? digitsOf(amount, c) : null;
+    return amount && amount > 0 ? digitsOf(amount, c, usdEur) : null;
   };
 
   // Digits-only "cents" mask — the same way a POS amount field works: typing
@@ -226,14 +228,14 @@ export function RateCalculator({
   // as a debt.
   // The owner's seed is 1 in the pair's own precision: "1000" is $1,000, "100" is 1,00 USDT.
   const [rawDigits, setRawDigits] = useState(() =>
-    isClient ? (saldoDigits(pair) ?? "") : digitsOf(1, pair),
+    isClient ? (saldoDigits(pair) ?? "") : digitsOf(1, pair, usdEur),
   );
   // HOW MANY OF `rawDigits` ARE DECIMALS: the precision of the currency they were written in.
   // Kept apart from the currency on screen because a tab can change that currency without
   // anyone typing (the parent falls back from USDT to dollars when the price goes away), and
   // with dollars at three decimals and USDT at two the same digits would then mean ten times
   // the figure. Every place that writes `rawDigits` writes this too.
-  const [digitsScale, setDigitsScale] = useState(() => maskDecimals(pair));
+  const [digitsScale, setDigitsScale] = useState(() => maskDecimals(pair, usdEur));
   // Which currency sits in the TOP field. FOREIGN means the pair (USD/EUR) is
   // on top and bolívares below.
   const [entry, setEntry] = useState<"VES" | "FOREIGN">("FOREIGN");
@@ -282,7 +284,7 @@ export function RateCalculator({
   // digits read back from it always mean the figure on screen.
   //
   // Owner's decision of 2026-12-17: three in dollars and euros. USDT keeps two.
-  const decimalsOf = (c: MonedaVisible) => (c === "VES" ? BS_DECIMALS : maskDecimals(c));
+  const decimalsOf = (c: MonedaVisible) => (c === "VES" ? BS_DECIMALS : maskDecimals(c, usdEur));
   const typedCurrency = source === "put" ? putCurrency : getCurrency;
   const cents = Number(rawDigits || "0");
   const typed = cents / 10 ** digitsScale;
@@ -328,7 +330,7 @@ export function RateCalculator({
       ? `Bs. ${formatBsAmount(amount)}`
       : currency === "USDT"
         ? `${formatPlainAmount(amount)} USDT`
-        : formatDisplayCurrency(amount, currency);
+        : formatDisplayCurrency(amount, currency, usdEur);
 
   // An empty field stays empty rather than snapping back to 0,00 — the owner is
   // mid-edit and a number reappearing under the cursor is its own bug.
@@ -425,8 +427,8 @@ export function RateCalculator({
       // the pair's (not bolívars), its digits are rewritten in the new pair's precision, so
       // $5,000 becomes 5,00 USDT and not 50,00, and the field keeps showing what it computes.
       if (typedCurrency !== "VES" && rawDigits !== "") {
-        setRawDigits(digitsOf(typed, next));
-        setDigitsScale(maskDecimals(next));
+        setRawDigits(digitsOf(typed, next, usdEur));
+        setDigitsScale(maskDecimals(next, usdEur));
       }
       return;
     }
@@ -434,7 +436,7 @@ export function RateCalculator({
     setEntry("FOREIGN");
     setSource("put");
     setRawDigits(digits ?? "");
-    setDigitsScale(maskDecimals(next));
+    setDigitsScale(maskDecimals(next, usdEur));
     setPristine(digits !== null);
   }
 

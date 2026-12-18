@@ -1,5 +1,6 @@
 "use server";
 
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { trackServer } from "@/lib/mixpanel-server";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
@@ -180,12 +181,13 @@ export async function cargarCierreDeMes(
 ): Promise<{ ok: true; cierre: CierreDelMes; desglose: DesgloseDeTramo | null } | Fallo> {
   const s = await sesionDelCierre();
   if (!s) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
+  const usdEur = await ownerUsdEurDecimals(s.supabase, s.ownerId);
   const ahora = new Date();
   if (!mesValido(year, month, ahora, s.country)) return NO_CARGA;
   const mes = mesDelNegocio(year, month, s.country);
   try {
     const [cierre, desglose] = await Promise.all([
-      cargarCierreDelMes(s.supabase, s.ownerId, s.country, mes),
+      cargarCierreDelMes(s.supabase, s.ownerId, s.country, mes, usdEur),
       desgloseDelTramo(s, mes.desdeUtc, mes.hastaExclusivoUtc),
     ]);
     return { ok: true, cierre, desglose };
@@ -202,12 +204,13 @@ export async function cargarSemanasDelMes(
 ): Promise<{ ok: true; semanas: FilaDeTramo[] } | Fallo> {
   const s = await sesionDelCierre();
   if (!s) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
+  const usdEur = await ownerUsdEurDecimals(s.supabase, s.ownerId);
   const ahora = new Date();
   if (!mesValido(year, month, ahora, s.country)) return NO_CARGA;
   const mes = mesDelNegocio(year, month, s.country);
   try {
     const filas = await leerTramo(s.supabase, s.ownerId, mes.desdeUtc, mes.hastaExclusivoUtc);
-    return { ok: true, semanas: filasDeTramos(filas, semanasDelMes(year, month, ahora, s.country), s.country) };
+    return { ok: true, semanas: filasDeTramos(filas, semanasDelMes(year, month, ahora, s.country), s.country, usdEur) };
   } catch (e) {
     console.error("[cargarSemanasDelMes]", e instanceof Error ? e.message : e);
     return NO_CARGA;
@@ -228,6 +231,7 @@ export async function cargarDiasDeLaSemana(
 > {
   const s = await sesionDelCierre();
   if (!s) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
+  const usdEur = await ownerUsdEurDecimals(s.supabase, s.ownerId);
   const ahora = new Date();
   const a = diaDeIso(desde);
   const pedido = diaDeIso(hasta);
@@ -245,8 +249,8 @@ export async function cargarDiasDeLaSemana(
     ]);
     return {
       ok: true,
-      dias: filasDeTramos(filas, dias, s.country),
-      resumen: conResumen ? { cierre: resumirTramo(filas, s.country, desdeUtc, hastaUtc), desglose } : null,
+      dias: filasDeTramos(filas, dias, s.country, usdEur),
+      resumen: conResumen ? { cierre: resumirTramo(filas, s.country, desdeUtc, hastaUtc, usdEur), desglose } : null,
     };
   } catch (e) {
     console.error("[cargarDiasDeLaSemana]", e instanceof Error ? e.message : e);
@@ -260,6 +264,7 @@ export async function cargarDiaDelCierre(
 ): Promise<{ ok: true; cierre: ResumenDelTramo; desglose: DesgloseDeTramo | null; filas: FilaDelDia[] } | Fallo> {
   const s = await sesionDelCierre();
   if (!s) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
+  const usdEur = await ownerUsdEurDecimals(s.supabase, s.ownerId);
   const ahora = new Date();
   const n = diaDeIso(fecha);
   if (n === null || n > hoyComoDia(ahora, s.country)) return NO_CARGA;
@@ -269,11 +274,11 @@ export async function cargarDiaDelCierre(
     const [filasDelTramo, desglose, filas] = await Promise.all([
       leerTramo(s.supabase, s.ownerId, dia.desdeUtc, dia.hastaExclusivoUtc),
       desgloseDelTramo(s, dia.desdeUtc, dia.hastaExclusivoUtc),
-      cargarVentasDelDia(s.supabase, s.ownerId, s.country, dia),
+      cargarVentasDelDia(s.supabase, s.ownerId, s.country, dia, usdEur),
     ]);
     return {
       ok: true,
-      cierre: resumirTramo(filasDelTramo, s.country, dia.desdeUtc, dia.hastaExclusivoUtc),
+      cierre: resumirTramo(filasDelTramo, s.country, dia.desdeUtc, dia.hastaExclusivoUtc, usdEur),
       desglose,
       filas,
     };

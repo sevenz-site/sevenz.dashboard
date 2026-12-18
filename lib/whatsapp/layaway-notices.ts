@@ -1,7 +1,7 @@
+import { roundMoney, moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
 import { createServiceClient } from "@/lib/supabase/service";
 import { zonaDelNegocio } from "@/lib/format";
 import { formatBs } from "@/lib/exchange-rate/format";
-import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
@@ -59,8 +59,8 @@ const WORD: Record<Currency, string> = { USD: "dólares", EUR: "euros", COP: "pe
 const byOrder = <T extends { currency: string }>(rows: T[]) =>
   [...rows].sort((a, b) => (ORDER.indexOf(a.currency as Currency) + 1 || 99) - (ORDER.indexOf(b.currency as Currency) + 1 || 99));
 
-export function money(amount: number, currency: string): string {
-  return formatPriceAmount(amount, currency as PriceCurrency);
+export function money(amount: number, currency: string, usdEur: UsdEurDecimals): string {
+  return formatPriceAmount(amount, currency as PriceCurrency, usdEur);
 }
 
 // «$60,00 y €15,00»; three as «a, b y c». A currency at zero is never written (the family's rule,
@@ -103,8 +103,8 @@ export function longDay(ymd: string): string {
 
 // A payment as typed (CLAUDE.md, «SIEMPRE MANDA EL MONTO QUE TECLEÓ EL TENDERO»): bolívares as
 // written, with their equivalent in brackets, «Bs. 3.700,00 ($4,17)».
-export function typedPayment(p: { currency: string; amount: number; entryCurrency: string | null; entryAmount: number | null }): string {
-  const own = money(p.amount, p.currency);
+export function typedPayment(p: { currency: string; amount: number; entryCurrency: string | null; entryAmount: number | null }, usdEur: UsdEurDecimals): string {
+  const own = money(p.amount, p.currency, usdEur);
   if (p.entryCurrency === "VES" && p.entryAmount != null) return `${formatBs(p.entryAmount)} (${own})`;
   return own;
 }
@@ -117,13 +117,14 @@ export function totalOf(l: SharedLayaway, currency: string): number {
 // currency's total (CLAUDE.md, «En el apartado, todo monto va con su porcentaje»). Without one,
 // «$0,00» in the layaway's first currency (W2: a parameter is never empty).
 export function paidAtCreation(l: SharedLayaway): string {
+  const { usdEur } = l;
   const initial = l.payments.find((p) => p.isInitial);
   if (!initial) {
     const first = byOrder(l.book)[0]?.currency ?? "USD";
-    return money(0, first);
+    return money(0, first, usdEur);
   }
   const pct = percentLabel(initial.amount, totalOf(l, initial.currency));
-  return `${typedPayment(initial)}, el ${pct} del total en ${WORD[initial.currency as Currency] ?? "su moneda"}`;
+  return `${typedPayment(initial, usdEur)}, el ${pct} del total en ${WORD[initial.currency as Currency] ?? "su moneda"}`;
 }
 
 // T1 «Si cancelas». The agreed retention, % of the TOTAL (decision B, CT-187), and never more
@@ -132,10 +133,11 @@ export function paidAtCreation(l: SharedLayaway): string {
 //   same %        «el negocio retiene $6,00 y €1,50, el 10 % del total, nunca más de lo que hayas abonado»
 //   different %   «el negocio retiene $6,00 (10 %) y €3,00 (20 %) del total, nunca más de lo que hayas abonado»
 export function cancellationTerms(l: SharedLayaway): string {
+  const { usdEur } = l;
   const kept = byOrder(l.retentions.filter((r) => r.amount > moneyTolerance(r.currency)));
   if (kept.length === 0) return "te devuelven todo lo abonado";
   // Exact, as the screens write it (owner's decision of 2026-12-10): «$0,145», never «$0,15».
-  const withPct = kept.map((r) => ({ text: formatExactAmount(r.amount, r.currency as PriceCurrency), pct: retentionPercentLabel(r, totalOf(l, r.currency)) }));
+  const withPct = kept.map((r) => ({ text: formatExactAmount(r.amount, r.currency as PriceCurrency, usdEur), pct: retentionPercentLabel(r, totalOf(l, r.currency)) }));
   const tail = "nunca más de lo que hayas abonado";
   if (new Set(withPct.map((x) => x.pct)).size === 1) {
     return `el negocio retiene ${joinAmounts(withPct.map((x) => x.text))}, el ${withPct[0].pct} del total, ${tail}`;
@@ -144,11 +146,12 @@ export function cancellationTerms(l: SharedLayaway): string {
 }
 
 function bookAmounts(l: SharedLayaway, field: "total" | "paid" | "remaining"): string {
+  const { usdEur } = l;
   const parts = byOrder(l.book)
     .filter((b) => b[field] > moneyTolerance(b.currency))
-    .map((b) => money(b[field], b.currency));
+    .map((b) => money(b[field], b.currency, usdEur));
   // W2: never empty.
-  return parts.length ? joinAmounts(parts) : money(0, byOrder(l.book)[0]?.currency ?? "USD");
+  return parts.length ? joinAmounts(parts) : money(0, byOrder(l.book)[0]?.currency ?? "USD", usdEur);
 }
 
 // The body parameters, in the APPROVED order. Meta rejects a whole message whose parameters it
@@ -171,6 +174,7 @@ export function readyParams(
   paymentId: string | null,
   ctx: { clientName: string; businessName: string; country: string | null },
 ) {
+  const { usdEur } = l;
   // The payment that completed it: the one the action just wrote, or the latest.
   const last =
     (paymentId ? l.payments.find((p) => p.id === paymentId) : undefined) ??
@@ -179,7 +183,7 @@ export function readyParams(
     { nombre: "client_name", texto: cleanParam(ctx.clientName) },
     { nombre: "layaway_name", texto: layawayWords(ctx.country).lower },
     { nombre: "business_name", texto: cleanParam(ctx.businessName) },
-    { nombre: "payment_amount", texto: last ? typedPayment(last) : money(0, "USD") },
+    { nombre: "payment_amount", texto: last ? typedPayment(last, usdEur) : money(0, "USD", usdEur) },
     { nombre: "paid", texto: bookAmounts(l, "paid") },
     // What is still in the shop: an early delivery (D13) already took the rest.
     { nombre: "products", texto: productsParam(l.lines.filter((x) => !x.releasedAt && !x.deliveredAt)) },
@@ -431,6 +435,7 @@ export function planLayawayInstallmentNotices(
     lastNotice.set(key, { at, today, country: r.country });
     if (!l || l.status === "cancelled" || l.status === "delivered" || l.status === "paid_to_deliver") continue;
 
+    const { usdEur } = l;
     const rowsOfDates = l.installmentRows;
     const n = rowsOfDates.length;
     if (n === 0) continue;
@@ -454,7 +459,7 @@ export function planLayawayInstallmentNotices(
           installment: n === 1 ? "pago" : `cuota ${row.position} de ${n}`,
           business_name: cleanParam(r.business_name),
           due_date: longDay(row.dueDate),
-          installment_due: joinAmounts(missing.map((p) => money(roundMoney(p.missing, p.currency), p.currency))),
+          installment_due: joinAmounts(missing.map((p) => money(roundMoney(p.missing, p.currency, usdEur), p.currency, usdEur))),
           remaining: bookAmounts(l, "remaining"),
           layaway_name: layawayWords(r.country).lower,
         },

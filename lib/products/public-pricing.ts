@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { priceIn, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
 
 // QUÉ PRECIO VE EL CLIENTE FINAL, SEGÚN CUÁNTO PIDE.
@@ -172,7 +173,7 @@ export function escalonParaCantidad(p: ProductoPublico, cantidad: number): Escal
 export function precioEnMoneda(
   bloque: BloquePrecio | null,
   currency: PriceCurrency,
-  rates: BolivarRates | null,
+  rates: BolivarRates | null, usdEur: UsdEurDecimals,
 ): number | null {
   if (bloque == null) return null;
 
@@ -185,7 +186,7 @@ export function precioEnMoneda(
     currency,
     { amount: bloque.price, currency: bloque.base },
     rates,
-    bloque.pinned,
+    usdEur, bloque.pinned,
   ).amount;
 }
 
@@ -231,7 +232,7 @@ export function precioEnMoneda(
  */
 export function monedasDelBloque(
   bloque: BloquePrecio | null,
-  rates: BolivarRates | null,
+  rates: BolivarRates | null, usdEur: UsdEurDecimals,
 ): PriceCurrency[] {
   if (bloque == null) return [];
 
@@ -239,6 +240,6 @@ export function monedasDelBloque(
   const lista = [bloque.base, ...bloque.currencies, ...fijadas].filter(
     (c, i, todas) => todas.indexOf(c) === i,
   );
-  return lista.filter((c) => precioEnMoneda(bloque, c, rates) != null);
+  return lista.filter((c) => precioEnMoneda(bloque, c, rates, usdEur) != null);
 }
 

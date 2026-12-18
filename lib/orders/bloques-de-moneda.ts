@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import type { CatalogOrderItemRow } from "@/lib/orders/catalog-orders";
 import {
   edicionDeLinea,
@@ -178,9 +179,9 @@ export function totalDelBloque(
   lineas: readonly LineaSelladaDelBloque[],
   moneda: string,
   borrador: BorradorDeRegistro | null,
-  promo: PromoDelPedido | null = null,
+  usdEur: UsdEurDecimals, promo: PromoDelPedido | null = null,
 ): number {
-  return totalesDelBloque(lineas, moneda, borrador, promo).cash;
+  return totalesDelBloque(lineas, moneda, borrador, usdEur, promo).cash;
 }
 
 // ── THE SAME BLOCK, WITH ITS PROMOTIONS (CT-184, migration 232) ──────
@@ -196,7 +197,7 @@ export function totalesDelBloque(
   lineas: readonly LineaSelladaDelBloque[],
   moneda: string,
   borrador: BorradorDeRegistro | null,
-  promo: PromoDelPedido | null = null,
+  usdEur: UsdEurDecimals, promo: PromoDelPedido | null = null,
 ): {
   cash: number;
   credit: number;
@@ -223,7 +224,7 @@ export function totalesDelBloque(
         precioDeHoy: edicion?.unitPrice,
         tier: edicion?.tier,
         promo,
-      }),
+      }, usdEur),
     });
   }
   for (const a of lineasAgregadasEn(borrador, moneda)) {
@@ -240,10 +241,10 @@ export function totalesDelBloque(
         precioDeHoy: a.unitPrice ?? 0,
         tier: a.tier,
         promo,
-      }),
+      }, usdEur),
     });
   }
-  const t = totalesDeLasPartes(porLinea.flatMap((x) => x.partes), moneda);
+  const t = totalesDeLasPartes(porLinea.flatMap((x) => x.partes), usdEur, moneda);
   return { ...t, aviso: avisoDeLasPartes(porLinea) };
 }
 

@@ -170,7 +170,7 @@ const MANUAL = [10, 25, 40];
     ...over,
   });
   // 40 days in 3 cuotas: the early notice goes round(13,33 × 0,25) = 3 days before.
-  const plan = (dia, over) => planInstallmentNotices([fila(over)], at(dia)).notices;
+  const plan = (dia, over) => planInstallmentNotices([fila(over)], at(dia), () => 2).notices;
 
   let n = plan(7, { cuota_days: MANUAL });
   check("E1. aviso previo de la cuota 1: sale el día 7, tres días antes del día 10 puesto a mano",

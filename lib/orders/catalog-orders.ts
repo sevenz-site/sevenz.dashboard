@@ -1,3 +1,4 @@
+import { recordDecimals, type UsdEurDecimals } from "@/lib/money/decimals";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readAllByIds } from "@/lib/supabase/read-all";
 
@@ -54,6 +55,9 @@ export type CatalogOrderRow = {
   // doble, sin error y sin nada en rojo.
   sale_id: string | null;
   registered_at: string | null;
+  // The decimals for dollars and euros the order was made with (migration 278): what its screens
+  // write it with. Registering it uses the business's own, like any new sale.
+  usd_eur_decimals: number;
 };
 
 export type CatalogOrderItemRow = {
@@ -73,7 +77,7 @@ export type CatalogOrderItemRow = {
 };
 
 export const ORDER_COLUMNS =
-  "id, owner_id, catalog_link_id, customer_name, customer_document, customer_document_type, customer_whatsapp, customer_whatsapp_raw, wants_whatsapp_notices, status, seen_at, created_at, customer_address, customer_email, sale_id, registered_at";
+  "id, owner_id, catalog_link_id, customer_name, customer_document, customer_document_type, customer_whatsapp, customer_whatsapp_raw, wants_whatsapp_notices, status, seen_at, created_at, customer_address, customer_email, sale_id, registered_at, usd_eur_decimals";
 
 export const ORDER_ITEM_COLUMNS =
   "id, order_id, product_id, product_name, quantity, unit_price, currency, tier, comment, promo_percent, list_price";
@@ -205,6 +209,19 @@ export async function pendingOrdersMoney(
   const porMoneda = totalsByCurrency(items ?? []);
   if (!porMoneda.length) return null;
   return porMoneda.reduce((a, b) => (b.amount > a.amount ? b : a));
+}
+
+// THE DECIMALS AN ORDER IS WRITTEN WITH: the ones it was made with (`recordDecimals`). Only its
+// dollar and euro lines say whether a third one is in use; a bolívar price always has four.
+export function orderDecimals(
+  sealed: number | null | undefined,
+  current: UsdEurDecimals,
+  items: Pick<CatalogOrderItemRow, "quantity" | "unit_price" | "currency">[],
+): UsdEurDecimals {
+  const lines = items
+    .filter((i) => i.currency === "USD" || i.currency === "EUR")
+    .map((i) => ({ quantity: Number(i.quantity), unitPrice: Number(i.unit_price) }));
+  return recordDecimals(sealed, current, lines);
 }
 
 // WHAT AN ORDER IS WORTH, PER CURRENCY, and never as one total.
