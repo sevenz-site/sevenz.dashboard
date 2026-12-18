@@ -498,7 +498,10 @@ try {
         libro: "EUR",
         cruzaLibros: true,
         // Todo lo que debe en los dos libros, en bolívares.
-        montoTecleado: Math.round(bsDelEuro * 100) / 100 + Math.round(bsDelDolar * 100) / 100,
+        // Bolivars carry four decimals, as the action computes the debt: rounding each to cents
+        // could type up to Bs. 0,01 more than the debt with a rate of many decimals (1006,78425896
+        // in dev on 2026-12-17 gave 0,0068 over), and the action rightly refused it.
+        montoTecleado: Math.round(bsDelEuro * 10000) / 10000 + Math.round(bsDelDolar * 10000) / 10000,
         monedaTecleada: "VES",
       });
       check(
@@ -605,7 +608,7 @@ try {
         const billete = bsA + bsB;
         // Y lo que esos bolívares valen en el libro, que es lo que la pantalla
         // pone en `aMano`: la cifra con la que el reparto topa cada línea.
-        const enLibro = (bs) => Math.round((bs / rate) * 100) / 100;
+        const enLibro = (bs) => Math.round((bs / rate) * 1000) / 1000; // the screen converts in thousandths since 2026-12-17
 
         // ── EL PAYLOAD, COMO LO ARMA LA PANTALLA ──────────────────────
         const unidades = resolveSplitUnits({
@@ -636,7 +639,7 @@ try {
           aMano,
           aManoBs,
           crossesLedgers: unidades.crossesLedgers,
-          aBolivares: (monto) => Math.round(monto * rate * 100) / 100,
+          aBolivares: (monto) => Math.round(monto * rate * 10000) / 10000,
         });
         check(
           "9a-bis. el total se suma en bolívares, no en dólares con etiqueta de bolívares",
@@ -731,7 +734,7 @@ try {
         check("10. hay tasa con la que probar el reparto en euros", false, "no hay tasa en dev");
       } else {
         const rate = Number(tasa.eur);
-        const enLibro = (bs) => Math.round((bs / rate) * 100) / 100;
+        const enLibro = (bs) => Math.round((bs / rate) * 1000) / 1000; // the screen converts in thousandths since 2026-12-17
         const unidades = resolveSplitUnits({ enBolivares: true, numeroDeLibros: 1, porLinea: true });
         const aMano = { [fA]: enLibro(4000), [fB]: enLibro(6000) };
         const aManoBs = { [fA]: 4000, [fB]: 6000 };
@@ -743,7 +746,7 @@ try {
           aMano,
           aManoBs,
           crossesLedgers: unidades.crossesLedgers,
-          aBolivares: (monto) => Math.round(monto * rate * 100) / 100,
+          aBolivares: (monto) => Math.round(monto * rate * 10000) / 10000,
         });
         const r = await llamarEn(eu.id, {
           clienteId: eu.id,
@@ -823,12 +826,12 @@ try {
           .eq("payment_group_id", groupId);
         return ls ?? [];
       };
-      const suma = (ls) => Math.round(ls.reduce((acc, l) => acc + Number(l.amount), 0) * 100) / 100;
+      const suma = (ls) => Math.round(ls.reduce((acc, l) => acc + Number(l.amount), 0) * 1000) / 1000;
 
       // 11a-b. BOLIVAR CHIP, two dollar fiados: production's case.
       {
         const rate = Number(tasa.usd);
-        const enLibro = (bs) => Math.round((bs / rate) * 100) / 100;
+        const enLibro = (bs) => Math.round((bs / rate) * 1000) / 1000; // the screen converts in thousandths since 2026-12-17
         const c = await conDos("USD", 7.37, 19.5, "bolivares");
         const unidades = resolveSplitUnits({ enBolivares: true, numeroDeLibros: 1, porLinea: true });
         const aMano = { [c.fA]: enLibro(5000), [c.fB]: enLibro(5000) };
@@ -841,7 +844,7 @@ try {
           aMano,
           aManoBs,
           crossesLedgers: unidades.crossesLedgers,
-          aBolivares: (monto) => Math.round(monto * rate * 100) / 100,
+          aBolivares: (monto) => Math.round(monto * rate * 10000) / 10000,
         });
         const r = await llamarEn(c.id, {
           clienteId: c.id,
@@ -869,7 +872,7 @@ try {
       // adjusts the pins before summing, and sends the raw pins.
       {
         const rate = Number(tasa.eur);
-        const enLibro = (bs) => Math.round((bs / rate) * 100) / 100;
+        const enLibro = (bs) => Math.round((bs / rate) * 1000) / 1000; // the screen converts in thousandths since 2026-12-17
         const c = await conDos("EUR", 20, 20, "euros");
         const unidades = resolveSplitUnits({ enBolivares: false, numeroDeLibros: 1, porLinea: true });
         const fiados = [
@@ -884,7 +887,7 @@ try {
           aMano: ajustado,
           aManoBs,
           crossesLedgers: unidades.crossesLedgers,
-          aBolivares: (monto) => Math.round(monto * rate * 100) / 100,
+          aBolivares: (monto) => Math.round(monto * rate * 10000) / 10000,
         });
         const r = await llamarEn(c.id, {
           clienteId: c.id,
@@ -901,7 +904,7 @@ try {
           // IN CENTS: `sumFixedLines` adds two JS numbers, and 4.93 + 4.94 is 9.870000000000001.
           // The button formats that as €9,87 and the action stores 9.87, so comparing the raw
           // floats failed on a rate where the two lines differ by a cent (2026-12-12).
-          r?.ok === true && suma(ls) === enLibro(10000) && Math.round(suma(ls) * 100) === Math.round(total * 100),
+          r?.ok === true && suma(ls) === enLibro(10000) && Math.round(suma(ls) * 1000) === Math.round(total * 1000),
           r?.ok ? `guardado €${suma(ls)} · botón €${total} · billete €${enLibro(10000)} · líneas ${ls.map((l) => l.amount).join(" + ")}` : (r?.error ?? JSON.stringify(r).slice(0, 140)),
         );
         check(

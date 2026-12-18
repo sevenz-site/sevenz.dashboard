@@ -82,7 +82,7 @@ try {
 
   // ── «Registrar un abono», step 5: the method opens on «Pago móvil». ──────
   await go(`/clients/${M.clientes.julia}`, 5000);
-  await click("Agregar abono", { wait: 5000 });
+  await click("Abonar", { wait: 5000 });
   // $2, under what Julia owes in the demo: an amount over the debt shows its red error.
   await type("js:document.querySelector('input[placeholder=\"00\"]')", "2", { wait: 1500 });
   const METODO = "js:document.getElementById([...document.querySelectorAll('label')].find(l=>l.textContent.trim()==='Método de pago').htmlFor).parentElement";

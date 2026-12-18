@@ -1,11 +1,12 @@
 "use client";
 
+import { moneyTolerance, moneyDecimals } from "@/lib/money/decimals";
 import { track } from "@/lib/mixpanel";
 import { conHoy } from "@/lib/exchange-rate/format";
 import { newFlowId } from "@/lib/analytics/flow-client";
 import { useEffect, useRef, useState, useTransition, type Dispatch, type SetStateAction } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, Minus, Plus, Trash2 } from "lucide-react";
+import { Loader2, Minus, Plus, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
 import { Button } from "@/components/ui/button";
@@ -27,6 +28,7 @@ import {
   formatPriceAmount,
   marginFromPrice,
   parseAmount,
+  parseMoneyInput,
   parseTypedAmount,
   priceFromCost,
   priceIn,
@@ -147,6 +149,16 @@ const COST_LABEL: Record<string, string> = {
 //
 // NO HAY CAMPOS NI PATRONES NUEVOS, que fue su condición: el formulario es el
 // mismo, repartido. Lo único que no existía es el 4/4, que relee lo tecleado.
+// What «Crear con AI» hands the form (see the `prefill` prop). Amounts are numbers, as read.
+export type ProductPrefill = {
+  name: string | null;
+  stock: number | null;
+  cost: number | null;
+  costCurrency: CostCurrency | null;
+  supplier: string | null;
+  photoPath: string | null;
+};
+
 export function ProductoFlujo({
   product,
   rates,
@@ -160,7 +172,23 @@ export function ProductoFlujo({
   extraPhotos = [],
   photoCap,
   initialCodes = [],
+  prefill,
+  exitHref = "/productos",
+  exitLabel = "Volver al catálogo",
+  onCreated,
 }: {
+  // «CREAR CON AI» (2026-12-13): a line read from an invoice or a product photo opens this
+  // form already filled. Creating only, and every field stays editable: it is a suggestion.
+  // A value the reading did not have arrives as null and the field stays EMPTY -- never the
+  // form's own default «1» for the quantity, which would read as if the photo said 1.
+  prefill?: ProductPrefill;
+  // Where the back arrow and a successful save go. The catalogue, unless the form was opened
+  // from the «Crear con AI» list, which is where it must come back to (CLAUDE.md, «VOLVER
+  // REGRESA A DONDE SE ENTRÓ»).
+  exitHref?: string;
+  exitLabel?: string;
+  // Called with the new product's id after a successful create, before leaving.
+  onCreated?: (productId: string | null) => void;
   // How many photos this business's plan allows per product (migration 235).
   photoCap: number;
   product: ProductRow | null;
@@ -193,6 +221,9 @@ export function ProductoFlujo({
   const router = useRouter();
   const [saving, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  // THE TIER WHOSE PRICE WAS MISSING when «Continuar» was tapped: its price fields go red with
+  // the notice, and both clear as soon as a price is typed (owner's request of 2026-12-17).
+  const [faltaPrecio, setFaltaPrecio] = useState<PriceTier | null>(null);
 
   // BARCODES (CT-182), only when the business works with them (frame 13 of the scanner
   // flow, approved 2026-11-23). Editing, the product's codes are read first; until they
@@ -265,7 +296,7 @@ export function ProductoFlujo({
 
   // ADÓNDE SE VA AL SALIR. Al catálogo, que es de donde se entra por las dos
   // puertas --el botón flotante y el del estado vacío--.
-  const salir = () => router.push("/productos");
+  const salir = () => router.push(exitHref);
 
   // ── THE PHONE'S BACK BUTTON GOES BACK ONE STEP, AND STAYS IN THE FLOW ───────────────────────
   //
@@ -384,12 +415,17 @@ export function ProductoFlujo({
     if (paso === 2) {
       if (ventaRetail && !tienePrecio("retail")) {
         setError("Debes fijar al menos un precio al detal");
+        setFaltaPrecio("retail");
+        document.getElementById("precio_retail")?.focus();
         return;
       }
       if (ventaWholesale && !tienePrecio("wholesale")) {
         setError("Debes fijar al menos un precio al mayor");
+        setFaltaPrecio("wholesale");
+        document.getElementById("precio_wholesale")?.focus();
         return;
       }
+      setFaltaPrecio(null);
     }
     // THE NOTICE CLEARS ON THE WAY FORWARD. Without this, one screen's notice
     // hangs at the foot of the next one — half of what the owner reported.
@@ -403,7 +439,7 @@ export function ProductoFlujo({
 
   const editing = product != null;
 
-  const [name, setName] = useState(product?.name ?? "");
+  const [name, setName] = useState(product?.name ?? prefill?.name ?? "");
 
   // UN PRODUCTO NUEVO ARRANCA CON 1 EN EL INVENTARIO. Frame 1192:4185,
   // 2026-10-14. Hasta hoy arrancaba vacío.
@@ -415,7 +451,13 @@ export function ProductoFlujo({
   // propósito, y abrirlo para corregir el precio no puede inventarle un 1.
   // Por eso se mira `product` y no `stock`.
   const [stock, setStock] = useState(
-    product != null ? formatAmountForInput(product.stock_opening) : "1",
+    product != null
+      ? formatAmountForInput(product.stock_opening)
+      : // A line read with no quantity (a product photo, an illegible ticket) keeps the
+        // plain form's 1 instead of an empty field that shows as 0.
+        prefill?.stock != null
+        ? formatAmountForInput(prefill.stock)
+        : "1",
   );
   // SE PASO DEL TOPE AL TECLEAR. No es lo mismo que «el valor es demasiado
   // grande»: con el tope puesto, el valor NUNCA llega a serlo, porque la tecla
@@ -432,10 +474,10 @@ export function ProductoFlujo({
     setStock(valor);
   };
 
-  const [cost, setCost] = useState(formatAmountForInput(product?.cost, { miles: true }));
+  const [cost, setCost] = useState(formatAmountForInput(product?.cost ?? prefill?.cost, { miles: true }));
 
   // DÓNDE LO COMPRÓ. Migración 103, frame 1192:4185.
-  const [supplier, setSupplier] = useState(product?.supplier ?? "");
+  const [supplier, setSupplier] = useState(product?.supplier ?? prefill?.supplier ?? "");
   const [categoryId, setCategoryId] = useState<string | null>(product?.category_id ?? null);
   const [categorias, setCategorias] = useState<CategoriaConConteo[]>(categoriasIniciales);
 
@@ -464,7 +506,7 @@ export function ProductoFlujo({
   // cuenta nueva. No hay historial del que tirar, y el país es lo único que se
   // sabe de ese negocio.
   const [costCurrency, setCostCurrency] = useState<CostCurrency>(
-    (product?.cost_currency as CostCurrency | null) ?? lastCostCurrency ?? defaultCurrency,
+    (product?.cost_currency as CostCurrency | null) ?? prefill?.costCurrency ?? lastCostCurrency ?? defaultCurrency,
   );
   // «OTRO» SE QUEDA EN «OTRO», Y NO SE PREGUNTA CUAL. Decisión del dueño el
   // 2026-10-10. Lo que se escribía ahí no servía para nada — no tenemos tasa
@@ -603,7 +645,9 @@ export function ProductoFlujo({
 
   // THE PHOTOS, COVER FIRST (CT-171). One list on screen; on save, the first one is the
   // cover (`photoPath`) and the rest are `extraPhotoPaths`.
-  const [photos, setPhotos] = useState<string[]>(() => photosInOrder(product?.photo_path, extraPhotos));
+  const [photos, setPhotos] = useState<string[]>(() =>
+    product == null && prefill?.photoPath ? [prefill.photoPath] : photosInOrder(product?.photo_path, extraPhotos),
+  );
   const photoPath = photos[0] ?? null;
   const [description, setDescription] = useState(product?.description ?? "");
 
@@ -669,7 +713,9 @@ export function ProductoFlujo({
   // costo recalcula los dos precios: el formateo tiene que ocurrir ANTES de
   // que `recalcularDesdeCosto` lea el texto, o leería lo que el navegador puso
   // y no lo que queda en pantalla.
-  const { ref: refCosto, onChange: alTeclearCosto } = useGroupedAmount(cost, handleCost);
+  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
+  // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
+  const { ref: refCosto, onChange: alTeclearCosto } = useGroupedAmount(cost, handleCost, moneyDecimals(costCurrency));
 
   function handleCost(next: string) {
     setCost(next);
@@ -947,6 +993,7 @@ export function ProductoFlujo({
       // «guardó» de «se arrepintió» y limpiara el formulario solo en el
       // primer caso. Con una pantalla propia ese problema desaparece: salir
       // la desmonta, y volver a entrar la monta vacía.
+      if (!editing) onCreated?.(result.id ?? null);
       salir();
       router.refresh();
       toast.success(editing ? "Producto actualizado." : "Producto creado.");
@@ -982,7 +1029,7 @@ export function ProductoFlujo({
           y lo que el tendero ya aprendió registrando una venta. */}
       <ScreenBackRow
         onClick={() => (paso === 1 ? salir() : setPaso((p) => (p - 1) as 1 | 2 | 3))}
-        label={paso === 1 ? "Volver al catálogo" : "Volver al paso anterior"}
+        label={paso === 1 ? exitLabel : "Volver al paso anterior"}
         soloEnTelefono={false}
         acciones={
           <Button
@@ -1023,6 +1070,23 @@ export function ProductoFlujo({
             of 2026-11-03), and that is untouched. Same action as before -- back to 1/4. */}
         <div className="flex items-center justify-between gap-3">
           <ScreenTitle>{editing ? "Editar producto" : "Crear producto"}</ScreenTitle>
+          {/* «CREAR CON AI», owner's request of 2026-12-13: «Debajo del header alineado a la
+              derecha del título "Crear producto" agrega botón outlined "Crear con AI"». Step 1/4
+              and creating only: 4/4 holds «Editar» in this same spot, and editing has nothing to
+              read. Same size as «Editar» so the row does not jump between steps. Phone and web
+              alike, owner's answer of the same day («Igual que en teléfono»). */}
+          {paso === 1 && !editing ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-8 shrink-0 px-3 text-sm font-semibold"
+              disabled={saving}
+              onClick={() => router.push("/productos/crear-con-ai")}
+            >
+              <Sparkles className="size-4" />
+              Crear con AI
+            </Button>
+          ) : null}
           {paso === 4 && !editing ? (
             <Button
               type="button"
@@ -1291,6 +1355,7 @@ export function ProductoFlujo({
               }
               ultimaTecleada={ultimaTecleada.retail}
               onTyped={(c) => setUltimaTecleada((u) => (u.retail === c ? u : { ...u, retail: c }))}
+              sinPrecio={faltaPrecio === "retail" && ventaRetail && !tienePrecio("retail")}
             />
 
             <TierSection
@@ -1317,6 +1382,7 @@ export function ProductoFlujo({
               onTyped={(c) =>
                 setUltimaTecleada((u) => (u.wholesale === c ? u : { ...u, wholesale: c }))
               }
+              sinPrecio={faltaPrecio === "wholesale" && ventaWholesale && !tienePrecio("wholesale")}
               extra={
                 <Stepper
                   id="producto_min_mayor"
@@ -1452,7 +1518,11 @@ export function ProductoFlujo({
         />
       ) : null}
 
-      {error ? <p className="text-sm text-destructive">{error}</p> : null}
+      {/* The missing-price notice goes with its red fields: once that tier has a price, neither
+          shows (2026-12-17). Every other notice stays until the next step, as before. */}
+      {error && !(faltaPrecio && tienePrecio(faltaPrecio)) ? (
+        <p role="alert" className="text-sm text-destructive">{error}</p>
+      ) : null}
 
       {/* ── LOS BOTONES ──────────────────────────────────────────────────
           `StickyActions` y no un pie suelto: es la barra del flujo de
@@ -1680,7 +1750,9 @@ function PublishCheck({
 // mismos números y por la razón de siempre -- la restricción de la base es la
 // garantía, y esto y aquello son la cortesía.
 function excedeTecho(valor: string, techo: number): boolean {
-  const n = parseAmount(valor);
+  // The grouped field's own reader (a comma is the decimal): `parseAmount` read a price of
+  // «1,125» as 1125 and warned about a ceiling nobody was near.
+  const n = parseMoneyInput(valor);
   return n != null && n >= techo;
 }
 
@@ -1848,6 +1920,7 @@ function TierSection({
   onTyped,
   disabled,
   extra,
+  sinPrecio = false,
 }: {
   tier: PriceTier;
   label: string;
@@ -1878,6 +1951,8 @@ function TierSection({
   onTyped: (c: PriceCurrency) => void;
   disabled: boolean;
   extra?: React.ReactNode;
+  // «Continuar» found no price in this tier: its fields are drawn red.
+  sinPrecio?: boolean;
 }) {
   const base = currencies[0];
   const priceNumber = (() => {
@@ -1963,7 +2038,7 @@ function TierSection({
     precioDeLaUltima != null && costUsable && cost != null && rates != null
       ? (MARGIN_PRESETS as readonly number[]).find((m) => {
           const p = priceFromCost(cost, costCurrency, m, deLaUltima, rates);
-          return p != null && Math.abs(p - precioDeLaUltima) < 0.005;
+          return p != null && Math.abs(p - precioDeLaUltima) < moneyTolerance(deLaUltima);
         })
       : undefined;
 
@@ -2065,6 +2140,7 @@ function TierSection({
         onEspejo={onEspejo}
         onTyped={onTyped}
         disabled={disabled}
+        sinPrecio={sinPrecio}
       />
 
       {extra}
@@ -2184,6 +2260,7 @@ function PriceRows({
   onEspejo,
   onTyped,
   disabled,
+  sinPrecio = false,
 }: {
   tier: PriceTier;
   price: string;
@@ -2200,6 +2277,7 @@ function PriceRows({
   // Which currency was typed last, so the margin above can read its price.
   onTyped: (c: PriceCurrency) => void;
   disabled: boolean;
+  sinPrecio?: boolean;
 }) {
   const base = currencies[0];
 
@@ -2214,6 +2292,7 @@ function PriceRows({
         onChange={onPriceChange}
         disabled={disabled}
         inputId={`precio_${tier}`}
+        invalido={sinPrecio}
       />
     );
   }
@@ -2296,6 +2375,7 @@ function PriceRows({
                     : formatAmountForInput(calculado, { miles: true })
             }
             disabled={disabled}
+            invalido={sinPrecio}
             inputId={esBase ? `precio_${tier}` : `precio_${tier}_${currency}`}
             onChange={(next) => {
               onTyped(currency);
@@ -2388,6 +2468,7 @@ function PriceRow({
   onBlur,
   onRemove,
   bolivares,
+  invalido = false,
 }: {
   currency: PriceCurrency;
   label: string;
@@ -2399,6 +2480,8 @@ function PriceRow({
   onBlur?: () => void;
   onRemove?: (() => void) | null;
   bolivares?: string | null;
+  // Red like any required field left empty (DESIGN-SYSTEM.md, required inputs).
+  invalido?: boolean;
 }) {
   // LOS MILES, MIENTRAS SE TECLEA. Una fila, un componente, un hook: este
   // componente se pinta dentro de un `.map` sobre las monedas del escalón, y
@@ -2409,7 +2492,9 @@ function PriceRow({
   // En una fila CALCULADA (`readOnly`) el `onChange` no se dispara nunca, así
   // que el hook no hace nada: lo que la deja agrupada es que quien calcula su
   // valor ya lo escribe con `formatAmountForInput(..., { miles: true })`.
-  const { ref: refPrecio, onChange: alTeclearPrecio } = useGroupedAmount(value, (t) => onChange?.(t));
+  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
+  // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
+  const { ref: refPrecio, onChange: alTeclearPrecio } = useGroupedAmount(value, (t) => onChange?.(t), moneyDecimals(currency));
 
   return (
     <div className="flex flex-col gap-1">
@@ -2434,6 +2519,7 @@ function PriceRow({
             ref={refPrecio}
             onChange={alTeclearPrecio}
             onBlur={onBlur}
+            aria-invalid={invalido || undefined}
             placeholder="00.00"
             className={`h-10 w-32 text-right tabular-nums ${readOnly ? "bg-muted/50" : ""}`}
           />

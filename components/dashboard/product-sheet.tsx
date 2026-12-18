@@ -67,7 +67,10 @@ export function ProductSheet({
   rotuloDeMonedaFija?: string;
   /** See `ProductDetail.monedaExtra`. */
   monedaExtra?: PriceCurrency;
-  onAgregar: (linea: { quantity: number; currency: PriceCurrency }) => void;
+  // ABSENT WHEN THE PRODUCT IS ALREADY IN THE CART: the cart's ⋮ → «Ver producto» (owner's
+  // request of 2026-12-17) shows the same sheet to look, with no «Agregar» bar. Its quantity
+  // and currency are changed on the cart line itself.
+  onAgregar?: (linea: { quantity: number; currency: PriceCurrency }) => void;
   // «EDITAR», outline, to the right of the name (owner's request of 2026-11-26, the spot he
   // circled). Only the direct sale passes it; an order's «Agregar al pedido» does not.
   onEditar?: () => void;
@@ -157,10 +160,15 @@ export function ProductSheet({
             rotuloDeMonedaFija={rotuloDeMonedaFija}
             monedaExtra={monedaExtra}
             promoPercent={promoPercent}
-            alAgregar={({ quantity, currency }) => {
-              onAgregar({ quantity, currency });
-              onOpenChange(false);
-            }}
+            isPreview={!onAgregar}
+            alAgregar={
+              onAgregar
+                ? ({ quantity, currency }) => {
+                    onAgregar({ quantity, currency });
+                    onOpenChange(false);
+                  }
+                : undefined
+            }
           />
         </div>
       </SheetContent>

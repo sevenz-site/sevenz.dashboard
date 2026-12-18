@@ -22,7 +22,7 @@ import { StockBadge } from "@/components/stock-badge";
 import { formatCantidad } from "@/lib/products/cantidad";
 import type { DineroDeProducto, ProductoDeHoja } from "@/lib/reports/inventario";
 import { esMonedaConocida, formatDinero, type Dinero } from "@/lib/reports/ganancia";
-import { foldForSearch } from "@/lib/search/fold";
+import { forgivingFilter } from "@/lib/search/forgiving";
 
 // ═══════════════════════════════════════════════════════════════════════
 // LA HOJA DE UNA TARJETA DE INVENTARIO — frames `1673:22429`,
@@ -145,6 +145,7 @@ export function ReportesProductosSheet({
   vacio,
   tasas,
   claveDeUrl,
+  arriba,
   children,
 }: {
   /** `?abrir=` value that opens this sheet on arrival (the assistant's links). */
@@ -177,16 +178,17 @@ export function ReportesProductosSheet({
   tasas: { usd: number; eur: number } | null;
   /** La tarjeta que abre la hoja. */
   children: React.ReactNode;
+  /** A block above the search: a supplier's «Datos del proveedor» (2026-12-17). */
+  arriba?: React.ReactNode;
 }) {
   const [query, setQuery] = useState("");
   const [abierta, setAbierta] = useHojaDesdeLaUrl(claveDeUrl ?? "");
 
   const visibles = useMemo(() => {
-    const q = foldForSearch(query.trim());
-    if (!q) return productos;
-    // `foldForSearch`, like every other search box: two different searches
-    // in one app is a bug nobody attributes to the search.
-    return productos.filter((p) => foldForSearch(p.nombre).includes(q));
+    // The same search as every other product box, forgiving since 2026-12-17 (owner's
+    // «Sí, a todos»): two different searches in one app is a bug nobody attributes to the
+    // search. `forgivingFilter` keeps this sheet's own order for what the old rule found.
+    return forgivingFilter(query, productos, (p) => p.nombre);
   }, [productos, query]);
   useSearchEvent("report_products_sheet", query, visibles.length);
 
@@ -215,6 +217,7 @@ export function ReportesProductosSheet({
         </SheetHeader>
 
         <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-6">
+          {arriba}
           {/* EL BUSCADOR SOLO SI HAY A QUIÉN BUSCAR, con el mismo corte que
               `reportes-plazos-sheet.tsx`: *«con tres filas ocupa más de lo que
               ahorra, y con cero deja una hoja que pide filtrar una lista

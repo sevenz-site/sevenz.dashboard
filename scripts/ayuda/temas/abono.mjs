@@ -11,8 +11,8 @@ const S = "registrar-un-abono";
 const METODO = "js:document.getElementById([...document.querySelectorAll('label')].find(l=>l.textContent.trim()==='Método de pago').htmlFor).parentElement";
 
 await go(`/clients/${M.clientes.julia}`, 5000);
-await shot(S, 1, "Agregar abono");
-await click("Agregar abono", { wait: 5000 });
+await shot(S, 1, "Abonar");
+await click("Abonar", { wait: 5000 });
 await type("js:document.querySelector('input[placeholder=\"00\"]')", "4", { wait: 1500 });
 await shot(S, 2, "js:document.querySelector('input[placeholder=\"00\"]')", {});
 await openMenu("Dólares");

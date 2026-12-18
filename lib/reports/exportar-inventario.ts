@@ -4,7 +4,7 @@ import type { Rango } from "@/lib/reports/rango";
 import { aISO } from "@/lib/reports/rango";
 import { cargarInventario, type ProductoDeHoja } from "@/lib/reports/inventario";
 import { cargarProveedores } from "@/lib/reports/proveedores";
-import { documento, fila, importe } from "@/lib/reports/csv";
+import { decimal, documento, fila, importe } from "@/lib/reports/csv";
 import type { Exportacion, MotivoDeFallo } from "@/lib/reports/exportar-movimientos";
 
 type SupabaseServerClient = Awaited<ReturnType<typeof createClient>>;
@@ -103,10 +103,10 @@ export async function exportarInventario({
 
   // UNA FILA POR MONEDA Y NUNCA UNA SUMA, que es la regla de toda la app.
   lineas.push(fila(["Capital en inventario", "Moneda", "Importe"]));
-  for (const d of datos.capitalPorMoneda) lineas.push(fila(["", d.currency, importe(d.amount)]));
+  for (const d of datos.capitalPorMoneda) lineas.push(fila(["", d.currency, importe(d.amount, d.currency)]));
   lineas.push(fila([]));
   lineas.push(fila(["Ventas proyectadas", "Moneda", "Importe"]));
-  for (const d of datos.ventasProyectadas) lineas.push(fila(["", d.currency, importe(d.amount)]));
+  for (const d of datos.ventasProyectadas) lineas.push(fila(["", d.currency, importe(d.amount, d.currency)]));
   lineas.push(fila([]));
 
   lineas.push(fila(["Producto", "Estado", "Cantidad", "Ganancia del periodo", "Moneda"]));
@@ -127,7 +127,7 @@ export async function exportarInventario({
         p.nombre,
         estado(p, datos.umbral),
         p.cantidad == null ? "" : p.cantidad,
-        p.ganancia ? importe(p.ganancia.amount) : "",
+        p.ganancia ? importe(p.ganancia.amount, p.ganancia.currency) : "",
         p.ganancia ? p.ganancia.currency : "",
       ]),
     );
@@ -167,7 +167,7 @@ export async function exportarProveedores({
     // VACÍO Y NO CERO cuando no hay margen, igual que el «—» de la pantalla:
     // un 0 en una celda de Excel se suma y se promedia, y diría que ese
     // proveedor vende sin ganar nada.
-    lineas.push(fila([p.nombre, p.productos, p.margenPct == null ? "" : importe(p.margenPct)]));
+    lineas.push(fila([p.nombre, p.productos, p.margenPct == null ? "" : decimal(p.margenPct)]));
   }
 
   return { csv: documento(lineas), nombre: "proveedores", filas: filas_.length };

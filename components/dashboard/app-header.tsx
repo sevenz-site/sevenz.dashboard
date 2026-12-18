@@ -124,6 +124,8 @@ export function AppHeader({ children }: { children: React.ReactNode }) {
     // avisa: un `[^/]+` casaría también con `/productos/ordenes`.
     isProductDetailRoute(pathname) ||
     pathname === "/productos/nuevo" ||
+    // «Crear con AI» (2026-12-13): its own back row, written here BEFORE the screen.
+    pathname === "/productos/crear-con-ai" ||
     /^\/productos\/[^/]+\/editar$/.test(pathname);
 
   // Screens that do not need this bar on a phone, for either of two reasons:

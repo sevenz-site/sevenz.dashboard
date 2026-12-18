@@ -198,6 +198,7 @@ export function MovementDeletionDialog({
                 // A DELETED FIADO IS OUT OF THE LEDGER'S QUEUE, so nothing says what it had paid:
                 // the table describes what was agreed, as it did before `pagado` was required.
                 pagado={0}
+                currency={currency ?? null}
                 formatearMonto={enSuMoneda}
               />
             ) : null}

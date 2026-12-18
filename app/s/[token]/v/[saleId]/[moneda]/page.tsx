@@ -18,7 +18,7 @@ import { alDiaDelPago, formatBs } from "@/lib/exchange-rate/format";
 import { Fecha } from "@/components/fecha";
 import { formatLedgerAmount, type LedgerDisplay } from "@/lib/exchange-rate/movement-display";
 import type { SharedVentaDeContado } from "@/components/public/movement-history-list";
-import type { SaleLineRow } from "@/lib/sale-lines";
+import { bolivaresTecleadosDe, type SaleLineRow } from "@/lib/sale-lines";
 import { layawayDeliveredLabel } from "@/lib/layaways/naming";
 import type { ExchangeRateMode, LedgerCurrency, MovementCurrencyCode } from "@/lib/types";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
@@ -138,6 +138,8 @@ export default async function VentaDeContadoDelClientePage({
     // que añade este campo al JSON de `get_shared_balance`. Mientras
     // tanto el cuadrado dibuja su hueco: no hay error ni imagen rota.
     photoPath: l.photo_path ?? null,
+    // Migration 271: the bolívares typed for a sale with no product. `undefined` until it runs.
+    entryBs: bolivaresTecleadosDe(l),
   }));
 
   const total = Number(venta.amount);

@@ -20,7 +20,10 @@ function addDays(isoDay: string, n: number): string {
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 }
 
-const cents = (n: number) => Math.round(n * 100);
+// The currency's smallest unit per whole: 1000 for dollars and euros (3 decimals), 100 for pesos.
+// Owner's decision of 2026-12-17; the same answer as `moneyDecimals` (lib/money/decimals.ts),
+// written out because this file has no imports. It was a flat 100 (cents) until then.
+const unitsPerWhole = (currency: string) => (currency === "USD" || currency === "EUR" ? 1000 : 100);
 
 export function layawayInstallments({
   today,
@@ -38,7 +41,8 @@ export function layawayInstallments({
 }): InstallmentRow[] {
   const rows: InstallmentRow[] = [];
   for (const [currency, amount] of Object.entries(remaining)) {
-    const total = cents(amount);
+    const f = unitsPerWhole(currency);
+    const total = Math.round(amount * f);
     if (total <= 0) continue;
     // EDGE: fewer cents than installments ($0,02 in 4). Equal parts of zero would leave rows of
     // $0,00, which the table refuses (amount > 0). So that currency gets one installment per
@@ -53,7 +57,7 @@ export function layawayInstallments({
         number: k,
         due_date: addDays(today, k === n ? days : Math.round((days * k) / n)),
         currency,
-        amount: (k === n ? total - base * (n - 1) : base) / 100,
+        amount: (k === n ? total - base * (n - 1) : base) / f,
       });
     }
   }

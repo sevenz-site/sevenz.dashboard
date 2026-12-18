@@ -7,7 +7,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
 import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
-import { formatAmountForInput, marginFromPrice, parseAmount, parseTypedAmount } from "@/lib/products/price";
+import { formatAmountForInput, marginFromPrice, parseMoneyInput, parseTypedAmount } from "@/lib/products/price";
 import { precioDelMargen } from "@/lib/products/margin-price";
 import { cargarProductoParaEditar } from "@/lib/products/datos-del-flujo";
 import type { ProductRow } from "@/lib/products/catalog";
@@ -83,7 +83,13 @@ function cleanSupplier(value: string | null | undefined): string | null {
 // straight into a form field — parsed as 115. The next save would have written
 // 115 into the row: an $11.50 product turned into a $115 one by being opened
 // and saved. Found on 2026-10-10; see `parseAmount` for the rule and the cases.
-const toNumber = parseAmount;
+//
+// AND SINCE 2026-12-17 IT IS `parseMoneyInput`, not `parseAmount`: the form's fields are grouped
+// («1.250,50»), and with dollars and euros at three decimals (owner's decision that day) a typed
+// price of «1,125» is a dollar and twelve and a half cents. `parseAmount` reads a lone separator
+// with three digits as thousands and saved it as 1125. `parseMoneyInput` takes a comma as the
+// decimal, as the field itself shows it, and still reads «11.5» and «1.000.000» as before.
+const toNumber = parseMoneyInput;
 
 // Rejects a path that is not inside the caller's own folder.
 function ownPhotoPath(photoPath: string | null | undefined, userId: string): string | null {

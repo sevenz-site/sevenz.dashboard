@@ -37,6 +37,7 @@ import { formatBs } from "@/lib/exchange-rate/format";
 import { layawayWords } from "@/lib/layaways/naming";
 import { retentionPhrase } from "@/lib/layaways/retention-phrase";
 import { percentLabel } from "@/lib/layaways/percent";
+import { roundMoney } from "@/lib/money/decimals";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { dayLabel } from "@/lib/promotions/rules";
@@ -71,8 +72,9 @@ export type ApartadoResumen = {
   }[];
 };
 
-// Cents, the way `crearApartado` adds a layaway up: each line rounded, then the sum.
-const r2 = (n: number) => Math.round(n * 100) / 100;
+// The way `crearApartado` adds a layaway up: each line rounded, then the sum, at the currency's
+// precision (3 decimals for dollars and euros, 2 for pesos: owner's decision of 2026-12-17; it was
+// cents for every currency until then).
 const ORDEN: PriceCurrency[] = ["USD", "EUR", "COP"];
 
 export function ApartadoRegistrado({
@@ -94,7 +96,7 @@ export function ApartadoRegistrado({
   // «Retienes $6,00 (10 %) y €1,50 (10 %)», one function for this screen and the detail.
   // Just set aside: nothing is delivered yet, so what is undelivered is the total.
   const totalDe = (c: PriceCurrency) =>
-    r2(resumen.lineas.filter((l) => l.currency === c).reduce((s, l) => s + r2(l.quantity * l.unitPrice), 0));
+    roundMoney(resumen.lineas.filter((l) => l.currency === c).reduce((s, l) => s + roundMoney(l.quantity * l.unitPrice, c), 0), c);
   const siCancela = retentionPhrase(resumen.retenciones, totalDe, totalDe);
 
   const cuotas = resumen.installments > 1 ? `${resumen.installments} cuotas` : "pago único";
@@ -120,10 +122,10 @@ export function ApartadoRegistrado({
 
       {monedas.map((c) => {
         const lineas = resumen.lineas.filter((l) => l.currency === c);
-        const total = r2(lineas.reduce((s, l) => s + r2(l.quantity * l.unitPrice), 0));
+        const total = roundMoney(lineas.reduce((s, l) => s + roundMoney(l.quantity * l.unitPrice, c), 0), c);
         const pagosDe = resumen.pagos.filter((p) => p.currency === c);
-        const abonado = r2(pagosDe.reduce((s, p) => s + p.amount, 0));
-        const falta = r2(total - abonado);
+        const abonado = roundMoney(pagosDe.reduce((s, p) => s + p.amount, 0), c);
+        const falta = roundMoney(total - abonado, c);
         // The typed bolívares, when the only payment of this currency was typed in bolívares.
         const tecleadoBs =
           pagosDe.length === 1 && pagosDe[0].entryCurrency === "VES" && pagosDe[0].entryAmount != null
@@ -151,10 +153,10 @@ export function ApartadoRegistrado({
                   <span className="flex shrink-0 flex-wrap items-center justify-end gap-1">
                     {l.promoPercent ? <PromoChip percent={l.promoPercent} /> : null}
                     <PromoPrice
-                      before={l.listPrice != null ? formatPriceAmount(r2(l.quantity * l.listPrice), c) : null}
+                      before={l.listPrice != null ? formatPriceAmount(roundMoney(l.quantity * l.listPrice, c), c) : null}
                     >
                       <span className="text-sm font-semibold tabular-nums">
-                        {formatPriceAmount(r2(l.quantity * l.unitPrice), c)}
+                        {formatPriceAmount(roundMoney(l.quantity * l.unitPrice, c), c)}
                       </span>
                     </PromoPrice>
                   </span>

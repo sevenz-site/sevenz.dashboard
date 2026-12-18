@@ -1,5 +1,6 @@
 import type { ExtractedMovement, LedgerCurrency, MovementType } from "@/lib/types";
 import type { ReviewRow } from "@/lib/reconcile";
+import { moneyUnit } from "@/lib/money/decimals";
 
 // ─────────────────────────────────────────────────────────────────────────
 // LA LIBRETA ARRANCA CON UNA DEUDA QUE SEVENZ NO TIENE — CT-12
@@ -48,7 +49,11 @@ import type { ReviewRow } from "@/lib/reconcile";
 // casos no se distinguen con lógica. Lo único que los separa es que quien tiene
 // la foto delante mire — y por eso la pantalla enseña la cifra propuesta JUNTO
 // al primer apunte de la página, no sola.
-const IGUALDAD = 0.01;
+//
+// One unit of the book's currency since the owner's decision of 2026-12-17: 0,001 in dollars and
+// euros, which carry three decimals now, 0,01 in pesos (and for a row whose currency is not
+// chosen yet, null, which is what it always was).
+const igualdad = (currency: string | null | undefined): number => moneyUnit(currency);
 
 // Por debajo de esto, `reconcileMovements` ya considera que la fila cuadra, así
 // que proponer un saldo de apertura sería proponer ruido.
@@ -69,7 +74,9 @@ export type AperturaDetectada = {
 type FilaParaDetectar = Pick<
   ReviewRow,
   "read_balance" | "page_balance" | "defines_base" | "amount" | "type" | "description"
->;
+> &
+  // Optional so the callers written before it keep compiling; every row is of the same book.
+  Partial<Pick<ReviewRow, "currency">>;
 
 // El desfase constante de un libro, o `null` si no lo hay.
 //
@@ -86,7 +93,8 @@ export function detectarApertura(filas: FilaParaDetectar[]): AperturaDetectada |
   const desfases = comprobables.map((f) => (f.read_balance as number) - f.page_balance);
   const primero = desfases[0];
   if (Math.abs(primero) < MINIMO) return null;
-  if (desfases.some((d) => Math.abs(d - primero) > IGUALDAD)) return null;
+  const tolerancia = igualdad(comprobables[0].currency);
+  if (desfases.some((d) => Math.abs(d - primero) > tolerancia)) return null;
 
   return { importe: primero, filas: comprobables.length };
 }

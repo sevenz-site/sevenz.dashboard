@@ -65,7 +65,9 @@ function skip(name, why) {
 
 const MARK = "ZZ QA apartado-accion";
 const ids = { clients: [], products: [], layaways: [], promotions: [], sales: [] };
-const r2 = (n) => Math.round(n * 100) / 100;
+// Every amount this suite rounds is in dollars, which carry three decimals since the owner's
+// decision of 2026-12-17. The name stays so the checks below read as before.
+const r2 = (n) => Math.round(n * 1000) / 1000;
 
 // The business's day, as `businessToday` computes it (Venezuela).
 const todayVE = () =>
@@ -436,6 +438,30 @@ try {
         );
       } else {
         check("6i. el tercer apartado se guarda", false, r9.error);
+      }
+
+      // A remainder of thousandths (migration 274, 2026-12-17). With three decimals in dollars,
+      // $0,003 owed is a real debt the screen shows, and delivering leaves it as a fiado. Until 274
+      // `deliver_layaway` still judged with half a cent, so it refused that fiado as `fiado_sobra`
+      // while the app had just asked for it: the delivery failed with nothing wrong on screen.
+      const r10 = await crear(soloZapatos());
+      if (r10.ok) {
+        const id10 = r10.layawayId;
+        const a10 = await call("abonarApartado", { layawayId: id10, currency: "USD", amount: r2(total - 0.003), paymentMethod: "cash" });
+        const lines10 = (await linesOf(id10)).map((l) => l.id);
+        const e10 = a10.ok
+          ? await call("entregarApartado", { layawayId: id10, lineIds: lines10, fiados: [{ currency: "USD", plazoDias: 15, cuotas: 1 }] })
+          : a10;
+        if (e10.ok && e10.saleId) ids.sales.push(e10.saleId);
+        const { data: f10 } = e10.ok ? await admin.from("movements").select("type,amount").eq("sale_id", e10.saleId) : { data: null };
+        const fiado10 = (f10 ?? []).find((m) => m.type === "charge");
+        check(
+          "6j. entregar con $0,003 sin pagar deja un fiado de $0,003 (migración 274)",
+          e10.ok === true && fiado10 != null && Number(fiado10.amount) === 0.003,
+          e10.ok ? JSON.stringify(fiado10) : e10.error,
+        );
+      } else {
+        check("6j. el cuarto apartado se guarda", false, r10.error);
       }
     }
   }

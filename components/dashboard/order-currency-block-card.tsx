@@ -12,6 +12,7 @@ import { formatCantidad } from "@/lib/products/cantidad";
 import { useOrderPromo } from "@/components/dashboard/order-promo-context";
 import { partesDeLaLinea, totalesDeLasPartes } from "@/lib/orders/promo-del-pedido";
 import { PromoChip, PromoPrice } from "@/components/public/promo-price";
+import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 import {
   tieneAlgoQueCobrar,
   type BloqueDeMoneda,
@@ -104,20 +105,23 @@ export function OrderCurrencyBlockCard({
         tier: a.tier,
         promo,
       }),
+      bloque.moneda,
     );
   const pctDeAgregada = (a: (typeof agregadas)[number]) =>
     a.productId && promo?.hoy ? (promo.hoy[a.tier ?? "retail"][a.productId] ?? null) : null;
-  const total =
-    Math.round((bloque.total + agregadas.reduce((s, a) => s + deAgregada(a).cash, 0)) * 100) / 100;
-  const sinDescuento =
-    Math.round(
-      (bloque.lineas.reduce(
-        (s, l) => s + (l.productId ? (sellada(l.id)?.listPrice ?? l.precioUnitario) * l.cantidad : 0),
-        0,
-      ) +
-        agregadas.reduce((s, a) => s + deAgregada(a).list, 0)) *
-        100,
-    ) / 100;
+  // Rounded at the block currency's precision (USD/EUR 3, COP 2, VES 4): owner's decision of
+  // 2026-12-17. A flat 2 here also cut bolívar blocks to céntimos.
+  const total = roundMoney(
+    bloque.total + agregadas.reduce((s, a) => s + deAgregada(a).cash, 0),
+    bloque.moneda,
+  );
+  const sinDescuento = roundMoney(
+    bloque.lineas.reduce(
+      (s, l) => s + (l.productId ? (sellada(l.id)?.listPrice ?? l.precioUnitario) * l.cantidad : 0),
+      0,
+    ) + agregadas.reduce((s, a) => s + deAgregada(a).list, 0),
+    bloque.moneda,
+  );
 
   // `?.amount ?? null`: `priceIn` devuelve null cuando no hay tasa para esa
   // moneda, que en un negocio colombiano es SIEMPRE —no hay bolívares que
@@ -191,7 +195,7 @@ export function OrderCurrencyBlockCard({
             <span className="inline-flex flex-1 flex-wrap items-center justify-end gap-1 tabular-nums">
               {pctDeAgregada(a) && deAgregada(a).list > deAgregada(a).cash ? <PromoChip percent={pctDeAgregada(a)!} /> : null}
               <PromoPrice
-                before={deAgregada(a).list > deAgregada(a).cash + 0.005 ? formatPriceAmount(deAgregada(a).list, bloque.moneda) : null}
+                before={deAgregada(a).list > deAgregada(a).cash + moneyTolerance(bloque.moneda) ? formatPriceAmount(deAgregada(a).list, bloque.moneda) : null}
               >
                 {formatPriceAmount(deAgregada(a).cash, bloque.moneda)}
               </PromoPrice>
@@ -203,7 +207,7 @@ export function OrderCurrencyBlockCard({
       <div className="flex items-start justify-between gap-1 border-t pt-2">
         <span className="text-base font-semibold">Total</span>
         <div className="flex flex-col items-end gap-1">
-          <PromoPrice before={sinDescuento > total + 0.005 ? formatPriceAmount(sinDescuento, bloque.moneda) : null}>
+          <PromoPrice before={sinDescuento > total + moneyTolerance(bloque.moneda) ? formatPriceAmount(sinDescuento, bloque.moneda) : null}>
             <span className="text-base font-semibold tabular-nums">
               {formatPriceAmount(total, bloque.moneda)}
             </span>

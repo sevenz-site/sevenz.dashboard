@@ -44,20 +44,21 @@ export function ClientActionsRow({
 }) {
   return (
     <div className={cn("flex gap-2", className)}>
-      {/* «AGREGAR ABONO» OPENS ITS OWN SCREEN. The owner's decision of
+      {/* «Abonar» since 2026-12-17 (owner: «botón "Agregar abono" cambiar por "Abonar"»).
+          «AGREGAR ABONO» OPENS ITS OWN SCREEN. The owner's decision of
           2026-10-19: a payment is ALWAYS aimed at one specific charge, so
           recording it starts by picking which — screen 1/3, `/abonos/nuevo`. */}
       {puedeAbonar ? (
         <Button size="sm" variant="outline" className="flex-1" asChild>
           <Link href={hrefAbono}>
             <Plus className="size-4" />
-            Agregar abono
+            Abonar
           </Link>
         </Button>
       ) : (
         <Button size="sm" variant="outline" className="flex-1" disabled>
           <Plus className="size-4" />
-          Agregar abono
+          Abonar
         </Button>
       )}
       {/* «VENTA O FIADO» OPENS THE WIZARD. The owner's decision of 2026-10-18:
@@ -71,7 +72,11 @@ export function ClientActionsRow({
       <Button size="sm" className="flex-1" asChild>
         <Link href={hrefVentaOFiado}>
           <Plus className="size-4" />
-          Venta o fiado
+          {/* «Vender» since 2026-12-17 (owner: «"Venta" por "Vender"»), a verb like «Abonar»
+              beside it; earlier that day it had become «Venta» from «Venta o fiado». The
+              «Registrar» sheet keeps «Venta». A fiado is still made here: it is a sale whose
+              payment says «Fiado o crédito». */}
+          Vender
         </Link>
       </Button>
     </div>

@@ -1,12 +1,14 @@
 import type { EntryPoint, FlowContext, Money, PaymentForm } from "./events";
+import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 
 // The pure half of the transaction events: no database, no request, so
 // `qa/eventos-montos.mjs` can run every case without a server.
 
-// Half a cent, the same tolerance the money actions use.
-const TOLERANCE = 0.005;
-
-const round2 = (n: number) => Math.round(n * 100) / 100;
+// Half a unit of the amount's own currency, the same tolerance the money actions use: 0.0005
+// in dollars and euros since the owner's decision of 2026-12-17 (three decimals), half a cent in
+// pesos. A Colombian book arrives as `null` (movements) or `'COP'` (sale_lines); both read as
+// pesos in `moneyTolerance`.
+const tolerance = (currency: string | null | undefined) => moneyTolerance(currency);
 
 // A Colombian book is `null` in `movements` and `'COP'` in `sale_lines`. Both
 // have to land on the same key, or a Colombian sale reports its total in one
@@ -27,7 +29,8 @@ export function moneyProps<P extends string>(
   };
   for (const [currency, amount] of amounts) {
     const key = `${prefix}_${currencyKey(currency)}`;
-    out[key] = round2((out[key] ?? 0) + amount);
+    // At the currency's precision (three decimals in dollars and euros, 2026-12-17).
+    out[key] = roundMoney((out[key] ?? 0) + amount, currency ?? null);
   }
   return out as Money<P>;
 }
@@ -50,8 +53,9 @@ export function paymentForm(input: {
     const collected = input.collected.get(currency) ?? 0;
     const owed = input.owed.get(currency) ?? 0;
     const total = input.totals.get(currency) ?? 0;
-    if (owed > TOLERANCE) forms.add(collected > TOLERANCE ? "partial" : "fiado");
-    else if (total - collected > TOLERANCE) forms.add("saldo");
+    const t = tolerance(currency);
+    if (owed > t) forms.add(collected > t ? "partial" : "fiado");
+    else if (total - collected > t) forms.add("saldo");
     else forms.add("cash");
   }
   if (forms.size === 1) return [...forms][0];
@@ -68,7 +72,7 @@ export function settlesDebt(
     const owed = open
       .filter((o) => currencyKey(o.currency) === currencyKey(book))
       .reduce((sum, o) => sum + Number(o.pending ?? 0), 0);
-    if (owed - amount > TOLERANCE) return false;
+    if (owed - amount > tolerance(book)) return false;
   }
   return paid.size > 0;
 }

@@ -8,6 +8,7 @@ import { getOwnerRateContext } from "@/lib/exchange-rate/owner-rate";
 import type { ClientSummaryAll } from "@/lib/types";
 import { PapeleraApartados, type ApartadoEnPapelera } from "@/components/dashboard/papelera-apartados";
 import type { PriceCurrency } from "@/lib/products/price";
+import { roundMoney } from "@/lib/money/decimals";
 import { requirePageContext } from "@/lib/auth/session-context";
 
 export default async function PapeleraPage() {
@@ -112,13 +113,14 @@ async function trashedLayaways(
     for (const l of mias) {
       const c = l.currency as PriceCurrency;
       const t = totales.get(c) ?? { total: 0, paid: 0 };
-      t.total = Math.round((t.total + Number(l.quantity) * Number(l.unit_price)) * 100) / 100;
+      // At the line currency's precision (owner's decision of 2026-12-17: $ and € keep three).
+      t.total = roundMoney(t.total + Number(l.quantity) * Number(l.unit_price), c);
       totales.set(c, t);
     }
     for (const p of (pagos ?? []).filter((p) => p.layaway_id === f.id)) {
       const c = p.currency as PriceCurrency;
       const t = totales.get(c) ?? { total: 0, paid: 0 };
-      t.paid = Math.round((t.paid + Number(p.amount)) * 100) / 100;
+      t.paid = roundMoney(t.paid + Number(p.amount), c);
       totales.set(c, t);
     }
     const cliente = f.clients as unknown as { name: string } | null;

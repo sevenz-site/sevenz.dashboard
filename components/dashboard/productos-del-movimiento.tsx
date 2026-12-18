@@ -2,6 +2,7 @@ import type { SaleLineRow } from "@/lib/sale-lines";
 import { ProductoMasMenu, type ReturnMenuContext } from "@/components/dashboard/producto-mas-menu";
 import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 import { FotoDeLaLinea, type ProductoDeLaLinea } from "@/components/dashboard/foto-de-la-linea";
+import { formatBs } from "@/lib/exchange-rate/format";
 
 // LO QUE LE COSTÓ AL NEGOCIO UNA LÍNEA, Y LO QUE LE DEJÓ.
 //
@@ -149,11 +150,25 @@ export function ProductosDelMovimiento({
                   the unit price before it, as the sale froze them (migration 231). Both faces
                   draw this component, so the owner and the customer read the same line. */}
               {p.promoPercent ? <PromoChip percent={p.promoPercent} /> : null}
-              <PromoPrice before={p.listPrice != null && p.promoPercent ? formatearMonto(p.listPrice) : null}>
-                <span className="text-sm leading-5 tabular-nums">
-                  {p.quantity} × {formatearMonto(p.unitPrice)}
-                </span>
-              </PromoPrice>
+              {(() => {
+                const precio = (
+                  <PromoPrice before={p.listPrice != null && p.promoPercent ? formatearMonto(p.listPrice) : null}>
+                    <span className="text-sm leading-5 tabular-nums">
+                      {p.quantity} × {formatearMonto(p.unitPrice)}
+                    </span>
+                  </PromoPrice>
+                );
+                // TYPED IN BOLÍVARES (migration 271, 2026-12-17): the figure the shopkeeper wrote,
+                // under the ledger's, as typed and without «hoy» (CLAUDE.md, «SIEMPRE MANDA EL
+                // MONTO QUE TECLEÓ»). Both faces draw this component, so the client reads it too.
+                if (p.entryBs == null) return precio;
+                return (
+                  <span className="flex flex-col items-end">
+                    {precio}
+                    <span className="text-xs leading-4 text-muted-foreground tabular-nums">{formatBs(p.entryBs)}</span>
+                  </span>
+                );
+              })()}
               {devolucion && p.id && (p.devuelto ?? 0) < p.quantity ? (
                 <ProductoMasMenu line={p} context={devolucion} />
               ) : null}

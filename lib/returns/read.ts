@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { lineaDelLibro, type SaleLineRow } from "@/lib/sale-lines";
+import { bolivaresTecleadosDe, lineaDelLibro, type SaleLineRow } from "@/lib/sale-lines";
 import type { LedgerCurrency } from "@/lib/types";
 import type { OtherFiado } from "@/lib/returns/options";
 
@@ -177,29 +177,24 @@ export async function lineasDe(
   opciones: { conCosto?: boolean; todasLasMonedas?: boolean } = {},
 ): Promise<SaleLineRow[]> {
   if (!saleId) return [];
-  const { data } = await supabase
+  // THE TYPED BOLÍVARES (migration 271) ARE ASKED FOR FIRST, and without them if the column does
+  // not exist yet: every transaction card goes through here, and a missing column would empty
+  // all of them, in a database where 271 has not run, not only the sales typed in bolívares.
+  // Two literal strings, for the reason above.
+  const conTecleado = await supabase
     .from("sale_lines")
-    // `id` AND THE SHELF, for the «⋮» of each product (migration 185).
-    // `list_price` and `promo_percent` (migration 231): the struck price and chip of the line.
-    // `product_id` and the photo (2026-12-10): the square to the left of the name, and what
-    // the sheet opens. The photo travels to BOTH faces; `unit_cost` only when asked for.
-    // UNA SOLA CADENA LITERAL, Y EL COSTO SE DESCARTA AL DEVOLVER, NO AQUÍ.
-    //
-    // El parser de tipos de supabase-js lee esta cadena en tiempo de
-    // compilación: interpolada con `${}` --o incluso un ternario de dos
-    // literales, que le llega como unión-- se convierte en `ParserError`. Eso
-    // deja `data` sin tipo y, de paso, APAGA los errores de todo lo que lo
-    // lea: así `photo_path` y la moneda del libro pasaron un `tsc` limpio
-    // estando mal. Encontrado el 2026-12-10.
-    //
-    // Así que `unit_cost` se pide siempre y la que decide es la salida: sin
-    // `conCosto` no entra en el objeto devuelto, y lo devuelto es lo único
-    // que viaja en la carga RSC a la cara del cliente. La garantía no se
-    // pierde -- cambia de sitio, del `select` al `return`.
     .select(
-      "id, name, quantity, unit_price, currency, list_price, promo_percent, product_id, unit_cost, products(stock_opening, photo_path)",
+      "id, name, quantity, unit_price, currency, list_price, promo_percent, product_id, unit_cost, entry_currency, entry_amount, products(stock_opening, photo_path)",
     )
     .eq("sale_id", saleId);
+  const { data } = conTecleado.error
+    ? await supabase
+        .from("sale_lines")
+        .select(
+          "id, name, quantity, unit_price, currency, list_price, promo_percent, product_id, unit_cost, products(stock_opening, photo_path)",
+        )
+        .eq("sale_id", saleId)
+    : conTecleado;
   // NORMALISED: `sale_lines` spells the Colombian book 'COP' and `movements`
   // spells it NULL, so comparing the raw columns found no line at all for a
   // Colombian fiado, which the «⋮» depends on. The rule lives in
@@ -236,5 +231,7 @@ export async function lineasDe(
           ? null
           : Number((l as { unit_cost?: number | string | null }).unit_cost))
       : undefined,
+    // Migration 271: the bolívares typed for a sale with no product, shown as typed.
+    entryBs: bolivaresTecleadosDe(l as { entry_currency?: string | null; entry_amount?: number | string | null }),
   }));
 }

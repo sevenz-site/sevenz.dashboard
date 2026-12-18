@@ -26,6 +26,8 @@
 // anterior nombraba una tabla que ya no existe, y un módulo que miente sobre
 // dónde vive el dato es la clase de pista falsa que cuesta una tarde.
 
+import { roundMoney } from "@/lib/money/decimals";
+
 export type LineaDeProducto = {
   // null = a product the shopkeeper typed on the spot and that does not exist
   // yet. The server creates it when the movement is saved.
@@ -47,9 +49,17 @@ export type LineaDeProducto = {
 // type, so the same function serves the line being typed into the form and the
 // line already stored. Two functions adding up the same thing is exactly the
 // duplication this one exists to prevent.
-export function totalDeLineas(lineas: { quantity: number; unitPrice: number }[]): number {
+//
+// THE CURRENCY DECIDES THE PRECISION since the owner's decision of 2026-12-17: dollars and euros
+// keep three decimals, pesos two (`roundMoney`). Optional because its only caller,
+// `movement-products-field.tsx`, receives a formatter and not the currency; without one it
+// rounds to two, as it always did, rather than guess.
+export function totalDeLineas(
+  lineas: { quantity: number; unitPrice: number }[],
+  currency?: string | null,
+): number {
   const total = lineas.reduce((acc, l) => acc + l.quantity * l.unitPrice, 0);
-  return Math.round(total * 100) / 100;
+  return currency === undefined ? Math.round(total * 100) / 100 : roundMoney(total, currency);
 }
 
 // UNA LÍNEA YA GUARDADA, tal como la pinta la ficha del movimiento. Es la
@@ -111,7 +121,23 @@ export type SaleLineRow = {
    * venta es anterior a las migraciones `194`/`195` y no congeló nada.
    */
   unitCost?: number | null;
+  /**
+   * `sale_lines.entry_amount` when `entry_currency` is `'VES'` (migration 271): the bolívares the
+   * shopkeeper typed for a sale with no product (2026-12-17). Shown as typed, without «hoy», next
+   * to the ledger figure. BOTH FACES: the owner's and the client's link (owner's answer that day).
+   */
+  entryBs?: number | null;
 };
+
+/** The typed bolívares of a line row, from either face's JSON; null when it has none. */
+export function bolivaresTecleadosDe(l: {
+  entry_currency?: string | null;
+  entry_amount?: number | string | null;
+}): number | null {
+  if (l.entry_currency !== "VES" || l.entry_amount == null) return null;
+  const n = Number(l.entry_amount);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
 
 // WHICH LINES OF A SALE BELONG TO ONE BOOK. A sale can be paid in two currencies: the
 // dollar lines cash, the euro lines on credit. A fiado is one book of that sale, so it is

@@ -8,6 +8,7 @@ import { X } from "lucide-react";
 import { ClientResultList, CLIENT_RESULT_LIMIT } from "@/components/dashboard/client-result-list";
 import { SearchField } from "@/components/dashboard/client-search-sheet";
 import { foldForSearch } from "@/lib/search/fold";
+import { forgivingFilter } from "@/lib/search/forgiving";
 import { matchesClientDocument } from "@/lib/search/document";
 
 // THE TWO CONTROLS OF /reportes, and both of them live in the URL.
@@ -192,7 +193,16 @@ export function ReportesEntitySearch({
   const [focused, setFocused] = useState(false);
 
   const q = foldForSearch(query.trim());
-  const results = q === "" ? [] : items.filter((i) => foldForSearch(i.nombre).includes(q)).slice(0, RESULTADOS);
+  // PRODUCTS FORGIVE TYPOS since 2026-12-17 (owner's «Sí, a todos» for the product search
+  // boxes, `lib/search/forgiving.ts`). Suppliers keep the old rule: the request was about
+  // products, and a supplier list is short and typed by the shopkeeper himself.
+  const results =
+    q === ""
+      ? []
+      : (clave === "producto"
+          ? forgivingFilter(query, items, (i) => i.nombre)
+          : items.filter((i) => foldForSearch(i.nombre).includes(q))
+        ).slice(0, RESULTADOS);
 
   useSearchEvent("reports", query, results.length);
 

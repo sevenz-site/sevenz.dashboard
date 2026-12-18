@@ -99,15 +99,15 @@ check("4b. cinco variables en el orden que aprobó Meta, y sin componente de bot
   nombres.join(", "));
 const val = (plan, n) => plan.params?.find((p) => p.nombre === n)?.texto;
 check("4c. textos: mes, ventas y ganancia por moneda, líneas sin costo",
-  val(p1, "month_name") === "octubre" && val(p1, "sales_summary") === "2 ventas por $340,00 y 1 venta por €50,00"
-    && val(p1, "profit_summary") === "$120,00 y €35,00" && val(p1, "lines_without_cost") === "0",
+  val(p1, "month_name") === "octubre" && val(p1, "sales_summary") === "2 ventas por $340,000 y 1 venta por €50,000"
+    && val(p1, "profit_summary") === "$120,000 y €35,000" && val(p1, "lines_without_cost") === "0",
   `${val(p1, "sales_summary")} · ${val(p1, "profit_summary")}`);
 const pierde = monthlyClosePlan(callado, thursdayPlan(callado), ctx({ cierre: perdida }));
 const sinEuroDeCosto = monthlyClosePlan(callado, thursdayPlan(callado), ctx({ cierre: soloUsdConCosto }));
-check("4e. ese libro sale en ventas pero no en la ganancia: nada de «€0,00»",
-  val(sinEuroDeCosto, "sales_summary") === "4 ventas por $40,00 y 1 venta por €10,00" && val(sinEuroDeCosto, "profit_summary") === "$16,00",
+check("4e. ese libro sale en ventas pero no en la ganancia: nada de «€0,000»",
+  val(sinEuroDeCosto, "sales_summary") === "4 ventas por $40,000 y 1 venta por €10,000" && val(sinEuroDeCosto, "profit_summary") === "$16,000",
   `${val(sinEuroDeCosto, "sales_summary")} · ${val(sinEuroDeCosto, "profit_summary")}`);
-check("4d. una pérdida conserva el signo delante del símbolo", val(pierde, "profit_summary") === "-$12,50", val(pierde, "profit_summary"));
+check("4d. una pérdida conserva el signo delante del símbolo", val(pierde, "profit_summary") === "-$12,500", val(pierde, "profit_summary"));
 
 const conDeudoresPlan = thursdayPlan(conDeudores);
 check("5a. primer jueves (día 3) con deudores: espera al siguiente",

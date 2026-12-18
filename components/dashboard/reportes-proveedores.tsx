@@ -7,6 +7,8 @@ import { ReportesProductosSheet } from "@/components/dashboard/reportes-producto
 import { formatPercent } from "@/lib/products/price";
 import { cn } from "@/lib/utils";
 import type { ProveedorEnReporte } from "@/lib/reports/proveedores";
+import { supplierKeyOf, type SupplierDetails } from "@/lib/reports/supplier-details";
+import { SupplierDetailsCard } from "@/components/dashboard/supplier-details-card";
 
 // ═══════════════════════════════════════════════════════════════════════
 // LA PESTAÑA «PROVEEDORES» — frame `1749:14583`
@@ -45,7 +47,10 @@ export function ReportesProveedores({
   periodoTexto,
   tasas,
   umbral,
+  datos = {},
 }: {
+  /** What the newest invoice read with «Crear con AI» says about each supplier, by `supplierKeyOf`. */
+  datos?: Record<string, SupplierDetails>;
   filas: ProveedorEnReporte[];
   /** «del 29 sep al 28 oct», tal como lo escribe la cabecera de la pantalla. */
   periodoTexto: string;
@@ -94,6 +99,10 @@ export function ReportesProveedores({
             <ReportesProductosSheet
               umbral={umbral}
               titulo={f.nombre}
+              arriba={(() => {
+                const d = f.clave === "__sin__" ? undefined : datos[supplierKeyOf(f.nombre)];
+                return d ? <SupplierDetailsCard d={d} /> : null;
+              })()}
               filas={[]}
               productos={f.lista}
               vacio={{

@@ -14,7 +14,7 @@ export default async function registrarUnAbono(r) {
   await r.sleep(1400);
 
   r.mark("agregar_abono");
-  await r.tap(r.FIND("Agregar abono"));
+  await r.tap(r.FIND("Abonar"));
   const AMOUNT = "document.querySelector('input[placeholder=\"00\"]')";
   await r.server(() => r.waitFor(AMOUNT));
   await r.sleep(1500);

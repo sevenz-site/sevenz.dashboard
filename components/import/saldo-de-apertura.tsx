@@ -1,5 +1,6 @@
 "use client";
 
+import { moneyDecimals } from "@/lib/money/decimals";
 import { useState } from "react";
 import { TriangleAlert, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -202,7 +203,9 @@ function CampoManual({
   // LOS MILES, MIENTRAS SE TECLEA — y aquí el signo importa: este campo acepta
   // un saldo NEGATIVO a propósito, y `formatAmountWhileTyping` aprendió a
   // conservar el menos el 2026-10-24 justamente por este campo.
-  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(valor, onValor);
+  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
+  // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
+  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(valor, onValor, moneyDecimals(currency));
 
   return (
     <div className="flex flex-col gap-1.5">

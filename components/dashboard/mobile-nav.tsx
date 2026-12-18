@@ -11,7 +11,7 @@ import { useUnsavedChangesGuard } from "@/components/unsaved-changes-context";
 import { useRevisionEnCurso } from "@/components/import/revision-en-curso";
 import { RegisterSheet } from "@/components/dashboard/register-sheet";
 import { cn } from "@/lib/utils";
-import { isCatalogBrandingRoute, isProductDetailRoute, isPromotionsRoute } from "@/lib/products/routes";
+import { isCatalogBrandingRoute, isCreateWithAiRoute, isProductDetailRoute, isPromotionsRoute } from "@/lib/products/routes";
 import { useGuardiaDeCuentaPausada } from "@/components/dashboard/cuenta-pausada";
 import { useSearchFocus } from "@/components/dashboard/search-focus-context";
 import { useKeyboardOpen } from "@/hooks/use-keyboard-open";
@@ -322,6 +322,8 @@ function MobileNavBar({ onRegistrar }: { onRegistrar: () => void }) {
     // el flotante «Agregar» se monta encima de «Eliminar» -- el fallo que el
     // comentario de arriba midió en otra pantalla, donde el síntoma era «le di
     // y no hizo nada».
+    // «Crear con AI» (2026-12-13): a step of creating a product, no bar and no floating button.
+    isCreateWithAiRoute(pathname) ||
     isProductDetailRoute(pathname) ||
     // «Personalizar catálogo» (CT-170), since 2026-11-15: «Guardar cambios» sits where
     // this bar would be.

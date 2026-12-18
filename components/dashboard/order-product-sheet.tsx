@@ -23,6 +23,7 @@ import {
   type PriceCurrency,
   type PriceTier,
 } from "@/lib/products/price";
+import { roundMoney } from "@/lib/money/decimals";
 import type { OrderProductRow } from "@/lib/orders/catalog-orders";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { DescriptionText } from "@/components/description-text";
@@ -82,7 +83,8 @@ export function OrderProductSheet({
   rates: BolivarRates | null;
   children: React.ReactNode;
 }) {
-  const totalLinea = Math.round(cantidad * precioUnitario * 100) / 100;
+  // At the line currency's precision (USD/EUR 3, COP 2, VES 4): owner's decision of 2026-12-17.
+  const totalLinea = roundMoney(cantidad * precioUnitario, moneda);
 
   // EL EQUIVALENTE EN BOLÍVARES ES EL DE HOY, y la palabra «hoy» no es
   // decorado: el monto está sellado y su valor en bolívares no, porque la
@@ -307,7 +309,7 @@ export const OrderProductRowButton = forwardRef<
   { nombre, cantidad, precioUnitario, moneda, escalon, fotoPath, precioDeLista = null, porcentaje = null, ...props },
   ref,
 ) {
-  const total = Math.round(cantidad * precioUnitario * 100) / 100;
+  const total = roundMoney(cantidad * precioUnitario, moneda);
   const conDescuento = porcentaje != null && precioDeLista != null;
 
   return (
@@ -357,7 +359,7 @@ export const OrderProductRowButton = forwardRef<
           {conDescuento ? (
             <s className="text-xs text-muted-foreground tabular-nums">
               <span className="sr-only">Antes </span>
-              {formatPriceAmount(Math.round(cantidad * precioDeLista * 100) / 100, moneda)}
+              {formatPriceAmount(roundMoney(cantidad * precioDeLista, moneda), moneda)}
             </s>
           ) : null}
         </span>

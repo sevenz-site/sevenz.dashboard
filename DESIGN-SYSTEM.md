@@ -535,10 +535,20 @@ phone or address is itself visible rather than silently absent.
 
 ## Numbers, dates and money
 
-- Amounts: `Intl.NumberFormat("es-VE", { minimumFractionDigits: 2,
-  maximumFractionDigits: 2 })`. Use **one formatter for every number in a
-  cell** — `toFixed()` beside a formatted number prints an English decimal
-  point next to a Spanish comma.
+- Amounts: through the app's formatters (`formatDisplayCurrency`, `formatBs`,
+  `formatPriceAmount`), never a new `Intl.NumberFormat`. Use **one formatter for
+  every number in a cell** — `toFixed()` beside a formatted number prints an
+  English decimal point next to a Spanish comma.
+- **Decimals by currency, and they live in `lib/money/decimals.ts`**: dollars
+  and euros **3** (`$13,120`, owner's decision of 2026-12-17, «Todo, siempre 3»:
+  typed, stored, rounded and shown, in the owner's and the client's view),
+  bolívares **4** (2026-11-17), pesos and USDT **2**. Round with `roundMoney`,
+  compare with `moneyTolerance`, cap a field with `moneyDecimals`. Never write
+  `Math.round(x * 100) / 100` or `0.005` for money again: that is how seventy
+  places had to be found one by one the day the precision changed.
+- A grouped money field is read with `parseMoneyInput`, never `parseAmount`:
+  `parseAmount` reads «12,345» as twelve thousand, which with three decimals is
+  a typed $12,345 a thousand times too big.
 - The unit goes **on the amount**, not only in the column header: `Bs. 801,18`.
   Without it, a number beside a percentage reads as a second percentage.
 - Dates: `es-VE` (`2 sept. 2026`, shorter than `es-CO`'s `2 de sept de 2026`),
@@ -2427,6 +2437,53 @@ misma medición, y lo que pidió por la tarde fue la barra, no el botón. Son
 dos cosas fijas sobre el mismo borde y se decidieron por separado — que es
 precisamente lo que hizo falta medir una por una para verlas.
 
+## Una elección obligatoria con chips nace vacía y se marca en rojo como un campo
+
+**Regla del dueño, 2026-12-17**, para «¿Cómo paga?» de la venta y del pedido: *«las opciones de
+¿Cómo paga? están todas deseleccionadas por defecto y es obligatorio seleccionar una, sino
+selecciona se marcan en rojo igual a input de método de pago»*.
+
+- **Ningún chip encendido al abrir.** Un chip que ya viene marcado es una decisión que nadie
+  tomó, y un toque en el botón la guarda.
+- **El botón no se deshabilita por eso**: al tocarlo sin elegir, los chips se ponen en rojo con
+  el mismo borde y anillo que un `Select` con `aria-invalid` (`border-destructive ring-3
+  ring-destructive/20`), sale debajo «Selecciona …» en `text-xs text-destructive` con
+  `role="alert"`, y la pantalla sube hasta ellos. Si además falta el método de pago, se marcan
+  los dos a la vez y se sube al primero.
+- **El dibujo es `ChipDePago` con `invalido`.** Nunca se copian sus clases: los dos primeros
+  chips de «¿Cómo paga?» eran una copia, y el rojo habría llegado solo al tercero.
+- **Lo que ya dice cómo se pagó abre elegido**: un pago guardado que se reabre para cambiarlo.
+
+## Toda alerta de validación marca en rojo el campo que la causa
+
+**Regla del dueño, 2026-12-17**, a la segunda vez que lo pidió el mismo día. Primero los chips de
+«¿Cómo paga?» (la sección de arriba); después los precios del producto: *«El input "Precio dólar"
+y/o "Precio euros" debe mostrarse en error cuando se muestra alerta "Debe mostrarse al menos un
+precio al detal", lo mismo cuando queda vacío cuando el precio al mayor no está agregado»*. A la
+segunda: *«sí escríbelo como regla»*.
+
+**La regla**: un aviso de validación nunca sale solo. El campo, chip o control que lo provoca se
+pone en rojo a la vez, y si son varios (los precios de un escalón en dos monedas), todos.
+
+- **El rojo es el de `aria-invalid`**: `Input` y `SelectTrigger` ya lo dibujan (`border-destructive
+  ring-3 ring-destructive/20`) con `aria-invalid={true}`. Un chip usa `ChipDePago` con `invalido`.
+  Nunca se copian esas clases a mano.
+- **El aviso va debajo, con `role="alert"`**, en `text-xs` o `text-sm text-destructive` según la
+  pantalla, y **el cursor o la pantalla van al primer campo marcado**.
+- **El rojo y el aviso se van juntos** en cuanto el campo tiene un valor válido. Un aviso que sigue
+  ahí con el campo ya lleno se lee como que el dato está mal.
+- **El botón no se deshabilita para evitar el aviso**: se deja tocar, y el toque es lo que marca.
+  Un botón gris no dice qué falta.
+
+**Ejemplo**: `producto-flujo.tsx`, paso de precios. `faltaPrecio` guarda el escalón que faltó,
+`PriceRows` pasa `invalido` a cada `PriceRow` de ese escalón, y el aviso y el rojo desaparecen
+cuando `tienePrecio()` vuelve a ser verdad.
+
+**Por qué merece regla propia.** Un aviso sin campo marcado obliga al tendero a buscar a qué se
+refiere, en una pantalla donde suele haber varios campos parecidos (dólar y euro, detal y mayor).
+Y se pierde pantalla a pantalla: cada formulario escribe su aviso a su manera, y el rojo solo llega
+a los que alguien recordó.
+
 ## Todo campo de DINERO agrupa los miles mientras se teclea
 
 **El tendero escribe `1000000` y tiene que leer `1.000.000`.** Pedido por el
@@ -2585,7 +2642,7 @@ sobre el ICU de este Node:
 | `es-ES` | `1.234.567,89 US$` |
 
 Todos cambian el símbolo, lo mueven al final, o las dos cosas. Así que se hace
-con un **formateador de número** (`es-VE`, dos decimales; cuatro en bolívares) y el **símbolo
+con un **formateador de número** (`es-VE`, tres decimales en dólares y euros desde el 2026-12-17; cuatro en bolívares) y el **símbolo
 literal delante** — que es el patrón que `formatBs` lleva documentado desde el
 primer día, por esta misma razón. La ventaja práctica: lo único que cambia
 respecto a lo que había son los separadores; el símbolo y su posición se quedan

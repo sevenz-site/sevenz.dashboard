@@ -1,4 +1,5 @@
 import { roundBs } from "@/lib/exchange-rate/format";
+import { roundMoney } from "@/lib/money/decimals";
 // ONE ABONO, ONE ROW: the lines of a split payment, put back together.
 //
 // Owner's request of 2026-10-30, from a user's comment: an abono of USD 20
@@ -60,8 +61,6 @@ export type PaymentGroup<T> = {
   lines: T[];
 };
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
-
 const ledgerOrder = (a: GroupableMovement, b: GroupableMovement) =>
   a.created_at === b.created_at ? a.id.localeCompare(b.id) : a.created_at.localeCompare(b.created_at);
 
@@ -103,7 +102,12 @@ export function groupPayments<T extends GroupableMovement>(movements: T[]): Paym
     groups.push({
       row: {
         ...last,
-        amount: round2(ordered.reduce((sum, l) => sum + Number(l.amount), 0)),
+        // At the book's precision: every line shares one currency (it is in the key), three
+        // decimals in dollars and euros since the owner's decision of 2026-12-17.
+        amount: roundMoney(
+          ordered.reduce((sum, l) => sum + Number(l.amount), 0),
+          last.currency,
+        ),
         entry_currency: allTypedInBolivars ? "VES" : null,
         entry_amount: allTypedInBolivars
           ? roundBs(ordered.reduce((sum, l) => sum + Number(l.entry_amount), 0))

@@ -18,7 +18,7 @@ const LAST_BTN = (starts) => `js:[...document.querySelectorAll('button')].filter
 
 await go("/dashboard", 4000);
 await click("Registrar", { wait: 1200 });
-await click("Fiado o venta", { wait: 3000 });
+await click("Venta", { wait: 3000 });
 await waitFor("[...document.querySelectorAll('button')].some(b=>b.getAttribute('aria-label')==='Ver Harina de maíz 1 kg'||b.textContent.trim()==='Ver Harina de maíz 1 kg')");
 await click("Ver Harina de maíz 1 kg", { wait: 1500 });
 await click("Agregar $", { scope: DIALOG, wait: 1200 });

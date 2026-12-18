@@ -15,6 +15,8 @@
 // calendar date the screen was showing. 7 days in 2 cuotas falls due 3,5 days in; edited, the
 // untouched row keeps the day it read, not the half day. Nothing on screen moves.
 
+import { splitMoney } from "@/lib/money/decimals";
+
 // Same ceiling as the term (migration 054 and `registrarVenta`): a fiado is agreed within a year.
 export const MAX_CUOTA_DAY = 365;
 
@@ -61,8 +63,10 @@ export function cuotaDaysError(days: readonly number[] | null | undefined, cuota
 }
 
 /** The equal split, the last one absorbing the cent (`calendarioDeCuotas` in `pago-campos.tsx`). */
-export function splitCuotas(amount: number, cuotas: number): number[] {
-  const n = Math.max(1, cuotas);
-  const base = Math.floor((amount / n) * 100) / 100;
-  return Array.from({ length: n }, (_, i) => (i === n - 1 ? Math.round((amount - base * (n - 1)) * 100) / 100 : base));
+//
+// At the currency's precision since the owner's decision of 2026-12-17: three decimals in dollars
+// and euros. `currency` is optional only so the callers written before it keep compiling; left
+// out, it splits to two decimals as it always did.
+export function splitCuotas(amount: number, cuotas: number, currency?: string | null): number[] {
+  return splitMoney(amount, Math.max(1, cuotas), currency);
 }

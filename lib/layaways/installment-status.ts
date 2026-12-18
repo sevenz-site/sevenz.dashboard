@@ -48,8 +48,12 @@ export type InstallmentRowStatus = {
   status: "paid" | "overdue" | "on_time";
 };
 
-const r2 = (n: number) => Math.round(n * 100) / 100;
-const TOLERANCE = 0.005;
+// Per-currency rounding, owner's decision of 2026-12-17: dollars and euros 3 decimals, pesos 2.
+// The same as `layawayRound`/`layawayTolerance` in `./book`, copied because this file has no
+// imports (`qa:cuotas-apartado` loads it with plain Node, no alias or extension hooks).
+const decimalsOf = (c: string) => (c === "USD" || c === "EUR" ? 3 : 2);
+const round = (n: number, c: string) => Math.round(n * 10 ** decimalsOf(c)) / 10 ** decimalsOf(c);
+const toleranceOf = (c: string) => 0.5 / 10 ** decimalsOf(c);
 
 export function installmentStatuses({
   installments,
@@ -65,9 +69,9 @@ export function installmentStatuses({
 }): InstallmentRowStatus[] {
   // 0. What covers each currency's calendar (see the header), never below zero.
   const coveredByCurrency: Record<string, number> = {};
-  for (const i of installments) coveredByCurrency[i.currency] = r2((coveredByCurrency[i.currency] ?? 0) + i.amount);
+  for (const i of installments) coveredByCurrency[i.currency] = round((coveredByCurrency[i.currency] ?? 0) + i.amount, i.currency);
   for (const c of Object.keys(coveredByCurrency)) {
-    coveredByCurrency[c] = Math.max(0, r2(coveredByCurrency[c] - (remainingByCurrency[c] ?? 0)));
+    coveredByCurrency[c] = Math.max(0, round(coveredByCurrency[c] - (remainingByCurrency[c] ?? 0), c));
   }
 
   // 1. Per currency, walk the installments in number order and give each what the money reaches.
@@ -80,11 +84,11 @@ export function installmentStatuses({
     (a, b) => (ORDER.indexOf(a) + 1 || 99) - (ORDER.indexOf(b) + 1 || 99),
   );
   for (const c of currencies) {
-    let left = r2(coveredByCurrency[c] ?? 0);
+    let left = round(coveredByCurrency[c] ?? 0, c);
     for (const i of installments.filter((x) => x.currency === c).sort((a, b) => a.number - b.number)) {
       const taken = Math.min(Math.max(left, 0), i.amount);
-      left = r2(left - taken);
-      missingOf.set(i, r2(i.amount - taken));
+      left = round(left - taken, c);
+      missingOf.set(i, round(i.amount - taken, c));
     }
   }
 
@@ -96,7 +100,7 @@ export function installmentStatuses({
         .filter((i) => i.dueDate === dueDate && i.currency === c)
         .map((i) => ({ currency: c, amount: i.amount, missing: missingOf.get(i) ?? i.amount })),
     );
-    const allPaid = parts.every((p) => p.missing <= TOLERANCE);
+    const allPaid = parts.every((p) => p.missing <= toleranceOf(p.currency));
     return {
       position: k + 1,
       dueDate,

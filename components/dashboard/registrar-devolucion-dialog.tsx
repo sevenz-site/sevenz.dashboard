@@ -19,16 +19,17 @@ import { conHoy } from "@/lib/exchange-rate/format";
 import { formatLedgerAmount, type LedgerDisplay } from "@/lib/exchange-rate/movement-display";
 import { formatCantidad } from "@/lib/products/cantidad";
 import {
-  TOLERANCE,
   choicesOfFiado,
   choicesOfCashSale,
   planOfReturn,
+  returnTolerance,
   returnValue,
   type OtherFiado,
   type ReturnChoice,
 } from "@/lib/returns/options";
 import type { SaleLineRow } from "@/lib/sale-lines";
 import type { LedgerCurrency } from "@/lib/types";
+import { roundMoney } from "@/lib/money/decimals";
 
 // THE POPUP OF A RETURN — one, owner's decision of 2026-11-04: *«sinteticemos todo
 // a una modal»*. Section `1988:16553` for a cash sale, frames `1988:16505` and
@@ -71,6 +72,8 @@ export type ReturnContext = {
   saleMethod?: string | null;
 };
 
+// QUANTITIES ONLY (units returned, units left): money goes through `roundMoney` with the
+// book's currency below, three decimals in dollars and euros (owner's decision of 2026-12-17).
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
 export function RegistrarDevolucionDialog({
@@ -113,31 +116,41 @@ export function RegistrarDevolucionDialog({
   const [faltaMetodo, setFaltaMetodo] = useState(false);
 
   const money = (n: number) => formatLedgerAmount(n, currency, ledger);
-  const value = returnValue(quantity, line.unitPrice, line.devuelto ?? 0, line.devueltoValor ?? 0, context.ceiling);
+  // Money at the book's precision: USD/EUR 3, pesos (null) 2. Owner's decision of 2026-12-17.
+  const roundBook = (n: number) => roundMoney(n, currency);
+  const tolerance = returnTolerance(currency);
+  const value = returnValue(
+    quantity,
+    line.unitPrice,
+    line.devuelto ?? 0,
+    line.devueltoValor ?? 0,
+    context.ceiling,
+    currency,
+  );
   // A sale charged below its lines: the units are worth what is left of it, and
   // the notice says so before anything is pressed. Owner's rule of checking the
   // worst case: being refused here sent him back to writing a false abono.
-  const capped = value < round2(quantity * line.unitPrice) - TOLERANCE;
-  const { own, toFiados, rest } = planOfReturn(value, context.pendingOfFiado, context.otherFiados);
+  const capped = value < roundBook(quantity * line.unitPrice) - tolerance;
+  const { own, toFiados, rest } = planOfReturn(value, context.pendingOfFiado, context.otherFiados, currency);
   const { source } = context;
   const isCash = source.kind === "contado";
   const walkIn = source.kind === "contado" && source.walkIn;
 
   const choices: ReturnChoice[] =
     source.kind === "fiado"
-      ? choicesOfFiado(value, context.pendingOfFiado, context.otherFiados)
+      ? choicesOfFiado(value, context.pendingOfFiado, context.otherFiados, currency)
       : walkIn
         ? [{ kind: "devolver", fiados: [], aFavor: 0, efectivo: value }]
-        : choicesOfCashSale(value, context.otherFiados);
+        : choicesOfCashSale(value, context.otherFiados, currency);
 
   // The book as the card reads it: a saldo a favor is never printed with a minus.
   const book = (n: number) =>
-    n < -TOLERANCE ? `${money(-n).primary} a favor` : money(Math.max(n, 0)).primary;
+    n < -tolerance ? `${money(-n).primary} a favor` : money(Math.max(n, 0)).primary;
   const balance = context.bookBalance;
   const amount = (n: number) => money(n).primary;
   const worth = amount(value);
   // What the saldo adds up to afterwards: a client may already hold one.
-  const saldoAfter = amount(round2(rest + Math.max(-balance, 0)));
+  const saldoAfter = amount(roundBook(rest + Math.max(-balance, 0)));
 
   function buttonLabel(kind: ReturnChoice["kind"]) {
     switch (kind) {
@@ -164,7 +177,7 @@ export function RegistrarDevolucionDialog({
       const lines = [
         `Por cobrar ${book(balance)}`,
         `Total de este fiado ${amount(context.pendingOfFiado)}`,
-        `Este fiado baja a ${amount(round2(context.pendingOfFiado - own))} y por cobrar a ${amount(Math.max(round2(balance - own - toFiados), 0))}`,
+        `Este fiado baja a ${amount(roundBook(context.pendingOfFiado - own))} y por cobrar a ${amount(Math.max(roundBook(balance - own - toFiados), 0))}`,
       ];
       // No frame had these two when the cash button came in: they are the cash
       // sale's, saying «abonos» because that is what falls on a fiado.
@@ -193,11 +206,11 @@ export function RegistrarDevolucionDialog({
       ];
     }
     if (rest <= 0) {
-      return [porCobrar, `Abonar ${worth} a lo que debe, quedaría debiendo ${book(round2(balance - value))}.`, stays];
+      return [porCobrar, `Abonar ${worth} a lo que debe, quedaría debiendo ${book(roundBook(balance - value))}.`, stays];
     }
     return [
       porCobrar,
-      `Abonar ${amount(toFiados)} y devolver ${amount(rest)} por cobrar queda en ${book(round2(balance - toFiados))}`,
+      `Abonar ${amount(toFiados)} y devolver ${amount(rest)} por cobrar queda en ${book(roundBook(balance - toFiados))}`,
       `Abonar ${amount(toFiados)} y dejar a favor ${amount(rest)} al cliente le quedan disponibles ${amount(rest)} para otra compra.`,
       stays,
     ];
