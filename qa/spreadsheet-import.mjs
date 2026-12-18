@@ -9,7 +9,7 @@
 
 import { readFileSync } from "node:fs";
 import { readSpreadsheet, SheetError, MAX_SHEET_ROWS } from "../lib/products/spreadsheet-read.ts";
-import { decimalStyle, existingIndex, priceWithMargin, readNumber, readRows, rowState, suggestMapping } from "../lib/products/spreadsheet-import.ts";
+import { columnCurrency, decimalStyle, existingIndex, priceWithMargin, readNumber, readRows, rowState, suggestMapping } from "../lib/products/spreadsheet-import.ts";
 
 const filas = [];
 function check(nombre, pasa, detalle) {
@@ -136,6 +136,17 @@ check("7a. $1 al 30 % son $1,30", priceWithMargin(costo(1, "USD"), 30, "USD", nu
 check("7b. sin costo no hay precio", priceWithMargin(costo(null, "USD"), 30, "USD", rates) === null);
 check("7c. un costo en bolívares necesita la tasa", priceWithMargin(costo(100, "VES"), 30, "USD", null) === null && priceWithMargin(costo(100, "VES"), 30, "USD", rates) === 1.3, priceWithMargin(costo(100, "VES"), 30, "USD", rates));
 check("7d. pesos sin tasa, en su moneda", priceWithMargin(costo(1000, "COP"), 50, "COP", null) === 1500);
+
+// ── 7z. The currency nobody wrote ─────────────────────────────────────────
+{
+  const mudo = csv("Nombre;Precio\nArroz;1,50\nPasta;2,00\n", "EUR");
+  check("7z1. un archivo sin moneda lo dice, aunque la última fuera euros", mudo.m.priceCurrency === "EUR" && mudo.m.priceCurrencyKnown === false, mudo.m);
+  check("7z2. con «Precio $» la moneda es del archivo, no la última usada", (({ m }) => m.priceCurrency === "USD" && m.priceCurrencyKnown)(csv("Nombre;Precio $\nArroz;1,50\n", "EUR")));
+  check("7z3. con «€» en las celdas también se sabe", (({ m }) => m.priceCurrency === "EUR" && m.priceCurrencyKnown)(csv("Nombre;Precio\nArroz;€ 1,50\n")));
+  const sinTitulos = csv("Arroz;€ 1,50\nPasta;€ 2,00\n").sheet;
+  check("7z4. una columna elegida a mano dice su moneda", columnCurrency(sinTitulos.rows, -1, 1, "USD") === "EUR" && columnCurrency(sinTitulos.rows, -1, 0, "USD") === undefined);
+  check("7z5. «Notes» es la descripción", csv("Product;Price;Notes\nCable;3.50;Un metro\n").products[0].description === "Un metro");
+}
 
 // ── 8. Files that cannot be read say what to do ─────────────────────────
 check("8a. un .xls antiguo o con contraseña", fails(Uint8Array.from([0xd0, 0xcf, 0x11, 0xe0, 1, 2]))?.includes(".xlsx"));

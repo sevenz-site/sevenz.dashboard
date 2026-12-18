@@ -54,6 +54,10 @@ export type Mapping = {
   // The currency of every price and of every cost whose own cell does not show another one.
   priceCurrency: PriceCurrency;
   costCurrency: CostCurrency;
+  // FALSE when nothing in the file says the price's currency and it was filled in with the last one
+  // used. The screen then says so: on 2026-12-18 a list with no currency, loaded right after one in
+  // euros, came out whole in euros with nothing on the way to notice it.
+  priceCurrencyKnown: boolean;
 };
 
 // Title words, already normalised (no accents, lower case). Order matters: the first field that
@@ -67,7 +71,7 @@ const TITLES: [ImportField, RegExp][] = [
   ["category", /\b(categorias?|category|departamento|rubro|linea|familia|grupo)\b/],
   ["name_extra", /\b(tallas?|color(es)?|medidas?|presentacion|tamano|size)\b/],
   ["price", /\b(precios?|pvp|price|venta|valor|detal|p v p|p unitario|ref)\b/],
-  ["description", /\b(descripcion|detalles?|description|observacion(es)?|notas?)\b/],
+  ["description", /\b(descripcion|detalles?|description|observacion(es)?|notas?|notes?)\b/],
   ["name", /\b(nombres?|productos?|articulos?|items?|mercancia|name|product|title)\b/],
 ];
 // «Total», «subtotal», «% ganancia», «precio total»: figures of the file's own sums.
@@ -102,6 +106,20 @@ function currencyShown(s: string, home: PriceCurrency): SheetCurrency | undefine
 function cellCurrency(c: SheetCell | undefined, home: PriceCurrency): SheetCurrency | undefined {
   if (c?.currency) return c.currency === "USD" && home === "COP" ? "COP" : c.currency;
   return typeof c?.value === "string" ? currencyShown(c.value, home) : undefined;
+}
+
+// The currency a column says it is in, by its title or else by most of its cells. Also asked when he
+// picks by hand what a column is: the reader had not looked at it as a price.
+export function columnCurrency(rows: SheetCell[][], headerRow: number, index: number, home: PriceCurrency): SheetCurrency | undefined {
+  if (index < 0) return undefined;
+  const inTitle = headerRow >= 0 ? currencyShown(text(rows[headerRow][index]), home) : undefined;
+  if (inTitle) return inTitle;
+  const counts = new Map<SheetCurrency, number>();
+  for (const r of rows.slice(headerRow + 1)) {
+    const k = cellCurrency(r[index], home);
+    if (k) counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
 }
 
 export function suggestMapping(rows: SheetCell[][], home: PriceCurrency, lastCost: CostCurrency | null = null): Mapping {
@@ -176,18 +194,7 @@ export function suggestMapping(rows: SheetCell[][], home: PriceCurrency, lastCos
     });
   }
 
-  const currencyOf = (f: ImportField): SheetCurrency | undefined => {
-    const i = fields.indexOf(f);
-    if (i < 0) return undefined;
-    const inTitle = currencyShown(titles[i], home);
-    if (inTitle) return inTitle;
-    const counts = new Map<SheetCurrency, number>();
-    for (const c of column(i)) {
-      const k = cellCurrency(c, home);
-      if (k) counts.set(k, (counts.get(k) ?? 0) + 1);
-    }
-    return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
-  };
+  const currencyOf = (f: ImportField) => columnCurrency(rows, headerRow, fields.indexOf(f), home);
   const price = currencyOf("price") ?? currencyOf("wholesale");
   return {
     headerRow,
@@ -195,6 +202,7 @@ export function suggestMapping(rows: SheetCell[][], home: PriceCurrency, lastCos
     // A price list in bolívares stays marked as bolívares: the screen explains that Sevenz prices
     // are in dollars or euros. Calling it dollars would sell a Bs. 900 flour at $900.
     priceCurrency: price ?? home,
+    priceCurrencyKnown: price != null,
     costCurrency: currencyOf("cost") ?? price ?? (lastCost && lastCost !== "OTHER" ? lastCost : home),
   };
 }

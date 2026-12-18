@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useState, useTransition } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { FileSpreadsheet, Loader2, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,7 @@ import { Note, qty } from "@/components/spreadsheet-import/import-row-card";
 import { useSpreadsheetImport } from "@/components/spreadsheet-import/spreadsheet-import-provider";
 import type { SpreadsheetResponse } from "@/app/api/read-spreadsheet/route";
 import { currencyName, type BolivarRates, type CostCurrency, type PriceCurrency } from "@/lib/products/price";
-import { FIELD_LABEL, FIELD_ORDER, readRows, suggestMapping, type ExistingProduct, type ImportField, type Mapping } from "@/lib/products/spreadsheet-import";
+import { columnCurrency, FIELD_LABEL, FIELD_ORDER, readRows, suggestMapping, type ExistingProduct, type ImportField, type Mapping } from "@/lib/products/spreadsheet-import";
 import { IMPORT_SHEET_ROUTE } from "@/lib/products/routes";
 import { cn } from "@/lib/utils";
 
@@ -57,6 +57,11 @@ const columnLetter = (i: number): string => (i < 26 ? "" : columnLetter(Math.flo
 export function SpreadsheetImportFlow(props: ImportFlowProps) {
   const step = useSearchParams().get("paso");
   const { state } = useSpreadsheetImport();
+  // THE CATALOGUE IS READ AGAIN WITH EVERY FILE. The page read it when it opened, and the steps never
+  // ask the server for it: on 2026-12-18 the same file loaded twice in a row offered to create its
+  // products again instead of saying «Ya lo tienes». Here and not in the upload step, which unmounts.
+  const router = useRouter();
+  const [checking, startCheck] = useTransition();
   // After a reload the address still names a step and the file is gone: back to the first one.
   if (step === "productos" && state.rows.length > 0) {
     return (
@@ -65,13 +70,13 @@ export function SpreadsheetImportFlow(props: ImportFlowProps) {
       </div>
     );
   }
-  if (step && state.mapping) return <ColumnsStep {...props} mapping={state.mapping} />;
-  return <UploadStep {...props} />;
+  if (step && state.mapping) return <ColumnsStep {...props} mapping={state.mapping} checking={checking} />;
+  return <UploadStep {...props} onLoaded={() => startCheck(() => router.refresh())} />;
 }
 
 // ── 1. THE FILE ───────────────────────────────────────────────────────
 
-function UploadStep({ home, lastCostCurrency }: ImportFlowProps) {
+function UploadStep({ home, lastCostCurrency, onLoaded }: ImportFlowProps & { onLoaded: () => void }) {
   const { state, patch, reset } = useSpreadsheetImport();
   const [reading, setReading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -94,6 +99,7 @@ function UploadStep({ home, lastCostCurrency }: ImportFlowProps) {
       reset();
       patch({ fileName: file.name, sheets: data.sheets, sheetIndex: 0, mapping: suggestMapping(data.sheets[0].rows, home, lastCostCurrency) });
       goTo("columnas");
+      onLoaded();
     } catch {
       setError("No pudimos subir el archivo. Revisa tu conexión e intenta de nuevo.");
     } finally {
@@ -160,7 +166,7 @@ function UploadStep({ home, lastCostCurrency }: ImportFlowProps) {
 
 // ── 2. WHAT EACH COLUMN IS ────────────────────────────────────────────
 
-function ColumnsStep({ home, lastCostCurrency, mapping }: ImportFlowProps & { mapping: Mapping }) {
+function ColumnsStep({ home, lastCostCurrency, mapping, checking }: ImportFlowProps & { mapping: Mapping; checking: boolean }) {
   const { state, patch } = useSpreadsheetImport();
   const sheet = state.sheets[state.sheetIndex];
   const setMapping = (m: Partial<Mapping>) => patch({ mapping: { ...mapping, ...m } });
@@ -180,7 +186,10 @@ function ColumnsStep({ home, lastCostCurrency, mapping }: ImportFlowProps & { ma
 
   function setField(index: number, field: ImportField) {
     // One column per field, except what is added to the name: the new one takes it from the old.
-    setMapping({ fields: mapping.fields.map((f, i) => (i === index ? field : f === field && field !== "name_extra" ? "ignore" : f)) });
+    const fields = mapping.fields.map((f, i): ImportField => (i === index ? field : f === field && field !== "name_extra" ? "ignore" : f));
+    const shown = field === "price" || field === "wholesale" || field === "cost" ? columnCurrency(sheet.rows, mapping.headerRow, index, home) : undefined;
+    if (!shown) return setMapping({ fields });
+    setMapping(field === "cost" ? { fields, costCurrency: shown } : { fields, priceCurrency: shown, priceCurrencyKnown: true });
   }
 
   function review() {
@@ -247,7 +256,12 @@ function ColumnsStep({ home, lastCostCurrency, mapping }: ImportFlowProps & { ma
       </div>
 
       {hasPrice ? (
-        <CurrencyPick id="price-currency" label="Los precios están en" value={mapping.priceCurrency} onChange={(v) => setMapping({ priceCurrency: v })} />
+        <CurrencyPick id="price-currency" label="Los precios están en" value={mapping.priceCurrency} onChange={(v) => setMapping({ priceCurrency: v, priceCurrencyKnown: true })} />
+      ) : null}
+      {hasPrice && !mapping.priceCurrencyKnown ? (
+        <Note>
+          Tu archivo no dice en qué moneda están los precios. Pusimos {currencyName(mapping.priceCurrency)}: cámbiala si no es esa.
+        </Note>
       ) : null}
       {hasPrice && mapping.priceCurrency === "VES" ? (
         <Note>
@@ -273,7 +287,8 @@ function ColumnsStep({ home, lastCostCurrency, mapping }: ImportFlowProps & { ma
       {!hasName ? <Note>Elige cuál columna es el nombre del producto.</Note> : null}
 
       <StickyActions>
-        <Button type="button" className="h-10 w-full text-base font-semibold" disabled={!hasName} onClick={review}>
+        <Button type="button" className="h-10 w-full text-base font-semibold" disabled={!hasName || checking} onClick={review}>
+          {checking ? <Loader2 className="size-4 animate-spin" /> : null}
           Continuar
         </Button>
       </StickyActions>

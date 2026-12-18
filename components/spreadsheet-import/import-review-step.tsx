@@ -75,6 +75,8 @@ export function ImportReviewStep({ catalogue, categories, rates, home, onBack }:
 
   const count = (has: RowView["status"][]) => views.reduce((n, v) => n + (has.includes(v.status) ? 1 : 0), 0);
   const ready = views.filter((v) => v.status === "ready");
+  // Said before creating: a whole list in the wrong currency is hundreds of wrong prices.
+  const readyCurrencies = [...new Set(ready.flatMap(({ row }) => [...(row.price != null ? [row.priceCurrency] : []), ...(row.wholesale != null ? [row.wholesaleCurrency] : [])]))];
   const open = count(["ready", "no_price", "exists", "review"]);
   const created = count(["created"]);
   const active = FILTERS.find((f) => f.key === filter && (f.key === "all" || count(f.has) > 0)) ?? FILTERS[0];
@@ -320,6 +322,7 @@ export function ImportReviewStep({ catalogue, categories, rates, home, onBack }:
             <AlertDialogTitle>¿Crear {plural(ready.length, "producto", "productos")}?</AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="flex flex-col gap-2">
+                <p>Con sus precios en {readyCurrencies.map(currencyName).join(" y ")}.</p>
                 <p>{state.publish ? "Se verán en tu catálogo, en el enlace que compartes." : "Quedarán guardados sin mostrarse en tu catálogo."}</p>
                 {open > ready.length ? <p>{plural(open - ready.length, "producto queda", "productos quedan")} en la lista por revisar.</p> : null}
                 {newCategories.length > 0 ? (
