@@ -203,6 +203,18 @@ check(
   "es la que el cliente acaba de ver en pantalla",
 );
 
+// ── 7b. THE CUSTOMER READS THE SHOPKEEPER'S TOTAL (v0.20.1 checklist) ────
+// Three sweets at $0,125 in a business at two decimals: $0,38 on both sides, $0,375 at three.
+const DULCES = new Map(["menta", "fresa", "coco"].map((id) => [id, { ...CAFE, id, name: id, retail: { price: 0.125, pinned: {}, base: "USD", currencies: ["USD"] } }]));
+const TRES_JUNTOS = [linea("menta", 3)];
+const TRES_LINEAS = [linea("menta", 1), linea("fresa", 1), linea("coco", 1)];
+for (const [dec, total, cada] of [[2, 0.38, 0.13], [3, 0.375, 0.125]]) {
+  const r1 = resumenPorMoneda(TRES_JUNTOS, DULCES, SIN_TASA, dec)[0];
+  const r3 = resumenPorMoneda(TRES_LINEAS, DULCES, SIN_TASA, dec)[0];
+  check(`7b. con ${dec} decimales, 3 caramelos de $0,125: el carrito y la confirmación dicen ${total}`, subtotales(TRES_JUNTOS, DULCES, SIN_TASA, dec)[0].amount === total && r1.total === total && r1.items[0].total === total, `${subtotales(TRES_JUNTOS, DULCES, SIN_TASA, dec)[0].amount} · ${r1.total}`);
+  check(`7c. con ${dec}, en tres líneas: cada una ${cada} y el total sigue en ${total}, como en el pedido del tendero`, subtotales(TRES_LINEAS, DULCES, SIN_TASA, dec)[0].amount === total && r3.total === total && r3.items.every((i) => i.total === cada), `${r3.items.map((i) => i.total).join(" + ")} → ${r3.total}`);
+}
+
 // ── 8. EL RESUMEN AGRUPADO, que se pinta con el carrito ya vacío ─────────
 const resumen = resumenPorMoneda(
   [linea("arroz", 6, "EUR"), linea("cafe", 2, "USD"), linea("arroz2", 1, "USD")],

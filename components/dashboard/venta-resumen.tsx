@@ -1,7 +1,6 @@
 "use client";
 
-import { moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
-import { useUsdEurDecimals } from "@/components/money-decimals";
+import { moneyTolerance } from "@/lib/money/decimals";
 import { track } from "@/lib/mixpanel";
 import Link from "next/link";
 import { Share2 } from "lucide-react";
@@ -64,7 +63,6 @@ export function VentaResumen({
   // migración `147`: entonces no se dibuja nada. Ver `resumenDeVenta`.
   codigo: string | null;
 }) {
-  const usdEur = useUsdEurDecimals();
   // SIN UN SOLO `await` ANTES DE `navigator.share`, y es deliberado: iOS
   // bloquea la hoja cuando la llamada no viene de un gesto, y un `await`
   // rompe esa cadena -- este repo ya perdió así el `wa.me`. Por eso
@@ -80,7 +78,7 @@ export function VentaResumen({
   //   3. El texto -> si el dibujo falla. Un canvas puede no estar disponible,
   //      y quedarse sin compartir nada por eso sería peor que compartir texto.
   function compartir() {
-    const blob = dibujarResumenDeVenta({ comprador, bloques, rates, fecha, codigo }, usdEur);
+    const blob = dibujarResumenDeVenta({ comprador, bloques, rates, fecha, codigo });
 
     if (blob != null) {
       const fichero = new File([blob], "venta-sevenz.png", { type: "image/png" });
@@ -106,7 +104,7 @@ export function VentaResumen({
     }
 
     track("Sale Receipt Shared", { sale_id: saleId, method: "text" });
-    const texto = textoDelResumen(comprador, bloques, codigo, usdEur);
+    const texto = textoDelResumen(comprador, bloques, codigo);
     if (navigator.share) {
       void navigator.share({ text: texto }).catch(() => {});
       return;
@@ -206,7 +204,8 @@ export function VentaResumen({
 
 
 function TarjetaDeMoneda({ bloque, rates }: { bloque: BloqueDelResumen; rates: BolivarRates | null }) {
-  const usdEur = useUsdEurDecimals();
+  // The sale's own decimals, not today's: see `BloqueDelResumen.usdEur`.
+  const { usdEur } = bloque;
   const nombre = NOMBRE_MONEDA[bloque.currency] ?? bloque.currency;
   // Half a unit of the block's currency: $0,0005 since the owner's decision of 2026-12-17.
   const hayDeuda = bloque.debe > moneyTolerance(bloque.currency);
@@ -351,7 +350,7 @@ const NOMBRE_MONEDA: Record<string, string> = {
 function textoDelResumen(
   comprador: CompradorDelResumen | null,
   bloques: BloqueDelResumen[],
-  codigo: string | null, usdEur: UsdEurDecimals,
+  codigo: string | null,
 ): string {
   const lineas = ["Transacción registrada"];
   // También en el respaldo de texto: es el camino que se usa cuando el canvas
@@ -365,6 +364,7 @@ function textoDelResumen(
     );
   }
   for (const b of bloques) {
+    const { usdEur } = b;
     const nombre = NOMBRE_MONEDA[b.currency] ?? b.currency;
     lineas.push("", `Resumen de compra en ${nombre}`);
     for (const l of b.lineas) {

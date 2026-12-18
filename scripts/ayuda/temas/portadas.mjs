@@ -2,9 +2,11 @@
 // /ayuda index. `componer-portadas.py` puts each one inside a phone.
 // The bin cover moves Carmen Linares (demo, no debt) to the bin and RESTORES
 // her, leaving the demo business as it was.
-import { go, click, type, js, sleep, call, openMenu, pick, clearPopups, DIALOG } from "../lib.mjs";
+import { go, click, type, js, sleep, waitFor, call, openMenu, pick, clearPopups, DIALOG } from "../lib.mjs";
 import { M } from "./_m.mjs";
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
+import { createClient } from "@supabase/supabase-js";
 const RAW = fileURLToPath(new URL("../raw-portadas", import.meta.url)).split(String.fromCharCode(92)).join("/");
 const top = (expr, margin = 70) => js(`(()=>{const e=${expr}; if(!e) return false; scrollTo(0, e.getBoundingClientRect().top + scrollY - ${margin}); return true})()`);
 const snap = async (slug) => {
@@ -19,7 +21,8 @@ if (want("registrar-un-fiado")) { await go("/ventas/nueva", 7000); await snap("r
 // v0.13.0. Read only: the amount step, before anything is saved.
 if (want("vender-sin-producto")) {
   await go("/ventas/nueva", 7000);
-  await click("Omitir", { wait: 2500 });
+  // «Omitir» until v0.20.0.
+  await click("Continuar sin producto", { wait: 2500 });
   await type("js:document.querySelector('#venta-monto-USD')", "5", { wait: 800 });
   await type("js:document.querySelector('#venta-descripcion')", "Recarga de teléfono", { wait: 800 });
   await snap("vender-sin-producto");
@@ -46,6 +49,18 @@ if (want("registrar-un-abono")) {
   await type("js:document.querySelector('input[placeholder=\"00\"]')", "4", { wait: 1500 });
   await snap("registrar-un-abono");
 }
+// v0.20.0. Read only: the window that offers the phone notices, on Inicio. Closed with «Ahora
+// no»; «Activar» is never pressed (it would ask the browser for the permission).
+if (want("avisos-en-tu-telefono")) {
+  await go("/dashboard", 5000);
+  await js("sessionStorage.removeItem('sevenz:push-asked-this-session')");
+  await go("/dashboard", 5000);
+  for (let i = 0; i < 40 && !(await js("Boolean(document.querySelector('[role=alertdialog]'))")); i++) await sleep(500);
+  await sleep(1200);
+  await snap("avisos-en-tu-telefono");
+  await js("(()=>{[...document.querySelectorAll('[role=alertdialog] button')].find(b=>b.textContent.trim()==='Ahora no')?.click(); return 1})()");
+  await sleep(1000);
+}
 if (want("atender-un-pedido")) { await go("/productos/ordenes", 5000); await snap("atender-un-pedido"); }
 if (want("compartir-el-link-del-cliente")) { await go(`/s/${M.shareToken}`, 5000); await clearPopups(); await snap("compartir-el-link-del-cliente"); }
 if (want("marcar-una-mala-paga")) { await go("/malas-pagas", 5000); await snap("marcar-una-mala-paga"); }
@@ -60,7 +75,18 @@ if (want("calculadora-de-tasa")) {
   await snap("calculadora-de-tasa");
 }
 if (want("ver-tus-reportes")) { await go("/reportes", 8000); await snap("ver-tus-reportes"); }
-if (want("crear-un-producto")) { await go(`/productos/${M.productos.harina}`, 5000); await snap("crear-un-producto"); }
+// By NAME: the manifest's id for the harina went stale when the product was
+// rebuilt, and the cover came out white with no error (2026-12-18).
+if (want("crear-un-producto")) {
+  const env = Object.fromEntries(readFileSync("../../.env.local", "utf8").split(/\r?\n/).filter((x) => /^[A-Z_]+=/.test(x)).map((x) => [x.slice(0, x.indexOf("=")), x.slice(x.indexOf("=") + 1).trim().replace(/^["']|["']$/g, "")]));
+  if (!env.NEXT_PUBLIC_SUPABASE_URL.includes("vzqppwrwnmlbrxizskdh")) throw new Error("no es dev");
+  const admin = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+  const { data: harina, error } = await admin.from("products").select("id").eq("owner_id", M.ownerId).eq("name", "Harina de maíz 1 kg").single();
+  if (error) throw new Error(`harina: ${error.message}`);
+  await go(`/productos/${harina.id}`, 5000);
+  await waitFor("document.body.innerText.includes('Harina de maíz')");
+  await snap("crear-un-producto");
+}
 if (want("compartir-tu-catalogo")) { await go(`/c/${M.catalogToken}`, 6000); await clearPopups(); await snap("compartir-tu-catalogo"); }
 // Its cover needs the branding saved and then undone, so `temas/personalizar.mjs
 // --finalizar` takes it along with the steps.
@@ -115,6 +141,8 @@ if (want("eliminar-tu-cuenta")) {
 // v0.16.0 (CT-186). Read only: the list, and the detail of its first layaway.
 if (want("abonar-entregar-o-cancelar-un-apartado")) {
   await go("/apartados", 6000);
+  // The layaway made at three decimals, out of the picture only: see apartado-gestion.mjs.
+  await js("[...document.querySelectorAll('main a')].filter(a=>/[$€][\\d.]+,\\d{3}(?!\\d)/.test(a.textContent)).forEach(a=>(a.parentElement.style.display='none')); 1");
   await snap("abonar-entregar-o-cancelar-un-apartado");
 }
 if (want("apartar-un-producto")) {

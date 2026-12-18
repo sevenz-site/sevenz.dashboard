@@ -20,6 +20,10 @@ await shot(S, 1, "js:[...document.querySelectorAll('a')].find(a=>a.textContent.t
 
 await go("/apartados", 5000);
 await waitFor("document.body.innerText.includes('Gustavo Rondón')");
+// v0.20.1: a layaway keeps the decimals it was made with, and the demo has one made at three
+// («$1,987»). Out of the PICTURE only: the guide shows a business at two.
+await js("[...document.querySelectorAll('main a')].filter(a=>/[$€][\\d.]+,\\d{3}(?!\\d)/.test(a.textContent)).forEach(a=>(a.parentElement.style.display='none')); 1");
+await sleep(300);
 await shot(S, 2, "js:[...document.querySelectorAll('main a')].find(a=>a.textContent.includes('Gustavo Rondón'))", { pad: 4 });
 
 await go(DETALLE, 5000);
