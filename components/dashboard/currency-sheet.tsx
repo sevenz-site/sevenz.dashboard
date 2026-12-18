@@ -1,11 +1,13 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { BolivarEquivalent } from "@/components/dashboard/bolivar-equivalent";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ETIQUETA_MONEDA } from "@/components/public/product-detail";
-import { formatPriceAmount, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
+import { roundMoney } from "@/lib/money/decimals";
+import { formatComputedAmount, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
 
 // EN QUÉ MONEDA SE COBRA ESTA LÍNEA — frame `1389:8910`.
 //
@@ -46,6 +48,7 @@ export function CurrencySheet({
   // «Continuar» adds. Without it «Continuar» only closes, as in the cart's «Cambiar moneda».
   onContinuar?: () => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="bottom" className="max-h-[90dvh] overflow-y-auto rounded-t-xl">
@@ -88,8 +91,8 @@ export function CurrencySheet({
                     <span className="truncate text-xs">{ETIQUETA_MONEDA[currency] ?? currency}</span>
                   </span>
                   <span className="flex shrink-0 flex-col items-end text-xs tabular-nums">
-                    {formatPriceAmount(subtotal, currency)}
-                    <BolivarEquivalent amount={subtotal} currency={currency} rates={rates} />
+                    {formatComputedAmount(subtotal, currency, usdEur)}
+                    <BolivarEquivalent amount={roundMoney(subtotal, currency, usdEur)} currency={currency} rates={rates} />
                   </span>
                 </button>
               );

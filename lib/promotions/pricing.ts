@@ -4,8 +4,8 @@
 // decides what is stored. If the two disagree by a cent, the customer sees one figure and
 // the order keeps another; `qa:promociones` compares them.
 //
-// The rounding is the price's own: three decimals in dollars and euros (owner's decision of
-// 2026-12-17), two in pesos, four in bolívares (BS_DECIMALS, owner's decision of 2026-11-17),
+// The rounding is the price's own: two or three decimals in dollars and euros, the business's
+// choice (owner's decision of 2026-12-18), two in pesos, four in bolívares (BS_DECIMALS, owner's decision of 2026-11-17),
 // ordinary half-up like Postgres `round()` on positive numbers. The same table as
 // `moneyDecimals` in lib/money/decimals.ts, written out here because of the rule below.
 //
@@ -62,16 +62,16 @@ export function catalogModeNote(promo: SharedPromotion, layawayGerund = "apartan
   return `Solo ${layawayGerund}`;
 }
 
-function round(amount: number, currency: PromoCurrency): number {
-  // Must match `moneyDecimals` (lib/money/decimals.ts): USD/EUR 3, VES 4, COP 2.
-  const f = currency === "VES" ? 10_000 : currency === "USD" || currency === "EUR" ? 1_000 : 100;
+function round(amount: number, currency: PromoCurrency, usdEur: 2 | 3): number {
+  // Must match `moneyDecimals` (lib/money/decimals.ts): USD/EUR the business's, VES 4, COP 2.
+  const f = currency === "VES" ? 10_000 : currency === "USD" || currency === "EUR" ? 10 ** usdEur : 100;
   return Math.round(amount * f + Number.EPSILON * f) / f;
 }
 
 // The price after `percent`, or the same price when there is none.
-export function applyPromotion(price: number, percent: number | null | undefined, currency: PromoCurrency): number {
+export function applyPromotion(price: number, percent: number | null | undefined, currency: PromoCurrency, usdEur: 2 | 3): number {
   if (percent == null || !(percent > 0)) return price;
-  return round((price * (100 - percent)) / 100, currency);
+  return round((price * (100 - percent)) / 100, currency, usdEur);
 }
 
 // The % a product gets in a tier, read from the shared promotion.

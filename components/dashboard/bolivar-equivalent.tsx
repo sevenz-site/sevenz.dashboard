@@ -1,4 +1,5 @@
 import { conHoy, formatBs } from "@/lib/exchange-rate/format";
+import { DEFAULT_USD_EUR_DECIMALS } from "@/lib/money/decimals";
 import { priceIn, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
 import { cn } from "@/lib/utils";
 
@@ -12,7 +13,10 @@ import { cn } from "@/lib/utils";
 export function bolivarsToday(amount: number, currency: PriceCurrency, rates: BolivarRates | null): number | null {
   if (!rates || (currency !== "USD" && currency !== "EUR")) return null;
   if (!((currency === "EUR" ? rates.eur : rates.usd) > 0)) return null;
-  return priceIn("VES", { amount, currency }, rates).amount;
+  // The decimals argument only rounds a figure in dollars or euros; this one is in bolívares, so
+  // its value changes nothing. The caller passes the amount AS SHOWN: a subtotal already rounded
+  // at the business's decimals, or «$0,38 · Bs. 352,79» would price two different sums.
+  return priceIn("VES", { amount, currency }, rates, DEFAULT_USD_EUR_DECIMALS).amount;
 }
 
 export function BolivarEquivalent({

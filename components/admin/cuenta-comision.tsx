@@ -1,5 +1,7 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { useActionState, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,11 +37,11 @@ import type { AccountCommercial } from "@/lib/admin/kam";
 
 const inicial: AccionState = { error: null, ok: false };
 
-function driftText(d: Drift, c: CommissionRow): string {
+function driftText(d: Drift, c: CommissionRow, usdEur: UsdEurDecimals): string {
   const ending = "No se movió sola: edítala si también cambió lo acordado.";
   return d.kind === "demo"
     ? `La demo de esta cuenta ahora termina el ${formatYmd(d.demoEndsOn)}, y esta comisión empieza el ${formatYmd(c.starts_on)}. ${ending}`
-    : `El precio pactado ahora es ${usd(d.priceUsd)} ${d.periodicity}, y esta comisión se calculó sobre ${usd(c.base_price_usd)} ${c.periodicidad}. ${ending}`;
+    : `El precio pactado ahora es ${usd(d.priceUsd, usdEur)} ${d.periodicity}, y esta comisión se calculó sobre ${usd(c.base_price_usd, usdEur)} ${c.periodicidad}. ${ending}`;
 }
 
 const START_HELP: Record<Proposal["startSource"], string> = {
@@ -52,6 +54,7 @@ const START_HELP: Record<Proposal["startSource"], string> = {
 // «COMISIÓN» ON THE ACCOUNT'S PAGE: frames 2, 3 and 8 to 12 of `2076:738`, approved
 // on 2026-11-07. Every figure comes from `lib/admin/commission.ts`; this file draws.
 export function CuentaComision({ ownerId, data }: { ownerId: string; data: AccountCommercial }) {
+  const usdEur = useUsdEurDecimals();
   const running = data.commissions.find((c) => !c.closed_on) ?? null;
   const closed = data.commissions.filter((c) => c.closed_on);
   const proposal = proposeCommission({
@@ -81,7 +84,7 @@ export function CuentaComision({ ownerId, data }: { ownerId: string; data: Accou
             periodicity: data.periodicidad,
           }).map((d) => (
             <p key={d.kind} className="rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs">
-              {driftText(d, running)}
+              {driftText(d, running, usdEur)}
             </p>
           ))}
           <TarjetaDeComision commission={running} payments={data.account_payments} ownerId={ownerId}>
@@ -127,6 +130,7 @@ function TarjetaDeComision({
   ownerId: string;
   children: React.ReactNode;
 }) {
+  const usdEur = useUsdEurDecimals();
   const f = commissionFigures(c, payments);
   return (
     <div className="flex flex-col gap-4 rounded-lg border p-4">
@@ -138,16 +142,16 @@ function TarjetaDeComision({
         </Grupo>
         <Grupo>
           <Fila nombre="Monto por cobro">
-            {usd(c.amount_usd)} {c.periodicidad}
+            {usd(c.amount_usd, usdEur)} {c.periodicidad}
           </Fila>
           <Fila nombre="Cobros en el periodo">{f.charges}</Fila>
           <Fila nombre="Comisión total al término">
-            <span className="font-medium">{usd(f.totalUsd)}</span>
+            <span className="font-medium">{usd(f.totalUsd, usdEur)}</span>
           </Fila>
         </Grupo>
         <Grupo>
-          <Fila nombre="Generada por pagos del negocio">{usd(f.generatedUsd)}</Fila>
-          <Fila nombre="Pagada al KAM">{usd(f.paidUsd)}</Fila>
+          <Fila nombre="Generada por pagos del negocio">{usd(f.generatedUsd, usdEur)}</Fila>
+          <Fila nombre="Pagada al KAM">{usd(f.paidUsd, usdEur)}</Fila>
           <Saldo pendingUsd={f.pendingUsd} advanceUsd={f.advanceUsd} />
         </Grupo>
       </dl>
@@ -161,13 +165,14 @@ function TarjetaDeComision({
 
 // Pending or advanced, never a negative number under «Pendiente».
 function Saldo({ pendingUsd, advanceUsd }: { pendingUsd: number; advanceUsd: number }) {
+  const usdEur = useUsdEurDecimals();
   return advanceUsd > 0 ? (
     <Fila nombre="Adelantado al KAM">
-      <span className="font-medium">{usd(advanceUsd)}</span>
+      <span className="font-medium">{usd(advanceUsd, usdEur)}</span>
     </Fila>
   ) : (
     <Fila nombre="Pendiente de pagarle">
-      <span className="font-medium">{usd(pendingUsd)}</span>
+      <span className="font-medium">{usd(pendingUsd, usdEur)}</span>
     </Fila>
   );
 }
@@ -181,6 +186,7 @@ function AcuerdoAnterior({
   payments: AccountPayment[];
   ownerId: string;
 }) {
+  const usdEur = useUsdEurDecimals();
   const f = commissionFigures(c, payments);
   return (
     <div className="flex flex-col gap-4 rounded-lg border p-4">
@@ -190,8 +196,8 @@ function AcuerdoAnterior({
           <Fila nombre="Vigente">
             {formatYmd(c.starts_on)} al {formatYmd(effectiveEnd(c))}
           </Fila>
-          <Fila nombre="Comisión total">{usd(f.totalUsd)}</Fila>
-          <Fila nombre="Pagada al KAM">{usd(f.paidUsd)}</Fila>
+          <Fila nombre="Comisión total">{usd(f.totalUsd, usdEur)}</Fila>
+          <Fila nombre="Pagada al KAM">{usd(f.paidUsd, usdEur)}</Fila>
           <Saldo pendingUsd={f.pendingUsd} advanceUsd={f.advanceUsd} />
         </Grupo>
       </dl>
@@ -213,6 +219,7 @@ function GuardarComision({
   proposal: Proposal;
   commission: CommissionRow | null;
 }) {
+  const usdEur = useUsdEurDecimals();
   const formId = useId();
   const [state, action, pending] = useActionState(accionGuardarComision, inicial);
   const [startsOn, setStartsOn] = useState(commission?.starts_on ?? proposal.startsOn);
@@ -265,8 +272,8 @@ function GuardarComision({
           />
           <p className="text-xs text-muted-foreground">
             {proposal.baseSource === "agreed"
-              ? `50% de ${usd(proposal.basePriceUsd)} ${period}.`
-              : `Esta cuenta no tiene precio pactado. Se propone el 50% del precio Pro: ${usd(proposal.basePriceUsd)} ${period}.`}
+              ? `50% de ${usd(proposal.basePriceUsd, usdEur)} ${period}.`
+              : `Esta cuenta no tiene precio pactado. Se propone el 50% del precio Pro: ${usd(proposal.basePriceUsd, usdEur)} ${period}.`}
           </p>
         </div>
         <div className="flex flex-col gap-2">
@@ -277,7 +284,7 @@ function GuardarComision({
         <dl className="rounded-lg border p-3">
           <Fila nombre="Comisión total al término">
             <span className="font-medium">
-              {total === null ? "—" : `${charges} × ${usd(value)} = ${usd(total / 100)}`}
+              {total === null ? "—" : `${charges} × ${usd(value, usdEur)} = ${usd(total / 100, usdEur)}`}
             </span>
           </Fila>
         </dl>
@@ -297,6 +304,7 @@ function PagarKam({
   pendingUsd: number;
   prominent?: boolean;
 }) {
+  const usdEur = useUsdEurDecimals();
   const formId = useId();
   const [state, action, pending] = useActionState(accionPagarKam, inicial);
   const [comprobante, setComprobante] = useComprobante(state);
@@ -309,7 +317,7 @@ function PagarKam({
   return (
     <DialogoDeAccion
       titulo={`Pago a ${commission.kam_name}`}
-      descripcion={`Pendiente de pagarle: ${usd(pendingUsd)}.`}
+      descripcion={`Pendiente de pagarle: ${usd(pendingUsd, usdEur)}.`}
       disparador={
         <Button type="button" size="sm" variant={prominent ? "default" : "outline"}>
           Registrar pago al KAM

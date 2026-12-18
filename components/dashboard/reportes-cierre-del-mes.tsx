@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, CircleDollarSign, Eye, EyeOff, TriangleAlert, Undo2 } from "lucide-react";
 import { IconoDeAbono, IconoDeFiado } from "@/components/dashboard/iconos-de-movimiento";
@@ -7,7 +8,7 @@ import type { Facturacion } from "@/lib/reports/facturacion";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ReportesCierresSheet } from "@/components/dashboard/reportes-cierres-sheet";
 import { cargarCierreDeMes } from "@/app/(app)/reportes/actions";
-import { formatPriceAmount } from "@/lib/products/price";
+import { formatComputedAmount } from "@/lib/products/price";
 import { cn } from "@/lib/utils";
 import { track } from "@/lib/mixpanel";
 import {
@@ -522,6 +523,7 @@ function TotalVendido({
   country: string | null;
   oculto: boolean;
 }) {
+  const usdEur = useUsdEurDecimals();
   const conVentas = ledgersOfCountry(country).filter((l) => Number(porLibro[l]?.ventas ?? 0) > 0);
   if (conVentas.length === 0) {
     const algo = ledgersOfCountry(country).some((l) => conActividad(l, porLibro, desglose));
@@ -533,7 +535,7 @@ function TotalVendido({
         <span key={l} className="flex items-center gap-1.5">
           <CurrencyFlagIcon currency={l} className="size-4 shrink-0" />
           <span className="text-sm font-medium tabular-nums">
-            {oculto ? "•••••" : formatPriceAmount(Number(porLibro[l]?.vendido ?? 0), l)}
+            {oculto ? "•••••" : formatComputedAmount(Number(porLibro[l]?.vendido ?? 0), l, usdEur)}
           </span>
           <span className="text-xs text-muted-foreground">
             · {porLibro[l]?.ventas} {porLibro[l]?.ventas === 1 ? "venta" : "ventas"}
@@ -575,9 +577,10 @@ export function ResumenDelCierre({
   oculto: boolean;
   vacio: string;
 }) {
+  const usdEur = useUsdEurDecimals();
   const libros = ledgersOfCountry(country).filter((l) => conActividad(l, porLibro, desglose));
   const conVentas = libros.filter((l) => Number(porLibro[l]?.ventas ?? 0) > 0);
-  const monto = (n: number, l: CierreLedger) => (oculto ? "•••••" : formatPriceAmount(n, l));
+  const monto = (n: number, l: CierreLedger) => (oculto ? "•••••" : formatComputedAmount(n, l, usdEur));
 
   if (libros.length === 0) return <p className="text-sm">{vacio}</p>;
 

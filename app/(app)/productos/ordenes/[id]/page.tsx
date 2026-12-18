@@ -1,4 +1,6 @@
-import { moneyTolerance } from "@/lib/money/decimals";
+import { roundMoney, moneyTolerance } from "@/lib/money/decimals";
+import { MoneyDecimalsProvider } from "@/components/money-decimals";
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { notFound } from "next/navigation";
@@ -30,6 +32,7 @@ import {
   type PriceCurrency,
 } from "@/lib/products/price";
 import {
+  orderDecimals,
   estaDescartado,
   ORDER_COLUMNS,
   ORDER_ITEM_COLUMNS,
@@ -62,6 +65,7 @@ export default async function OrdenPage({
   const { id } = await params;
   const supabase = await getRequestClient();
   const ctx = await requirePageContext();
+  const usdEurDelNegocio = await ownerUsdEurDecimals(supabase, ctx.ownerId);
 
   // `.eq("owner_id", ctx.ownerId)` EXPLICITLY. The id arrives from the URL, so
   // this is not convenience: without it, changing the identifier in the
@@ -108,6 +112,9 @@ export default async function OrdenPage({
   if (errorItems) console.error("[orders] detail items:", errorItems.message);
 
   const items = (itemRows ?? []) as CatalogOrderItemRow[];
+  // THE DECIMALS THE CUSTOMER ORDERED WITH, for this whole screen: it says what he was shown.
+  // Registering the order is a new sale and uses the business's own (`recordDecimals`).
+  const usdEur = orderDecimals(pedido.usd_eur_decimals, usdEurDelNegocio, items);
 
   // EL CATÁLOGO DE HOY PARA CADA LÍNEA, y las tasas para los equivalentes en
   // bolívares. Decisión del dueño del 2026-10-17 al mirar el frame
@@ -138,7 +145,11 @@ export default async function OrdenPage({
   // and the whole name when there is only one word.
   const primerNombre = pedido.customer_name.trim().split(/\s+/)[0];
   const mensajeWhatsapp = `Hola ${primerNombre}, sobre tu pedido...`;
-  const totales = totalsByCurrency(items);
+  const totales = totalsByCurrency(items).map((t) => ({
+    ...t,
+    amount: roundMoney(t.amount, t.currency, usdEur),
+    listAmount: roundMoney(t.listAmount, t.currency, usdEur),
+  }));
 
   // WHAT THIS CUSTOMER ALREADY OWED, for the «Deuda antigua» row.
   //
@@ -203,6 +214,7 @@ export default async function OrdenPage({
     : `/productos/ordenes/${pedido.id}/registrar`;
 
   return (
+    <MoneyDecimalsProvider value={usdEur}>
     <div className="flex flex-col gap-4">
       {/* THE SAME BACK BAR AS NOTIFICACIONES, at the owner's request on
           2026-10-16: he put the two headers side by side and this screen was
@@ -547,11 +559,11 @@ export default async function OrdenPage({
                         request of 2026-11-28, with the capture of this card: the lines
                         carried the discount and the total did not). */}
                     <PromoPrice
-                      before={t.listAmount > t.amount + moneyTolerance(moneda) ? formatPriceAmount(t.listAmount, moneda) : null}
+                      before={t.listAmount > t.amount + moneyTolerance(moneda) ? formatPriceAmount(t.listAmount, moneda, usdEur) : null}
                       beforeClassName="text-sm"
                     >
                       <span className="text-2xl font-semibold text-money-in tabular-nums">
-                        {formatPriceAmount(t.amount, moneda)}
+                        {formatPriceAmount(t.amount, moneda, usdEur)}
                       </span>
                     </PromoPrice>
                   </div>
@@ -626,5 +638,6 @@ export default async function OrdenPage({
           registrado --regalado, entregado sin cobrar-- se queda como nuevo
           para siempre. No hay otra puerta. */}
     </div>
+    </MoneyDecimalsProvider>
   );
 }

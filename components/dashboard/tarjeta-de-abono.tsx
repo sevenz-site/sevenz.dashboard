@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ChevronRight } from "lucide-react";
 import Link from "next/link";
@@ -86,6 +87,7 @@ export function TarjetaDeAbono({
   // un abono viven en SU ficha, que es a donde lleva el chevron — y así la
   // vista del cliente no tiene que acordarse de apagarlas, porque no existen.
 }) {
+  const usdEur = useUsdEurDecimals();
   // «Bs. … AL DÍA DEL ABONO», con la tasa SELLADA en el movimiento y no la de
   // hoy — frame `1489:10209`, nodo `1489:10240`.
   //
@@ -164,7 +166,7 @@ export function TarjetaDeAbono({
           className={`flex items-center gap-1 text-sm tabular-nums ${abono.esDevolucion ? "" : "text-money-in"}`}
         >
           {abono.esDevolucion ? "" : "+"}
-          {formatPriceAmount(abono.amount, abono.currency ?? "COP")}
+          {formatPriceAmount(abono.amount, abono.currency ?? "COP", usdEur)}
           {abono.currency ? (
             <CurrencyFlagIcon currency={abono.currency} className="size-4 shrink-0" />
           ) : null}

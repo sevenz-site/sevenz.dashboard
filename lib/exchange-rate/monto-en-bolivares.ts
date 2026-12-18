@@ -1,6 +1,6 @@
+import { convertedMoney, type UsdEurDecimals } from "@/lib/money/decimals";
 import type { MovementRateSnapshot } from "@/lib/exchange-rate/resolve-movement-rate";
 import type { LedgerCurrency } from "@/lib/types";
-import { roundUsdEur } from "@/lib/money/decimals";
 
 // Convierte lo que el dueño tecleó en bolívares al monto que se guarda.
 //
@@ -39,6 +39,9 @@ export function convertirDesdeBolivares(
   bolivares: number,
   destino: LedgerCurrency,
   snapshot: MovementRateSnapshot,
+  usdEur: UsdEurDecimals,
+  // What is owed, when this pays a debt (`convertedMoney`).
+  owed = 0,
 ): MontoConvertido | { error: string } {
   const tasa = snapshot.ledger?.rate;
   const porUnidad = destino === "USD" ? tasa?.usd : tasa?.eur;
@@ -58,7 +61,7 @@ export function convertirDesdeBolivares(
     };
   }
 
-  const monto = bolivaresEnLibro(bolivares, destino, { usd: tasa?.usd ?? 0, eur: tasa?.eur ?? 0 }) ?? 0;
+  const monto = bolivaresEnLibro(bolivares, destino, { usd: tasa?.usd ?? 0, eur: tasa?.eur ?? 0 }, usdEur, owed) ?? 0;
 
   // Una cantidad de bolívares tan pequeña que no llega a un céntimo dejaría un
   // movimiento de cero, que no es un movimiento. Se rechaza en vez de guardarlo.
@@ -95,6 +98,19 @@ export function topeEnBolivares(
 }
 
 /**
+ * Bolívares in a ledger currency, NOT ROUNDED: for the split of a payment, which rounds each line
+ * itself knowing what its fiado owes (`lib/abonos/reparto.ts`). Never for a figure to show or keep.
+ */
+export function bolivaresCrudos(
+  bolivares: number,
+  destino: LedgerCurrency,
+  rates: { usd: number; eur: number },
+): number | null {
+  const porUnidad = destino === "USD" ? rates.usd : rates.eur;
+  return Number.isFinite(bolivares) && porUnidad > 0 ? bolivares / porUnidad : null;
+}
+
+/**
  * Typed bolívares in a ledger currency, rounded to the cent the ledger keeps. Null without a rate.
  *
  * THE ONE FORMULA, for the screen and for the server. The sale with no product typed in bolívares
@@ -106,10 +122,13 @@ export function bolivaresEnLibro(
   bolivares: number,
   destino: LedgerCurrency,
   rates: { usd: number; eur: number },
+  usdEur: UsdEurDecimals,
+  // What is owed, when this pays a debt: its exact bolívares must clear it (`convertedMoney`).
+  owed = 0,
 ): number | null {
   const porUnidad = destino === "USD" ? rates.usd : rates.eur;
   if (!Number.isFinite(bolivares) || !porUnidad || porUnidad <= 0) return null;
-  // Three decimals since 2026-12-17 (`lib/money/decimals.ts`): Bs. 10.000 at 940,7704 is
-  // $10,630, not $10,63.
-  return roundUsdEur(bolivares / porUnidad);
+  // At the two or three decimals the business chose (2026-12-18): Bs. 10.000 at 940,7704 is
+  // $10,63 at two and $10,630 at three.
+  return convertedMoney(bolivares / porUnidad, owed, destino, usdEur);
 }

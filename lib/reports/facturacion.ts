@@ -1128,8 +1128,7 @@ export async function cargarFacturacion({
     ? {}
     : await computeCreditScoresForClients(
         supabase,
-        (resumenes ?? []) as ClientSummary[],
-        effectiveRate,
+        (resumenes ?? []) as ClientSummary[], effectiveRate,
         // With a range, only the fiados closed in it are judged (2026-12-08).
         ventana ? { from: rango.desde.getTime(), to: rango.hasta.getTime() } : null,
       );

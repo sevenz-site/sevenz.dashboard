@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { formatDinero } from "@/lib/reports/ganancia";
 import type { FactsForTheModel, MoneyByLedger } from "@/lib/reports/assistant/facts";
 import { MAX_CHARS } from "@/lib/reports/assistant/fallback";
@@ -52,10 +53,10 @@ const PRESUPUESTO_SUGERIDO = MAX_CHARS - 60;
 /** A labelled fact: what the model may say, and the exact text it must copy. */
 export type Hecho = { etiqueta: string; valor: string };
 
-function dineroPorLibro(m: MoneyByLedger): string | null {
+function dineroPorLibro(m: MoneyByLedger, usdEur: UsdEurDecimals): string | null {
   const partes = Object.entries(m)
     .filter(([, amount]) => typeof amount === "number" && amount !== 0)
-    .map(([currency, amount]) => formatDinero({ currency, amount: amount as number }));
+    .map(([currency, amount]) => formatDinero({ currency, amount: amount as number }, usdEur));
   return partes.length ? partes.join(" y ") : null;
 }
 
@@ -64,7 +65,7 @@ function dineroPorLibro(m: MoneyByLedger): string | null {
  * `validate.ts` checks against. One function builds both on purpose: two lists
  * would drift, and the drift would show up as a correct summary being rejected.
  */
-export function hechosEnTexto(f: FactsForTheModel): Hecho[] {
+export function hechosEnTexto(f: FactsForTheModel, usdEur: UsdEurDecimals): Hecho[] {
   const out: Hecho[] = [];
   const add = (etiqueta: string, valor: string | number | null) => {
     if (valor == null) return;
@@ -72,16 +73,16 @@ export function hechosEnTexto(f: FactsForTheModel): Hecho[] {
     out.push({ etiqueta, valor: String(valor) });
   };
 
-  add("Por cobrar hoy en total", dineroPorLibro(f.receivable));
+  add("Por cobrar hoy en total", dineroPorLibro(f.receivable, usdEur));
   add("Clientes con el plazo por vencer", f.clients.dueSoon);
   add("Clientes con el plazo vencido", f.clients.overdue);
   add("Clientes en estado crítico (más de 30 días sin abonar)", f.clients.critical);
   add("Clientes marcados como mala paga", f.clients.flagged);
   add("Clientes sin plazo acordado", f.clients.noTerm);
 
-  add(`Cobrado de contado en los últimos ${f.windowDays} días`, dineroPorLibro(f.collectedCash));
-  add(`Abonado sobre deudas en los últimos ${f.windowDays} días`, dineroPorLibro(f.collectedOnDebt));
-  add(`Fiado en los últimos ${f.windowDays} días`, dineroPorLibro(f.lent));
+  add(`Cobrado de contado en los últimos ${f.windowDays} días`, dineroPorLibro(f.collectedCash, usdEur));
+  add(`Abonado sobre deudas en los últimos ${f.windowDays} días`, dineroPorLibro(f.collectedOnDebt, usdEur));
+  add(`Fiado en los últimos ${f.windowDays} días`, dineroPorLibro(f.lent, usdEur));
 
   add("Productos disponibles", f.stock.available);
   add(`Productos por agotarse (${f.stock.threshold} unidades o menos)`, f.stock.runningLow);
@@ -102,7 +103,7 @@ export function hechosEnTexto(f: FactsForTheModel): Hecho[] {
     f.stock.bestSellersRunningLow,
   );
 
-  add(`Vendido por catálogo en los últimos ${f.windowDays} días`, dineroPorLibro(f.catalogSales));
+  add(`Vendido por catálogo en los últimos ${f.windowDays} días`, dineroPorLibro(f.catalogSales, usdEur));
   add("Pedidos del catálogo sin atender", f.unhandledOrders);
   add("Proveedores con margen calculable", f.suppliers.withComputableMargin);
   add(
@@ -121,8 +122,8 @@ export function hechosEnTexto(f: FactsForTheModel): Hecho[] {
   return out;
 }
 
-export function construirPrompt(f: FactsForTheModel): string {
-  const hechos = hechosEnTexto(f)
+export function construirPrompt(f: FactsForTheModel, usdEur: UsdEurDecimals): string {
+  const hechos = hechosEnTexto(f, usdEur)
     .map((h) => `- ${h.etiqueta}: ${h.valor}`)
     .join("\n");
 

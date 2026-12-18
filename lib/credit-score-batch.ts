@@ -43,8 +43,7 @@ type ScoredMovement = Pick<
 // client was scored as if they had no history.
 export async function computeCreditScoresForClients(
   supabase: SupabaseServerClient,
-  rows: ClientSummary[],
-  effectiveRate: EffectiveRate | null = null,
+  rows: ClientSummary[], effectiveRate: EffectiveRate | null = null,
   // Reportes' «Mejores pagadores» with a date chosen: see `closedWithin` in
   // `computeCreditScore`. Cartera, Malas pagas and the client's page never pass it.
   closedWithin: { from: number; to: number } | null = null,

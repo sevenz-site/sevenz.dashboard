@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 // THE EVENT CATALOGUE, AS TYPES.
 //
 // `track` and `trackServer` only accept a name listed here, and an event with a
@@ -540,6 +541,7 @@ export type EventProps = {
     has_address: boolean;
     has_tax_id: boolean;
     shows_address_in_catalog: boolean;
+    usd_eur_decimals: UsdEurDecimals;
   };
   "Business Profile Rejected": { reason: "required_field" | "invalid_whatsapp" | "invalid_country" | "logo_gone" | "db_error" };
   // CT-170: «Personalizar catálogo». Yes / no per part and what changed; never a value.

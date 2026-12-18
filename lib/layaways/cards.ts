@@ -18,6 +18,8 @@ export type LayawayCardRow = {
   clientName: string;
   createdAt: string;
   deadline: string;
+  // The decimals the layaway was made with (`layaways.usd_eur_decimals`, migration 278).
+  usdEur: 2 | 3;
   stored: "open" | "delivered" | "cancelled";
   lines: {
     name: string;
@@ -49,7 +51,7 @@ export type LayawayCard = {
 const CURRENCY_ORDER = ["USD", "EUR", "COP"];
 
 export function layawayCard(row: LayawayCardRow, today: string): LayawayCard {
-  const book = layawayBook(row.lines, row.payments);
+  const book = layawayBook(row.lines, row.payments, row.usdEur);
   const status = layawayStatus({ stored: row.stored, deadline: row.deadline, today, lines: row.lines, book });
   // Grouped by name: two lines of the same product at two prices are one product to the customer.
   const byName = new Map<string, number>();

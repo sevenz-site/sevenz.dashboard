@@ -1,3 +1,4 @@
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { Suspense } from "react";
 import { ordenarHistorial } from "@/lib/orden-del-historial";
 import { notFound } from "next/navigation";
@@ -67,6 +68,7 @@ export default async function ClientDetailPage({
   const { from } = await searchParams;
   const supabase = await getRequestClient();
   const ctx = await requirePageContext();
+  const usdEur = await ownerUsdEurDecimals(supabase, ctx.ownerId);
 
   const [
     { data: client },
@@ -174,7 +176,7 @@ export default async function ClientDetailPage({
   // El mensaje de «Compartir enlace» del perfil. Lo mandaba también el
   // «Compartir» de la ficha de cada movimiento, que desde el 2026-10-19 vive en
   // la pantalla del detalle y lo arma allí con los mismos datos.
-  const balanceText = formatBalanceSummary(balance, balanceUsd, balanceEur, ledger);
+  const balanceText = formatBalanceSummary(balance, balanceUsd, balanceEur, ledger, usdEur);
 
   const judgementBalance = ownerRate ? combinedBalanceUsd(balanceUsd, balanceEur, ownerRate.effectiveRate) : balance;
 

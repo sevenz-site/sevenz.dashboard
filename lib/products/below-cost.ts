@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { marginFromPrice, type BolivarRates, type CostCurrency, type PriceCurrency } from "@/lib/products/price";
 import { applyPromotion } from "@/lib/promotions/pricing";
 
@@ -56,7 +57,7 @@ export function pricesBelowCost({
   prices: PriceToCheck[];
   promos: PromoToCheck[];
   rates: BolivarRates | null;
-}): BelowCostPrice[] {
+}, usdEur: UsdEurDecimals): BelowCostPrice[] {
   const out: BelowCostPrice[] = [];
   for (const p of prices) {
     if (!(p.price > 0)) continue;
@@ -70,7 +71,7 @@ export function pricesBelowCost({
     for (const promo of promos) {
       const percent = p.tier === "wholesale" ? (promo.wholesalePercent ?? promo.percent) : promo.percent;
       if (!(percent > 0)) continue;
-      const discounted = applyPromotion(p.price, percent, p.currency);
+      const discounted = applyPromotion(p.price, percent, p.currency, usdEur);
       const withPromo = marginFromPrice(cost, costCurrency, discounted, p.currency, rates);
       if (withPromo != null && withPromo < 0) {
         out.push({

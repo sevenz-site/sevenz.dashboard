@@ -540,10 +540,22 @@ phone or address is itself visible rather than silently absent.
   every number in a cell** — `toFixed()` beside a formatted number prints an
   English decimal point next to a Spanish comma.
 - **Decimals by currency, and they live in `lib/money/decimals.ts`**: dollars
-  and euros **3** (`$13,120`, owner's decision of 2026-12-17, «Todo, siempre 3»:
-  typed, stored, rounded and shown, in the owner's and the client's view),
-  bolívares **4** (2026-11-17), pesos and USDT **2**. Round with `roundMoney`,
-  compare with `moneyTolerance`, cap a field with `moneyDecimals`. Never write
+  and euros **2 or 3, each business's own choice** in «Mi negocio», 2 unless it
+  chooses otherwise (`owners.usd_eur_decimals`, owner's decision of 2026-12-18:
+  *«cada negocio puede seleccionar si trabajar con 2 ó 3 decimales»*. It replaces
+  «Todo, siempre 3» of 2026-12-17, which shopkeepers found confusing), bolívares
+  **4** (2026-11-17), pesos and USDT **2**.
+  - The number is never assumed: `useUsdEurDecimals()` in a client component,
+    `ownerUsdEurDecimals` on the server, `linkUsdEurDecimals` on a page a customer
+    opens. Both faces always use the business's.
+  - **A price somebody typed keeps its third decimal** (`$0,125`) in a business
+    at 2 (*«Se queda en $0,125»*); what the app computes is rounded (`$0,13`).
+    `formatPriceAmount` for the first, `formatComputedAmount` for the second.
+  - **A sale, a layaway and an order keep the decimals they were made with**
+    (`usd_eur_decimals` on each). Returning one computes with
+    `useDecimalsMadeWith()` and writes with `useUsdEurDecimals()`.
+- Round with `roundMoney`, compare with `moneyTolerance`, cap a field with
+  `moneyDecimals`. Never write
   `Math.round(x * 100) / 100` or `0.005` for money again: that is how seventy
   places had to be found one by one the day the precision changed.
 - A grouped money field is read with `parseMoneyInput`, never `parseAmount`:
@@ -2607,7 +2619,7 @@ dos formas de escribir dinero a dos renglones de distancia.
 | Cualquiera, por su código | `formatPriceAmount` | `lib/products/price.ts` |
 | Dentro de un campo | `formatAmountForInput(x, { miles: true })` | `lib/products/price.ts` |
 
-### El bolívar lleva CUATRO decimales; las demás monedas, dos
+### El bolívar lleva CUATRO decimales; dólares y euros, los que elige cada negocio
 
 Decisión del dueño el 2026-11-17: *«Calculadora y montos en bolívares debe tener 4 decimales
 en toda la app porque así lo exige la ley»*, y preguntado como elección, *«Todo, y se teclean
@@ -2618,7 +2630,7 @@ mensaje de WhatsApp. Los campos en bolívares aceptan cuatro al teclear.
 - **Se formatea con `formatBs` / `formatBsAmount`** y se redondea con **`roundBs`**, los dos
   en `lib/exchange-rate/format.ts`, que leen `BS_DECIMALS`. Nunca `* 100) / 100` sobre una cifra
   en bolívares: así se queda en dos sin que nada avise.
-- **Dólares, euros y pesos siguen en dos.** Un número sin símbolo que no es bolívar —USDT, una
+- **Los pesos siguen en dos; dólares y euros van en 2 o 3**, según «Mi negocio» (2026-12-18). Un número sin símbolo que no es bolívar —USDT, una
   moneda escrita a mano— va con `formatPlainAmount`, nunca con `formatBsAmount`.
 - **Lo guardado antes con dos se lee igual**: `Bs. 1.000,00` pasa a `Bs. 1.000,0000`, que es
   la misma cifra. No se reescribe nada.
@@ -2642,7 +2654,7 @@ sobre el ICU de este Node:
 | `es-ES` | `1.234.567,89 US$` |
 
 Todos cambian el símbolo, lo mueven al final, o las dos cosas. Así que se hace
-con un **formateador de número** (`es-VE`, tres decimales en dólares y euros desde el 2026-12-17; cuatro en bolívares) y el **símbolo
+con un **formateador de número** (`es-VE`, dos o tres decimales en dólares y euros, los que elige cada negocio desde el 2026-12-18; cuatro en bolívares) y el **símbolo
 literal delante** — que es el patrón que `formatBs` lleva documentado desde el
 primer día, por esta misma razón. La ventaja práctica: lo único que cambia
 respecto a lo que había son los separadores; el símbolo y su posición se quedan

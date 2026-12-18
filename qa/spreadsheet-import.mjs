@@ -132,10 +132,10 @@ check("6g. con las columnas de costo y precio cambiadas, la fila se para", estad
 // ── 7. Margins ──────────────────────────────────────────────────────────
 const rates = { usd: 100, eur: 120 };
 const costo = (cost, costCurrency) => ({ cost, costCurrency });
-check("7a. $1 al 30 % son $1,30", priceWithMargin(costo(1, "USD"), 30, "USD", null) === 1.3);
-check("7b. sin costo no hay precio", priceWithMargin(costo(null, "USD"), 30, "USD", rates) === null);
-check("7c. un costo en bolívares necesita la tasa", priceWithMargin(costo(100, "VES"), 30, "USD", null) === null && priceWithMargin(costo(100, "VES"), 30, "USD", rates) === 1.3, priceWithMargin(costo(100, "VES"), 30, "USD", rates));
-check("7d. pesos sin tasa, en su moneda", priceWithMargin(costo(1000, "COP"), 50, "COP", null) === 1500);
+check("7a. $1 al 30 % son $1,30", priceWithMargin(costo(1, "USD"), 30, "USD", null, 2) === 1.3);
+check("7b. sin costo no hay precio", priceWithMargin(costo(null, "USD"), 30, "USD", rates, 2) === null);
+check("7c. un costo en bolívares necesita la tasa", priceWithMargin(costo(100, "VES"), 30, "USD", null, 2) === null && priceWithMargin(costo(100, "VES"), 30, "USD", rates, 2) === 1.3, priceWithMargin(costo(100, "VES"), 30, "USD", rates));
+check("7d. pesos sin tasa, en su moneda", priceWithMargin(costo(1000, "COP"), 50, "COP", null, 2) === 1500);
 
 // ── 7z. The currency nobody wrote ─────────────────────────────────────────
 {

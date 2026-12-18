@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { CatalogProductOpenedEvent, sendPublicEvent } from "@/components/public/public-event";
 import { useMemo, useState } from "react";
 import { StockBadge } from "@/components/stock-badge";
@@ -14,7 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { formatBsHoy } from "@/lib/exchange-rate/format";
 import {
-  formatPriceAmount,
+  formatComputedAmount, formatPriceAmount,
   priceIn,
   type BolivarRates,
   type PriceCurrency,
@@ -213,6 +214,7 @@ export function ProductDetail({
   // only shows the figure; the server decides it.
   promoPercent?: { retail: number | null; wholesale: number | null };
 }) {
+  const usdEur = useUsdEurDecimals();
   const { agregar, lineas: lineasDelCarrito } = useCarrito(token);
   const router = useRouter();
   const minimo = cantidadMinima(producto);
@@ -227,11 +229,11 @@ export function ProductDetail({
   const bloque = escalon === "wholesale" ? producto.wholesale : producto.retail;
   const monedas = useMemo(
     () => {
-      const delBloque = monedasDelBloque(bloque, rates);
+      const delBloque = monedasDelBloque(bloque, rates, usdEur);
       const todas =
         monedaExtra &&
         !delBloque.includes(monedaExtra) &&
-        precioEnMoneda(bloque, monedaExtra, rates) != null
+        precioEnMoneda(bloque, monedaExtra, rates, usdEur) != null
           ? [...delBloque, monedaExtra]
           : delBloque;
       // SIN FILTRO, LO DE SIEMPRE: el cliente paga en lo que el producto
@@ -245,7 +247,7 @@ export function ProductDetail({
       // servidor rechaza es mover el fallo a más tarde, no evitarlo.
       return todas.filter((c) => monedasPermitidas.includes(c));
     },
-    [bloque, rates, monedasPermitidas, monedaExtra],
+    [bloque, rates, monedasPermitidas, monedaExtra, usdEur],
   );
 
   // LA MONEDA ELEGIDA NO ES UN ESTADO INDEPENDIENTE, y eso evita un fallo que
@@ -292,15 +294,15 @@ export function ProductDetail({
     // `b.base` AND NOT A SHARED ONE (114). Each tier is priced in its own
     // currency, so asking this with the other tier's base is the silent
     // mispricing the block shape exists to prevent.
-    const lista = precioEnMoneda(b, c, rates);
+    const lista = precioEnMoneda(b, c, rates, usdEur);
     if (lista == null || b == null) return null;
     const pct = pctDe(t);
-    const amount = applyPromotion(lista, pct, c);
+    const amount = applyPromotion(lista, pct, c, usdEur);
     const exacto = c === b.base || b.pinned[c] != null;
-    const texto = formatPriceAmount(amount, c);
-    const antes = pct ? formatPriceAmount(lista, c) : null;
+    const texto = formatPriceAmount(amount, c, usdEur);
+    const antes = pct ? formatPriceAmount(lista, c, usdEur) : null;
     if (rates == null || c === "VES") return { texto, antes, bs: null, exacto };
-    const enBs = priceIn("VES", { amount, currency: c }, rates);
+    const enBs = priceIn("VES", { amount, currency: c }, rates, usdEur);
     return {
       texto,
       antes,
@@ -320,10 +322,10 @@ export function ProductDetail({
     // ONE PLACE COMPUTES THE UNIT PRICE. This used to ask `priceIn` again
     // with its own rate fallback, so the button could state an amount the
     // price block above was not showing.
-    const lista = precioEnMoneda(bloque, moneda, rates);
+    const lista = precioEnMoneda(bloque, moneda, rates, usdEur);
     if (lista == null || escalon == null) return null;
-    const unidad = applyPromotion(lista, pctDe(escalon), moneda);
-    return formatPriceAmount(unidad * Math.max(n, 0), moneda);
+    const unidad = applyPromotion(lista, pctDe(escalon), moneda, usdEur);
+    return formatComputedAmount(unidad * Math.max(n, 0), moneda, usdEur);
   })();
 
   const paso = (delta: number) =>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { moneyTolerance } from "@/lib/money/decimals";
 import { useBorrador } from "@/components/dashboard/order-registration-summary";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
@@ -94,6 +95,7 @@ export function ImporteDeLinea({
   rates: BolivarRates | null;
   hayProducto: boolean;
 }) {
+  const usdEur = useUsdEurDecimals();
   const promoDelPedido = useOrderPromo();
   const borrador = useBorrador(pedidoId);
   const edicion = edicionDeLinea(borrador, lineaId);
@@ -127,12 +129,12 @@ export function ImporteDeLinea({
     precioDeHoy: agregada ? (edicion?.unitPrice ?? precioUnitario) : edicion?.unitPrice,
     tier: edicion?.tier,
     promo: promoDelPedido,
-  });
-  const { cash: porPagar, list: sinDescuento } = totalesDeLasPartes(partes, moneda);
+  }, usdEur);
+  const { cash: porPagar, list: sinDescuento } = totalesDeLasPartes(partes, usdEur, moneda);
   const pct = partes.find((p) => p.percent && p.cash)?.percent ?? null;
   const enBs =
     rates != null && !movidaA
-      ? (priceIn("VES", { amount: porPagar, currency: moneda }, rates)?.amount ?? null)
+      ? (priceIn("VES", { amount: porPagar, currency: moneda }, rates, usdEur)?.amount ?? null)
       : null;
 
   return (
@@ -159,10 +161,10 @@ export function ImporteDeLinea({
             {/* THE DISCOUNT IS SEEN (CLAUDE.md, «Todo descuento se ve», 2026-11-28). */}
             {hayProducto && pct ? <PromoChip percent={pct} /> : null}
             <PromoPrice
-              before={hayProducto && sinDescuento > porPagar + moneyTolerance(moneda) ? formatPriceAmount(sinDescuento, moneda) : null}
+              before={hayProducto && sinDescuento > porPagar + moneyTolerance(moneda) ? formatPriceAmount(sinDescuento, moneda, usdEur) : null}
             >
               <span className="font-semibold tabular-nums">
-                {hayProducto ? formatPriceAmount(porPagar, moneda) : "—"}
+                {hayProducto ? formatPriceAmount(porPagar, moneda, usdEur) : "—"}
               </span>
             </PromoPrice>
             {hayProducto ? (

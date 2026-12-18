@@ -1,5 +1,5 @@
 import { hasValidCheckDigit, normalizeBarcode } from "@/lib/barcodes/normalize";
-import { roundMoney } from "@/lib/money/decimals";
+import { tidyMoney, type UsdEurDecimals } from "@/lib/money/decimals";
 import { normalizeName } from "@/lib/products/ai-reading";
 import { MAX_NOMBRE_DE_CATEGORIA, limpiarNombreDeCategoria } from "@/lib/products/categories";
 import { currencyName, marginFromPrice, priceFromCost, suggestedPrice, type BolivarRates, type CostCurrency, type PriceCurrency } from "@/lib/products/price";
@@ -370,7 +370,7 @@ export function readRows(
         return { amount: null, currency };
       }
       if (r.guessed) notes.push(`Revisa ${what}: el archivo dice «${text(cell)}» y lo leímos como ${show.format(r.value)}.`);
-      return { amount: currency === "OTHER" ? r.value : roundMoney(r.value, currency), currency };
+      return { amount: currency === "OTHER" ? r.value : tidyMoney(r.value, currency), currency };
     };
 
     // SEVENZ KEEPS NO PRICE IN BOLÍVARES: it would be wrong by tomorrow's rate. Not converted
@@ -474,9 +474,10 @@ export function existingIndex(catalogue: readonly ExistingProduct[]): (row: Pick
 
 // The price of a margin over the cost, or null when it cannot be worked out: no cost, a cost in
 // «otra moneda», or one in another currency with no rate today.
-export function priceWithMargin(row: Pick<ImportRow, "cost" | "costCurrency">, marginPct: number, target: PriceCurrency, rates: BolivarRates | null): number | null {
+// A WORKED-OUT PRICE, so it takes the business's two or three decimals.
+export function priceWithMargin(row: Pick<ImportRow, "cost" | "costCurrency">, marginPct: number, target: PriceCurrency, rates: BolivarRates | null, usdEur: UsdEurDecimals): number | null {
   if (row.cost == null || !(marginPct >= 0)) return null;
-  const p = row.costCurrency === target ? suggestedPrice(row.cost, marginPct, target) : rates ? priceFromCost(row.cost, row.costCurrency, marginPct, target, rates) : null;
+  const p = row.costCurrency === target ? suggestedPrice(row.cost, marginPct, usdEur, target) : rates ? priceFromCost(row.cost, row.costCurrency, marginPct, target, rates, usdEur) : null;
   return p != null && p > 0 && p < MAX_MONEY ? p : null;
 }
 

@@ -1,3 +1,4 @@
+import { MoneyDecimalsProvider } from "@/components/money-decimals";
 // THE CUSTOMER'S LAYAWAY DETAIL (CT-186, stage 6) -- frame 26 (`2424:26064`) and its web 26w
 // (`2429:32661`) of section `2424:23647`, read with the desktop bridge on 2026-12-08. The frame's
 // note: «El detalle repite el del dueño (frame 3) sin botones». So the blocks are the owner's own
@@ -23,6 +24,7 @@
 //     «Entregas» section is not here: its rows open sales the customer's link has no page for.
 // ===========================================================================
 
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Info } from "lucide-react";
@@ -94,6 +96,7 @@ export default async function ApartadoDelCliente({
   }
   const l = (parseSharedLayaways(data, today) ?? []).find((x) => x.id === layawayId);
   if (!l) notFound();
+  const { usdEur } = l;
 
   const words = layawayWords(country);
   const dia = (iso: string) => dayLabel(dayInZone(iso, zona), true);
@@ -102,10 +105,11 @@ export default async function ApartadoDelCliente({
   const monedas = ORDEN_DE_MONEDAS.filter((c) => l.lines.some((x) => x.currency === c));
   const totalDe = (c: PriceCurrency) => totalDelApartado(l, c);
   const sinEntregarDe = (c: PriceCurrency) => sinEntregarDelApartado(l, c);
-  const aviso = avisoDelCliente(l, words.lower, dia);
+  const aviso = avisoDelCliente(l, words.lower, dia, usdEur);
 
   return (
     <ZonaDelNegocioProvider country={country}>
+    <MoneyDecimalsProvider value={usdEur}>
       {/* 592 = frame 26w's 560px column plus this page's 16px on each side, so the content is
           560 wide on the web and the phone keeps its 16px margins. */}
       <div className="mx-auto flex min-h-dvh w-full max-w-[592px] flex-col px-4 pb-8">
@@ -179,17 +183,17 @@ export default async function ApartadoDelCliente({
             <FilaDelComprador nombre="Fecha límite">{dayLabel(l.deadline, true)}</FilaDelComprador>
             {abierto ? (
               <FilaDelComprador nombre="Si cancelas">
-                {retentionPhraseForClient(l.retentions, totalDe, sinEntregarDe)}
+                {retentionPhraseForClient(l.retentions, totalDe, sinEntregarDe, usdEur)}
               </FilaDelComprador>
             ) : null}
           </DatosDelComprador>
 
           {monedas.map((c) => (
-            <ProductosDeLaMoneda key={c} currency={c} lines={l.lines.filter((x) => x.currency === c)} country={country} />
+            <ProductosDeLaMoneda usdEur={usdEur} key={c} currency={c} lines={l.lines.filter((x) => x.currency === c)} country={country} />
           ))}
 
           {s === "cancelled" ? (
-            <QuePasoConLoAbonado
+            <QuePasoConLoAbonado usdEur={usdEur}
               cancellations={l.cancellations}
               retentions={l.retentions}
               totalDe={totalDe}
@@ -206,7 +210,7 @@ export default async function ApartadoDelCliente({
                     ORDEN_DE_MONEDAS.indexOf(a.currency as PriceCurrency) - ORDEN_DE_MONEDAS.indexOf(b.currency as PriceCurrency),
                 )
                 .map((b) => (
-                  <TarjetaDePagos key={b.currency} fila={b} />
+                  <TarjetaDePagos usdEur={usdEur} key={b.currency} fila={b} />
                 ))}
             </section>
           )}
@@ -223,7 +227,7 @@ export default async function ApartadoDelCliente({
                     chip={p.isInitial ? (country === "CO" ? "Al separar" : "Al apartar") : null}
                     arriba={
                       <span className="text-sm font-semibold tabular-nums text-money-in">
-                        +{formatPriceAmount(p.amount, p.currency)}
+                        +{formatPriceAmount(p.amount, p.currency, usdEur)}
                       </span>
                     }
                     abajo={
@@ -239,10 +243,11 @@ export default async function ApartadoDelCliente({
 
           {/* «Próximas cuotas», as on the owner's detail: gone once paid, delivered or cancelled. */}
           {abierto && s !== "paid_to_deliver" && l.installmentRows.length > 0 ? (
-            <TablaDeCuotas filas={l.installmentRows} />
+            <TablaDeCuotas usdEur={usdEur} filas={l.installmentRows} />
           ) : null}
         </div>
       </div>
+    </MoneyDecimalsProvider>
     </ZonaDelNegocioProvider>
   );
 }
@@ -251,7 +256,7 @@ export default async function ApartadoDelCliente({
 function avisoDelCliente(
   l: SharedLayaway,
   lower: string,
-  dia: (iso: string) => string,
+  dia: (iso: string) => string, usdEur: UsdEurDecimals,
 ): { tono: "verde" | "ambar" | "gris"; texto: string } | null {
   if (l.status === "paid_to_deliver") {
     return { tono: "verde", texto: "Terminaste de pagar. Tus productos están listos: pasa por el negocio a retirarlos." };
@@ -270,7 +275,7 @@ function avisoDelCliente(
     joinWithY(
       ORDEN_DE_MONEDAS.flatMap((c) => {
         const x = l.cancellations.find((k) => k.currency === c);
-        return x && x[campo] > 0.00005 ? [formatExactAmount(x[campo], c)] : [];
+        return x && x[campo] > 0.00005 ? [formatExactAmount(x[campo], c, usdEur)] : [];
       }),
     );
   const partes: string[] = [];

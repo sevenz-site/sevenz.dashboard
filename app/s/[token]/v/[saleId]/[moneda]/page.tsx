@@ -1,3 +1,6 @@
+import { MoneyDecimalsProvider } from "@/components/money-decimals";
+import { recordDecimals } from "@/lib/money/decimals";
+import { linkUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { PublicEventOnMount } from "@/components/public/public-event";
 import { ZonaDelNegocioProvider } from "@/components/fecha";
 import { MetodoDePagoFila } from "@/components/dashboard/metodo-de-pago-fila";
@@ -120,8 +123,6 @@ export default async function VentaDeContadoDelClientePage({
         : { usd: shared.current_bcv_usd, eur: shared.current_bcv_eur }
       : null;
   const ledger: LedgerDisplay | null = effectiveRate ? { rate: effectiveRate } : null;
-  const formatear = (n: number) => formatLedgerAmount(n, moneda, ledger).primary;
-
   const lineas: SaleLineRow[] = venta.lineas.map((l) => ({
     name: l.name,
     quantity: Number(l.quantity),
@@ -141,6 +142,10 @@ export default async function VentaDeContadoDelClientePage({
     // Migration 271: the bolívares typed for a sale with no product. `undefined` until it runs.
     entryBs: bolivaresTecleadosDe(l),
   }));
+
+  // The decimals the sale was made with, the same as on the owner's screen.
+  const usdEur = recordDecimals(venta.usd_eur_decimals, await linkUsdEurDecimals(supabase, token), lineas);
+  const formatear = (n: number) => formatLedgerAmount(n, moneda, ledger, usdEur).primary;
 
   const total = Number(venta.amount);
   const monedaTecleada = (venta.entry_currency ?? moneda) as MovementCurrencyCode | null;
@@ -164,6 +169,7 @@ export default async function VentaDeContadoDelClientePage({
 
   return (
     <ZonaDelNegocioProvider country={shared.owner_country}>
+    <MoneyDecimalsProvider value={usdEur}>
     <PublicEventOnMount
       token={token}
       code="client_transaction_opened"
@@ -262,6 +268,7 @@ export default async function VentaDeContadoDelClientePage({
         </Grupo>
       </dl>
     </div>
+    </MoneyDecimalsProvider>
     </ZonaDelNegocioProvider>
   );
 }

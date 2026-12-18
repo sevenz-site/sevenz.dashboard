@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Plus, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -50,6 +51,7 @@ export function MovementProductsField({
   // formulario, que es el único que sabe en qué libro se está escribiendo.
   moneda: (monto: number) => string;
 }) {
+  const usdEur = useUsdEurDecimals();
   const [abierto, setAbierto] = useState(false);
   const [query, setQuery] = useState("");
   const [resultados, setResultados] = useState<ProductoBuscado[] | null>(null);
@@ -132,7 +134,7 @@ export function MovementProductsField({
     onValueChange(lineas);
   }
 
-  const total = totalDeLineas(value);
+  const total = totalDeLineas(value, usdEur);
 
   return (
     <div className="flex flex-col gap-2">

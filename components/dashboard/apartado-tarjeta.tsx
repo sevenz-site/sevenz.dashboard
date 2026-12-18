@@ -1,3 +1,6 @@
+"use client";
+
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { ChipConTono } from "@/components/dashboard/chip-de-estado";
@@ -41,6 +44,7 @@ export function ApartadoTarjeta({
   // Where the detail's back arrow returns to. `lista`: `/apartados`; none: the client.
   desde?: "lista";
 }) {
+  const usdEur = useUsdEurDecimals();
   const words = layawayWords(country);
   const href = `/apartados/${card.id}${desde ? `?desde=${desde}` : ""}`;
   const pagado = card.status === "paid_to_deliver";
@@ -66,7 +70,7 @@ export function ApartadoTarjeta({
               : card.remaining.map((r, i) => (
                   <span key={r.currency} className="whitespace-nowrap">
                     {i > 0 ? " y " : null}
-                    {formatPriceAmount(r.amount, r.currency as PriceCurrency)}
+                    {formatPriceAmount(r.amount, r.currency as PriceCurrency, usdEur)}
                     <span className="font-normal text-muted-foreground"> ({percentLabel(r.amount, r.total)})</span>
                   </span>
                 ))}

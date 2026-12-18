@@ -1,3 +1,4 @@
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { notFound, redirect } from "next/navigation";
 import { ownerPreviewPriceInput, previewPriceLine } from "@/lib/products/preview-price";
 import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
@@ -42,6 +43,7 @@ export default async function ProductoPage({ params }: { params: Promise<{ id: s
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   const ctx = await requirePageContext();
+  const usdEur = await ownerUsdEurDecimals(supabase, ctx.ownerId);
 
   const [cargado, { data: owner }, { data: catalogLink }, rateContext] = await Promise.all([
     cargarProductoParaEditar(supabase, ctx.ownerId, id),
@@ -85,7 +87,7 @@ export default async function ProductoPage({ params }: { params: Promise<{ id: s
       // The price its «Compartir» message carries (owner's request of
       // 2026-11-09), from the same rows the screen already loaded.
       sharePriceLine={previewPriceLine(
-        ownerPreviewPriceInput(cargado.product, cargado.overrides, cargado.initialCurrencies, rates),
+        ownerPreviewPriceInput(cargado.product, cargado.overrides, cargado.initialCurrencies, rates), usdEur,
       )}
       catalogToken={catalogLink?.token ?? null}
       promocion={

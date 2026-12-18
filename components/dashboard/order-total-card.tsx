@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { moneyTolerance } from "@/lib/money/decimals";
 import { useBorrador } from "@/components/dashboard/order-registration-summary";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
@@ -67,6 +68,7 @@ export function OrderTotalCard({
   moneda: PriceCurrency;
   rates: BolivarRates | null;
 }) {
+  const usdEur = useUsdEurDecimals();
   const borrador = useBorrador(pedidoId);
   // `totalDelBloque` holds the rules this card used to carry inline: a line
   // moved to another currency leaves this total, an edited line counts at its
@@ -75,7 +77,7 @@ export function OrderTotalCard({
   // same function, so the two cannot disagree.
   // CT-184: with the order's promotions (`totalesDelBloque`). The figure is de contado; when a
   // promotion holds for one payment kind only, the line under it says which (frame 29).
-  const totales = totalesDelBloque(lineas, moneda, borrador, useOrderPromo());
+  const totales = totalesDelBloque(lineas, moneda, borrador, usdEur, useOrderPromo());
   const total = totales.cash;
   const soloDe =
     totales.aviso && Math.abs(totales.credit - totales.cash) > moneyTolerance(moneda)
@@ -86,7 +88,7 @@ export function OrderTotalCard({
   const pcts = [...new Set(totales.aviso?.pcts ?? [])];
 
   const enBs = rates
-    ? (priceIn("VES", { amount: total, currency: moneda }, rates)?.amount ?? null)
+    ? (priceIn("VES", { amount: total, currency: moneda }, rates, usdEur)?.amount ?? null)
     : null;
 
   return (
@@ -95,9 +97,9 @@ export function OrderTotalCard({
         <p className="text-sm text-muted-foreground">Total a pagar</p>
         <div className="flex flex-col items-end gap-0.5">
           <span className="flex items-center gap-1">
-            <PromoPrice before={totales.list > total + moneyTolerance(moneda) ? formatPriceAmount(totales.list, moneda) : null}>
+            <PromoPrice before={totales.list > total + moneyTolerance(moneda) ? formatPriceAmount(totales.list, moneda, usdEur) : null}>
               <span className="text-base font-semibold tabular-nums">
-                {formatPriceAmount(total, moneda)}
+                {formatPriceAmount(total, moneda, usdEur)}
               </span>
             </PromoPrice>
             <CurrencyFlagIcon currency={moneda} className="size-4 shrink-0" />

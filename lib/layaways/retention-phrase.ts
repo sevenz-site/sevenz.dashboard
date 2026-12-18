@@ -9,8 +9,8 @@
 // MANDA EL MONTO QUE TECLEÓ EL TENDERO»). The frames' «Retienes el 10 % de lo abonado» is the copy
 // decision B replaced: it would be false now.
 
+import { moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
 import { formatBs } from "@/lib/exchange-rate/format";
-import { moneyTolerance } from "@/lib/money/decimals";
 import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import { agreedRetentionStillSetAside, retentionPercentLabel } from "@/lib/layaways/percent";
 import type { PriceCurrency } from "@/lib/products/price";
@@ -60,7 +60,7 @@ export function joinWithY(parts: string[]): string {
 function keptFigures(
   retentions: Retention[],
   totalOf: (c: PriceCurrency) => number,
-  undeliveredOf: (c: PriceCurrency) => number,
+  undeliveredOf: (c: PriceCurrency) => number, usdEur: UsdEurDecimals,
 ): string | null {
   const kept = retentions.filter((r) => r.amount > 0);
   if (kept.length === 0) return null;
@@ -74,9 +74,9 @@ function keptFigures(
     const undelivered = undeliveredOf(c);
     if (somethingStillSetAside && total - undelivered > moneyTolerance(c)) {
       const due = agreedRetentionStillSetAside(r.amount, total, undelivered);
-      return due > 0 ? [`${formatExactAmount(due, c)} (${retentionPercentLabel(r, total)})`] : [];
+      return due > 0 ? [`${formatExactAmount(due, c, usdEur)} (${retentionPercentLabel(r, total)})`] : [];
     }
-    const figure = r.entryCurrency === "VES" && r.entryAmount != null ? formatBs(r.entryAmount) : formatExactAmount(r.amount, c);
+    const figure = r.entryCurrency === "VES" && r.entryAmount != null ? formatBs(r.entryAmount) : formatExactAmount(r.amount, c, usdEur);
     return [`${figure} (${retentionPercentLabel(r, total)})`];
   });
   return figures.length ? joinWithY(figures) : null;
@@ -85,9 +85,9 @@ function keptFigures(
 export function retentionPhrase(
   retentions: Retention[],
   totalOf: (c: PriceCurrency) => number,
-  undeliveredOf: (c: PriceCurrency) => number,
+  undeliveredOf: (c: PriceCurrency) => number, usdEur: UsdEurDecimals,
 ): string {
-  const figures = keptFigures(retentions, totalOf, undeliveredOf);
+  const figures = keptFigures(retentions, totalOf, undeliveredOf, usdEur);
   return figures ? `Retienes ${figures}` : "Devuelves todo lo abonado";
 }
 
@@ -98,8 +98,8 @@ export function retentionPhrase(
 export function retentionPhraseForClient(
   retentions: Retention[],
   totalOf: (c: PriceCurrency) => number,
-  undeliveredOf: (c: PriceCurrency) => number,
+  undeliveredOf: (c: PriceCurrency) => number, usdEur: UsdEurDecimals,
 ): string {
-  const figures = keptFigures(retentions, totalOf, undeliveredOf);
+  const figures = keptFigures(retentions, totalOf, undeliveredOf, usdEur);
   return figures ? `El negocio se queda con ${figures}` : "El negocio te devuelve todo lo abonado";
 }

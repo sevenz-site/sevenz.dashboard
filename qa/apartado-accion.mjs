@@ -65,9 +65,11 @@ function skip(name, why) {
 
 const MARK = "ZZ QA apartado-accion";
 const ids = { clients: [], products: [], layaways: [], promotions: [], sales: [] };
-// Every amount this suite rounds is in dollars, which carry three decimals since the owner's
-// decision of 2026-12-17. The name stays so the checks below read as before.
+// What is CONVERTED is rounded at the business's two or three decimals (migration 278); sums of
+// stored amounts only lose the binary noise.
+let usdEur = 2;
 const r2 = (n) => Math.round(n * 1000) / 1000;
+const converted = (n) => Math.round(n * 10 ** usdEur) / 10 ** usdEur;
 
 // The business's day, as `businessToday` computes it (Venezuela).
 const todayVE = () =>
@@ -152,6 +154,7 @@ try {
   if (writers.length < 2) throw new Error("no hay dos dueños VE activos en dev");
   const [owner, outsider] = writers;
   console.log(`Dueño: ${owner.business_name} · ajeno: ${outsider.business_name}\n`);
+  usdEur = (await admin.from("owners").select("usd_eur_decimals").eq("id", owner.id).single()).data?.usd_eur_decimals ?? 2;
 
   // ── The owner's session, as a cookie and as a bearer client ─────────
   const { data: u } = await admin.auth.admin.getUserById(owner.id);
@@ -284,7 +287,7 @@ try {
     const ret = await retentionsOf(r2r.layawayId);
     const u = ret.find((x) => x.currency === "USD");
     const e = ret.find((x) => x.currency === "EUR");
-    check("2b. en bolívares guarda Bs. 250 tecleados, su tasa y lo convertido", u?.entry_currency === "VES" && Number(u?.entry_amount) === 250 && Number(u?.rate_used) > 0 && Number(u?.amount) === r2(250 / Number(u?.rate_used)), `${u?.entry_amount} @ ${u?.rate_used} → ${u?.amount}`);
+    check("2b. en bolívares guarda Bs. 250 tecleados, su tasa y lo convertido", u?.entry_currency === "VES" && Number(u?.entry_amount) === 250 && Number(u?.rate_used) > 0 && Number(u?.amount) === converted(250 / Number(u?.rate_used)), `${u?.entry_amount} @ ${u?.rate_used} → ${u?.amount}`);
     check("2c. en euros €3,00 = 20 % de €15", Number(e?.amount) === 3 && Number(e?.percent) === 20 && e?.entry_currency == null, `${e?.amount} · ${e?.percent} %`);
   }
 

@@ -1,3 +1,4 @@
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
 import { readAllPages } from "@/lib/supabase/read-all";
 import { ScreenHeader } from "@/components/dashboard/screen-header";
@@ -13,13 +14,14 @@ import {
 } from "@/components/dashboard/orders-filters";
 import { readOwnerCountry } from "@/lib/owner-country";
 import {
+  orderDecimals,
   ORDER_COLUMNS,
   ORDER_ITEM_COLUMNS,
   totalsByCurrency,
   type CatalogOrderRow,
   type CatalogOrderItemRow,
 } from "@/lib/orders/catalog-orders";
-import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
+import { formatComputedAmount, type PriceCurrency } from "@/lib/products/price";
 import { requirePageContext } from "@/lib/auth/session-context";
 
 // THE CATALOGUE'S ORDERS. Deliverable D, reading half.
@@ -42,6 +44,7 @@ import { requirePageContext } from "@/lib/auth/session-context";
 export default async function OrdenesPage() {
   const supabase = await getRequestClient();
   const ctx = await requirePageContext();
+  const usdEurDelNegocio = await ownerUsdEurDecimals(supabase, ctx.ownerId);
 
   const [
     { data: orders, error: errorOrders },
@@ -207,13 +210,15 @@ export default async function OrdenesPage() {
   // on the server leaves the list with no `Intl` at all.
   const conLineas: OrderWithItems[] = rows.map((o) => {
     const items = porPedido.get(o.id) ?? [];
+    // The decimals the customer ordered with, so the list says what he was shown.
+    const usdEur = orderDecimals(o.usd_eur_decimals, usdEurDelNegocio, items);
     return {
       ...o,
       items,
       llegoEl: cuandoLlego(o.created_at),
       importes: totalsByCurrency(items).map((t) => ({
         currency: t.currency,
-        texto: formatPriceAmount(t.amount, t.currency as PriceCurrency),
+        texto: formatComputedAmount(t.amount, t.currency as PriceCurrency, usdEur),
       })),
     };
   });

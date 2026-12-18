@@ -498,15 +498,16 @@ try {
     );
   }
 
-  // And $0,003 is now a debt the screen shows («$0,003»), so it asks for a deadline like any other.
+  // One cent is a debt the screen shows, so it asks for a deadline like any other. With the business
+  // at three decimals (2026-12-18, migration 278) so is $0,003: that half is `qa:decimales-accion`.
   const r6b = await registrar({
     clientId: cliente.id,
     lineas: [linea],
-    pagos: [{ currency: "USD", amount: 9.997 }],
+    pagos: [{ currency: "USD", amount: 9.99 }],
     credito: [],
   });
   check(
-    "5c. pero dejar $0,003 sí es deuda con tres decimales: pide el plazo",
+    "5c. pero dejar $0,01 sí es deuda: pide el plazo",
     r6b.ok === false && /cuánto tiempo/i.test(r6b.error ?? ""),
     r6b.ok ? "SE GUARDÓ SIN PLAZO" : r6b.error,
   );

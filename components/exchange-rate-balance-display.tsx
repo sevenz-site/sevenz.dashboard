@@ -1,3 +1,6 @@
+"use client";
+
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { conHoy } from "@/lib/exchange-rate/format";
 import { formatLedgerAmount, type LedgerDisplay } from "@/lib/exchange-rate/movement-display";
 import { cn } from "@/lib/utils";
@@ -38,11 +41,12 @@ export function ExchangeRateBalanceDisplay({
   // sangrada bajo la cifra en vez de alineada al borde de la tarjeta.
   leading?: React.ReactNode;
 }) {
+  const usdEur = useUsdEurDecimals();
   const mainClass = cn(
     size === "lg" ? "text-2xl font-semibold tabular-nums" : "text-lg font-semibold tabular-nums",
     mainClassName,
   );
-  const { primary, secondary } = formatLedgerAmount(balance, currency, ledger);
+  const { primary, secondary } = formatLedgerAmount(balance, currency, ledger, usdEur);
 
   // `flex` solo cuando hay algo que alinear: sin esto, un `<p>` que antes era
   // bloque pasaría a ser contenedor flex en los seis sitios que ya lo usan.

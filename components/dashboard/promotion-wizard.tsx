@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useMemo, useRef, useState, useTransition } from "react";
 import { forgivingFilter } from "@/lib/search/forgiving";
 import Image from "next/image";
@@ -90,6 +91,7 @@ let keySeq = 0;
 const newKey = () => `g${++keySeq}`;
 
 export function PromotionWizard({ ownerId, today, country, initial, products, categories }: Props) {
+  const usdEur = useUsdEurDecimals();
   const layaway = layawayWords(country);
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -168,11 +170,11 @@ export function PromotionWizard({ ownerId, today, country, initial, products, ca
       const out: { p: PromoProduct; pct: number; price: number; currency: NonNullable<PromoProduct["currency"]>; tier: "detal" | "mayor" }[] = [];
       if (p.cost == null) return out;
       if (pct > 0 && p.retailPrice != null && p.retailCurrency && p.costCurrency === p.retailCurrency) {
-        const price = applyPromotion(p.retailPrice, pct, p.retailCurrency);
+        const price = applyPromotion(p.retailPrice, pct, p.retailCurrency, usdEur);
         if (price < p.cost) out.push({ p, pct, price, currency: p.retailCurrency, tier: "detal" });
       }
       if (wpct > 0 && p.wholesalePrice != null && p.wholesaleCurrency && p.costCurrency === p.wholesaleCurrency) {
-        const price = applyPromotion(p.wholesalePrice, wpct, p.wholesaleCurrency);
+        const price = applyPromotion(p.wholesalePrice, wpct, p.wholesaleCurrency, usdEur);
         if (price < p.cost) out.push({ p, pct: wpct, price, currency: p.wholesaleCurrency, tier: "mayor" });
       }
       return out;
@@ -193,8 +195,8 @@ export function PromotionWizard({ ownerId, today, country, initial, products, ca
         p,
         pct,
         wpct,
-        retail: applyPromotion(p.retailPrice!, pct, p.retailCurrency!),
-        wholesale: applyPromotion(p.wholesalePrice!, wpct, p.retailCurrency!),
+        retail: applyPromotion(p.retailPrice!, pct, p.retailCurrency!, usdEur),
+        wholesale: applyPromotion(p.wholesalePrice!, wpct, p.retailCurrency!, usdEur),
       }))
       .filter((x) => x.wholesale > x.retail);
   });
@@ -208,7 +210,7 @@ export function PromotionWizard({ ownerId, today, country, initial, products, ca
       const take = items.slice(0, Math.max(0, 3 - shown));
       if (take.length === 0) break;
       shown += take.length;
-      const money = (x: (typeof items)[number]) => [formatPriceAmount(x.retail, x.p.retailCurrency!), formatPriceAmount(x.wholesale, x.p.retailCurrency!)];
+      const money = (x: (typeof items)[number]) => [formatPriceAmount(x.retail, x.p.retailCurrency!, usdEur), formatPriceAmount(x.wholesale, x.p.retailCurrency!, usdEur)];
       const [first, ...rest] = take;
       const [r0, w0] = money(first);
       const tail = rest.map((x) => { const [r, w] = money(x); return `, ${x.p.name} a ${r} y ${w}`; }).join("");
@@ -529,7 +531,7 @@ export function PromotionWizard({ ownerId, today, country, initial, products, ca
                   {belowCostProducts === 1 ? "1 producto queda" : `${belowCostProducts} productos quedan`} por debajo de su costo
                 </p>
                 <p className="text-[13px] leading-[19px]">
-                  {belowCost.slice(0, 4).map((x) => `${x.p.name}${x.tier === "mayor" ? " al mayor" : ""} (${formatPriceAmount(x.price, x.currency)}, costo ${formatPriceAmount(x.p.cost as number, x.currency)}) con el ${x.pct}%`).join("; ")}
+                  {belowCost.slice(0, 4).map((x) => `${x.p.name}${x.tier === "mayor" ? " al mayor" : ""} (${formatPriceAmount(x.price, x.currency, usdEur)}, costo ${formatPriceAmount(x.p.cost as number, x.currency, usdEur)}) con el ${x.pct}%`).join("; ")}
                   {belowCost.length > 4 ? ` y ${belowCost.length - 4} más` : ""}. Puedes seguir igual.
                 </p>
                 <button type="button" onClick={() => setStep(2)} className="self-start text-[13px] font-medium underline underline-offset-2">Revisar el {belowCost[0].pct}%</button>
@@ -611,8 +613,8 @@ export function PromotionWizard({ ownerId, today, country, initial, products, ca
                       ? "Ya está en otro grupo"
                       : p.price != null && p.currency
                         ? pickerGroup.allProducts
-                          ? on ? `Excluido · ${formatPriceAmount(p.price, p.currency)}` : pct > 0 ? `${formatPriceAmount(p.price, p.currency)} → ${formatPriceAmount(applyPromotion(p.price, pct, p.currency), p.currency)}` : formatPriceAmount(p.price, p.currency)
-                          : pct > 0 ? `${formatPriceAmount(p.price, p.currency)} → ${formatPriceAmount(applyPromotion(p.price, pct, p.currency), p.currency)}` : formatPriceAmount(p.price, p.currency)
+                          ? on ? `Excluido · ${formatPriceAmount(p.price, p.currency, usdEur)}` : pct > 0 ? `${formatPriceAmount(p.price, p.currency, usdEur)} → ${formatPriceAmount(applyPromotion(p.price, pct, p.currency, usdEur), p.currency, usdEur)}` : formatPriceAmount(p.price, p.currency, usdEur)
+                          : pct > 0 ? `${formatPriceAmount(p.price, p.currency, usdEur)} → ${formatPriceAmount(applyPromotion(p.price, pct, p.currency, usdEur), p.currency, usdEur)}` : formatPriceAmount(p.price, p.currency, usdEur)
                         : "";
                     return (
                       <li key={p.id}>

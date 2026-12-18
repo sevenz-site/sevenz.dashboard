@@ -1,6 +1,7 @@
 "use client";
 
-import { moneyDecimals } from "@/lib/money/decimals";
+import { moneyDecimals, type UsdEurDecimals } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useState } from "react";
 import { TriangleAlert, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -14,8 +15,8 @@ import { parseTypedAmount } from "@/lib/products/price";
 import { useGroupedAmount } from "@/hooks/use-grouped-amount";
 import type { LedgerCurrency, MovementType } from "@/lib/types";
 
-function importeDe(n: number, currency: LedgerCurrency | null): string {
-  return currency ? formatDisplayCurrency(n, currency) : formatCurrency(n);
+function importeDe(n: number, currency: LedgerCurrency | null, usdEur: UsdEurDecimals): string {
+  return currency ? formatDisplayCurrency(n, currency, usdEur) : formatCurrency(n);
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -49,6 +50,7 @@ export function SaldoDeApertura({
   onAceptar: (importe: number, fecha: string | null) => void;
   onQuitar: () => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   const [manual, setManual] = useState("");
   const [abierto, setAbierto] = useState(false);
 
@@ -58,7 +60,7 @@ export function SaldoDeApertura({
       <div className="flex flex-col gap-2 rounded-lg border p-3">
         <div className="flex items-center justify-between gap-2">
           <p className="text-sm font-medium">
-            Saldo anterior: {importeDe(Math.abs(aceptada.importe), currency)}
+            Saldo anterior: {importeDe(Math.abs(aceptada.importe), currency, usdEur)}
             {aceptada.importe < 0 ? " a favor del cliente" : ""}
           </p>
           <Button type="button" variant="ghost" size="sm" onClick={onQuitar}>
@@ -99,7 +101,7 @@ export function SaldoDeApertura({
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" />
           <span>
             Tu libreta arranca con{" "}
-            <strong>{importeDe(Math.abs(detectada.importe), currency)}</strong> que Sevenz no
+            <strong>{importeDe(Math.abs(detectada.importe), currency, usdEur)}</strong> que Sevenz no
             tiene.
             <span className="mt-1 block text-muted-foreground">
               Las {detectada.filas} líneas con total escrito difieren en esa misma cantidad, así
@@ -120,7 +122,7 @@ export function SaldoDeApertura({
               {primerApunte.tipo === "charge" ? "Fiado" : "Abono"}
               {primerApunte.descripcion ? ` · ${primerApunte.descripcion}` : ""}{" "}
               {primerApunte.tipo === "charge" ? "+" : "−"}
-              {importeDe(primerApunte.importe, currency)}
+              {importeDe(primerApunte.importe, currency, usdEur)}
             </strong>
             . Compáralo con tu foto antes de aceptar: si ese monto se leyó mal, lo que falla es
             él y no el saldo anterior.
@@ -200,12 +202,13 @@ function CampoManual({
   onValor: (v: string) => void;
   onGuardar: () => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   // LOS MILES, MIENTRAS SE TECLEA — y aquí el signo importa: este campo acepta
   // un saldo NEGATIVO a propósito, y `formatAmountWhileTyping` aprendió a
   // conservar el menos el 2026-10-24 justamente por este campo.
-  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
+  // The cap follows the currency being typed: the business's two or three decimals in dollars and euros,
   // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
-  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(valor, onValor, moneyDecimals(currency));
+  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(valor, onValor, moneyDecimals(currency, usdEur));
 
   return (
     <div className="flex flex-col gap-1.5">

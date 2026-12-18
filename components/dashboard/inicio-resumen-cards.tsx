@@ -1,13 +1,14 @@
 "use client";
 
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { track } from "@/lib/mixpanel";
 import Link from "next/link";
 import { CalendarClock, ChevronRight, Eye, EyeOff } from "lucide-react";
 import { useHiddenBalances } from "@/hooks/use-hidden-balances";
 import { PedidosIcon, VERDE_PEDIDOS } from "@/components/icons/pedidos";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
-import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
+import { formatComputedAmount, formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { formatBsHoy } from "@/lib/exchange-rate/format";
 import { hrefDeSeccion } from "@/lib/reports/secciones";
 import { cn } from "@/lib/utils";
@@ -162,6 +163,7 @@ export function InicioResumenCards({
   apartadosTitulo: string;
   sinAtender: number;
 }) {
+  const usdEur = useUsdEurDecimals();
   const [oculto, alternarOculto] = useHiddenBalances();
 
   return (
@@ -182,7 +184,7 @@ export function InicioResumenCards({
               oculto ? "text-muted-foreground" : "text-money-due",
             )}
           >
-            {oculto ? "••••" : formatPriceAmount(porCobrar.amount, porCobrar.currency)}
+            {oculto ? "••••" : formatPriceAmount(porCobrar.amount, porCobrar.currency, usdEur)}
           </span>
         </span>
       </Tarjeta>
@@ -209,7 +211,7 @@ export function InicioResumenCards({
               oculto ? "text-muted-foreground" : "text-brand-sales",
             )}
           >
-            {oculto ? "••••" : formatPriceAmount(ventas, libro)}
+            {oculto ? "••••" : formatComputedAmount(ventas, libro, usdEur)}
           </span>
         </span>
       </Tarjeta>

@@ -1,4 +1,7 @@
 import { notFound, redirect } from "next/navigation";
+import { MoneyDecimalsProvider } from "@/components/money-decimals";
+import { recordDecimals } from "@/lib/money/decimals";
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
@@ -44,7 +47,7 @@ export default async function ApartadoRegistradoPage({
 
   const { data: apartado, error } = await supabase
     .from("layaways")
-    .select("id, transaction_code, created_at, deadline, installments, client_id, clients(name), owners(country)")
+    .select("id, transaction_code, created_at, deadline, installments, client_id, usd_eur_decimals, clients(name), owners(country)")
     .eq("id", layawayId)
     .eq("owner_id", ctx.ownerId)
     .is("deleted_at", null)
@@ -130,5 +133,13 @@ export default async function ApartadoRegistradoPage({
     })),
   };
 
-  return <ApartadoRegistrado resumen={resumen} ventaId={ventaId} avisoWhatsapp={avisoWhatsapp} />;
+  // This screen can be reopened later, so it is written with the decimals the layaway was made with,
+  // like its detail (`recordDecimals`), and not with the business's of today.
+  const usdEur = recordDecimals(apartado.usd_eur_decimals as number | null, await ownerUsdEurDecimals(supabase, ctx.ownerId), resumen.lineas);
+
+  return (
+    <MoneyDecimalsProvider value={usdEur}>
+      <ApartadoRegistrado resumen={resumen} ventaId={ventaId} avisoWhatsapp={avisoWhatsapp} />
+    </MoneyDecimalsProvider>
+  );
 }

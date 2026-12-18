@@ -1,3 +1,4 @@
+import { asUsdEurDecimals } from "@/lib/money/decimals";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { IDS_PER_BATCH, readAllPages } from "@/lib/supabase/read-all";
 import { businessToday } from "@/lib/promotions/rules";
@@ -22,12 +23,13 @@ export async function loadLiveLayawayCards(
     created_at: string;
     deadline: string;
     status: "open" | "delivered" | "cancelled";
+    usd_eur_decimals: number;
     clients: { name: string } | { name: string }[] | null;
   };
   const layaways = await readAllPages<Raw>((from, to) => {
     let q = supabase
       .from("layaways")
-      .select("id, client_id, created_at, deadline, status, clients(name)", { count: "exact" })
+      .select("id, client_id, created_at, deadline, status, usd_eur_decimals, clients(name)", { count: "exact" })
       .eq("owner_id", ownerId)
       // Only `open` can be live: delivered and cancelled are stored states (`book.ts`).
       .eq("status", "open")
@@ -86,6 +88,7 @@ export async function loadLiveLayawayCards(
     createdAt: l.created_at,
     deadline: l.deadline,
     stored: l.status,
+    usdEur: asUsdEurDecimals(l.usd_eur_decimals),
     lines: lines
       .filter((x) => x.layaway_id === l.id)
       .map((x) => ({

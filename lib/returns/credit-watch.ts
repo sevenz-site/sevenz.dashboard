@@ -1,3 +1,4 @@
+import { DEFAULT_USD_EUR_DECIMALS } from "@/lib/money/decimals";
 import { formatDateLong, zonaDelNegocio } from "@/lib/format";
 import { formatPriceAmount } from "@/lib/products/price";
 
@@ -87,7 +88,7 @@ function agoText(hours: number): string {
 
 function moneyText(amount: number, currency: "USD" | "EUR" | null): string {
   if (currency === null) return `${amount.toLocaleString("es-CO", { maximumFractionDigits: 0 })} pesos`;
-  return formatPriceAmount(amount, currency);
+  return formatPriceAmount(amount, currency, DEFAULT_USD_EUR_DECIMALS);
 }
 
 type Case = { credit: number; currency: "USD" | "EUR" | null; business: string; country: string | null; sale: Date; returned: Date };

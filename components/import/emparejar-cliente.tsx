@@ -1,5 +1,7 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { ArrowDown, UserRoundSearch } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -43,10 +45,10 @@ function iniciales(nombre: string): string {
 
 // Lo que debe, en las monedas que tenga. Un cliente VE puede deber en las dos y
 // NUNCA se suman: son deudas independientes, la regla que sigue toda la app.
-export function loQueDebe(c: Pick<CandidatoDuplicado, "balance" | "balance_usd" | "balance_eur">): string {
+export function loQueDebe(c: Pick<CandidatoDuplicado, "balance" | "balance_usd" | "balance_eur">, usdEur: UsdEurDecimals): string {
   const partes: string[] = [];
-  if (c.balance_usd) partes.push(formatDisplayCurrency(c.balance_usd, "USD"));
-  if (c.balance_eur) partes.push(formatDisplayCurrency(c.balance_eur, "EUR"));
+  if (c.balance_usd) partes.push(formatDisplayCurrency(c.balance_usd, "USD", usdEur));
+  if (c.balance_eur) partes.push(formatDisplayCurrency(c.balance_eur, "EUR", usdEur));
   if (partes.length === 0) partes.push(formatCurrency(c.balance ?? 0));
   return partes.join(" · ");
 }
@@ -158,6 +160,7 @@ export function AvisoDeDuplicado({
   // repetido, que es justo el caso, no.
   fichaEmparejada?: React.ReactNode;
 }) {
+  const usdEur = useUsdEurDecimals();
   const varios = candidatos.length > 1;
   const uno = candidatos[0];
   return (
@@ -178,7 +181,7 @@ export function AvisoDeDuplicado({
               Ya tienes un &ldquo;{uno?.name}&rdquo; en tu cartera.
               <span className="mt-1 block text-muted-foreground">
                 Cédula: {uno?.document_id ? formatDocumentId(uno.document_id, uno.document_type) : "—"}. Debe{" "}
-                {uno ? loQueDebe(uno) : "—"}.
+                {uno ? loQueDebe(uno, usdEur) : "—"}.
               </span>
             </>
           )}
@@ -259,6 +262,7 @@ export function AvisoDeDocumentoRepetido({
   onElegirCliente: (c: CandidatoDuplicado) => void;
   onElegirSeparada: () => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   const varios = candidatos.length > 1;
   return (
     <div className="flex flex-col gap-2">
@@ -293,7 +297,7 @@ export function AvisoDeDocumentoRepetido({
                 nombre={c.name}
                 documento={c.document_id}
                 whatsapp={c.whatsapp}
-                debe={loQueDebe(c)}
+                debe={loQueDebe(c, usdEur)}
                 oculto={c.hidden ?? null}
               />
             </span>
@@ -326,6 +330,7 @@ export function ListaDeCandidatos({
   onElegir: (c: CandidatoDuplicado) => void;
   onEsOtraPersona: () => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   return (
     <Sheet open={abierta} onOpenChange={(v) => !v && onCerrar()}>
       <SheetContent side="bottom" className="max-h-[92dvh] overflow-y-auto rounded-t-xl">
@@ -361,7 +366,7 @@ export function ListaDeCandidatos({
                       nombre={c.name}
                       documento={c.document_id}
                       whatsapp={c.whatsapp}
-                      debe={loQueDebe(c)}
+                      debe={loQueDebe(c, usdEur)}
                       oculto={c.hidden ?? null}
                     />
                   </button>
@@ -400,6 +405,7 @@ export function ConfirmarEmparejamiento({
   loQueTraeLaLibreta: string;
   candidato: CandidatoDuplicado | null;
 }) {
+  const usdEur = useUsdEurDecimals();
   return (
     <Dialog open={abierta && candidato !== null} onOpenChange={(v) => !v && onCerrar()}>
       <DialogContent className="max-h-[92dvh] overflow-y-auto">
@@ -433,7 +439,7 @@ export function ConfirmarEmparejamiento({
               nombre={candidato.name}
               documento={candidato.document_id}
               whatsapp={candidato.whatsapp}
-              debe={loQueDebe(candidato)}
+              debe={loQueDebe(candidato, usdEur)}
               oculto={candidato.hidden ?? null}
             />
           ) : null}
@@ -446,8 +452,8 @@ export function ConfirmarEmparejamiento({
           {candidato?.hidden ? (
             <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-500/20 dark:bg-amber-500/10">
               {candidato.hidden === "papelera"
-                ? `${candidato.name} está en la papelera. Al subir estas transacciones se restaurará, y lo que debe (${loQueDebe(candidato)}) volverá a contar en tus totales.`
-                : `${candidato.name} lo ocultaste definitivamente. Al subir estas transacciones volverá a tu cartera, y lo que debe (${loQueDebe(candidato)}) volverá a contar en tus totales.`}
+                ? `${candidato.name} está en la papelera. Al subir estas transacciones se restaurará, y lo que debe (${loQueDebe(candidato, usdEur)}) volverá a contar en tus totales.`
+                : `${candidato.name} lo ocultaste definitivamente. Al subir estas transacciones volverá a tu cartera, y lo que debe (${loQueDebe(candidato, usdEur)}) volverá a contar en tus totales.`}
             </p>
           ) : null}
         </div>

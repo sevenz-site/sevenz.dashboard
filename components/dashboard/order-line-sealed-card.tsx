@@ -1,3 +1,5 @@
+import { roundMoney, moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { formatBsHoy } from "@/lib/exchange-rate/format";
 import { formatCantidad } from "@/lib/products/cantidad";
@@ -7,7 +9,6 @@ import {
   type BolivarRates,
   type PriceCurrency,
 } from "@/lib/products/price";
-import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 
 // THE SEALED LINE OF A CATALOGUE ORDER — «Producto · Cantidad · Por pagar».
 //
@@ -42,11 +43,12 @@ export function OrderLineSealedCard({
   monedaHoy: PriceCurrency | null;
   rates: BolivarRates | null;
 }) {
+  const usdEur = useUsdEurDecimals();
   // At the line currency's precision (USD/EUR 3, COP 2, VES 4): owner's decision of 2026-12-17.
-  const porPagar = roundMoney(cantidad * precioUnitario, moneda);
+  const porPagar = roundMoney(cantidad * precioUnitario, moneda, usdEur);
   const enBs =
     rates && moneda !== "VES"
-      ? (priceIn("VES", { amount: porPagar, currency: moneda }, rates)?.amount ?? null)
+      ? (priceIn("VES", { amount: porPagar, currency: moneda }, rates, usdEur)?.amount ?? null)
       : null;
 
   // ===========================================================================
@@ -86,7 +88,7 @@ export function OrderLineSealedCard({
               it sits to the right of the figure, as the frame draws it. See
               `DESIGN-SYSTEM.md`, the owner's rule of 2026-10-24. */}
           <span className="flex items-center gap-1 text-sm tabular-nums">
-            {formatPriceAmount(porPagar, moneda)}
+            {formatPriceAmount(porPagar, moneda, usdEur)}
             <CurrencyFlagIcon currency={moneda} className="size-4 shrink-0" />
           </span>
           {/* «HOY», WHICH THE FRAME DOES NOT WRITE. The owner's decision of
@@ -104,7 +106,7 @@ export function OrderLineSealedCard({
               screen's. */}
           {cambioDePrecio ? (
             <span className="text-xs leading-4 text-amber-700 tabular-nums dark:text-amber-500">
-              Hoy: {formatPriceAmount(totalHoy!, monedaHoy!)}
+              Hoy: {formatPriceAmount(totalHoy!, monedaHoy!, usdEur)}
             </span>
           ) : null}
         </div>
@@ -125,7 +127,7 @@ export function totalDeHoy(
     base_currency_wholesale: string | null;
   } | null,
   tier: string,
-  cantidad: number,
+  cantidad: number, usdEur: UsdEurDecimals,
 ): { total: number | null; moneda: PriceCurrency | null } {
   if (producto == null) return { total: null, moneda: null };
   const alMayor = tier === "wholesale";
@@ -134,5 +136,5 @@ export function totalDeHoy(
     | PriceCurrency
     | null;
   if (unidad == null || moneda == null) return { total: null, moneda: null };
-  return { total: roundMoney(cantidad * Number(unidad), moneda), moneda };
+  return { total: roundMoney(cantidad * Number(unidad), moneda, usdEur), moneda };
 }

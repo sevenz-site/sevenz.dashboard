@@ -386,8 +386,8 @@ check(
 );
 check(
   "9c. los importes llevan coma decimal y NINGUN separador de miles",
-  importe(1234.5) === "1234,50" && importe(-78.009) === "-78,01",
-  `${importe(1234.5)} / ${importe(-78.009)}`,
+  importe(1234.5, undefined, 3) === "1234,50" && importe(-78.009, undefined, 3) === "-78,01",
+  `${importe(1234.5, undefined, 3)} / ${importe(-78.009, undefined, 3)}`,
 );
 
 const fallos = filas.filter((f) => !f.pasa).length;

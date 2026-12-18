@@ -420,11 +420,11 @@ try {
       eCand ? eCand.message : candidata ? JSON.stringify(candidata.cuota_days) : "el fiado no está entre los candidatos");
     if (candidata) {
       const { planInstallmentNotices } = await import("../lib/whatsapp/installment-notices.ts");
-      const { notices } = planInstallmentNotices([{ ...candidata, ultimo_aviso: null }], new Date());
+      const { notices } = planInstallmentNotices([{ ...candidata, ultimo_aviso: null }], new Date(), () => 2);
       check("7e. el planificador de avisos decide HOY el aviso previo de la cuota 1",
         notices.length === 1 && notices[0].kind === "soon" && notices[0].cuota === 1 && notices[0].dueDay === enCaracas(venceEl),
         notices.length ? `${notices[0].kind} cuota ${notices[0].cuota}, vence ${notices[0].dueDay}` : "ningún aviso");
-      const sinFechas = planInstallmentNotices([{ ...candidata, ultimo_aviso: null, cuota_days: null }], new Date());
+      const sinFechas = planInstallmentNotices([{ ...candidata, ultimo_aviso: null, cuota_days: null }], new Date(), () => 2);
       check("7f. la misma fila sin sus fechas a mano no avisaría hoy: la prueba distingue los dos casos",
         sinFechas.notices.length === 0, `${sinFechas.notices.length} avisos`);
     } else {

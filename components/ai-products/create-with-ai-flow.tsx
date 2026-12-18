@@ -24,6 +24,8 @@ import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
 import { formatBs, formatDisplayCurrency, formatPlainAmount } from "@/lib/exchange-rate/format";
 import { formatCalendarDate, formatCurrency } from "@/lib/format";
 import type { AiReading, CatalogProduct, ReadCurrency, ReadLine } from "@/lib/products/ai-reading";
+import { widenDecimals, type UsdEurDecimals } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { cn } from "@/lib/utils";
 
 // «CREAR CON AI» — owner's request of 2026-12-13: upload a photo of an invoice, a delivery
@@ -69,8 +71,9 @@ const STEPS = [
 // The amount as WRITTEN on the receipt, in its currency. Bolívares without «hoy»: this is a
 // figure someone wrote, not one calculated with today's rate (CLAUDE.md, «"hoy" se escribe
 // de una sola forma»).
-export function money(amount: number, currency: ReadCurrency | null): string {
-  if (currency === "USD" || currency === "EUR") return formatDisplayCurrency(amount, currency);
+// THE THIRD DECIMAL IS KEPT WHERE THE RECEIPT HAS ONE (`widenDecimals`), whatever the business chose.
+export function money(amount: number, currency: ReadCurrency | null, usdEur: UsdEurDecimals): string {
+  if (currency === "USD" || currency === "EUR") return formatDisplayCurrency(amount, currency, widenDecimals(usdEur, [amount]));
   if (currency === "VES") return formatBs(amount);
   if (currency === "COP") return formatCurrency(amount);
   return formatPlainAmount(amount);
@@ -284,6 +287,7 @@ function ReceiptBlock({
   onOpen: (lineId: string) => void;
   onAdd: (line: ReadLine, match: CatalogProduct) => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   const r = job.response!;
   const { reading } = r;
   const isProduct = reading.tipo === "producto";
@@ -303,7 +307,7 @@ function ReceiptBlock({
           <span className="font-semibold">{KIND_LABEL[reading.tipo]}</span>
           {details.length > 0 ? <span className="text-sm text-muted-foreground">{details.join(" · ")}</span> : null}
           {reading.comprobante.total != null ? (
-            <span className="text-sm text-muted-foreground">Total: {money(reading.comprobante.total, reading.comprobante.moneda)}</span>
+            <span className="text-sm text-muted-foreground">Total: {money(reading.comprobante.total, reading.comprobante.moneda, usdEur)}</span>
           ) : null}
         </div>
       </div>
@@ -379,11 +383,12 @@ function LineCard({
   onOpen: () => void;
   onAdd: (m: CatalogProduct) => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   const state = outcome ? outcome.status : match ? "exists" : line.requiere_revision ? "review" : "ready";
   const chip = CHIP[state];
   const detail = [
     line.cantidad != null ? `${qty(line.cantidad)} und` : "Cantidad sin leer",
-    line.costo_unitario != null ? `${money(line.costo_unitario, currency)} c/u` : "Costo sin leer",
+    line.costo_unitario != null ? `${money(line.costo_unitario, currency, usdEur)} c/u` : "Costo sin leer",
   ].join(" · ");
   const canAdd = line.cantidad != null && line.cantidad > 0;
 

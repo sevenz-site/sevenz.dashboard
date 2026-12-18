@@ -20,10 +20,14 @@ function addDays(isoDay: string, n: number): string {
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 }
 
-// The currency's smallest unit per whole: 1000 for dollars and euros (3 decimals), 100 for pesos.
-// Owner's decision of 2026-12-17; the same answer as `moneyDecimals` (lib/money/decimals.ts),
-// written out because this file has no imports. It was a flat 100 (cents) until then.
-const unitsPerWhole = (currency: string) => (currency === "USD" || currency === "EUR" ? 1000 : 100);
+// IN CENTS, AND IN THOUSANDTHS ONLY WHEN WHAT IS LEFT HAS ONE. The amount decides, never the
+// business's option of two or three decimals: the same rule as the fiado's cuotas (`lib/cuotas.ts`,
+// 2026-12-18), so the two calendars split alike and neither moves when the option changes. The
+// same test as `widenDecimals` (lib/money/decimals.ts), written out because this file has no imports.
+function unitsPerWhole(currency: string, amount: number): number {
+  if (currency !== "USD" && currency !== "EUR") return 100;
+  return Math.round(Math.abs(amount) * 1000) % 10 === 0 ? 100 : 1000;
+}
 
 export function layawayInstallments({
   today,
@@ -41,7 +45,7 @@ export function layawayInstallments({
 }): InstallmentRow[] {
   const rows: InstallmentRow[] = [];
   for (const [currency, amount] of Object.entries(remaining)) {
-    const f = unitsPerWhole(currency);
+    const f = unitsPerWhole(currency, amount);
     const total = Math.round(amount * f);
     if (total <= 0) continue;
     // EDGE: fewer cents than installments ($0,02 in 4). Equal parts of zero would leave rows of

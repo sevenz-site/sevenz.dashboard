@@ -112,7 +112,7 @@ check(
   cantidades.map((c, i) => `${c}->${escalones[i]}`).join(" · "),
 );
 
-const precio = precioEnMoneda(producto.retail, "USD", null);
+const precio = precioEnMoneda(producto.retail, "USD", null, 3);
 check(
   "4. y el precio al detal se sigue leyendo — el producto SE PUEDE VENDER",
   precio === 10,

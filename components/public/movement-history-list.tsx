@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useState } from "react";
 import {
   Pagination,
@@ -40,6 +41,8 @@ type SharedMovement = {
   devolucion?: ReturnSummary | null;
   // El código de su transacción — migración 148, para el buscador.
   transaction_code?: string | null;
+  // The decimals of the sale it came from (migration 278); null with no sale.
+  usd_eur_decimals?: number | null;
   amount: number;
   currency: LedgerCurrency | null;
   description: string | null;
@@ -83,6 +86,8 @@ export type SharedVentaDeContado = {
   transaction_code?: string | null;
   currency: LedgerCurrency | null;
   amount: number;
+  // The decimals the sale was made with (migration 278).
+  usd_eur_decimals?: number | null;
   // `list_price` and `promo_percent` since migration 232 (absent before it).
   lineas: { name: string; quantity: number; unit_price: number; devuelto?: number; list_price?: number | null; promo_percent?: number | null; /* 249 */ photo_path?: string | null; /* 271 */ entry_currency?: string | null; entry_amount?: number | string | null; }[];
   // Lo que el cliente entregó y en qué, más la tasa sellada el día del pago y
@@ -154,6 +159,7 @@ export function MovementHistoryList({
   // para tener pie. Se fue el 2026-10-23 al pasar el pie a `running_balance`,
   // que viene en el propio movimiento. Ver la lista del tendero.
 }) {
+  const usdEur = useUsdEurDecimals();
   const [page, setPage] = useState(1);
   const [tipo, setTipo] = useState<TipoFiltro>("todos");
   const [estado, setEstado] = useState<EstadoFiltro>("todos");
@@ -313,7 +319,7 @@ export function MovementHistoryList({
         f.v.transaction_code ?? "",
         f.v.lineas.map((l) => l.name).join(" "),
         String(f.v.amount),
-        formatPriceAmount(f.v.amount, (f.v.currency ?? "COP") as PriceCurrency),
+        formatPriceAmount(f.v.amount, (f.v.currency ?? "COP") as PriceCurrency, usdEur),
       ].join(" ");
     }
     const m = f.m;
@@ -327,7 +333,7 @@ export function MovementHistoryList({
       m.transaction_code ?? "",
       nombre,
       String(m.amount),
-      formatPriceAmount(Number(m.amount), (m.currency ?? "COP") as PriceCurrency),
+      formatPriceAmount(Number(m.amount), (m.currency ?? "COP") as PriceCurrency, usdEur),
       m.entry_amount != null ? String(m.entry_amount) : "",
       m.entry_currency === "VES" && m.entry_amount != null ? formatBs(Number(m.entry_amount)) : "",
     ].join(" ");

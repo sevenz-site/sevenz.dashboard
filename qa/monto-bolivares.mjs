@@ -16,33 +16,33 @@ const VIGENTE = snap(832.4883, 968.06734453);
 const PREVISTA = snap(842.2067, 977.8777773);
 
 // El caso del reporte, con numeros reales.
-const a = convertirDesdeBolivares(45000, "USD", VIGENTE);
+const a = convertirDesdeBolivares(45000, "USD", VIGENTE, 3);
 check("Bs. 45.000 a la tasa del viernes -> $54,055 (tres decimales desde el 2026-12-17)", a.monto === 54.055, `= ${a.monto}`);
-const b = convertirDesdeBolivares(45000, "USD", PREVISTA);
+const b = convertirDesdeBolivares(45000, "USD", PREVISTA, 3);
 check("Bs. 45.000 a la tasa del lunes -> $53,431", b.monto === 53.431, `= ${b.monto}`);
 check("la diferencia son los 62 centimos del reporte (624 milésimas)",
   Math.round((a.monto - b.monto) * 1000) === 624, `${(a.monto - b.monto).toFixed(3)}`);
 
 // Euros usan SU tasa, no la del dolar. Confundirlas es el fallo que este
 // producto ya cometio dos veces con la moneda.
-const e = convertirDesdeBolivares(45000, "EUR", VIGENTE);
+const e = convertirDesdeBolivares(45000, "EUR", VIGENTE, 3);
 check("euros usan la tasa del euro", Math.abs(e.monto - 45000 / 968.06734453) < 0.01, `= ${e.monto}`);
 check("euros y dolares dan cifras distintas", e.monto !== a.monto);
 
 // Rounding to three decimals (dollars and euros since the owner's decision of 2026-12-17), up and down.
-check("redondea hacia arriba", convertirDesdeBolivares(1000, "USD", snap(3, 3)).monto === 333.333);
-check("redondea hacia abajo", convertirDesdeBolivares(2000, "USD", snap(3, 3)).monto === 666.667);
+check("redondea hacia arriba", convertirDesdeBolivares(1000, "USD", snap(3, 3), 3).monto === 333.333);
+check("redondea hacia abajo", convertirDesdeBolivares(2000, "USD", snap(3, 3), 3).monto === 666.667);
 
 // Lo tecleado queda anotado tal cual, que es el respaldo en una disputa.
 check("guarda los bolivares tecleados", a.entryAmount === 45000 && a.entryCurrency === "VES");
 
 // Sin tasa no se puede convertir, y aqui NO se sigue adelante: el monto entero
 // depende de ella.
-const sinTasa = convertirDesdeBolivares(45000, "USD", { ledger: null });
+const sinTasa = convertirDesdeBolivares(45000, "USD", { ledger: null }, 3);
 check("sin tasa -> rechaza con un mensaje", "error" in sinTasa, sinTasa.error?.slice(0, 48));
 
 // Una cantidad que no llega a un centimo no es un movimiento.
-const cero = convertirDesdeBolivares(0.001, "USD", VIGENTE);
+const cero = convertirDesdeBolivares(0.001, "USD", VIGENTE, 3);
 check("monto que redondea a cero -> rechaza", "error" in cero);
 
 
@@ -56,7 +56,7 @@ const TASA = { usd: 832.4883, eur: 968.06734453 };
 
 for (const deuda of [55, 0.01, 1, 12.34, 240.24, 999.99, 1000]) {
   const tope = topeEnBolivares(deuda, "USD", TASA);
-  const vuelta = convertirDesdeBolivares(tope, "USD", { ledger: { currency: "USD", rate: TASA } });
+  const vuelta = convertirDesdeBolivares(tope, "USD", { ledger: { currency: "USD", rate: TASA } }, 3);
   const monto = "error" in vuelta ? null : vuelta.monto;
   check("el tope de $" + deuda + " se puede teclear entero",
     monto !== null && monto <= deuda, "Bs. " + tope + " -> $" + monto);

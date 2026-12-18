@@ -1,3 +1,4 @@
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { trackServer } from "@/lib/mixpanel-server";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
@@ -61,6 +62,7 @@ export async function GET(request: Request) {
   // An employee gets a plain 404, never another business's file.
   const ctx = await getSessionContext();
   if (!ctx?.isOwner || (await needsNewPassword())) return NextResponse.json({ error: "No encontrado." }, { status: 404 });
+  const usdEur = await ownerUsdEurDecimals(supabase, ctx.ownerId);
 
   // La misma guarda que la pantalla, y por la misma razón: no saber el país no
   // es saber que es CO. Aquí además decide el desplazamiento con el que se
@@ -104,7 +106,7 @@ export async function GET(request: Request) {
     desde: url.searchParams.get("desde"),
     hasta: url.searchParams.get("hasta"),
     clientId,
-  });
+  }, usdEur);
   if ("motivo" in r) {
     // HOW MANY DOWNLOADS FAIL. `Report Export Downloaded` fires on the tap, before
     // anyone knows, so this is what makes that number honest. Filed under the owner.

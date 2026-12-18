@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import type { createClient } from "@/lib/supabase/server";
 import type { BolivarRates } from "@/lib/products/price";
 import type { Rango } from "@/lib/reports/rango";
@@ -80,10 +81,10 @@ export async function exportarInventario({
   nombreDelNegocio: string;
   rango: Rango;
   rates: BolivarRates | null;
-}): Promise<Exportacion | { motivo: MotivoDeFallo }> {
+}, usdEur: UsdEurDecimals): Promise<Exportacion | { motivo: MotivoDeFallo }> {
   let datos;
   try {
-    datos = await cargarInventario({ supabase, ownerId, rango, rates });
+    datos = await cargarInventario({ supabase, ownerId, rango, rates }, usdEur);
   } catch (e) {
     console.error("[exportar-inventario]", e instanceof Error ? e.message : e);
     return { motivo: "lectura" };
@@ -103,10 +104,10 @@ export async function exportarInventario({
 
   // UNA FILA POR MONEDA Y NUNCA UNA SUMA, que es la regla de toda la app.
   lineas.push(fila(["Capital en inventario", "Moneda", "Importe"]));
-  for (const d of datos.capitalPorMoneda) lineas.push(fila(["", d.currency, importe(d.amount, d.currency)]));
+  for (const d of datos.capitalPorMoneda) lineas.push(fila(["", d.currency, importe(d.amount, d.currency, usdEur)]));
   lineas.push(fila([]));
   lineas.push(fila(["Ventas proyectadas", "Moneda", "Importe"]));
-  for (const d of datos.ventasProyectadas) lineas.push(fila(["", d.currency, importe(d.amount, d.currency)]));
+  for (const d of datos.ventasProyectadas) lineas.push(fila(["", d.currency, importe(d.amount, d.currency, usdEur)]));
   lineas.push(fila([]));
 
   lineas.push(fila(["Producto", "Estado", "Cantidad", "Ganancia del periodo", "Moneda"]));
@@ -127,7 +128,7 @@ export async function exportarInventario({
         p.nombre,
         estado(p, datos.umbral),
         p.cantidad == null ? "" : p.cantidad,
-        p.ganancia ? importe(p.ganancia.amount, p.ganancia.currency) : "",
+        p.ganancia ? importe(p.ganancia.amount, p.ganancia.currency, usdEur) : "",
         p.ganancia ? p.ganancia.currency : "",
       ]),
     );
@@ -152,10 +153,10 @@ export async function exportarProveedores({
   nombreDelNegocio: string;
   rango: Rango;
   rates: BolivarRates | null;
-}): Promise<Exportacion | { motivo: MotivoDeFallo }> {
+}, usdEur: UsdEurDecimals): Promise<Exportacion | { motivo: MotivoDeFallo }> {
   let filas_;
   try {
-    filas_ = await cargarProveedores({ supabase, ownerId, rango, rates });
+    filas_ = await cargarProveedores({ supabase, ownerId, rango, rates }, usdEur);
   } catch (e) {
     console.error("[exportar-proveedores]", e instanceof Error ? e.message : e);
     return { motivo: "lectura" };

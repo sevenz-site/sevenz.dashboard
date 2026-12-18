@@ -371,6 +371,8 @@ export const MANIFEST = {
     whatsapp_attention_remember: "service",
     // 206: today's products and orders that need attention, read by the two above.
     whatsapp_attention_items: "service",
+    // Migration 278: which businesses write three decimals, for the daily batches.
+    usd_eur_decimals_by_owner: "service",
     // 213: the month's sale lines and returns of one business, and who already got
     // `cierre_mensual`. Cron only: an owner calling the first could read any business by id.
     whatsapp_monthly_close_rows: "service",
@@ -522,6 +524,8 @@ export const MANIFEST = {
     create_catalog_order: "public",
     // the client's link, by token
     get_shared_balance: "public",
+    // Migration 278: 2 or 3, the decimals of the business behind a link. A number and nothing else.
+    link_usd_eur_decimals: "public",
     // public catalogue, by token
     get_shared_catalog: "public",
     // 228-232 (CT-184): the promotion a catalogue shows, by the catalogue's token. Returns the

@@ -53,7 +53,7 @@ const L = (saleId, currency, quantity, unitPrice, unitCost) => ({ saleId, curren
 const R = (currency, quantity, unitPrice, amount, unitCost) => ({ currency, quantity, unitPrice, amount, unitCost });
 const dos = C.calcularCierre(oct, "VE",
   [L("s1", "USD", 2, 10, 6), L("s1", "USD", 1, 5, 1), L("s2", "EUR", 3, 4, 1), L("s3", "USD", 1, 100, 60), L("s3", "COP", 1, 999, 1)],
-  [R("USD", 1, 10, 10, 6)]);
+  [R("USD", 1, 10, 10, 6)], 3);
 check("2a. dos monedas, sin sumarse: $ y € cada uno con sus ventas",
   dos.libros.USD.ventas === 2 && dos.libros.EUR.ventas === 1 && dos.libros.COP === undefined,
   JSON.stringify(dos.libros));
@@ -61,18 +61,18 @@ check("2b. vendido descuenta lo devuelto: $ 20 + 5 + 100 − 10 = 115", dos.libr
 check("2c. la ganancia descuenta la del producto devuelto: 8 + 4 + 40 − 4 = 48", dos.libros.USD.ganancia === 48, String(dos.libros.USD.ganancia));
 check("2d. una línea en pesos de un negocio venezolano no entra en nada", dos.lineas === 4, String(dos.lineas));
 
-const sinCosto = C.calcularCierre(oct, "VE", [L("a", "USD", 1, 10, 6), L("a", "USD", 1, 10, null), L("b", "USD", 1, 10, 5), L("c", "USD", 1, 10, 5), L("d", "USD", 1, 10, 5)], []);
+const sinCosto = C.calcularCierre(oct, "VE", [L("a", "USD", 1, 10, 6), L("a", "USD", 1, 10, null), L("b", "USD", 1, 10, 5), L("c", "USD", 1, 10, 5), L("d", "USD", 1, 10, 5)], [], 3);
 check("3a. una línea sin costo guardado no entra en la ganancia, aunque el producto tenga costo hoy",
   sinCosto.libros.USD.ganancia === 4 + 5 + 5 + 5 && sinCosto.lineasSinCosto === 1, `${sinCosto.libros.USD.ganancia} · ${sinCosto.lineasSinCosto}`);
 check("3b. 4 de 5 con costo es el 80 %: completo", sinCosto.completo === true);
-const poco = C.calcularCierre(oct, "VE", [L("a", "USD", 1, 10, 6), L("a", "USD", 1, 10, null), L("b", "USD", 1, 10, null)], []);
+const poco = C.calcularCierre(oct, "VE", [L("a", "USD", 1, 10, 6), L("a", "USD", 1, 10, null), L("b", "USD", 1, 10, null)], [], 3);
 check("3c. 1 de 3 con costo: incompleto", poco.completo === false);
-check("3d. sin ventas: cero líneas e incompleto", C.calcularCierre(oct, "VE", [], []).completo === false);
-const perdida = C.calcularCierre(oct, "VE", [L("a", "USD", 1, 10, 22.5)], []);
+check("3d. sin ventas: cero líneas e incompleto", C.calcularCierre(oct, "VE", [], [], 3).completo === false);
+const perdida = C.calcularCierre(oct, "VE", [L("a", "USD", 1, 10, 22.5)], [], 3);
 check("3e. vender por debajo del costo da ganancia negativa", perdida.libros.USD.ganancia === -12.5, String(perdida.libros.USD.ganancia));
-const co = C.calcularCierre(oct, "CO", [L("a", "COP", 2, 5000, 3000)], [R("COP", 1, 5000, 5000, 3000)]);
+const co = C.calcularCierre(oct, "CO", [L("a", "COP", 2, 5000, 3000)], [R("COP", 1, 5000, 5000, 3000)], 3);
 const soloUsdConCosto = C.calcularCierre(oct, "VE",
-  [L("a", "USD", 1, 10, 6), L("b", "USD", 1, 10, 6), L("c", "USD", 1, 10, 6), L("d", "USD", 1, 10, 6), L("e", "EUR", 1, 10, null)], []);
+  [L("a", "USD", 1, 10, 6), L("b", "USD", 1, 10, 6), L("c", "USD", 1, 10, 6), L("d", "USD", 1, 10, 6), L("e", "EUR", 1, 10, null)], [], 3);
 check("3g. un libro sin ninguna línea con costo: ganancia desconocida (conCosto 0), no cero",
   soloUsdConCosto.libros.EUR.conCosto === 0 && soloUsdConCosto.libros.USD.conCosto === 4 && soloUsdConCosto.completo,
   JSON.stringify(soloUsdConCosto.libros));
@@ -85,12 +85,12 @@ const base = (o = {}) => ({
   open_orders: 0, new_overdue_clients: null, new_attention_items: 0, monday_used: false, thursday_used: false, phone_slots_used: 0, ...o,
 });
 const libro = (due, oc = 0, oa = 0) => ({ due, overdue_count: oc, overdue_amount: oa, soon_count: 0, soon_amount: 0 });
-const listo = C.calcularCierre(oct, "VE", [L("s1", "USD", 2, 170, 110), L("s2", "USD", 3, 0, 0), L("s3", "EUR", 3, 50 / 3, 45 / 9)], []);
+const listo = C.calcularCierre(oct, "VE", [L("s1", "USD", 2, 170, 110), L("s2", "USD", 3, 0, 0), L("s3", "EUR", 3, 50 / 3, 45 / 9)], [], 3);
 const ctx = (o = {}) => ({ thursdayDay: 3, alreadySent: false, cierre: listo, ...o });
 const callado = base();
 const conDeudores = base({ ledgers: { USD: libro(50, 1, 50) } });
 
-const p1 = monthlyClosePlan(callado, thursdayPlan(callado), ctx());
+const p1 = monthlyClosePlan(callado, thursdayPlan(callado, 3), ctx(), 3);
 check("4a. jueves callado, día 3: sale en la cita del jueves, no como tercero",
   p1.template === "cierre_mensual" && p1.extraordinary === false, p1.template ?? p1.skip);
 const nombres = p1.params?.map((p) => p.nombre) ?? [];
@@ -102,33 +102,33 @@ check("4c. textos: mes, ventas y ganancia por moneda, líneas sin costo",
   val(p1, "month_name") === "octubre" && val(p1, "sales_summary") === "2 ventas por $340,000 y 1 venta por €50,000"
     && val(p1, "profit_summary") === "$120,000 y €35,000" && val(p1, "lines_without_cost") === "0",
   `${val(p1, "sales_summary")} · ${val(p1, "profit_summary")}`);
-const pierde = monthlyClosePlan(callado, thursdayPlan(callado), ctx({ cierre: perdida }));
-const sinEuroDeCosto = monthlyClosePlan(callado, thursdayPlan(callado), ctx({ cierre: soloUsdConCosto }));
+const pierde = monthlyClosePlan(callado, thursdayPlan(callado, 3), ctx({ cierre: perdida }), 3);
+const sinEuroDeCosto = monthlyClosePlan(callado, thursdayPlan(callado, 3), ctx({ cierre: soloUsdConCosto }), 3);
 check("4e. ese libro sale en ventas pero no en la ganancia: nada de «€0,000»",
   val(sinEuroDeCosto, "sales_summary") === "4 ventas por $40,000 y 1 venta por €10,000" && val(sinEuroDeCosto, "profit_summary") === "$16,000",
   `${val(sinEuroDeCosto, "sales_summary")} · ${val(sinEuroDeCosto, "profit_summary")}`);
 check("4d. una pérdida conserva el signo delante del símbolo", val(pierde, "profit_summary") === "-$12,500", val(pierde, "profit_summary"));
 
-const conDeudoresPlan = thursdayPlan(conDeudores);
+const conDeudoresPlan = thursdayPlan(conDeudores, 3);
 check("5a. primer jueves (día 3) con deudores: espera al siguiente",
-  monthlyClosePlan(conDeudores, conDeudoresPlan, ctx()).skip === "esperando_jueves_callado");
-const tercero = monthlyClosePlan(conDeudores, conDeudoresPlan, ctx({ thursdayDay: 10 }));
+  monthlyClosePlan(conDeudores, conDeudoresPlan, ctx(), 3).skip === "esperando_jueves_callado");
+const tercero = monthlyClosePlan(conDeudores, conDeudoresPlan, ctx({ thursdayDay: 10 }), 3);
 check("5b. segundo jueves (día 10) con deudores: sale como TERCER mensaje, y el aviso de cobros sigue",
   tercero.template === "cierre_mensual" && tercero.extraordinary === true && conDeudoresPlan.template === "atencion_cobros",
   `${tercero.template} extraordinario=${tercero.extraordinary} · ${conDeudoresPlan.template}`);
 check("5c. segundo jueves callado: va en la cita, no como tercero",
-  monthlyClosePlan(callado, thursdayPlan(callado), ctx({ thursdayDay: 10 })).extraordinary === false);
+  monthlyClosePlan(callado, thursdayPlan(callado, 3), ctx({ thursdayDay: 10 }), 3).extraordinary === false);
 check("5d. jueves callado pero el teléfono ya lleva dos: el primero espera",
-  monthlyClosePlan(base({ phone_slots_used: 2 }), thursdayPlan(base({ phone_slots_used: 2 })), ctx()).skip === "esperando_jueves_callado");
+  monthlyClosePlan(base({ phone_slots_used: 2 }), thursdayPlan(base({ phone_slots_used: 2 }), 3), ctx(), 3).skip === "esperando_jueves_callado");
 check("5e. y el segundo lo manda como tercero",
-  monthlyClosePlan(base({ phone_slots_used: 2 }), thursdayPlan(base({ phone_slots_used: 2 })), ctx({ thursdayDay: 12 })).extraordinary === true);
-check("5f. un jueves del 15 en adelante no lo manda nunca", monthlyClosePlan(callado, thursdayPlan(callado), ctx({ thursdayDay: 15 })).skip === "fuera_de_ventana");
-check("5g. una vez al mes", monthlyClosePlan(callado, thursdayPlan(callado), ctx({ alreadySent: true })).skip === "cierre_enviado");
-check("5h. menos del 80 % con costo: no sale", monthlyClosePlan(callado, thursdayPlan(callado), ctx({ cierre: poco })).skip === "costos_incompletos");
-check("5i. sin ventas en el mes: no sale", monthlyClosePlan(callado, thursdayPlan(callado), ctx({ cierre: C.calcularCierre(oct, "VE", [], []) })).skip === "sin_ventas_mes");
+  monthlyClosePlan(base({ phone_slots_used: 2 }), thursdayPlan(base({ phone_slots_used: 2 }), 3), ctx({ thursdayDay: 12 }), 3).extraordinary === true);
+check("5f. un jueves del 15 en adelante no lo manda nunca", monthlyClosePlan(callado, thursdayPlan(callado, 3), ctx({ thursdayDay: 15 }), 3).skip === "fuera_de_ventana");
+check("5g. una vez al mes", monthlyClosePlan(callado, thursdayPlan(callado, 3), ctx({ alreadySent: true }), 3).skip === "cierre_enviado");
+check("5h. menos del 80 % con costo: no sale", monthlyClosePlan(callado, thursdayPlan(callado, 3), ctx({ cierre: poco }), 3).skip === "costos_incompletos");
+check("5i. sin ventas en el mes: no sale", monthlyClosePlan(callado, thursdayPlan(callado, 3), ctx({ cierre: C.calcularCierre(oct, "VE", [], [], 3) }), 3).skip === "sin_ventas_mes");
 check("5j. pausada o de prueba: no sale",
-  monthlyClosePlan(base({ paused: true }), { skip: "pausado" }, ctx()).skip === "pausado"
-    && monthlyClosePlan(base({ is_test: true }), { skip: "cuenta_de_prueba" }, ctx()).skip === "cuenta_de_prueba");
+  monthlyClosePlan(base({ paused: true }), { skip: "pausado" }, ctx(), 3).skip === "pausado"
+    && monthlyClosePlan(base({ is_test: true }), { skip: "cuenta_de_prueba" }, ctx(), 3).skip === "cuenta_de_prueba");
 
 // ── 2. AGAINST THE DATABASE ───────────────────────────────────────────────
 const admin = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
@@ -198,7 +198,7 @@ try {
   // THE SERVER'S PATH, the one the Thursday batch runs: `whatsapp_monthly_close_rows`. Before
   // migration 213 this line read the tables with the service key, which passes in dev and is
   // refused in production; the suite was green while the send could not have worked there.
-  const servicio = await C.cargarCierreDelMesServidor(admin, owner, "VE", mes);
+  const servicio = await C.cargarCierreDelMesServidor(admin, owner, "VE", mes, 3);
   check("6a. por la función del servidor (213): 1 venta en $ y 1 en € (la borrada y las de fuera del mes no cuentan)",
     servicio.libros.USD?.ventas === 1 && servicio.libros.EUR?.ventas === 1, JSON.stringify(servicio.libros));
   check("6b. $ vendido 20 + 5 − 10 = 15; ganancia 8 − 4 = 4", servicio.libros.USD?.vendido === 15 && servicio.libros.USD?.ganancia === 4,
@@ -207,11 +207,11 @@ try {
     `${servicio.lineas} · ${servicio.lineasSinCosto} · ${servicio.completo}`);
 
   const dueno = await comoDueno(owner);
-  const comoEl = await C.cargarCierreDelMes(dueno, owner, "VE", mes);
+  const comoEl = await C.cargarCierreDelMes(dueno, owner, "VE", mes, 3);
   check("6d. COMO EL DUEÑO (la tarjeta de Reportes): lo mismo que el servidor, nada filtrado por RLS",
     JSON.stringify(comoEl) === JSON.stringify(servicio), JSON.stringify(comoEl.libros));
 
-  const otro = await C.cargarCierreDelMes(dueno, "00000000-0000-0000-0000-000000000000", "VE", mes);
+  const otro = await C.cargarCierreDelMes(dueno, "00000000-0000-0000-0000-000000000000", "VE", mes, 3);
   check("6e. y como el dueño, el negocio de otro no le devuelve nada", otro.lineas === 0 && Object.keys(otro.libros).length === 0);
 
   // 213 IS FOR THE SERVER ONLY. An owner calling it could read any business's sales by id.

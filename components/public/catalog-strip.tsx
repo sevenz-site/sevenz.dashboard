@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import Link from "next/link";
 import { ChevronRight, ImageOff } from "lucide-react";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
@@ -100,6 +101,7 @@ export function CatalogStrip({
   // final. Es el fallo que no da error: el estilo simplemente no aparece.
   wideGutters?: boolean;
 }) {
+  const usdEur = useUsdEurDecimals();
   if (products.length === 0) return null;
 
   // LA URL VA LIMPIA, sin marcador ni token. El camino de vuelta al saldo se
@@ -224,13 +226,13 @@ export function CatalogStrip({
               <div className="relative flex items-center gap-1">
                 <CurrencyFlagIcon currency={p.base_currency} className="size-4 shrink-0" />
                 <span className="truncate text-xs text-brand-secondary">
-                  {formatPriceAmount(applyPromotion(p.price, p.promo_percent, p.base_currency), p.base_currency)}
+                  {formatPriceAmount(applyPromotion(p.price, p.promo_percent, p.base_currency, usdEur), p.base_currency, usdEur)}
                 </span>
                 {/* CT-184: the list price struck through, as on the catalogue card. Not drawn in
                     any frame -- the strip has no promotion frame -- so it copies the card. */}
                 {p.promo_percent ? (
                   <span className="truncate text-[10px] text-brand-muted line-through">
-                    {formatPriceAmount(p.price, p.base_currency)}
+                    {formatPriceAmount(p.price, p.base_currency, usdEur)}
                   </span>
                 ) : null}
               </div>

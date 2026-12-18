@@ -1,3 +1,4 @@
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { trackServer } from "@/lib/mixpanel-server";
@@ -35,6 +36,7 @@ export async function GET(request: Request) {
   // An employee gets a plain 404, never another business's file.
   const ctx = await getSessionContext();
   if (!ctx?.isOwner || (await needsNewPassword())) return NextResponse.json({ error: "No encontrado." }, { status: 404 });
+  const usdEur = await ownerUsdEurDecimals(supabase, ctx.ownerId);
 
   const que = new URL(request.url).searchParams.get("que");
   if (que !== "dia" && que !== "mes") return alError(request, "rango");
@@ -54,7 +56,7 @@ export async function GET(request: Request) {
       country,
       nombreDelNegocio: (owner?.business_name as string | undefined) ?? "Mi negocio",
       que,
-    });
+    }, usdEur);
   } catch (e) {
     console.error("[reportes/cierre]", e instanceof Error ? e.message : e);
     // «Did the closes' download fail, and how often?» -- the same question `Report Export

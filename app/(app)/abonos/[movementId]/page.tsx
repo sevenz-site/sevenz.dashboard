@@ -1,3 +1,4 @@
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { moneyTolerance } from "@/lib/money/decimals";
 import Link from "next/link";
 import { redirect, notFound } from "next/navigation";
@@ -50,6 +51,7 @@ export default async function AbonoRegistradoPage({
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   const ctx = await requirePageContext();
+  const usdEur = await ownerUsdEurDecimals(supabase, ctx.ownerId);
 
   const { data: abono } = await supabase
     .from("movements")
@@ -226,7 +228,7 @@ export default async function AbonoRegistradoPage({
     if (tecleados != null) return tecleados;
     if (!rates) return importe;
     return (
-      priceIn("VES", { amount: importe, currency: (currency ?? "COP") as PriceCurrency }, rates)
+      priceIn("VES", { amount: importe, currency: (currency ?? "COP") as PriceCurrency }, rates, usdEur)
         ?.amount ?? importe
     );
   };
@@ -355,7 +357,7 @@ export default async function AbonoRegistradoPage({
         const debe = pendienteDeEste > moneyTolerance(a.currency ?? null);
         const enBs =
           rates && debe
-            ? priceIn("VES", { amount: pendienteDeEste, currency: cur }, rates)?.amount
+            ? priceIn("VES", { amount: pendienteDeEste, currency: cur }, rates, usdEur)?.amount
             : null;
 
         return (
@@ -395,11 +397,11 @@ export default async function AbonoRegistradoPage({
                     <CurrencyFlagIcon currency="VES" className="size-4 shrink-0" aria-hidden="true" />
                   </span>
                   <span className="text-xs text-muted-foreground tabular-nums">
-                    {formatPriceAmount(a.total, cur)}
+                    {formatPriceAmount(a.total, cur, usdEur)}
                   </span>
                 </div>
               ) : (
-                <span className="text-sm tabular-nums">{formatPriceAmount(a.total, cur)}</span>
+                <span className="text-sm tabular-nums">{formatPriceAmount(a.total, cur, usdEur)}</span>
               )}
             </div>
 
@@ -428,7 +430,7 @@ export default async function AbonoRegistradoPage({
                     estado vacío de maqueta, no una decisión sobre el cero. */}
                 {debe ? (
                   <span className="text-base font-semibold tabular-nums">
-                    {formatPriceAmount(pendienteDeEste, cur)}
+                    {formatPriceAmount(pendienteDeEste, cur, usdEur)}
                   </span>
                 ) : (
                   <span className="text-base font-semibold">Sin deuda</span>
@@ -456,7 +458,7 @@ export default async function AbonoRegistradoPage({
       {otrosLibrosConDeuda.map((p) => {
           const cur = (p.currency ?? "COP") as PriceCurrency;
           const enBs = rates
-            ? priceIn("VES", { amount: p.pending, currency: cur }, rates)?.amount
+            ? priceIn("VES", { amount: p.pending, currency: cur }, rates, usdEur)?.amount
             : null;
           return (
             <section
@@ -471,7 +473,7 @@ export default async function AbonoRegistradoPage({
                     el libro porque no hay cabecera — sigue siendo cierto, y lo
                     que cambia es de qué lado del importe se pone. */}
                 <span className="flex items-center gap-1 text-base font-semibold tabular-nums">
-                  {formatPriceAmount(p.pending, cur)}
+                  {formatPriceAmount(p.pending, cur, usdEur)}
                   <CurrencyFlagIcon currency={cur} className="size-4 shrink-0" aria-hidden="true" />
                 </span>
                 {enBs != null ? (

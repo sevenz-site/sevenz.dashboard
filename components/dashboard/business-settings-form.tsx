@@ -35,6 +35,8 @@ import { OWNER_COUNTRY_DIAL_CODE } from "@/lib/countries";
 import { useFieldErrors, useFormRef } from "@/hooks/use-field-errors";
 import { required } from "@/lib/form-validation";
 import { CATALOG_BRANDING_ROUTE } from "@/lib/products/routes";
+import { formatPriceAmount } from "@/lib/products/price";
+import { asUsdEurDecimals, USD_EUR_DECIMAL_OPTIONS } from "@/lib/money/decimals";
 
 const initialState: ProfileState = { error: null, success: false };
 
@@ -84,6 +86,7 @@ export function BusinessSettingsForm({
   const [addressText, setAddressText] = useState(owner.address ?? "");
   const [showAddress, setShowAddress] = useState(Boolean(owner.catalog_show_address) && Boolean(owner.address?.trim()));
   const hasAddress = addressText.trim() !== "";
+  const [decimals, setDecimals] = useState(asUsdEurDecimals(owner.usd_eur_decimals));
   const { errors, validate, recheck } = useFieldErrors({
     business_name: required,
     first_name: required,
@@ -351,6 +354,38 @@ export function BusinessSettingsForm({
           </div>
 
           <ExchangeRateLegalDisclaimer />
+        </section>
+      ) : null}
+
+      {/* TWO OR THREE DECIMALS, owner's request of 2026-12-18: «cada negocio puede seleccionar si
+          trabajar con 2 ó 3 decimales para dólares y euros». Only where there are dollars and
+          euros: a Colombian business works in pesos. It saves with «Guardar cambios» like the
+          fields above; the hidden input reaches the <form> by its `form` attribute, because
+          this section sits outside it. Each option is shown as the amount it writes. */}
+      {country === "VE" ? (
+        <section className="flex flex-col gap-4">
+          <h2 className="text-base font-semibold">Decimales en dólares y euros</h2>
+          <input type="hidden" name="usd_eur_decimals" value={decimals} form={FORM_ID} />
+          <RadioGroup
+            aria-label="Decimales en dólares y euros"
+            value={String(decimals)}
+            onValueChange={(v) => {
+              setDecimals(asUsdEurDecimals(v));
+              markDirty();
+            }}
+          >
+            {USD_EUR_DECIMAL_OPTIONS.map((n) => (
+              <label key={n} className="flex min-h-11 items-center gap-2.5 rounded-[8px] border bg-background p-3 text-sm leading-5">
+                <RadioGroupItem value={String(n)} />
+                <span className="flex-1">{n} decimales</span>
+                <span className="tabular-nums text-muted-foreground">{formatPriceAmount(13.12, "USD", n)}</span>
+              </label>
+            ))}
+          </RadioGroup>
+          <p className="text-xs leading-[17px] text-muted-foreground">
+            Así se calculan y se muestran tus montos, también en el catálogo y en el enlace de tus clientes. Las
+            ventas que ya registraste no cambian. Un precio que tenga 3 decimales se queda igual hasta que lo edites.
+          </p>
         </section>
       ) : null}
 

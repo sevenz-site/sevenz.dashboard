@@ -1,5 +1,6 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import {
-  formatPriceAmount,
+  formatComputedAmount,
   priceIn,
   type BolivarRates,
   type PriceCurrency,
@@ -147,7 +148,7 @@ export type Dinero = { currency: string; amount: number };
 export function costoEnMonedaDeVenta(
   p: CostoDeProducto,
   destino: string,
-  rates: BolivarRates | null,
+  rates: BolivarRates | null, usdEur: UsdEurDecimals,
 ): number | null {
   if (p.costo == null || !(p.costo > 0)) return null;
   // `cost_currency` nulo significa dólares: es el mismo supuesto que ya hace
@@ -157,7 +158,7 @@ export function costoEnMonedaDeVenta(
   if (desde === "OTHER") return null;
   if (desde === destino) return p.costo;
   if (rates == null) return null;
-  return priceIn(destino as PriceCurrency, { amount: p.costo, currency: desde as PriceCurrency }, rates)
+  return priceIn(destino as PriceCurrency, { amount: p.costo, currency: desde as PriceCurrency }, rates, usdEur)
     .amount;
 }
 
@@ -169,9 +170,9 @@ export function costoEnMonedaDeVenta(
 export function costoParaCongelar(
   p: CostoDeProducto,
   destino: string,
-  rates: BolivarRates | null,
+  rates: BolivarRates | null, usdEur: UsdEurDecimals,
 ): number | null {
-  const costo = costoEnMonedaDeVenta(p, destino, rates);
+  const costo = costoEnMonedaDeVenta(p, destino, rates, usdEur);
   if (costo == null || !Number.isFinite(costo) || !(costo > 0)) return null;
   const redondeado = Math.round(costo * 10000) / 10000;
   // A cost so small it rounds to nothing is unknown, not free: see `costoEnMonedaDeVenta`.
@@ -207,7 +208,7 @@ export type CuentaDeProducto = {
 export function cuentasPorProducto(
   lineas: readonly LineaVendida[],
   costos: ReadonlyMap<string, CostoDeProducto>,
-  rates: BolivarRates | null,
+  rates: BolivarRates | null, usdEur: UsdEurDecimals,
 ): Map<string, CuentaDeProducto> {
   const out = new Map<string, CuentaDeProducto>();
   for (const l of lineas) {
@@ -222,7 +223,7 @@ export function cuentasPorProducto(
     c.ingresos[l.currency] = (c.ingresos[l.currency] ?? 0) + ingreso;
 
     // The cost of the day when the line has it. Without it, today's: see the header.
-    const costoUnidad = l.unitCost ?? costoEnMonedaDeVenta(p, l.currency, rates);
+    const costoUnidad = l.unitCost ?? costoEnMonedaDeVenta(p, l.currency, rates, usdEur);
     if (costoUnidad == null) {
       // LOS INGRESOS SÍ CUENTAN Y LA GANANCIA NO. Es deliberado: «Total
       // vendido» es verdad aunque no sepamos el costo, y meter esta línea en
@@ -311,7 +312,7 @@ export function sumarCuentas(cuentas: readonly CuentaDeProducto[]): CuentaDeProd
  */
 export function margenReal(
   c: CuentaDeProducto,
-  rates: BolivarRates | null,
+  rates: BolivarRates | null, usdEur: UsdEurDecimals,
 ): number | null {
   const monedas = Object.keys(c.costo).filter((m) => (c.costo[m] ?? 0) > 0);
   if (!monedas.length) return null;
@@ -327,7 +328,7 @@ export function margenReal(
   let costoBs = 0;
   let ganBs = 0;
   for (const m of monedas) {
-    const unidad = priceIn("VES", { amount: 1, currency: m as PriceCurrency }, rates).amount;
+    const unidad = priceIn("VES", { amount: 1, currency: m as PriceCurrency }, rates, usdEur).amount;
     if (unidad == null) return null;
     costoBs += c.costo[m] * unidad;
     ganBs += (c.ganancia[m] ?? 0) * unidad;
@@ -380,7 +381,7 @@ export function esMonedaConocida(c: string): c is PriceCurrency {
  * de prioridades: la alternativa que había era un hueco donde debía ir una
  * cifra de dinero.
  */
-export function formatDinero(d: Dinero): string {
-  if (esMonedaConocida(d.currency)) return formatPriceAmount(d.amount, d.currency);
+export function formatDinero(d: Dinero, usdEur: UsdEurDecimals): string {
+  if (esMonedaConocida(d.currency)) return formatComputedAmount(d.amount, d.currency, usdEur);
   return `${formatPlainAmount(d.amount)} ${d.currency}`;
 }

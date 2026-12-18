@@ -1,3 +1,6 @@
+import { MoneyDecimalsProvider } from "@/components/money-decimals";
+import { roundMoney, tidyMoney, recordDecimals } from "@/lib/money/decimals";
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
@@ -9,7 +12,6 @@ import { telefonoLegible } from "@/lib/phone";
 import { zonaDelNegocio } from "@/lib/format";
 import { LayawayPaymentCard } from "@/components/layaways/layaway-payment-card";
 import { layawayWords } from "@/lib/layaways/naming";
-import { roundMoney } from "@/lib/money/decimals";
 import type { PriceCurrency } from "@/lib/products/price";
 import { requirePageContext } from "@/lib/auth/session-context";
 
@@ -52,7 +54,7 @@ export default async function AbonoDelApartadoPage({
     .from("layaways")
     // `document_id`, `document_type` y `whatsapp` son para «Datos del comprador» (encargo del
     // dueño, 2026-12-12). En SU cara van las tres filas, como en la ficha de una transacción.
-    .select("id, status, clients(name, document_id, document_type, whatsapp), owners(country)")
+    .select("id, status, usd_eur_decimals, clients(name, document_id, document_type, whatsapp), owners(country)")
     .eq("id", id)
     .eq("owner_id", ctx.ownerId)
     .is("deleted_at", null)
@@ -85,12 +87,16 @@ export default async function AbonoDelApartadoPage({
   // The % base is the currency's total, as on the detail: the lines still set aside, or all of
   // them once the layaway was cancelled and every line was released.
   const cancelado = apartado.status === "cancelled";
-  // At the currency's precision (3 decimals for dollars and euros, 2 for pesos: owner's decision
-  // of 2026-12-17), the same as `layawayBook`.
-  const total = roundMoney(
+  // With the decimals the layaway was made with, the same as `layawayBook`.
+  const usdEur = recordDecimals(
+    apartado.usd_eur_decimals,
+    await ownerUsdEurDecimals(supabase, ctx.ownerId),
+    (lineas ?? []).map((l) => ({ quantity: Number(l.quantity), unitPrice: Number(l.unit_price) })),
+  );
+  const total = tidyMoney(
     (lineas ?? [])
       .filter((l) => l.currency === currency && (cancelado || !l.released_at))
-      .reduce((s, l) => s + roundMoney(Number(l.quantity) * Number(l.unit_price), currency), 0),
+      .reduce((s, l) => s + roundMoney(Number(l.quantity) * Number(l.unit_price), currency, usdEur), 0),
     currency,
   );
 
@@ -101,6 +107,7 @@ export default async function AbonoDelApartadoPage({
   }
 
   return (
+    <MoneyDecimalsProvider value={usdEur}>
     <div className="flex flex-1 flex-col">
       <ScreenBackRow href={`/apartados/${apartado.id}`} label={`Volver al ${words.lower}`} soloEnTelefono={false} />
       <div className="mx-auto flex w-full max-w-[560px] flex-col gap-6 pt-2 pb-8">
@@ -142,6 +149,7 @@ export default async function AbonoDelApartadoPage({
         />
       </div>
     </div>
+    </MoneyDecimalsProvider>
   );
 }
 

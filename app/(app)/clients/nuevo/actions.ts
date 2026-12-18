@@ -1,5 +1,6 @@
 "use server";
 
+import { tidyMoney } from "@/lib/money/decimals";
 import { normalizeClientEmail } from "@/lib/clients/email";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
@@ -17,7 +18,6 @@ import type { NewClientRejectionReason } from "@/lib/analytics/events";
 import { mensajeDeError } from "@/lib/errores-legibles";
 import { DOCUMENT_SOURCE } from "@/lib/types";
 import { parseMoneyInput } from "@/lib/products/price";
-import { roundMoney } from "@/lib/money/decimals";
 import {
   resolveMovementRateSnapshot,
   type MovementRateSnapshot,
@@ -62,11 +62,10 @@ async function leerDeudaAntigua(
   if (leido == null || !Number.isFinite(leido) || leido < 0) {
     return { ok: false, error: "Escribe la deuda antigua con números, o déjala en cero." };
   }
-  // The book is read first because it decides the rounding: three decimals in dollars and euros
-  // since the owner's decision of 2026-12-17, two in pesos (no currency, a Colombian business).
+  // Typed, so kept as typed, at what the book's currency holds (no currency, a Colombian business).
   const monedaTexto = String(formData.get("deuda_moneda") ?? "").trim();
   const moneda = monedaTexto === "USD" || monedaTexto === "EUR" ? monedaTexto : null;
-  const amount = roundMoney(leido, moneda);
+  const amount = tidyMoney(leido, moneda);
   if (amount === 0) return { ok: true, deuda: null };
 
   // «Sin especificar» travels as its own word and means no term at all.

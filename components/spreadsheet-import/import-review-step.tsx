@@ -29,6 +29,7 @@ import { createProductsFromSheet, updateProductFromSheet } from "@/app/(app)/pro
 import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
 import { currencyName, formatPercent, formatPriceAmount, parseMoneyInput, type PriceCurrency } from "@/lib/products/price";
 import { IMPORT_CHUNK, existingIndex, priceWithMargin, rowState, type ImportRow } from "@/lib/products/spreadsheet-import";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { cn } from "@/lib/utils";
 
 // THE PRODUCTS OF THE FILE, the last step of «Importar excel». «Crear N productos» takes only the
@@ -49,6 +50,7 @@ const FILTERS: { key: string; label: string; has: RowView["status"][] }[] = [
 export function ImportReviewStep({ catalogue, categories, rates, home, onBack }: ImportFlowProps & { onBack: () => void }) {
   const router = useRouter();
   const { state, patch, reset } = useSpreadsheetImport();
+  const usdEur = useUsdEurDecimals();
   const [filter, setFilter] = useState("all");
   const [shown, setShown] = useState(PAGE);
   const [asking, setAsking] = useState(false);
@@ -92,7 +94,7 @@ export function ImportReviewStep({ catalogue, categories, rates, home, onBack }:
     marginPct == null
       ? []
       : withCost.flatMap(({ row }) => {
-          const price = priceWithMargin(row, marginPct, target, rates);
+          const price = priceWithMargin(row, marginPct, target, rates, usdEur);
           return price == null ? [] : [{ row, price }];
         });
   const example = priced[0];
@@ -219,7 +221,7 @@ export function ImportReviewStep({ catalogue, categories, rates, home, onBack }:
           </div>
           {example && marginPct != null ? (
             <p className="break-words text-sm text-muted-foreground">
-              Ejemplo: {example.row.name} cuesta {costText(example.row.cost!, example.row.costCurrency)} y quedaría en {formatPriceAmount(example.price, target)} con{" "}
+              Ejemplo: {example.row.name} cuesta {costText(example.row.cost!, example.row.costCurrency, usdEur)} y quedaría en {formatPriceAmount(example.price, target, usdEur)} con{" "}
               {formatPercent(marginPct)}.
             </p>
           ) : marginPct != null ? (

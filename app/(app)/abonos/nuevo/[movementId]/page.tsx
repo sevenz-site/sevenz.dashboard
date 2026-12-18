@@ -1,3 +1,4 @@
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import Link from "next/link";
 import { CodigoDeTransaccion } from "@/components/dashboard/codigo-de-transaccion";
 import { redirect, notFound } from "next/navigation";
@@ -76,6 +77,7 @@ export default async function ConfirmarFiadoPage({
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   const ctx = await requirePageContext();
+  const usdEur = await ownerUsdEurDecimals(supabase, ctx.ownerId);
 
   // EL MOVIMIENTO, Y LA PROPIEDAD COMPROBADA A TRAVÉS DEL CLIENTE. `movements`
   // no lleva `owner_id` —la RLS lo deriva por el cliente— así que el candado
@@ -146,7 +148,7 @@ export default async function ConfirmarFiadoPage({
   const resultado = await getOwnerRateContextResult(supabase, ctx.ownerId);
   const rates = resultado.kind === "ve" ? await getBolivarRates(resultado.context.effectiveRate) : null;
   const pendienteEnBs =
-    rates && mov.currency ? priceIn("VES", { amount: pendiente, currency: moneda }, rates)?.amount : null;
+    rates && mov.currency ? priceIn("VES", { amount: pendiente, currency: moneda }, rates, usdEur)?.amount : null;
 
   const plazo = formatPlazoDias(mov.plazo_dias as number | null);
 
@@ -211,7 +213,7 @@ export default async function ConfirmarFiadoPage({
           <Fila
             key={`${l.name}-${i}`}
             etiqueta={l.name as string}
-            valor={`${formatCantidad(Number(l.quantity))} x ${formatPriceAmount(Number(l.unit_price), l.currency as PriceCurrency)}`}
+            valor={`${formatCantidad(Number(l.quantity))} x ${formatPriceAmount(Number(l.unit_price), l.currency as PriceCurrency, usdEur)}`}
           />
         ))}
 
@@ -223,7 +225,7 @@ export default async function ConfirmarFiadoPage({
                 valor={
                   pagoDeEseDia.entry_currency === "VES" && pagoDeEseDia.entry_amount != null
                     ? formatBs(Number(pagoDeEseDia.entry_amount))
-                    : formatPriceAmount(Number(pagoDeEseDia.amount), moneda)
+                    : formatPriceAmount(Number(pagoDeEseDia.amount), moneda, usdEur)
                 }
                 bandera={pagoDeEseDia.entry_currency === "VES" ? "VES" : moneda}
               />
@@ -236,7 +238,7 @@ export default async function ConfirmarFiadoPage({
             {pagoDeEseDia.entry_currency === "VES" ? (
               <Fila
                 etiqueta="Equivalencia"
-                valor={formatPriceAmount(Number(pagoDeEseDia.amount), moneda)}
+                valor={formatPriceAmount(Number(pagoDeEseDia.amount), moneda, usdEur)}
                 pie="Al día de la transacción"
                 bandera={moneda}
               />
@@ -249,7 +251,7 @@ export default async function ConfirmarFiadoPage({
           <div className="flex items-center gap-2">
             <div className="flex flex-col items-end">
               <span className="text-base font-semibold tabular-nums">
-                {formatPriceAmount(pendiente, moneda)}
+                {formatPriceAmount(pendiente, moneda, usdEur)}
               </span>
               {pendienteEnBs != null ? (
                 <span className="text-xs text-muted-foreground tabular-nums">
@@ -290,7 +292,7 @@ export default async function ConfirmarFiadoPage({
             // EL FORMATEADOR VIENE DE FUERA, que es como esta tabla se
             // mantiene igual en las tres pantallas que ya la montan sin saber
             // de libros ni de monedas.
-            formatearMonto={(monto) => formatPriceAmount(monto, moneda)}
+            formatearMonto={(monto) => formatPriceAmount(monto, moneda, usdEur)}
           />
         </section>
       ) : null}

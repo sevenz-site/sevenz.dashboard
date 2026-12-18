@@ -51,7 +51,6 @@ import { FeedbackBanner } from "@/components/public/feedback-banner";
 import { TusApartados } from "@/components/public/tus-apartados";
 import { parseSharedLayaways, type SharedLayaway } from "@/lib/layaways/shared";
 import { dayInZone, zonaDelNegocio } from "@/lib/format";
-import { roundUsdEur } from "@/lib/money/decimals";
 import { ShareDialogs } from "@/components/public/share-dialogs";
 import { ShareSettings } from "@/components/public/share-settings";
 import { PublicHeader } from "@/components/public/public-header";
@@ -779,8 +778,7 @@ export default async function SharedBalancePage({
             {/* THE CALCULATOR, right under the balances it calculates from
               (owner's request of 2026-11-19, frame `2213:24205`). It opens with
               what the client owes written in, so only books with a debt go in
-              `saldo`: a balance in their favour has nothing to pay. Rounded to
-              cents, which is what the card above prints. */}
+              `saldo`: a balance in their favour has nothing to pay. */}
             {/* «Calculadora» as a section title, added by the owner to frame
               `2213:24205` on 2026-11-19 (node `2216:25412`): same 20px SemiBold
               as «Pendiente», so the same classes as the other titles here. */}
@@ -794,10 +792,9 @@ export default async function SharedBalancePage({
                 rateDate={calculadora.rateDate}
                 rateStatus={calculadora.rateStatus}
                 rateFetchedAt={calculadora.rateFetchedAt}
-                // Three decimals, the dollar and euro books' own (owner's decision of 2026-12-17).
                 saldo={{
-                  ...(shared.balance_usd > 0 ? { USD: roundUsdEur(shared.balance_usd) } : {}),
-                  ...(shared.balance_eur > 0 ? { EUR: roundUsdEur(shared.balance_eur) } : {}),
+                  ...(shared.balance_usd > 0 ? { USD: shared.balance_usd } : {}),
+                  ...(shared.balance_eur > 0 ? { EUR: shared.balance_eur } : {}),
                 }}
               />
             ) : null}

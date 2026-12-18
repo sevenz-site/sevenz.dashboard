@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { textoDeMargenes } from "@/lib/products/margin-price";
 import { forwardRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -145,6 +146,7 @@ const Tarjeta = forwardRef<
   { rotulo, cuenta, pie, dinero, Icono, colorIcono, ancha = false, className, ...props },
   ref,
 ) {
+  const usdEur = useUsdEurDecimals();
   return (
     // ── UN BOTON, PORQUE AHORA ABRE UNA HOJA ─────────────────────────
     //
@@ -194,7 +196,7 @@ const Tarjeta = forwardRef<
               Una cifra de dinero a medias es peor que una cifra en dos
               lineas: la tarjeta tiene alto de sobra y el recorte se come
               precisamente la palabra que dice QUE es esa cifra. */}
-          <span className="min-w-0 tabular-nums">{formatDinero(dinero)} en mercancía</span>
+          <span className="min-w-0 tabular-nums">{formatDinero(dinero, usdEur)} en mercancía</span>
         </span>
       ) : null}
 
@@ -286,6 +288,7 @@ const TarjetaDineroEnInventario = forwardRef<
   HTMLButtonElement,
   React.ComponentPropsWithoutRef<"button"> & { montos: { currency: string; amount: number }[] }
 >(function TarjetaDineroEnInventario({ montos, className, ...props }, ref) {
+  const usdEur = useUsdEurDecimals();
   return (
     <button
       {...props}
@@ -309,7 +312,7 @@ const TarjetaDineroEnInventario = forwardRef<
               ) : null}
               {/* `break-all`: a long free-text currency («pesos argentinos»)
                   or a seven-figure amount must wrap, not overflow the card. */}
-              <span className="min-w-0 break-all">{formatDinero(d)}</span>
+              <span className="min-w-0 break-all">{formatDinero(d, usdEur)}</span>
             </span>
           ))}
         </span>

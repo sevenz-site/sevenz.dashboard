@@ -52,7 +52,13 @@ if (!env.NEXT_PUBLIC_SUPABASE_URL.includes(REF)) {
   process.exit(1);
 }
 const BASE = process.env.QA_BASE_URL ?? "http://localhost:3000";
-const MANIFIESTO = new URL("../.next/dev/server/server-reference-manifest.json", import.meta.url);
+// `QA_MANIFIESTO=build` when BASE is a `next start` of the production build: its action ids are other
+// ones, and with the dev manifest every attack lands on an action that does not exist (2026-12-18:
+// 105 rows «SIN PROBAR» and two false «VULN»).
+const MANIFIESTO = new URL(
+  process.env.QA_MANIFIESTO === "build" ? "../.next/server/server-reference-manifest.json" : "../.next/dev/server/server-reference-manifest.json",
+  import.meta.url,
+);
 const svc = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
 const login = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.NEXT_PUBLIC_SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 

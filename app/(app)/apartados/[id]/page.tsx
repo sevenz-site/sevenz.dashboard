@@ -1,4 +1,6 @@
-import { moneyTolerance } from "@/lib/money/decimals";
+import { asUsdEurDecimals, moneyTolerance, recordDecimals } from "@/lib/money/decimals";
+import { MoneyDecimalsProvider } from "@/components/money-decimals";
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
@@ -55,7 +57,7 @@ export default async function ApartadoDetallePage({
     .select(
       // `document_id`, `document_type` y `whatsapp`: «Datos del comprador» en la cara del dueño
       // lleva las tres filas (encargo del dueño, 2026-12-12).
-      "id, transaction_code, created_at, deadline, installments, status, cancelled_at, cancelled_by, moved_to_other_product, client_id, clients(name, document_id, document_type, whatsapp), owners(country, low_stock_threshold)",
+      "id, transaction_code, created_at, deadline, usd_eur_decimals, installments, status, cancelled_at, cancelled_by, moved_to_other_product, client_id, clients(name, document_id, document_type, whatsapp), owners(country, low_stock_threshold)",
     )
     .eq("id", id)
     .eq("owner_id", ctx.ownerId)
@@ -189,7 +191,10 @@ export default async function ApartadoDetallePage({
     isInitial: p.is_initial === true,
     createdAt: p.created_at as string,
   }));
-  const book = layawayBook(lines, payments);
+  // THE DECIMALS IT WAS MADE WITH, for its book and for every figure below (`recordDecimals`).
+  const hechoCon = asUsdEurDecimals(apartado.usd_eur_decimals);
+  const usdEur = recordDecimals(hechoCon, await ownerUsdEurDecimals(supabase, ctx.ownerId), lines);
+  const book = layawayBook(lines, payments, hechoCon);
   const status = layawayStatus({
     stored: apartado.status as "open" | "delivered" | "cancelled",
     deadline: apartado.deadline as string,
@@ -314,5 +319,9 @@ export default async function ApartadoDetallePage({
     paused: !escribe,
   };
 
-  return <ApartadoDetalle detalle={detalle} abrirEntregar={entregar === "1"} desdeLista={desde === "lista"} />;
+  return (
+    <MoneyDecimalsProvider value={usdEur}>
+      <ApartadoDetalle detalle={detalle} abrirEntregar={entregar === "1"} desdeLista={desde === "lista"} />
+    </MoneyDecimalsProvider>
+  );
 }

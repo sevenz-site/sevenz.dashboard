@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import "server-only";
 import type { FactsForTheModel } from "@/lib/reports/assistant/facts";
 import { construirPrompt } from "@/lib/reports/assistant/prompt";
@@ -76,7 +77,7 @@ export type ResultadoIA =
 class ErrorTransitorio extends Error {}
 class ErrorDeTiempo extends Error {}
 
-export async function generarNota(f: FactsForTheModel): Promise<ResultadoIA> {
+export async function generarNota(f: FactsForTheModel, usdEur: UsdEurDecimals): Promise<ResultadoIA> {
   const apiKey = process.env.GEMINI_REPORTES_API_KEY?.trim();
   if (!apiKey) {
     // SIN MARCAR COMO ERROR DEL DUEÑO: es un fallo de configuración nuestro, y
@@ -91,7 +92,7 @@ export async function generarNota(f: FactsForTheModel): Promise<ResultadoIA> {
     return { ok: false, motivo: "no_key", detalle: "clave incompleta" };
   }
 
-  const prompt = construirPrompt(f);
+  const prompt = construirPrompt(f, usdEur);
   const arranque = Date.now();
   const queda = () => PRESUPUESTO_MS - (Date.now() - arranque);
   let ultimo = "sin intentos";
@@ -100,7 +101,7 @@ export async function generarNota(f: FactsForTheModel): Promise<ResultadoIA> {
     if (queda() < 2_000) break;
     try {
       const bruto = await unIntento(apiKey, modelo, prompt, Math.min(INTENTO_MAX_MS, queda()));
-      const v = validarNota(bruto, f);
+      const v = validarNota(bruto, f, usdEur);
       if (v.ok) return { ok: true, note: v.note, modelo };
       // UNA VALIDACIÓN FALLIDA CAMBIA DE MODELO, no se da por perdida: el
       // siguiente puede obedecer donde este no. Pero si se acaban, el motivo

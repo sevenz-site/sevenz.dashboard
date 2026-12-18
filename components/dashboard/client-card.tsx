@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { ChevronRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { formatLedgerAmount, type LedgerDisplay } from "@/lib/exchange-rate/movement-display";
@@ -137,9 +138,10 @@ export function ClientCardBody({
   // shift the line the moment the owner covers it, as `HideableBalance` already reasons.
   ocultarMonto?: boolean;
 }) {
-  const usd = formatLedgerAmount(balanceUsd, "USD", ledger);
-  const eur = formatLedgerAmount(balanceEur, "EUR", ledger);
-  const cop = formatLedgerAmount(balance, null, null);
+  const usdEur = useUsdEurDecimals();
+  const usd = formatLedgerAmount(balanceUsd, "USD", ledger, usdEur);
+  const eur = formatLedgerAmount(balanceEur, "EUR", ledger, usdEur);
+  const cop = formatLedgerAmount(balance, null, null, usdEur);
 
   // ONE FIGURE, THE BIGGER ONE, from the spec of 2026-10-04 plus the owner's
   // call the same day. The card used to stack both ledgers; now the larger one

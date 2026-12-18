@@ -1,6 +1,7 @@
 "use client";
 
-import { moneyDecimals } from "@/lib/money/decimals";
+import { moneyDecimals, widenDecimals, type UsdEurDecimals } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { parseMoneyInput } from "@/lib/products/price";
 import { useGroupedAmount } from "@/hooks/use-grouped-amount";
 import type React from "react";
@@ -194,6 +195,9 @@ export function montoConvertido(
   destino: LedgerCurrency,
   rateContext: MovementRateContext,
   usarPrevista: boolean,
+  usdEur: UsdEurDecimals,
+  // What is owed, when this pays a debt (`convertedMoney`).
+  owed = 0,
 ): number | null {
   // `parseMoneyInput` Y NO `Number(...)`: `Number("1.234,50")` es `NaN`, y
   // antes eso devolvía `null` --la equivalencia simplemente no se dibujaba--
@@ -211,9 +215,9 @@ export function montoConvertido(
   if (!porUnidad || porUnidad <= 0) return null;
   // Los mismos dos decimales que aplica el servidor. Si esta línea y la del
   // servidor se separaran, el dueño vería una cifra y se guardaría otra.
-  // Three decimals since the owner's decision of 2026-12-17: `bolivaresEnLibro` is the very
+  // At the business's two or three decimals (2026-12-18): `bolivaresEnLibro` is the very
   // conversion `convertirDesdeBolivares` runs on the server, so the two cannot drift apart.
-  return bolivaresEnLibro(bs, destino, tasa);
+  return bolivaresEnLibro(bs, destino, tasa, usdEur, owed);
 }
 
 // Como se llama lo que se esta registrando, para que las dos tarjetas digan
@@ -257,7 +261,8 @@ export function MontoARegistrarRow({
   usarPrevista: boolean;
   type: "charge" | "payment";
 }) {
-  const monto = montoConvertido(bolivares, destino, rateContext, usarPrevista);
+  const usdEur = useUsdEurDecimals();
+  const monto = montoConvertido(bolivares, destino, rateContext, usarPrevista, usdEur);
 
   return (
     <div className="flex flex-col gap-2">
@@ -271,7 +276,7 @@ export function MontoARegistrarRow({
               type === "payment" ? "text-money-in" : "text-destructive"
             }`}
           >
-            {monto === null ? "—" : formatDisplayCurrency(monto, destino)}
+            {monto === null ? "—" : formatDisplayCurrency(monto, destino, widenDecimals(usdEur, [monto]))}
           </span>
         </div>
         {onDestinoChange ? (
@@ -319,6 +324,7 @@ export function ResumenMonto({
   // que el dueño necesita confirmar antes de pulsar es lo que escribió.
   bolivaresTecleados?: string | null;
 }) {
+  const usdEur = useUsdEurDecimals();
   if (monto === null || monto <= 0) return null;
 
   const prevista = rateContext?.prevista;
@@ -352,7 +358,7 @@ export function ResumenMonto({
             type === "payment" ? "text-money-in" : "text-destructive"
           }`}
         >
-          {moneda ? formatDisplayCurrency(monto, moneda) : formatCurrency(monto)}
+          {moneda ? formatDisplayCurrency(monto, moneda, widenDecimals(usdEur, [monto])) : formatCurrency(monto)}
         </span>
         {bs !== null ? <span className="text-xs text-muted-foreground">≈ {formatBs(bs)}</span> : null}
       </div>
@@ -397,14 +403,15 @@ export function MontoCard({
   // puedan salir los dos a la vez diciendo lo mismo.
   ayuda?: React.ReactNode;
 }) {
+  const usdEur = useUsdEurDecimals();
   const etiqueta =
     moneda === "VES" ? "Bolívares" : moneda === "EUR" ? "Euros" : moneda === "USD" ? "Dólares" : null;
 
   // LOS MILES, MIENTRAS SE TECLEA. Pedido por el dueño el 2026-10-24 para toda
   // la app: *«al digitar se debe ver "1.000.000" y no "1000000"»*.
-  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
+  // The cap follows the currency being typed: the business's two or three decimals in dollars and euros,
   // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
-  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(value, onChange, moneyDecimals(moneda));
+  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(value, onChange, moneyDecimals(moneda, usdEur));
 
   return (
     <div

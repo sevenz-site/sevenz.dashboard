@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { track } from "@/lib/mixpanel";
 import { useSearchEvent } from "@/lib/analytics/use-search-event";
 import { useMemo, useState } from "react";
@@ -207,6 +208,7 @@ export function PlazosSheet({
   /** La tarjeta que abre la hoja. */
   children: React.ReactNode;
 }) {
+  const usdEur = useUsdEurDecimals();
   const [query, setQuery] = useState("");
   // LA HOJA PASA A ESTAR CONTROLADA para poder CERRARLA al tocar «Registrar».
   // Sin esto quedaban dos hojas apiladas y, al volver, la de plazos seguia
@@ -364,7 +366,7 @@ export function PlazosSheet({
                       </span>
                     </span>
                     <span className="flex shrink-0 items-center gap-1 text-sm tabular-nums">
-                      {formatPriceAmount(c.monto, c.libro as PriceCurrency)}
+                      {formatPriceAmount(c.monto, c.libro as PriceCurrency, usdEur)}
                       <CurrencyFlagIcon currency={c.libro as PriceCurrency} />
                     </span>
                     <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />

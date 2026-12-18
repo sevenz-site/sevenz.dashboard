@@ -1,3 +1,4 @@
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { conHoy, formatBs } from "@/lib/exchange-rate/format";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
@@ -32,6 +33,7 @@ export function ColumnaDeTotalDelPie({
   className?: string;
 }) {
   const variasMonedas = totales.length > 1;
+  const usdEur = useUsdEurDecimals();
   return (
     <div className={cn("flex min-w-0 flex-1 flex-col", className)}>
       <span className="text-sm font-medium text-muted-foreground">
@@ -47,7 +49,7 @@ export function ColumnaDeTotalDelPie({
           >
             <CurrencyFlagIcon currency={t.currency} className="size-4 shrink-0" />
             <span className={dineroQueEntra ? "text-green-700" : undefined}>
-              {formatPriceAmount(t.amount, t.currency)}
+              {formatPriceAmount(t.amount, t.currency, usdEur)}
             </span>
           </span>
           {t.bolivares != null ? (

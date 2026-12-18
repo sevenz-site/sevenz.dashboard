@@ -1170,7 +1170,7 @@ const conDesfase = (k, montos) => {
 check(
   "23 filas desfasadas en lo mismo -> propone ese saldo de apertura",
   (() => {
-    const d = detectarApertura(conDesfase(99, [3.5, 10, 6, 20]));
+    const d = detectarApertura(conDesfase(99, [3.5, 10, 6, 20]), 3);
     return d?.importe === 99 && d.filas === 4;
   })(),
 );
@@ -1181,36 +1181,36 @@ check(
   (() => {
     const f = conDesfase(99, [3.5, 10, 6, 20]);
     f[2].page_balance += 5; f[3].page_balance += 5; // la IA leyo 11 donde habia 6
-    return detectarApertura(f) === null;
+    return detectarApertura(f, 3) === null;
   })(),
 );
 // LO QUE LA LOGICA NO PUEDE SEPARAR, y por eso la pantalla ensena el primer
 // apunte al lado de la cifra: un error en la PRIMERA fila desfasa todo igual.
 check(
   "un error en la PRIMERA fila si se confunde — queda documentado, no arreglado",
-  detectarApertura(conDesfase(99, [3.5, 10, 6, 20]))?.importe === 99,
+  detectarApertura(conDesfase(99, [3.5, 10, 6, 20]), 3)?.importe === 99,
 );
 check(
   "con UNA sola fila comprobable no propone nada",
-  detectarApertura([{ amount: 10, type: "charge", description: null, page_balance: 10, read_balance: 109, defines_base: false }]) === null,
+  detectarApertura([{ amount: 10, type: "charge", description: null, page_balance: 10, read_balance: 109, defines_base: false }], 3) === null,
 );
 check(
   "si el desfase es menor que la tolerancia, no hay nada que proponer",
-  detectarApertura(conDesfase(0.5, [3.5, 10, 6])) === null,
+  detectarApertura(conDesfase(0.5, [3.5, 10, 6]), 3) === null,
 );
 check(
   "si el cliente YA existia (alguna fila dedujo la base), no propone",
   (() => {
     const f = conDesfase(99, [3.5, 10, 6]);
     f[0].defines_base = true;
-    return detectarApertura(f) === null;
+    return detectarApertura(f, 3) === null;
   })(),
 );
-check("una pagina que cuadra no propone nada", detectarApertura(conDesfase(0, [3.5, 10, 6])) === null);
+check("una pagina que cuadra no propone nada", detectarApertura(conDesfase(0, [3.5, 10, 6]), 3) === null);
 // Decision del usuario: se permite negativo, y entra como ABONO.
 check(
   "un desfase negativo se propone igual",
-  detectarApertura(conDesfase(-40, [3.5, 10]))?.importe === -40,
+  detectarApertura(conDesfase(-40, [3.5, 10]), 3)?.importe === -40,
 );
 
 // ── La linea construida ────────────────────────────────────────────────

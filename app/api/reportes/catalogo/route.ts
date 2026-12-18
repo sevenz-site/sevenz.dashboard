@@ -1,3 +1,4 @@
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { trackServer } from "@/lib/mixpanel-server";
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
@@ -50,6 +51,7 @@ export async function GET(request: Request) {
   // An employee gets a plain 404, never another business's file.
   const ctx = await getSessionContext();
   if (!ctx?.isOwner || (await needsNewPassword())) return NextResponse.json({ error: "No encontrado." }, { status: 404 });
+  const usdEur = await ownerUsdEurDecimals(supabase, ctx.ownerId);
 
   const url = new URL(request.url);
   const que = url.searchParams.get("que");
@@ -83,7 +85,7 @@ export async function GET(request: Request) {
     rates,
   };
   const r =
-    que === "inventario" ? await exportarInventario(comun) : await exportarProveedores(comun);
+    que === "inventario" ? await exportarInventario(comun, usdEur) : await exportarProveedores(comun, usdEur);
   if ("motivo" in r) {
     // HOW MANY DOWNLOADS FAIL. `Report Export Downloaded` fires on the tap, before
     // anyone knows, so this is what makes that number honest. Filed under the owner.

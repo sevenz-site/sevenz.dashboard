@@ -1,5 +1,7 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import {
   ChevronRight,
   CircleAlert,
@@ -73,8 +75,8 @@ const FONDO: Record<EstadoTarjeta, string> = {
   cuadra: "border-emerald-500/30 bg-emerald-50 dark:border-emerald-500/20 dark:bg-emerald-500/10",
 };
 
-function montoDeLibro(l: LibroDelCliente): string {
-  return l.currency ? formatDisplayCurrency(l.totalPagina, l.currency) : formatCurrency(l.totalPagina);
+function montoDeLibro(l: LibroDelCliente, usdEur: UsdEurDecimals): string {
+  return l.currency ? formatDisplayCurrency(l.totalPagina, l.currency, usdEur) : formatCurrency(l.totalPagina);
 }
 
 function TarjetaCliente({
@@ -105,6 +107,7 @@ function TarjetaCliente({
   cuentaSeparada: boolean;
   onCuentaSeparada: () => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   // Con quien se emparejo, si se emparejo. De el salen la ficha y el sitio del
   // boton de subir.
   const emparejado =
@@ -142,7 +145,7 @@ function TarjetaCliente({
         <span className="flex shrink-0 flex-col items-end gap-0.5">
           {cliente.libros.map((l) => (
             <span key={l.currency ?? "COP"} className="flex items-center gap-1.5 font-semibold tabular-nums">
-              {montoDeLibro(l)}
+              {montoDeLibro(l, usdEur)}
               {l.currency ? <CurrencyFlagIcon currency={l.currency} className="size-4" /> : null}
             </span>
           ))}
@@ -168,9 +171,9 @@ function TarjetaCliente({
         <p className="flex items-start gap-1.5 text-sm text-destructive">
           <CircleAlert className="mt-0.5 size-4 shrink-0" />
           <span>
-            Suma da: <strong>{montoDeLibro({ ...desajustado, totalPagina: desajustado.calculado })}</strong>
+            Suma da: <strong>{montoDeLibro({ ...desajustado, totalPagina: desajustado.calculado }, usdEur)}</strong>
             {" | "}Tu cuenta en libreta da:{" "}
-            <strong>{montoDeLibro({ ...desajustado, totalPagina: desajustado.escrito })}</strong>
+            <strong>{montoDeLibro({ ...desajustado, totalPagina: desajustado.escrito }, usdEur)}</strong>
           </span>
         </p>
       ) : null}
@@ -244,7 +247,7 @@ function TarjetaCliente({
                     nombre={emparejado.name}
                     documento={emparejado.document_id}
                     whatsapp={emparejado.whatsapp}
-                    debe={loQueDebe(emparejado)}
+                    debe={loQueDebe(emparejado, usdEur)}
                     oculto={emparejado.hidden ?? null}
                   />
                 </div>

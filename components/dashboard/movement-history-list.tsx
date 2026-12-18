@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useState } from "react";
 import type { EstadoDelChip } from "@/components/dashboard/chip-de-estado";
 import { HistoryCard } from "@/components/dashboard/history-card";
@@ -132,6 +133,7 @@ export function MovementHistoryList({
   // El chevron se va con el enlace: decía «aquí se puede entrar», y ya no.
   navegable?: boolean;
 }) {
+  const usdEur = useUsdEurDecimals();
   const [page, setPage] = useState(1);
   const [tipo, setTipo] = useState<TipoFiltro>("todos");
   const [estado, setEstado] = useState<EstadoFiltro>("todos");
@@ -385,7 +387,7 @@ export function MovementHistoryList({
         f.v.transactionCode ?? "",
         f.v.lineas.map((l) => l.name).join(" "),
         String(f.v.amount),
-        formatPriceAmount(f.v.amount, (f.v.currency ?? "COP") as PriceCurrency),
+        formatPriceAmount(f.v.amount, (f.v.currency ?? "COP") as PriceCurrency, usdEur),
       ].join(" ");
     }
     const m = f.m;
@@ -399,7 +401,7 @@ export function MovementHistoryList({
       m.transaction_code ?? "",
       nombre,
       String(m.amount),
-      formatPriceAmount(Number(m.amount), (m.currency ?? "COP") as PriceCurrency),
+      formatPriceAmount(Number(m.amount), (m.currency ?? "COP") as PriceCurrency, usdEur),
       m.entry_amount != null ? String(m.entry_amount) : "",
       m.entry_currency === "VES" && m.entry_amount != null ? formatBs(Number(m.entry_amount)) : "",
     ].join(" ");

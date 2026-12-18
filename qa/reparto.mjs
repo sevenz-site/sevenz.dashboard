@@ -277,7 +277,7 @@ const tres = [
       ahora: AHORA,
       aBolivares,
       desdeBolivares,
-    });
+    }, 3);
     const porId = new Map(r.lineas.map((l) => [l.movementId, l]));
     check(
       "el billete cae primero en el fiado MÁS GRAVE, aunque sea de otro libro",
@@ -301,7 +301,7 @@ const tres = [
       ahora: AHORA,
       aBolivares,
       desdeBolivares,
-    });
+    }, 3);
     const porId = new Map(r.lineas.map((l) => [l.movementId, l]));
     check(
       "lo que sobra del primero CRUZA al otro libro",
@@ -324,7 +324,7 @@ const tres = [
       ahora: AHORA,
       aBolivares,
       desdeBolivares,
-    });
+    }, 3);
     check(
       "nunca le mete a un fiado más de lo que debe, y lo que sobra se dice",
       r.lineas.every((l) => l.asignado <= 10.005) && r.sinAsignarBs === 2000,
@@ -343,7 +343,7 @@ const tres = [
       ahora: AHORA,
       aBolivares,
       desdeBolivares,
-    });
+    }, 3);
     const porId = new Map(r.lineas.map((l) => [l.movementId, l]));
     check(
       "lo fijado a mano se respeta en SU moneda y el resto baja por gravedad",
@@ -368,7 +368,7 @@ const tres = [
       ahora: AHORA,
       aBolivares,
       desdeBolivares,
-    });
+    }, 3);
     const porId = new Map(r.lineas.map((l) => [l.movementId, l]));
     check(
       "un fiado cuya moneda no se puede convertir recibe 0, y los demás siguen",
@@ -391,7 +391,7 @@ const tres = [
       ahora: AHORA,
       aBolivares,
       desdeBolivares,
-    });
+    }, 3);
     check(
       "tecleando el tope exacto no sobra nada: el tope ignora lo mismo que el reparto",
       tope === 3000 && r.sinAsignarBs === 0,
@@ -413,7 +413,7 @@ const tres = [
       ahora: AHORA,
       aBolivares,
       desdeBolivares,
-    });
+    }, 3);
     const simple = repartir({ monto: 15, fiados: soloUsd, ahora: AHORA });
     check(
       "con un solo libro da lo mismo que `repartir`",
@@ -534,7 +534,7 @@ const tres = [
       aMano: { A: r2(4000 / t), B: r2(6000 / t) },
       aManoBs: { A: 4000, B: 6000 },
       ...conTasa(t),
-    });
+    }, 3);
     check(
       "8a. euros, Bs 4.000 + 6.000 a mano: no sobra ni un bolívar",
       r.sinAsignarBs <= 0.005,
@@ -564,7 +564,7 @@ const tres = [
           aMano: { A: r2(a / t), B: r2(b / t) },
           aManoBs: { A: a, B: b },
           ...conTasa(t),
-        });
+        }, 3);
         if (r.sinAsignarBs > 0.005) rechaza++;
       }
     }
@@ -582,7 +582,7 @@ const tres = [
       aMano: { A: 3 },
       aManoBs: { A: 4000 },
       ...conTasa(t),
-    });
+    }, 3);
     const a = r.lineas.find((l) => l.movementId === "A");
     check(
       "8d. unos bolívares que ya no corresponden a la cifra fijada se ignoran",
@@ -612,7 +612,7 @@ const tres = [
           aManoBs: { U: a, E: b },
           aBolivares: (m, c) => r2(m * (c === "USD" ? tUsd : tEur)),
           desdeBolivares: (bs, c) => r2(bs / (c === "USD" ? tUsd : tEur)),
-        });
+        }, 3);
         if (r.sinAsignarBs > 0.005) rechaza++;
       }
     }
@@ -623,8 +623,8 @@ const tres = [
     // SIN BOLÍVARES TECLEADOS, IGUAL QUE SIEMPRE: el arreglo no toca el
     // reparto que no los trae.
     const t = 889.2553;
-    const sin = repartirEnBolivares({ montoBs: 9000, fiados: fiadosDe("USD", 20, 20), ...conTasa(t) });
-    const conVacio = repartirEnBolivares({ montoBs: 9000, fiados: fiadosDe("USD", 20, 20), aManoBs: {}, ...conTasa(t) });
+    const sin = repartirEnBolivares({ montoBs: 9000, fiados: fiadosDe("USD", 20, 20), ...conTasa(t) }, 3);
+    const conVacio = repartirEnBolivares({ montoBs: 9000, fiados: fiadosDe("USD", 20, 20), aManoBs: {}, ...conTasa(t) }, 3);
     check(
       "8e. sin bolívares por línea el reparto automático no cambia",
       JSON.stringify(sin) === JSON.stringify(conVacio),
@@ -661,7 +661,7 @@ const tres = [
       aManoBs: { A: 5000, B: 5000 },
       ahora: AHORA,
       ...conTasa(tUsd),
-    });
+    }, 3);
     const a = r.lineas.find((l) => l.movementId === "A");
     const b = r.lineas.find((l) => l.movementId === "B");
     check(
@@ -691,7 +691,7 @@ const tres = [
           aManoBs: { A: a, B: b },
           ahora: AHORA,
           ...conTasa(tUsd),
-        });
+        }, 3);
         const la = r.lineas.find((l) => l.movementId === "A");
         const lb = r.lineas.find((l) => l.movementId === "B");
         const ok =
@@ -717,7 +717,7 @@ const tres = [
       aManoBs: { A: 5000, B: 5000 },
       ahora: AHORA,
       ...conTasa(tUsd),
-    });
+    }, 3);
     const a = r.lineas.find((l) => l.movementId === "A");
     const b = r.lineas.find((l) => l.movementId === "B");
     check("9d. la línea al tope no se pasa: el céntimo cae en la otra", b?.asignado === 5.62 && a?.asignado === 5.63, `A ${a?.asignado} · B ${b?.asignado}`);
@@ -731,7 +731,7 @@ const tres = [
         { movementId: "A", asignado: 3, bs: 5000, pendiente: 3 },
         { movementId: "B", asignado: 5.62, bs: 5000, pendiente: 20 },
       ],
-      (bs) => bs / tUsd,
+      (bs) => bs / tUsd, 3,
     );
     check("9e. una línea recortada no le pasa dinero a la otra", out.get("A") === 3 && out.get("B") === 5.62, `A ${out.get("A")} · B ${out.get("B")}`);
   }
@@ -747,7 +747,7 @@ const tres = [
       aManoBs: { A: 5000, B: 5000 },
       ahora: AHORA,
       fromBolivars: (bs) => bs / tEur,
-    });
+    }, 3);
     const total = r3(adj.A + adj.B);
     check("9f. un libro, euros: las líneas fijadas en Bs suman el billete, €10,073 (tres decimales desde el 2026-12-17)", total === r3(10000 / tEur) && total === 10.073, `A ${adj.A} · B ${adj.B}`);
     // And `repartir` places them exactly, so the server's whole-line check
@@ -774,7 +774,7 @@ const tres = [
           aManoBs: { A: a, B: b },
           ahora: AHORA,
           fromBolivars: (bs) => bs / tEur,
-        });
+        }, 3);
         const r = repartir({ monto: r3(adj.A + adj.B), fiados: fiadosDe("EUR", 20, 20), aMano: adj, ahora: AHORA, currency: "EUR" });
         const ok =
           r3(adj.A + adj.B) === r3((a + b) / tEur) &&
@@ -789,7 +789,7 @@ const tres = [
   {
     // WITHOUT TYPED BOLIVARS NOTHING MOVES: pins in the ledger's own currency
     // are his figures, not conversions.
-    const adj = absorbPinnedCents({ fiados: fiadosDe("EUR", 20, 20), aMano: { A: 5.04, B: 5.04 }, aManoBs: {}, ahora: AHORA, fromBolivars: (bs) => bs / tEur });
+    const adj = absorbPinnedCents({ fiados: fiadosDe("EUR", 20, 20), aMano: { A: 5.04, B: 5.04 }, aManoBs: {}, ahora: AHORA, fromBolivars: (bs) => bs / tEur }, 3);
     check("9i. sin bolívares tecleados lo fijado no cambia", adj.A === 5.04 && adj.B === 5.04);
   }
 }

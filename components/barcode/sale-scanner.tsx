@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { ScanBarcode } from "lucide-react";
@@ -68,6 +69,7 @@ export function SaleScanner({
   onLinea: (linea: LineaVenta) => void;
   onIrAlCarrito: () => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   const { enabled, registerSaleHandler } = useBarcodeScanner();
   const [camera, setCamera] = useState(false);
@@ -138,7 +140,7 @@ export function SaleScanner({
       onIrAlCarrito();
       return;
     }
-    const linea = lineaParaProducto(await productoParaVentaPorId(productId), productId, 1);
+    const linea = lineaParaProducto(await productoParaVentaPorId(productId), productId, 1, usdEur);
     if (!linea) {
       toast.error("Ese producto no tiene precio en una moneda de tu negocio. Edítalo para venderlo.");
       return;
@@ -223,7 +225,7 @@ export function SaleScanner({
             // page read the promotion when it opened. Refreshing re-reads it without losing the cart.
             router.refresh();
             setCreando(null);
-            const linea = lineaParaProducto(await productoParaVentaPorId(productId), productId, cantidad, datos);
+            const linea = lineaParaProducto(await productoParaVentaPorId(productId), productId, cantidad, usdEur, datos);
             if (!linea) {
               toast.error("Guardamos el producto, pero no pudimos agregarlo a la venta. Búscalo por su nombre y agrégalo.");
               return;

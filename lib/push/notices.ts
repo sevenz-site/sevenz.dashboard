@@ -1,3 +1,4 @@
+import { asUsdEurDecimals, roundMoney, type UsdEurDecimals } from "@/lib/money/decimals";
 import "server-only";
 import { createServiceClient } from "@/lib/supabase/service";
 import { sendPushToOwner } from "@/lib/push/send";
@@ -16,8 +17,8 @@ import { layawayWords } from "@/lib/layaways/naming";
 //
 // Every caller `void`s these after its own write: they never throw.
 
-function money(amount: number, currency: string): string {
-  if (currency === "USD" || currency === "EUR") return formatDisplayCurrency(amount, currency);
+function money(amount: number, currency: string, usdEur: UsdEurDecimals): string {
+  if (currency === "USD" || currency === "EUR") return formatDisplayCurrency(roundMoney(amount, currency, usdEur), currency, usdEur);
   if (currency === "COP") return formatCurrency(amount);
   return `${amount.toFixed(2)} ${currency}`;
 }
@@ -58,16 +59,19 @@ export async function pushNewCatalogOrder(orderId: string): Promise<void> {
       business_name?: string | null;
       item_count?: number | null;
       totals?: { currency: string; total: number }[] | null;
+      usd_eur_decimals?: number | null;
     } | null;
     if (!order?.owner_id) return;
     const ownerId = order.owner_id;
+    // The order's own decimals, sealed when the customer sent it (migration 278).
+    const usdEur = asUsdEurDecimals(order.usd_eur_decimals);
     const name = { name: order.business_name?.trim() || "Tu negocio" };
 
     const totals = new Map<string, number>();
     for (const t of order.totals ?? []) {
       if (t.currency) totals.set(t.currency, Number(t.total));
     }
-    const figures = [...totals.entries()].sort(([a], [b]) => rank(a) - rank(b)).map(([c, t]) => money(t, c));
+    const figures = [...totals.entries()].sort(([a], [b]) => rank(a) - rank(b)).map(([c, t]) => money(t, c, usdEur));
     const count = Number(order.item_count ?? 0);
     const products = `${count} ${count === 1 ? "producto" : "productos"}`;
     const amount = figures.length ? ` por ${figures.join(" y ")}` : "";

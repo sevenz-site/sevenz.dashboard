@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ImageOff, Pencil, Share2, Trash2 } from "lucide-react";
@@ -273,6 +274,7 @@ function ProductCard({
   catalogToken: string | null;
   onEdit: () => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   // Sin leer `pending`: era lo que deshabilitaba el interruptor 4,4 segundos.
   // La transición sigue haciendo falta para el `router.refresh()` de dentro.
@@ -364,7 +366,7 @@ function ProductCard({
 
   const price = listPrice(product);
   const pct = promoPercent?.[price.tier] ?? null;
-  const conPromo = pct ? applyPromotion(price.amount, pct, product.base_currency) : null;
+  const conPromo = pct ? applyPromotion(price.amount, pct, product.base_currency, usdEur) : null;
 
   return (
     <>
@@ -426,10 +428,10 @@ function ProductCard({
         <div className="flex flex-col gap-0.5 p-3">
           <span className="line-clamp-2 text-sm font-medium">{product.name}</span>
           <PromoPrice
-            before={conPromo != null ? formatPriceAmount(price.amount, product.base_currency) : null}
+            before={conPromo != null ? formatPriceAmount(price.amount, product.base_currency, usdEur) : null}
             className="text-sm tabular-nums"
           >
-            {formatPriceAmount(conPromo ?? price.amount, product.base_currency)}
+            {formatPriceAmount(conPromo ?? price.amount, product.base_currency, usdEur)}
           </PromoPrice>
           {/* DICE SIEMPRE DE QUE PRECIO SE TRATA, y desde el 2026-10-10 hace
               mas falta: la tarjeta ensena el MAS BAJO de los dos, asi que en

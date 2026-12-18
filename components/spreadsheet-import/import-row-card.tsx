@@ -7,6 +7,8 @@ import { Input } from "@/components/ui/input";
 import type { RowOutcome } from "@/components/spreadsheet-import/spreadsheet-import-provider";
 import { currencyName, formatPriceAmount, parseMoneyInput, type CostCurrency, type PriceCurrency } from "@/lib/products/price";
 import type { ExistingProduct, ImportRow, RowState } from "@/lib/products/spreadsheet-import";
+import type { UsdEurDecimals } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { cn } from "@/lib/utils";
 
 // ONE PRODUCT OF THE FILE, in «Importar excel». Its look is the one of «Crear con AI»'s line card.
@@ -15,7 +17,7 @@ export type RowView = { row: ImportRow; match: ExistingProduct | null; notes: st
 
 const quantityFormat = new Intl.NumberFormat("es-VE", { maximumFractionDigits: 3 });
 export const qty = (v: number) => quantityFormat.format(v);
-export const costText = (amount: number, currency: CostCurrency) => (currency === "OTHER" ? qty(amount) : formatPriceAmount(amount, currency));
+export const costText = (amount: number, currency: CostCurrency, usdEur: UsdEurDecimals) => (currency === "OTHER" ? qty(amount) : formatPriceAmount(amount, currency, usdEur));
 
 const CHIP: Record<RowView["status"], { text: string; cls: string }> = {
   ready: { text: "Por crear", cls: "border-border text-muted-foreground" },
@@ -74,12 +76,13 @@ export function ImportRowCard({
   onUpdate: (change: { price: number | null; stock: number | null }) => void;
 }) {
   const [typed, setTyped] = useState("");
+  const usdEur = useUsdEurDecimals();
   const chip = CHIP[status];
   const done = status === "created" || status === "updated" || status === "kept" || status === "removed";
   const detail = [
-    row.price != null ? formatPriceAmount(row.price, row.priceCurrency) : null,
-    row.wholesale != null ? `Mayor ${formatPriceAmount(row.wholesale, row.wholesaleCurrency)}` : null,
-    row.cost != null ? `Costo ${costText(row.cost, row.costCurrency)}` : null,
+    row.price != null ? formatPriceAmount(row.price, row.priceCurrency, usdEur) : null,
+    row.wholesale != null ? `Mayor ${formatPriceAmount(row.wholesale, row.wholesaleCurrency, usdEur)}` : null,
+    row.cost != null ? `Costo ${costText(row.cost, row.costCurrency, usdEur)}` : null,
     row.stock != null ? `${qty(row.stock)} und` : "Sin cantidad",
   ].filter(Boolean);
   const typedPrice = parseMoneyInput(typed);
@@ -137,7 +140,7 @@ export function ImportRowCard({
           </p>
           {newPrice != null ? (
             <p>
-              Precio: {formatPriceAmount(match.price!, match.priceCurrency)} → <strong>{formatPriceAmount(newPrice, match.priceCurrency)}</strong>
+              Precio: {formatPriceAmount(match.price!, match.priceCurrency, usdEur)} → <strong>{formatPriceAmount(newPrice, match.priceCurrency, usdEur)}</strong>
             </p>
           ) : null}
           {newStock != null ? (
@@ -153,7 +156,7 @@ export function ImportRowCard({
             </p>
           ) : null}
           {newPrice != null && match.otherPrices.length > 0 ? (
-            <p className="text-muted-foreground">Sigue igual: {match.otherPrices.map((o) => formatPriceAmount(o.amount, o.currency)).join(" · ")}.</p>
+            <p className="text-muted-foreground">Sigue igual: {match.otherPrices.map((o) => formatPriceAmount(o.amount, o.currency, usdEur)).join(" · ")}.</p>
           ) : null}
           {newPrice != null || newStock != null ? (
             <Button type="button" className="w-full" disabled={disabled} onClick={() => onUpdate({ price: newPrice, stock: newStock })}>

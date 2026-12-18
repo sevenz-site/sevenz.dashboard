@@ -29,6 +29,8 @@
 // `shareLayaway`, the same function as the success screen's button.
 // ===========================================================================
 
+import { roundMoney, tidyMoney, moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Info, MoreVertical, Share2 } from "lucide-react";
@@ -79,7 +81,6 @@ import { layawayWords } from "@/lib/layaways/naming";
 import { shareLayaway } from "@/components/dashboard/apartado-compartir";
 import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import { percentLabel } from "@/lib/layaways/percent";
-import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 import { joinWithY, retentionPhrase } from "@/lib/layaways/retention-phrase";
 import { formatPriceAmount, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
 import { dayLabel } from "@/lib/promotions/rules";
@@ -175,12 +176,12 @@ const MESES_LARGOS = [
  * line's currency precision, 3 decimals for dollars and euros and 2 for pesos (owner's decision
  * of 2026-12-17), the same as `layawayBook`.
  */
-export const valorDeLinea = (l: { quantity: number; unitPrice: number; currency: string }) =>
-  roundMoney(l.quantity * l.unitPrice, l.currency);
+export const valorDeLinea = (l: { quantity: number; unitPrice: number; currency: string }, usdEur: UsdEurDecimals) =>
+  roundMoney(l.quantity * l.unitPrice, l.currency, usdEur);
 
 /** The total of a currency, released lines included: the base of every percentage. */
-export function totalDeMoneda(lines: LineaDelApartado[], c: PriceCurrency): number {
-  return roundMoney(lines.filter((l) => l.currency === c && !l.releasedAt).reduce((s, l) => s + valorDeLinea(l), 0), c);
+export function totalDeMoneda(lines: LineaDelApartado[], c: PriceCurrency, usdEur: UsdEurDecimals): number {
+  return tidyMoney(lines.filter((l) => l.currency === c && !l.releasedAt).reduce((s, l) => s + valorDeLinea(l, usdEur), 0), c);
 }
 
 /** «María», for the notices. */
@@ -201,6 +202,7 @@ export function ApartadoDetalle({
   // Arrived from `/apartados`: the back arrow returns there, not to the client.
   desdeLista?: boolean;
 }) {
+  const usdEur = useUsdEurDecimals();
   const words = layawayWords(detalle.country);
   const zona = zonaDelNegocio(detalle.country);
   const dia = (iso: string) => dayLabel(dayInZone(iso, zona), true);
@@ -224,11 +226,11 @@ export function ApartadoDetalle({
   // A cancelled layaway's lines are all released, so its totals come from every line.
   const totalDe = (c: PriceCurrency) =>
     cancelado
-      ? roundMoney(detalle.lines.filter((l) => l.currency === c).reduce((sum, l) => sum + valorDeLinea(l), 0), c)
-      : totalDeMoneda(detalle.lines, c);
+      ? tidyMoney(detalle.lines.filter((l) => l.currency === c).reduce((sum, l) => sum + valorDeLinea(l, usdEur), 0), c)
+      : totalDeMoneda(detalle.lines, c, usdEur);
   // What was never delivered, per currency: the part an agreed retention still applies to.
   const sinEntregarDe = (c: PriceCurrency) =>
-    roundMoney(detalle.lines.filter((l) => l.currency === c && !l.deliveredAt).reduce((sum, l) => sum + valorDeLinea(l), 0), c);
+    tidyMoney(detalle.lines.filter((l) => l.currency === c && !l.deliveredAt).reduce((sum, l) => sum + valorDeLinea(l, usdEur), 0), c);
   const nombreCorto = primerNombre(detalle.clientName);
 
   // ── THE NOTICE (frames 4, 18 and 21) ──────────────────────────────────
@@ -242,7 +244,7 @@ export function ApartadoDetalle({
       texto: `La fecha límite fue el ${d} de ${MESES_LARGOS[m - 1]}. Habla con ${nombreCorto}: puedes darle más plazo, recibir lo que falta o cancelar el ${words.lower}.`,
     };
   } else if (cancelado) {
-    aviso = { tono: "gris", texto: textoDeCancelacion(detalle, dia) };
+    aviso = { tono: "gris", texto: textoDeCancelacion(detalle, dia, usdEur) };
   }
 
   // ── ACTIONS PER STATE (frames 3, 4, 18, 19; 20 and 21 have only «Compartir») ──
@@ -315,12 +317,12 @@ export function ApartadoDetalle({
             </div>
           ) : null}
           <FilaDelComprador nombre="Si cancela">
-            {retentionPhrase(detalle.retentions, totalDe, sinEntregarDe)}
+            {retentionPhrase(detalle.retentions, totalDe, sinEntregarDe, usdEur)}
           </FilaDelComprador>
         </DatosDelComprador>
 
         {monedas.map((c) => (
-          <ProductosDeLaMoneda
+          <ProductosDeLaMoneda usdEur={usdEur}
             key={c}
             currency={c}
             lines={detalle.lines.filter((l) => l.currency === c)}
@@ -329,7 +331,7 @@ export function ApartadoDetalle({
         ))}
 
         {cancelado ? (
-          <QuePasoConLoAbonado
+          <QuePasoConLoAbonado usdEur={usdEur}
             cancellations={detalle.cancellations}
             retentions={detalle.retentions}
             totalDe={totalDe}
@@ -342,7 +344,7 @@ export function ApartadoDetalle({
             {detalle.book
               .filter((b) => monedas.includes(b.currency as PriceCurrency))
               .map((b) => (
-                <TarjetaDePagos key={b.currency} fila={b} />
+                <TarjetaDePagos usdEur={usdEur} key={b.currency} fila={b} />
               ))}
           </section>
         )}
@@ -378,7 +380,7 @@ export function ApartadoDetalle({
                   chip={p.isInitial ? (detalle.country === "CO" ? "Al separar" : "Al apartar") : null}
                   arriba={
                     <span className="text-sm font-semibold tabular-nums text-money-in">
-                      +{formatPriceAmount(p.amount, p.currency)}
+                      +{formatPriceAmount(p.amount, p.currency, usdEur)}
                     </span>
                   }
                   abajo={
@@ -395,7 +397,7 @@ export function ApartadoDetalle({
         {/* «Próximas cuotas»: frames 3, 18 and 19. Gone once paid (4), delivered (20) or
             cancelled (21): there is nothing left to collect on a calendar. */}
         {abierto && s !== "paid_to_deliver" && detalle.installmentRows.length > 0 ? (
-          <TablaDeCuotas filas={detalle.installmentRows} />
+          <TablaDeCuotas usdEur={usdEur} filas={detalle.installmentRows} />
         ) : null}
 
         {s === "partly_delivered" ? (
@@ -445,14 +447,14 @@ export function ApartadoDetalle({
 
 // «Cancelado el 5 ene 2027: el cliente desistió. Devolviste $27,00 y €6,75, y retuviste $3,00 y
 // €0,75, según lo acordado.» (frame 21), extended to the two destinations frame 21 does not draw.
-function textoDeCancelacion(d: DetalleDeApartado, dia: (iso: string) => string): string {
+function textoDeCancelacion(d: DetalleDeApartado, dia: (iso: string) => string, usdEur: UsdEurDecimals): string {
   const quien = d.cancelledBy === "business" ? "el negocio no pudo entregarlo" : "el cliente desistió";
   const cuando = d.cancelledAt ? ` el ${dia(d.cancelledAt)}` : "";
   const de = (campo: "refunded" | "retained" | "toFiados" | "toCredit") =>
     joinWithY(
       ORDEN.flatMap((c) => {
         const x = d.cancellations.find((k) => k.currency === c);
-        return x && x[campo] > 0.00005 ? [formatExactAmount(x[campo], c)] : [];
+        return x && x[campo] > 0.00005 ? [formatExactAmount(x[campo], c, usdEur)] : [];
       }),
     );
   const partes: string[] = [];
@@ -494,6 +496,7 @@ function MenuDelApartado({
   abierto: boolean;
   onHoja: (h: Hoja) => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   const words = layawayWords(detalle.country);
   const [dialogo, setDialogo] = useState<null | "confirmar" | "con_abonos" | "con_entregas">(null);
@@ -516,7 +519,7 @@ function MenuDelApartado({
   const abonado = joinWithY(
     ORDEN.flatMap((c) => {
       const b = detalle.book.find((x) => x.currency === c);
-      return b && b.paid > moneyTolerance(c) ? [formatPriceAmount(b.paid, c)] : [];
+      return b && b.paid > moneyTolerance(c) ? [formatPriceAmount(b.paid, c, usdEur)] : [];
     }),
   );
 

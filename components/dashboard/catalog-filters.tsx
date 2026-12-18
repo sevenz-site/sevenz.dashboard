@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { track } from "@/lib/mixpanel";
 import { useSearchEvent } from "@/lib/analytics/use-search-event";
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
@@ -91,6 +92,7 @@ export function CatalogFilterProvider({
   compareCurrency: PriceCurrency;
   children: ReactNode;
 }) {
+  const usdEur = useUsdEurDecimals();
   const [query, setQuery] = useState("");
   const [sortBy, setSortBy] = useState<SortBy>("nombre");
   const [status, setStatus] = useState<StatusFilter>("todos");
@@ -142,7 +144,7 @@ export function CatalogFilterProvider({
       const converted = priceIn(
         compareCurrency,
         { amount, currency: p.base_currency },
-        rates,
+        rates, usdEur,
       ).amount;
       // Sin tasa para esa moneda el producto no se puede situar. Se le deja su
       // numero crudo en vez de sacarlo de la lista: desaparecer de su propio
@@ -150,7 +152,7 @@ export function CatalogFilterProvider({
       out.set(p.id, converted ?? amount);
     }
     return out;
-  }, [rows, rates, compareCurrency]);
+  }, [rows, rates, compareCurrency, usdEur]);
 
   const visible = useMemo(() => {
     // FORGIVING SINCE 2026-12-17 (owner's go-ahead: «Sí, a todos», after the sale and the

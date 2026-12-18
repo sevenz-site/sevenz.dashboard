@@ -10,6 +10,8 @@
 // actions»): the layaway id comes from the browser, so it is read back with `owner_id = user.id`
 // before anything is sent. The functions check it again; RLS is the third line.
 
+import { asUsdEurDecimals, roundMoney, tidyMoney, moneyTolerance, moneyUnit, convertedMoney, type UsdEurDecimals } from "@/lib/money/decimals";
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { sendLayawayReady } from "@/lib/whatsapp/layaway-notices";
@@ -24,7 +26,6 @@ import { isMethodForBook, type PaymentMethod } from "@/lib/payments/methods";
 import { businessToday } from "@/lib/promotions/rules";
 import { layawayInstallments } from "@/lib/layaways/installments";
 import { layawayBook, type LayawayBookRow } from "@/lib/layaways/book";
-import { moneyTolerance, moneyUnit, roundMoney } from "@/lib/money/decimals";
 import type { LedgerCurrency } from "@/lib/types";
 import { recalcularSelloDelPedido } from "@/lib/orders/monedas-pendientes";
 import { trackServer } from "@/lib/mixpanel-server";
@@ -166,7 +167,16 @@ async function contarRechazo(
 }
 
 
-type Contexto = { userId: string; email: string | null; country: string | null; clientId: string; status: string };
+type Contexto = {
+  userId: string;
+  email: string | null;
+  country: string | null;
+  clientId: string;
+  status: string;
+  // The decimals the layaway was MADE with, never the business's setting of today: its book was
+  // rounded with them, and `layaway_book` in the database keeps rounding with the same ones.
+  usdEur: UsdEurDecimals;
+};
 
 // THE SESSION, THE PAUSE AND THE OWNERSHIP, once for every action.
 async function abrir(
@@ -184,7 +194,7 @@ async function abrir(
   const [{ data: apartado }, { data: owner }] = await Promise.all([
     supabase
       .from("layaways")
-      .select("id, client_id, status")
+      .select("id, client_id, status, usd_eur_decimals")
       .eq("id", layawayId)
       .eq("owner_id", user.id)
       .is("deleted_at", null)
@@ -200,12 +210,13 @@ async function abrir(
       country: (owner?.country as string | null) ?? null,
       clientId: apartado.client_id as string,
       status: apartado.status as string,
+      usdEur: asUsdEurDecimals(apartado.usd_eur_decimals),
     },
   };
 }
 
 // THE BOOK AS THE DATABASE WILL SEE IT, from the rows the owner can read.
-async function leerLibro(supabase: Supabase, layawayId: string): Promise<LayawayBookRow[]> {
+async function leerLibro(supabase: Supabase, layawayId: string, usdEur: UsdEurDecimals): Promise<LayawayBookRow[]> {
   const [{ data: lineas }, { data: pagos }] = await Promise.all([
     supabase
       .from("layaway_lines")
@@ -223,6 +234,7 @@ async function leerLibro(supabase: Supabase, layawayId: string): Promise<Layaway
       chargedAmount: l.charged_amount == null ? null : Number(l.charged_amount),
     })),
     (pagos ?? []).map((p) => ({ currency: p.currency as string, amount: Number(p.amount) })),
+    usdEur,
   );
 }
 
@@ -260,9 +272,10 @@ async function abonar(entrada: AbonoAlApartado): Promise<ResultadoDeApartado> {
   const abierto = await abrir(supabase, entrada.layawayId);
   if (!abierto.ok) return abierto;
   const { c } = abierto;
+  const { usdEur } = c;
   if (c.status !== "open") return { ok: false, error: ERRORES.apartado_cerrado };
 
-  const libro = await leerLibro(supabase, entrada.layawayId);
+  const libro = await leerLibro(supabase, entrada.layawayId, usdEur);
   const fila = libro.find((b) => b.currency === entrada.currency);
   if (!fila) return { ok: false, error: ERRORES.moneda_sin_productos };
   if (fila.remaining <= moneyTolerance(fila.currency)) return { ok: false, error: "Esa moneda ya está pagada completa." };
@@ -291,17 +304,19 @@ async function abonar(entrada: AbonoAlApartado): Promise<ResultadoDeApartado> {
     }
     if (!tasa || !(tasa > 0)) return { ok: false, error: "Ahora mismo no tenemos la tasa del BCV para convertir los bolívares." };
     rateUsed = tasa;
-    amount = roundMoney(bs / tasa, entrada.currency);
+    // At the decimals the business chose, landing on what is left when that has a third one.
+    const decimals = await ownerUsdEurDecimals(supabase, c.userId);
+    amount = convertedMoney(bs / tasa, fila.remaining, entrada.currency, decimals);
     // WITHIN ONE CENT OF WHAT IS LEFT, IT IS WHAT IS LEFT. The screen proposes the bolívares of
     // the exact remainder («Falta $30,00 en dólares: Bs. 26.586,90 hoy»), and converting them back
     // can land a cent above it (CLAUDE.md, «Por qué una reconversión no devuelve lo mismo»). The
     // same rule as `LayawayPaymentFields` at the counter, so the shopkeeper's exact figure is not
     // refused as «se pasa». The typed bolívares are still stored as typed.
-    // «One cent» is one unit of the book's currency since 2026-12-17 ($0,001 for dollars and
-    // euros), as at the counter.
-    if (amount > fila.remaining && amount - fila.remaining <= moneyUnit(fila.currency) + moneyTolerance(fila.currency)) amount = fila.remaining;
+    // «One cent» is one unit of the decimals used to convert, as at the counter.
+    if (amount > fila.remaining && amount - fila.remaining <= moneyUnit(fila.currency, decimals) + moneyTolerance(fila.currency)) amount = fila.remaining;
   } else {
-    amount = roundMoney(Number(entrada.amount), entrada.currency);
+    // Typed in its own currency: kept as typed, at the most the column's currency holds.
+    amount = tidyMoney(Number(entrada.amount), entrada.currency);
   }
   if (!Number.isFinite(amount) || amount <= 0) return { ok: false, error: "Escribe el monto del abono." };
   // D9, frame 7: never more than what is left. The trigger refuses it too; asked here so the
@@ -390,6 +405,7 @@ async function entregar(entrada: EntregaDelApartado): Promise<ResultadoDeEntrega
   const abierto = await abrir(supabase, entrada.layawayId);
   if (!abierto.ok) return abierto;
   const { c } = abierto;
+  const { usdEur } = c;
   if (c.status !== "open") return { ok: false, error: ERRORES.apartado_cerrado };
 
   const ids = [...new Set((entrada.lineIds ?? []).filter((x) => typeof x === "string"))];
@@ -400,7 +416,7 @@ async function entregar(entrada: EntregaDelApartado): Promise<ResultadoDeEntrega
       .from("layaway_lines")
       .select("id, currency, quantity, unit_price, delivered_at, released_at")
       .eq("layaway_id", entrada.layawayId),
-    leerLibro(supabase, entrada.layawayId),
+    leerLibro(supabase, entrada.layawayId, usdEur),
   ]);
   const elegidas = (lineas ?? []).filter((l) => ids.includes(l.id as string));
   if (elegidas.length !== ids.length || elegidas.some((l) => l.delivered_at || l.released_at)) {
@@ -412,12 +428,12 @@ async function entregar(entrada: EntregaDelApartado): Promise<ResultadoDeEntrega
   const valorPorMoneda = new Map<string, number>();
   for (const l of elegidas) {
     const cur = l.currency as string;
-    valorPorMoneda.set(cur, roundMoney((valorPorMoneda.get(cur) ?? 0) + roundMoney(Number(l.quantity) * Number(l.unit_price), cur), cur));
+    valorPorMoneda.set(cur, tidyMoney((valorPorMoneda.get(cur) ?? 0) + roundMoney(Number(l.quantity) * Number(l.unit_price), cur, usdEur), cur));
   }
   const cargos: Record<string, unknown>[] = [];
   for (const [currency, valor] of valorPorMoneda) {
     const held = Math.max(libro.find((b) => b.currency === currency)?.held ?? 0, 0);
-    const owed = roundMoney(valor - Math.min(valor, held), currency);
+    const owed = tidyMoney(valor - Math.min(valor, held), currency);
     if (owed <= moneyTolerance(currency)) continue;
     const f = (entrada.fiados ?? []).find((x) => x.currency === currency);
     if (!f) return { ok: false, error: ERRORES.falta_fiado };
@@ -531,11 +547,11 @@ async function cancelar(entrada: CancelacionDelApartado): Promise<ResultadoDeApa
   for (const s of entrada.settlement ?? []) {
     const refunded = r4(Number(s.refunded) || 0);
     const retained = r4(Number(s.retained) || 0);
-    const toCredit = roundMoney(Number(s.toCredit) || 0, s.currency);
+    const toCredit = tidyMoney(Number(s.toCredit) || 0, s.currency);
     if ([refunded, retained, toCredit].some((n) => !Number.isFinite(n) || n < 0)) return { ok: false, error: ERRORES.monto_invalido };
     if (refunded > 0 && !isMethodForBook(s.refundMethod, bookOf(s.currency))) return { ok: false, error: ERRORES.falta_metodo };
     const fiados = (s.fiados ?? [])
-      .map((f) => ({ fiado_id: f.fiadoId, amount: roundMoney(Number(f.amount), s.currency) }))
+      .map((f) => ({ fiado_id: f.fiadoId, amount: tidyMoney(Number(f.amount), s.currency) }))
       .filter((f) => f.amount > 0);
     if (fiados.some((f) => typeof f.fiado_id !== "string" || !Number.isFinite(f.amount))) return { ok: false, error: ERRORES.monto_invalido };
     reparto.push({
@@ -614,6 +630,7 @@ async function cambiarFecha(entrada: CambioDeFecha): Promise<ResultadoDeApartado
   const abierto = await abrir(supabase, entrada.layawayId);
   if (!abierto.ok) return abierto;
   const { c } = abierto;
+  const { usdEur } = c;
   if (c.status !== "open") return { ok: false, error: ERRORES.apartado_cerrado };
 
   const today = businessToday(c.country);
@@ -640,7 +657,7 @@ async function cambiarFecha(entrada: CambioDeFecha): Promise<ResultadoDeApartado
       .is("superseded_at", null)
       .order("number"),
     supabase.from("layaway_payments").select("currency, amount, is_initial").eq("layaway_id", entrada.layawayId),
-    leerLibro(supabase, entrada.layawayId),
+    leerLibro(supabase, entrada.layawayId, usdEur),
   ]);
   const restante: Record<string, number> = {};
   const ultimoNumero: Record<string, number> = {};
@@ -655,13 +672,13 @@ async function cambiarFecha(entrada: CambioDeFecha): Promise<ResultadoDeApartado
     let conservado = 0;
     let ultimo = 0;
     for (const i of (cuotasVivas ?? []).filter((x) => x.currency === b.currency)) {
-      corrida = roundMoney(corrida + Number(i.amount), b.currency);
+      corrida = tidyMoney(corrida + Number(i.amount), b.currency);
       if (corrida - despues <= moneyTolerance(b.currency)) {
         conservado = corrida;
         ultimo = Number(i.number);
       }
     }
-    restante[b.currency] = roundMoney(b.total - b.charged - inicial - conservado, b.currency);
+    restante[b.currency] = tidyMoney(b.total - b.charged - inicial - conservado, b.currency);
     ultimoNumero[b.currency] = ultimo;
   }
 

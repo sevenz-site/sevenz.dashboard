@@ -1,6 +1,6 @@
+import { moneyUnit, type UsdEurDecimals } from "@/lib/money/decimals";
 import type { ExtractedMovement, LedgerCurrency, MovementType } from "@/lib/types";
 import type { ReviewRow } from "@/lib/reconcile";
-import { moneyUnit } from "@/lib/money/decimals";
 
 // ─────────────────────────────────────────────────────────────────────────
 // LA LIBRETA ARRANCA CON UNA DEUDA QUE SEVENZ NO TIENE — CT-12
@@ -53,7 +53,7 @@ import { moneyUnit } from "@/lib/money/decimals";
 // One unit of the book's currency since the owner's decision of 2026-12-17: 0,001 in dollars and
 // euros, which carry three decimals now, 0,01 in pesos (and for a row whose currency is not
 // chosen yet, null, which is what it always was).
-const igualdad = (currency: string | null | undefined): number => moneyUnit(currency);
+const igualdad = (currency: string | null | undefined, usdEur: UsdEurDecimals): number => moneyUnit(currency, usdEur);
 
 // Por debajo de esto, `reconcileMovements` ya considera que la fila cuadra, así
 // que proponer un saldo de apertura sería proponer ruido.
@@ -82,7 +82,7 @@ type FilaParaDetectar = Pick<
 //
 // Recibe las filas de UN cliente en UNA moneda. Dos libros del mismo cliente
 // son dos cadenas independientes y cada uno puede arrancar donde quiera.
-export function detectarApertura(filas: FilaParaDetectar[]): AperturaDetectada | null {
+export function detectarApertura(filas: FilaParaDetectar[], usdEur: UsdEurDecimals): AperturaDetectada | null {
   // Si alguna fila se gastó en deducir la base, el cliente ya existía en Sevenz
   // y su saldo de arranque ya salió de ahí. No hay nada que proponer.
   if (filas.some((f) => f.defines_base)) return null;
@@ -93,7 +93,7 @@ export function detectarApertura(filas: FilaParaDetectar[]): AperturaDetectada |
   const desfases = comprobables.map((f) => (f.read_balance as number) - f.page_balance);
   const primero = desfases[0];
   if (Math.abs(primero) < MINIMO) return null;
-  const tolerancia = igualdad(comprobables[0].currency);
+  const tolerancia = igualdad(comprobables[0].currency, usdEur);
   if (desfases.some((d) => Math.abs(d - primero) > tolerancia)) return null;
 
   return { importe: primero, filas: comprobables.length };

@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import {
   bloqueDesdeRpc,
   cantidadMinima,
@@ -145,7 +146,7 @@ export function productShareMessage(name: string, priceLine: string | null, url:
 }
 
 /** The price line, or null when the product carries no price to show. */
-export function previewPriceLine(p: PreviewPriceInput): string | null {
+export function previewPriceLine(p: PreviewPriceInput, usdEur: UsdEurDecimals): string | null {
   const product: ProductoPublico = {
     retail: bloqueDesdeRpc(p.retail, p.base_currency),
     wholesale: bloqueDesdeRpc(p.wholesale, p.base_currency),
@@ -158,17 +159,17 @@ export function previewPriceLine(p: PreviewPriceInput): string | null {
   if (block == null || !(block.price > 0)) return null;
 
   const rates = p.rates ? { usd: p.rates.usd, eur: p.rates.eur } : null;
-  const offered = monedasDelBloque(block, rates);
+  const offered = monedasDelBloque(block, rates, usdEur);
 
   let currencies = SHOWN.filter((c) => offered.includes(c));
   // The base is always quotable, and is the honest fallback.
   if (currencies.length === 0) currencies = [block.base];
 
   const parts = currencies.flatMap((currency) => {
-    const amount = precioEnMoneda(block, currency, rates);
+    const amount = precioEnMoneda(block, currency, rates, usdEur);
     if (amount == null) return [];
     const flag = FLAG[currency];
-    const text = formatPriceAmount(amount, currency);
+    const text = formatPriceAmount(amount, currency, usdEur);
     return [flag ? `${flag} ${text}` : text];
   });
   if (parts.length === 0) return null;

@@ -1,3 +1,4 @@
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import Link from "next/link";
 import { layawayDeliveredLabel } from "@/lib/layaways/naming";
 import { ChevronRight } from "lucide-react";
@@ -92,11 +93,12 @@ export function HistoryCard({
   // Only for «apartado»: Venezuela says «Apartado», Colombia «Plan separe».
   country?: string | null;
 }) {
+  const usdEur = useUsdEurDecimals();
   const nombres = kind === "abono" ? [] : productos.filter(Boolean);
   const rotulo = kind === "apartado" ? layawayDeliveredLabel(country) : LABEL[kind];
   const titulo = [rotulo, ...nombres].join(" • ");
 
-  const monto = formatLedgerAmount(amount, currency, ledger).primary;
+  const monto = formatLedgerAmount(amount, currency, ledger, usdEur).primary;
   // THE SIGN FOLLOWS THE TILL, NOT THE DEBT -- owner's correction of
   // 2026-10-22: abonos and sales «+», fiados «-». Green what comes in, red what
   // goes out, so the sign and the colour say the same thing.
@@ -116,7 +118,7 @@ export function HistoryCard({
   // A BALANCE IN THE CLIENT'S FAVOUR IS NOT WRITTEN WITH A MINUS: the figure
   // goes absolute and the «A favor» chip says whose it is (2026-10-23).
   const pie =
-    porCobrar == null ? null : formatLedgerAmount(Math.abs(porCobrar), currency, ledger).primary;
+    porCobrar == null ? null : formatLedgerAmount(Math.abs(porCobrar), currency, ledger, usdEur).primary;
 
   const contenido = (
     <>

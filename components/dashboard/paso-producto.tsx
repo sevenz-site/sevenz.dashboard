@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { ImageOff, Plus } from "lucide-react";
@@ -144,6 +145,7 @@ export function PasoProducto({
   query?: string;
   onQuery?: (q: string) => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   const [queryPropia, setQueryPropia] = useState("");
   const conBarraPropia = onQuery === undefined;
   const query = conBarraPropia ? queryPropia : (queryDelPadre ?? "");
@@ -272,10 +274,10 @@ export function PasoProducto({
     const canal = monedaFija ? "catalog" : "sale";
     // From an order the currency is the block's, enabled on the product or not (see the row).
     const monedas = monedaFija
-      ? precioEnMoneda(bloque ?? null, monedaFija, rates) != null
+      ? precioEnMoneda(bloque ?? null, monedaFija, rates, usdEur) != null
         ? [monedaFija]
         : []
-      : monedasDelBloque(bloque ?? null, rates).filter((c) => monedasOfrecidas.includes(c));
+      : monedasDelBloque(bloque ?? null, rates, usdEur).filter((c) => monedasOfrecidas.includes(c));
     if (monedas.length === 0) return;
     const linea: LineaVenta = {
       productId: p.id,
@@ -293,11 +295,11 @@ export function PasoProducto({
     // Each figure is the price in THAT currency (`precioEnMoneda` respects a price pinned by
     // hand), with the promotion, times the units: what the line will add up to in each one.
     const opciones = monedas.flatMap((c) => {
-      const lista = precioEnMoneda(bloque ?? null, c, rates);
+      const lista = precioEnMoneda(bloque ?? null, c, rates, usdEur);
       if (lista == null) return [];
-      const unitario = priceToday(promocion, canal, p.id, escalon ?? "retail", lista, c)?.unitPrice ?? lista;
-      // At the currency's precision (owner's decision of 2026-12-17: $ and € keep three decimals).
-      return [{ currency: c, subtotal: roundMoney(unitario * unidades, c) }];
+      const unitario = priceToday(promocion, canal, p.id, escalon ?? "retail", lista, c, usdEur)?.unitPrice ?? lista;
+      // At the currency's precision (two or three in $ and €, as the business chose).
+      return [{ currency: c, subtotal: roundMoney(unitario * unidades, c, usdEur) }];
     });
     setEligiendo({ linea, opciones });
   }
@@ -443,6 +445,7 @@ export function CrearProductoParaVenta({
   onCreado: () => void;
   onAgregar: (l: LineaVenta) => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   return (
     <QuickProductSheet
@@ -484,10 +487,10 @@ export function CrearProductoParaVenta({
           // alone, created from an order in dollars, has nothing to enter
           // the dollar block with and falls to the warning below.
           const moneda = monedaFija
-            ? precioEnMoneda(bloque ?? null, monedaFija, r.rates) != null
+            ? precioEnMoneda(bloque ?? null, monedaFija, r.rates, usdEur) != null
               ? monedaFija
               : undefined
-            : monedasDelBloque(bloque ?? null, r.rates).filter((c) => r.monedasDelLibro.includes(c))[0];
+            : monedasDelBloque(bloque ?? null, r.rates, usdEur).filter((c) => r.monedasDelLibro.includes(c))[0];
           if (!moneda) return null;
           return {
             productId: nuevo.id,
@@ -563,26 +566,27 @@ function FilaDeProducto({
   umbralDeStock: number;
   onElegir: (p: ProductoParaVenta) => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   const minimo = cantidadMinima(producto.producto);
   const escalon = escalonParaCantidad(producto.producto, minimo);
   const bloque = escalon === "wholesale" ? producto.producto.wholesale : producto.producto.retail;
   // SOLO LAS MONEDAS QUE EL LIBRO SABE GUARDAR. `monedasDelBloque` devuelve
   // también bolívares y USDT para un negocio venezolano; ninguna de las dos
   // es un libro (ver `buscarProductosParaVenta`).
-  const monedas = monedasDelBloque(bloque, rates).filter((c) => monedasDelLibro.includes(c));
+  const monedas = monedasDelBloque(bloque, rates, usdEur).filter((c) => monedasDelLibro.includes(c));
   // FROM AN ORDER THE CURRENCY IS THE BLOCK'S, enabled on the product or not:
   // the owner's approved frame converts a euro-only product to dollars, and
   // `registrarVenta` prices it the same way (`precioEnMoneda`, which does not
   // read the enabled list). No rate to convert with → «Sin precio», as always.
   const moneda = monedaFija
-    ? precioEnMoneda(bloque, monedaFija, rates) != null
+    ? precioEnMoneda(bloque, monedaFija, rates, usdEur) != null
       ? monedaFija
       : null
     : (monedas[0] ?? null);
-  const lista = moneda ? precioEnMoneda(bloque, moneda, rates) : null;
+  const lista = moneda ? precioEnMoneda(bloque, moneda, rates, usdEur) : null;
   const conPromo =
     lista != null && moneda
-      ? priceToday(promocion, monedaFija ? "catalog" : "sale", producto.id, escalon ?? "retail", lista, moneda)
+      ? priceToday(promocion, monedaFija ? "catalog" : "sale", producto.id, escalon ?? "retail", lista, moneda, usdEur)
       : null;
   const precio = conPromo?.unitPrice ?? lista;
   const foto = producto.photoPath || null;
@@ -620,8 +624,8 @@ function FilaDeProducto({
         <span className="flex shrink-0 flex-col items-end gap-1">
           {conPromo?.percent ? <PromoChip percent={conPromo.percent} /> : null}
           <span className="flex items-center gap-1 text-sm">
-            <PromoPrice before={conPromo?.listPrice != null && moneda ? formatPriceAmount(conPromo.listPrice, moneda) : null}>
-              {precio != null && moneda ? formatPriceAmount(precio, moneda) : "Sin precio"}
+            <PromoPrice before={conPromo?.listPrice != null && moneda ? formatPriceAmount(conPromo.listPrice, moneda, usdEur) : null}>
+              {precio != null && moneda ? formatPriceAmount(precio, moneda, usdEur) : "Sin precio"}
             </PromoPrice>
             {moneda ? <CurrencyFlagIcon currency={moneda} className="size-4 shrink-0" /> : null}
           </span>

@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { normalizeClientEmail } from "@/lib/clients/email";
 import { sendPublicEvent } from "@/components/public/public-event";
 import { useEffect, useRef, useState, useTransition } from "react";
@@ -137,6 +138,7 @@ export function CartScreen({
   // y un carrusel sin productos no se pinta solo.
   relacionados?: CatalogStripProduct[];
 }) {
+  const usdEur = useUsdEurDecimals();
   const { lineas, cambiar, quitar, vaciar } = useCarrito(token);
   const [estado, setEstado] = useState<Estado>({ fase: "cargando" });
   // `pending` ES ESTADO DE REACT, no uno nuestro, y por eso se usa para saber
@@ -202,7 +204,7 @@ export function CartScreen({
       ? estado.productos
       : new Map<string, ProductoDelCarrito>();
   const rates = estado.fase === "listo" ? estado.rates : null;
-  const totales = subtotales(lineas, productos, rates);
+  const totales = subtotales(lineas, productos, rates, usdEur);
   // Solo la PRIMERA carga tapa la lista. Las siguientes —al añadir algo desde
   // otra pestaña, por ejemplo— dejan lo que ya está pintado y lo refrescan
   // cuando llega; tapar una lista que ya se ve es peor que esperar un
@@ -285,13 +287,13 @@ export function CartScreen({
             <ul className="flex flex-col gap-3">
               {lineas.map((l) => {
                 const p = productos.get(l.productId);
-                const precio = p ? precioUnitario(p, l, rates) : null;
+                const precio = p ? precioUnitario(p, l, rates, usdEur) : null;
                 const bs =
                   precio && rates && precio.currency !== "VES"
                     ? priceIn(
                         "VES",
                         { amount: precio.amount, currency: precio.currency },
-                        rates,
+                        rates, usdEur,
                       )
                     : null;
 
@@ -352,12 +354,12 @@ export function CartScreen({
                           <span className="text-sm tabular-nums">
                             {/* CT-184: the promotion's price, the list one struck after it. */}
                             {precio.percent ? (
-                              <PromoPrice before={formatPriceAmount(precio.listAmount ?? precio.amount, precio.currency)} className="mr-1">
+                              <PromoPrice before={formatPriceAmount(precio.listAmount ?? precio.amount, precio.currency, usdEur)} className="mr-1">
                                 <PromoChip percent={precio.percent} />
-                                <span>{formatPriceAmount(precio.amount, precio.currency)}</span>
+                                <span>{formatPriceAmount(precio.amount, precio.currency, usdEur)}</span>
                               </PromoPrice>
                             ) : (
-                              formatPriceAmount(precio.amount, precio.currency)
+                              formatPriceAmount(precio.amount, precio.currency, usdEur)
                             )}
                             <span className="text-xs text-muted-foreground">
                               {" "}
@@ -440,7 +442,7 @@ export function CartScreen({
                         quedaba montada sobre el número. */}
                     <span className="flex items-center gap-1.5">
                       <span className="text-base font-semibold tabular-nums">
-                        {formatPriceAmount(t.amount, t.currency)}
+                        {formatPriceAmount(t.amount, t.currency, usdEur)}
                       </span>
                       <CurrencyFlagIcon currency={t.currency} className="size-4 shrink-0" />
                     </span>
@@ -505,7 +507,7 @@ export function CartScreen({
             mensaje,
             comprador,
             fecha,
-            resumen: resumenPorMoneda(lineas, productos, rates),
+            resumen: resumenPorMoneda(lineas, productos, rates, usdEur),
             comprados: lineas.map((l) => l.productId),
             rates,
           });
@@ -556,6 +558,7 @@ function FormularioDeLaOrden({
     fecha: string,
   ) => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   const [nombre, setNombre] = useState("");
   const [documento, setDocumento] = useState("");
   // LA LETRA, CON LA PRIMERA DEL PAÍS PUESTA — 'V' en Venezuela, 'CC' en
@@ -643,7 +646,7 @@ function FormularioDeLaOrden({
         nombre,
         lineas,
         productos,
-        rates,
+        rates, usdEur,
       );
 
       // ── CUÁNDO SE HIZO EL PEDIDO ──────────────────────────────────────
@@ -730,10 +733,10 @@ function FormularioDeLaOrden({
       const recibo = dibujarRecibo({
         businessName,
         comprador: { nombre, documento: documentoConLetra, telefono: telefonoLegible(whatsapp) },
-        resumen: resumenPorMoneda(lineas, productos, rates),
+        resumen: resumenPorMoneda(lineas, productos, rates, usdEur),
         rates,
         fecha: fechaDelPedido,
-      });
+      }, usdEur);
       const ficheroRecibo =
         recibo == null
           ? null
@@ -987,6 +990,7 @@ function Enviado({
   relacionados: CatalogStripProduct[];
   yaComprados: string[];
 }) {
+  const usdEur = useUsdEurDecimals();
   // El enlace del saldo, si este comprador llegó desde el suyo. Decide si
   // «Ver saldo pendiente» existe — ver donde se pinta, abajo.
   const tokenDelSaldo = useTokenDelSaldo();
@@ -1039,7 +1043,7 @@ function Enviado({
       resumen,
       rates,
       fecha,
-    });
+    }, usdEur);
 
     if (blob != null) {
       const fichero = new File([blob], "pedido-sevenz.png", {
@@ -1099,7 +1103,7 @@ function Enviado({
             ? priceIn(
                 "VES",
                 { amount: bloque.total, currency: bloque.currency },
-                rates,
+                rates, usdEur,
               )
             : null;
         return (
@@ -1135,9 +1139,9 @@ function Enviado({
                       <span className="inline-flex flex-wrap items-center justify-end gap-1">
                         {i.percent ? <PromoChip percent={i.percent} /> : null}
                         <PromoPrice
-                          before={i.percent && i.listTotal != null ? formatPriceAmount(i.listTotal, bloque.currency) : null}
+                          before={i.percent && i.listTotal != null ? formatPriceAmount(i.listTotal, bloque.currency, usdEur) : null}
                         >
-                          {formatPriceAmount(i.total, bloque.currency)}
+                          {formatPriceAmount(i.total, bloque.currency, usdEur)}
                         </PromoPrice>
                       </span>
                     </td>
@@ -1167,7 +1171,7 @@ function Enviado({
               <span className="flex items-center gap-1.5 text-right">
                 <span className="flex flex-col items-end">
                 <span className="block text-base font-semibold tabular-nums">
-                  {formatPriceAmount(bloque.total, bloque.currency)}
+                  {formatPriceAmount(bloque.total, bloque.currency, usdEur)}
                 </span>
                 {enBs?.amount != null ? (
                   <span className="block text-xs text-muted-foreground tabular-nums">

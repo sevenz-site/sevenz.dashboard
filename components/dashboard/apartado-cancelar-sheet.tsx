@@ -21,6 +21,8 @@
 //   · With nothing paid, the whole «¿Qué pasa con lo abonado?» block is skipped: there is nothing
 //     to decide.
 
+import { tidyMoney, moneyTolerance } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -41,7 +43,6 @@ import { agreedRetentionStillSetAside, r4, retentionPercentLabel } from "@/lib/l
 import { joinWithY } from "@/lib/layaways/retention-phrase";
 import type { PaymentMethod } from "@/lib/payments/methods";
 import { FALTA_METODO, mostrarCampoDeMetodo } from "@/lib/payments/required-method";
-import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 import { formatPriceAmount, parseMoneyInput, type PriceCurrency } from "@/lib/products/price";
 
 const ORDEN: PriceCurrency[] = ["USD", "EUR", "COP"];
@@ -71,6 +72,7 @@ export function CancelarApartadoSheet({
 }
 
 function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: () => void }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   const words = layawayWords(detalle.country);
   const [trabajando, startTransition] = useTransition();
@@ -81,7 +83,7 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
     const b = detalle.book.find((x) => x.currency === c);
     // At the book's precision: 3 decimals for dollars and euros, 2 for pesos (owner's decision of
     // 2026-12-17).
-    return b && b.held > moneyTolerance(c) ? [{ currency: c, held: roundMoney(b.held, c) }] : [];
+    return b && b.held > moneyTolerance(c) ? [{ currency: c, held: tidyMoney(b.held, c) }] : [];
   });
   const hayDinero = tenidos.length > 0;
   const lista = (f: (c: PriceCurrency, held: number) => number) =>
@@ -90,7 +92,7 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
       // The retention and its refund are exact (owner's decision of 2026-12-10): «Devuelves
       // $1,305. Retienes $0,145.». Any figure in cents reads as it did.
       // Above nothing, not above half a cent: an exact retention can be smaller than that.
-      return v > 0.00005 ? [formatExactAmount(v, t.currency)] : [];
+      return v > 0.00005 ? [formatExactAmount(v, t.currency, usdEur)] : [];
     }));
 
   // The retention ceiling, as `cancel_layaway` computes it: the agreed amount in proportion to
@@ -98,8 +100,8 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
   const techo = (c: PriceCurrency, held: number) => {
     const acordado = detalle.retentions.find((r) => r.currency === c)?.amount ?? 0;
     const lineas = detalle.lines.filter((l) => l.currency === c);
-    const total = lineas.reduce((s, l) => s + valorDeLinea(l), 0);
-    const sinEntregar = lineas.filter((l) => !l.deliveredAt).reduce((s, l) => s + valorDeLinea(l), 0);
+    const total = lineas.reduce((s, l) => s + valorDeLinea(l, usdEur), 0);
+    const sinEntregar = lineas.filter((l) => !l.deliveredAt).reduce((s, l) => s + valorDeLinea(l, usdEur), 0);
     // The same function the «Retenido» label uses afterwards (`retainedPercentLabel`).
     return Math.min(agreedRetentionStillSetAside(acordado, total, sinEntregar), held);
   };
@@ -128,9 +130,9 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
     for (const t of tenidos) {
       let resto = t.held;
       for (const f of fiadosEn(t.currency)) {
-        const v = roundMoney(Math.min(resto, f.pending), t.currency);
+        const v = tidyMoney(Math.min(resto, f.pending), t.currency);
         if (v > 0) base[f.movementId] = String(v).replace(".", ",");
-        resto = roundMoney(resto - v, t.currency);
+        resto = tidyMoney(resto - v, t.currency);
       }
     }
     return base;
@@ -151,10 +153,10 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
     // Read with `parseMoneyInput`: the field is prefilled «12,345» (comma decimal) and with three
     // decimals (2026-12-17) `parseAmount` would read that as twelve thousand.
     const fiados = fiadosEn(c)
-      .map((f) => ({ fiadoId: f.movementId, amount: roundMoney(parseMoneyInput(aFiados[f.movementId] ?? "") ?? 0, c) }))
+      .map((f) => ({ fiadoId: f.movementId, amount: tidyMoney(parseMoneyInput(aFiados[f.movementId] ?? "") ?? 0, c) }))
       .filter((f) => f.amount > 0);
-    const aplicado = roundMoney(fiados.reduce((s, f) => s + f.amount, 0), c);
-    return { ...base, fiados, refunded: roundMoney(t.held - aplicado, c) };
+    const aplicado = tidyMoney(fiados.reduce((s, f) => s + f.amount, 0), c);
+    return { ...base, fiados, refunded: tidyMoney(t.held - aplicado, c) };
   });
   const fiadoDeMas = detalle.openFiados.some((f) => {
     const v = parseMoneyInput(aFiados[f.movementId] ?? "") ?? 0;
@@ -253,7 +255,7 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
                         <div key={f.movementId} className="flex flex-col gap-1">
                           <div className="flex items-center justify-between gap-2">
                             <span className="min-w-0 text-xs">
-                              {f.label} · debe {formatPriceAmount(f.pending, f.currency)}
+                              {f.label} · debe {formatPriceAmount(f.pending, f.currency, usdEur)}
                             </span>
                             <Input
                               aria-label={`Abono a ${f.label}`}
@@ -265,7 +267,7 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
                               onChange={(e) => setAFiados((x) => ({ ...x, [f.movementId]: e.target.value }))}
                             />
                           </div>
-                          {deMas ? <p className="text-xs text-destructive">Debe {formatPriceAmount(f.pending, f.currency)}: escribe esa cantidad o menos.</p> : null}
+                          {deMas ? <p className="text-xs text-destructive">Debe {formatPriceAmount(f.pending, f.currency, usdEur)}: escribe esa cantidad o menos.</p> : null}
                         </div>
                       );
                     }),
