@@ -68,6 +68,7 @@ import {
 } from "@/components/dashboard/paso-monto";
 import { SaleScanner } from "@/components/barcode/sale-scanner";
 import { lineaParaProducto } from "@/lib/barcodes/sale-line";
+import { BolivarEquivalent, bolivarsToday } from "@/components/dashboard/bolivar-equivalent";
 import { CurrencySheet } from "@/components/dashboard/currency-sheet";
 import { DocumentIdInput } from "@/components/dashboard/document-id-input";
 import { WhatsappInput } from "@/components/whatsapp-input";
@@ -1198,10 +1199,13 @@ export function NuevaVenta({
           setPaso(2);
         }}
         // CLEAR OF THE BAR UNDER IT: «Continuar sin producto» on 1/4 (about 92px with the safe
-        // area's 40) and the total with «Ir a pago» on 2/4 (about 124px).
+        // area's 40) and the total with «Ir a pago» on 2/4 (121px with one currency, 157 with two:
+        // each has its bolívares under it since 2026-12-18).
         fabClassName={
           paso === 2 && busqueda.trim() === ""
-            ? "bottom-[calc(env(safe-area-inset-bottom)+8.5rem)]"
+            ? total.length > 1
+              ? "bottom-[calc(env(safe-area-inset-bottom)+10.75rem)]"
+              : "bottom-[calc(env(safe-area-inset-bottom)+8.5rem)]"
             : "bottom-[calc(env(safe-area-inset-bottom)+6.5rem)]"
         }
       />
@@ -1793,7 +1797,9 @@ function PasoCarrito({
           the frame draws them. */}
       <StickyActions>
         <div className="flex items-center gap-4">
-          <ColumnaDeTotalDelPie totales={totales} />
+          <ColumnaDeTotalDelPie
+            totales={totales.map((t) => ({ ...t, bolivares: bolivarsToday(t.amount, t.currency, rates) }))}
+          />
           <Button type="button" className="h-10 flex-1" onClick={onIrAPago}>
             <Banknote className="size-6" aria-hidden="true" />
             Ir a pago
@@ -2004,21 +2010,28 @@ function TarjetaDeLinea({
       </div>
 
       <div className="flex items-center justify-between gap-2 py-2 pl-2">
-        <span className="flex min-w-0 flex-wrap items-center gap-1 text-sm">
-          Subtotal:
-          {/* THE DISCOUNT IS SEEN (CLAUDE.md, «Todo descuento se ve»): its chip, the subtotal
-              and the subtotal before it, struck. */}
-          {conPromo?.percent ? <PromoChip percent={conPromo.percent} /> : null}
-          <PromoPrice
-            before={
-              conPromo?.listPrice != null ? formatPriceAmount(conPromo.listPrice * linea.quantity, linea.currency) : null
-            }
-          >
-            <span className="truncate tabular-nums">
-              {unitario != null ? formatPriceAmount(unitario * linea.quantity, linea.currency) : "—"}
-            </span>
-          </PromoPrice>
-          <CurrencyFlagIcon currency={linea.currency} className="size-4 shrink-0" />
+        <span className="flex min-w-0 flex-col">
+          <span className="flex min-w-0 flex-wrap items-center gap-1 text-sm">
+            Subtotal:
+            {/* THE DISCOUNT IS SEEN (CLAUDE.md, «Todo descuento se ve»): its chip, the subtotal
+                and the subtotal before it, struck. */}
+            {conPromo?.percent ? <PromoChip percent={conPromo.percent} /> : null}
+            <PromoPrice
+              before={
+                conPromo?.listPrice != null ? formatPriceAmount(conPromo.listPrice * linea.quantity, linea.currency) : null
+              }
+            >
+              <span className="truncate tabular-nums">
+                {unitario != null ? formatPriceAmount(unitario * linea.quantity, linea.currency) : "—"}
+              </span>
+            </PromoPrice>
+            <CurrencyFlagIcon currency={linea.currency} className="size-4 shrink-0" />
+          </span>
+          <BolivarEquivalent
+            amount={unitario != null ? unitario * linea.quantity : null}
+            currency={linea.currency}
+            rates={rates}
+          />
         </span>
         {/* THE LINE'S ⋮ (frame `2705:23462`, owner's request of 2026-12-17). It gathers what sat
             beside the subtotal and what the product sheet did before adding:
@@ -2061,6 +2074,7 @@ function TarjetaDeLinea({
       </div>
       {eligiendoMoneda ? (
         <CurrencySheet
+          rates={rates}
           open
           onOpenChange={(abierto: boolean) => !abierto && setEligiendoMoneda(false)}
           opciones={opciones}

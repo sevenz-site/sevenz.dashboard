@@ -221,7 +221,7 @@ export type ImportRejectionReason =
 
 // Which limit raised the Max plan notice. "layaway" is for the layaway notice (1f), when
 // that session builds it.
-export type MaxUpsellFeature = "photos" | "layaway";
+export type MaxUpsellFeature = "photos" | "layaway" | "employees";
 
 export type ConsentFlow ="sale" | "payment" | "new_client" | "import";
 

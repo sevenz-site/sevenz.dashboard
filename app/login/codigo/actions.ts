@@ -2,7 +2,7 @@
 
 import { landingAfterLogin } from "@/lib/auth/landing-after-login";
 import { redirect } from "next/navigation";
-import { trackServer } from "@/lib/mixpanel-server";
+import { trackAccount } from "@/lib/security/account";
 import { recordLoginDevice } from "@/lib/security/new-device";
 import {
   clearLoginTicket,
@@ -51,7 +51,7 @@ export async function verifyLoginCode(_prev: CodeState, formData: FormData): Pro
     if (!user) return { error: "No pudimos abrir tu sesión. Vuelve a entrar con tu contraseña.", notice: null };
     await clearLoginTicket();
     const device = await recordLoginDevice({ id: user.id, email: user.email });
-    trackServer("Login Completed", user.id, { new_device: device.isNew, second_factor: true }, user.email);
+    await trackAccount("Login Completed", user.id, { new_device: device.isNew, second_factor: true }, user.email);
     redirect(await landingAfterLogin());
   }
 

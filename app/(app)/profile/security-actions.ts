@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { trackServer } from "@/lib/mixpanel-server";
+import { createServiceClient } from "@/lib/supabase/service";
+import { securityAccount, trackAccount } from "@/lib/security/account";
 import {
   logSecurityAudit,
   maskedTarget,
@@ -72,8 +73,9 @@ export async function confirmSecondFactorEnable(_prev: SecurityState, formData: 
   if (!(await setSecondFactor(user.id, true))) return { error: "No pudimos activarla. Inténtalo de nuevo.", notice: null, step: "sent" };
   await logSecurityAudit(user.id, "second_factor_enabled", "owner", { channel: "whatsapp", target: maskPhone(result.target) });
   // DOES ANYBODY TURN THE OPTIONAL FACTOR ON, and from where? Filed under the owner.
-  trackServer("Second Factor Enabled", user.id, {}, user.email);
+  await trackAccount("Second Factor Enabled", user.id, {}, user.email);
   revalidatePath("/profile");
+  revalidatePath("/equipo/perfil");
   return { error: null, notice: "Listo: desde ahora, al entrar desde un aparato nuevo te pediremos un código.", step: "done" };
 }
 
@@ -87,8 +89,9 @@ export async function disableSecondFactor(_prev: SecurityState, formData: FormDa
   if (check === "error") return { ...idle, error: "No pudimos comprobar tu contraseña. Inténtalo de nuevo." };
   if (!(await setSecondFactor(user.id, false))) return { ...idle, error: "No pudimos desactivarla. Inténtalo de nuevo." };
   await logSecurityAudit(user.id, "second_factor_disabled", "owner", {});
-  trackServer("Second Factor Disabled", user.id, {}, user.email);
+  await trackAccount("Second Factor Disabled", user.id, {}, user.email);
   revalidatePath("/profile");
+  revalidatePath("/equipo/perfil");
   return { error: null, notice: "La verificación en dos pasos quedó desactivada.", step: "done" };
 }
 
@@ -133,9 +136,18 @@ export async function confirmNumberChange(_prev: SecurityState, formData: FormDa
   // The number saved is the one the code went to (from the database), never the form's.
   const facts = await securityFacts(user.id);
   const previous = facts?.whatsapp ?? null;
-  const { error } = await supabase.from("owners").update({ whatsapp: result.target }).eq("id", user.id);
-  if (error) {
-    console.error("[cambio de número]:", error.message);
+  // An employee's number lives on his team row, which no session may write (262): the server
+  // does it, on the row of the person signed in and no other.
+  const { error, data: saved } = (await securityAccount(user.id)).isMember
+    ? await createServiceClient()
+        .from("business_members")
+        .update({ whatsapp: result.target })
+        .eq("user_id", user.id)
+        .eq("status", "active")
+        .select("id")
+    : await supabase.from("owners").update({ whatsapp: result.target }).eq("id", user.id).select("id");
+  if (error || !saved?.length) {
+    console.error("[cambio de número]:", error?.message ?? "ninguna fila");
     return { error: "No pudimos guardar el número. Inténtalo de nuevo.", notice: null, step: "idle" };
   }
   await logSecurityAudit(user.id, "whatsapp_changed", "owner", { from: maskPhone(previous), to: maskPhone(result.target) });
@@ -148,8 +160,9 @@ export async function confirmNumberChange(_prev: SecurityState, formData: FormDa
     newValueMasked: maskedTarget("whatsapp", result.target),
   });
   // HOW OFTEN THE NUMBER CHANGES, and whether a «No fui yo» ever follows. Filed under the owner.
-  trackServer("WhatsApp Number Changed", user.id, { had_number: Boolean(previous) }, user.email);
+  await trackAccount("WhatsApp Number Changed", user.id, { had_number: Boolean(previous) }, user.email);
   revalidatePath("/profile");
+  revalidatePath("/equipo/perfil");
   revalidatePath("/dashboard");
   return { error: null, notice: "Número guardado.", step: "done" };
 }

@@ -1,5 +1,4 @@
-import { redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/supabase/current-user";
+import { requirePageContext } from "@/lib/auth/session-context";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
 import { PantallaCuentaPausada } from "@/components/dashboard/cuenta-pausada";
@@ -17,8 +16,8 @@ export const metadata = { title: "Crear con AI — Sevenz" };
 // nothing.
 export default async function CrearConAiPage() {
   if (!isSupabaseConfigured()) return <SetupNotice />;
-  const user = await getCurrentUser();
-  if (!user) redirect("/login");
+  // Its own door: a layout does not stop its page from being sent (lib/security/reset-gate.ts).
+  await requirePageContext();
   if (await sesionPausada()) return <PantallaCuentaPausada />;
   return <CreateWithAiFlow />;
 }

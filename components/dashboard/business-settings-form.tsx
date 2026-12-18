@@ -19,6 +19,7 @@ import {
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { LogoUploader } from "@/components/dashboard/logo-uploader";
 import { PaymentMethodsCard } from "@/components/dashboard/payment-methods-card";
+import { TeamSummaryCard, type TeamSummary } from "@/components/dashboard/team/team-summary-card";
 import { ChangePasswordDialog } from "@/components/dashboard/change-password-dialog";
 import { ChangeWhatsappDialog } from "@/components/dashboard/change-whatsapp-dialog";
 import { SecondFactorCard } from "@/components/dashboard/security-card";
@@ -55,9 +56,12 @@ export function BusinessSettingsForm({
   paymentMethods,
   secondFactor,
   deletion,
+  team,
 }: {
   owner: Owner;
   logoUrl: string | null;
+  // PL-52 phase 1: the «Equipo y permisos» block (frames 1a and 1b).
+  team: TeamSummary;
   paymentMethods: PaymentMethod[];
   // C1 of PL-22: whether the account asks for a code. Decides the password dialog's first step.
   secondFactor: boolean;
@@ -358,6 +362,9 @@ export function BusinessSettingsForm({
       {/* CT-182: between the notices and the account's security, as frames 1 and 2 of the
           scanner flow draw it (approved 2026-11-23). */}
       <CodigosDeBarrasCard initial={owner.barcodes_enabled === true} />
+
+      {/* PL-52 phase 1, frames 1a and 1b: before the account's security, which stays last. */}
+      <TeamSummaryCard team={team} />
 
       {/* The second line is NOT in frame 1928:24764. Owner's decision on
           2026-11-02 (phase 3, B1): an owner who fears somebody got into the

@@ -2,9 +2,10 @@
 
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { BolivarEquivalent } from "@/components/dashboard/bolivar-equivalent";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ETIQUETA_MONEDA } from "@/components/public/product-detail";
-import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
+import { formatPriceAmount, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
 
 // EN QUÉ MONEDA SE COBRA ESTA LÍNEA — frame `1389:8910`.
 //
@@ -27,6 +28,7 @@ export function CurrencySheet({
   open,
   onOpenChange,
   opciones,
+  rates,
   seleccionada,
   onSeleccionar,
   onContinuar,
@@ -35,6 +37,8 @@ export function CurrencySheet({
   onOpenChange: (open: boolean) => void;
   // Cada moneda que esta línea admite, con lo que suma en ella.
   opciones: { currency: PriceCurrency; subtotal: number }[];
+  /** Null without a rate (a Colombian business): then no bolívares are shown. */
+  rates: BolivarRates | null;
   seleccionada: PriceCurrency;
   onSeleccionar: (c: PriceCurrency) => void;
   // CHOOSING THE CURRENCY A PRODUCT ENTERS THE CART IN (owner's request of 2026-12-17: «Al
@@ -83,8 +87,9 @@ export function CurrencySheet({
                     <CurrencyFlagIcon currency={currency} className="size-4 shrink-0" />
                     <span className="truncate text-xs">{ETIQUETA_MONEDA[currency] ?? currency}</span>
                   </span>
-                  <span className="shrink-0 text-xs tabular-nums">
+                  <span className="flex shrink-0 flex-col items-end text-xs tabular-nums">
                     {formatPriceAmount(subtotal, currency)}
+                    <BolivarEquivalent amount={subtotal} currency={currency} rates={rates} />
                   </span>
                 </button>
               );

@@ -10,6 +10,7 @@ import { generarNota } from "@/lib/reports/assistant/gemini";
 import { comoEnlace } from "@/lib/reports/assistant/links";
 import { assistantDay } from "@/lib/reports/assistant/day";
 import { getSessionContext } from "@/lib/auth/session-context";
+import { needsNewPassword } from "@/lib/security/reset-gate";
 
 // ═══════════════════════════════════════════════════════════════════════
 // EL RESUMEN DEL DÍA
@@ -96,7 +97,7 @@ export async function GET() {
   // PL-52 (D32): owner-only until phase 2 gives this read its permission.
   // An employee gets a plain 404, never another business's file.
   const ctx = await getSessionContext();
-  if (!ctx?.isOwner) return NextResponse.json({ error: "No encontrado." }, { status: 404 });
+  if (!ctx?.isOwner || (await needsNewPassword())) return NextResponse.json({ error: "No encontrado." }, { status: 404 });
 
   // Venezuela's date, not UTC's, since 2026-11-25: see `lib/reports/assistant/day.ts`.
   const hoy = assistantDay();

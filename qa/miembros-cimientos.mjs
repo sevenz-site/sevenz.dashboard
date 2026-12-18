@@ -122,6 +122,10 @@ try {
   if (ec) throw ec;
   await svc.from("business_members").update({ status: "active" }).eq("user_id", M.id);
 
+  // Since 275 a trial allows 2 people, and Luis and Ana's waiting row fill
+  // them: the cap trigger (SZ102) would answer before the one this check is
+  // about. Ana's row is done with, so it frees the seat.
+  await svc.from("business_members").update({ status: "removed" }).eq("email", intrusoEmail);
   const { error: eb } = await svc.from("business_members").insert({
     owner_id: A.id, user_id: B.id, first_name: "Otro", last_name: "Dueño", email: B.email, status: "active",
   });

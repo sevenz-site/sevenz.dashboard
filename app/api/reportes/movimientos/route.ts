@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { readOwnerCountry } from "@/lib/owner-country";
 import { exportarMovimientos } from "@/lib/reports/exportar-movimientos";
 import { getSessionContext } from "@/lib/auth/session-context";
+import { needsNewPassword } from "@/lib/security/reset-gate";
 
 // ═══════════════════════════════════════════════════════════════════════
 // LA DESCARGA DE MOVIMIENTOS
@@ -59,7 +60,7 @@ export async function GET(request: Request) {
   // PL-52 (D32): owner-only until phase 2 gives this download its permission.
   // An employee gets a plain 404, never another business's file.
   const ctx = await getSessionContext();
-  if (!ctx?.isOwner) return NextResponse.json({ error: "No encontrado." }, { status: 404 });
+  if (!ctx?.isOwner || (await needsNewPassword())) return NextResponse.json({ error: "No encontrado." }, { status: 404 });
 
   // La misma guarda que la pantalla, y por la misma razón: no saber el país no
   // es saber que es CO. Aquí además decide el desplazamiento con el que se

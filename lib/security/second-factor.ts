@@ -6,7 +6,7 @@ import { cookies } from "next/headers";
 import { createClient as createBareClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
-import { trackServer } from "@/lib/mixpanel-server";
+import { securityAccount, trackAccount } from "@/lib/security/account";
 import { enviarAvisoAlDueno } from "@/lib/whatsapp/send";
 import { sendEmail } from "@/lib/email/resend";
 import { NOT_ME_TOKEN_HOURS, templateSafe, whenText } from "@/lib/security/device-text";
@@ -150,7 +150,8 @@ export async function sendCode(opciones: {
     delivered = true;
   } else if (channel === "whatsapp") {
     const envio = await enviarAvisoAlDueno({
-      ownerId,
+      // The send is counted on the business; the number is the person's (276).
+      ownerId: (await securityAccount(ownerId)).businessOwnerId,
       to: target,
       plantilla: process.env.LOGIN_CODE_TEMPLATE ?? "login_code",
       // One row per code: the id is unique, so a retry of the same code never sends twice,
@@ -176,7 +177,7 @@ export async function sendCode(opciones: {
 
   if (!delivered) {
     // The row stays undelivered, so it can never be typed and the previous code still works.
-    trackServer("Second Factor Code Rejected", ownerId, { purpose, reason: "send_failed", channel }, opciones.email);
+    await trackAccount("Second Factor Code Rejected", ownerId, { purpose, reason: "send_failed", channel }, opciones.email);
     return { ok: false, code: "send_failed" };
   }
   const { data: live, error: liveError } = await supabase.rpc("mark_login_code_delivered", { p_id: r.id });
@@ -184,7 +185,7 @@ export async function sendCode(opciones: {
     console.error("[segundo factor] mark_login_code_delivered:", liveError?.message ?? String(live));
     return { ok: false, code: "error" };
   }
-  trackServer("Second Factor Code Sent", ownerId, { purpose, channel }, opciones.email);
+  await trackAccount("Second Factor Code Sent", ownerId, { purpose, channel }, opciones.email);
   return { ok: true, channel, target, ticket: ticket ?? "" };
 }
 
@@ -213,14 +214,14 @@ export async function verifyCode(opciones: {
   }
   const r = data as { ok?: boolean; code?: string; attempts_left?: number; channel?: CodeChannel; target?: string } | null;
   if (r?.ok) {
-    trackServer("Second Factor Code Verified", ownerId, { purpose, channel: r.channel ?? "whatsapp" }, opciones.email);
+    await trackAccount("Second Factor Code Verified", ownerId, { purpose, channel: r.channel ?? "whatsapp" }, opciones.email);
     return { ok: true, channel: r.channel ?? "whatsapp", target: r.target ?? "" };
   }
   const code =
     r?.code === "mismatch" || r?.code === "expired" || r?.code === "locked" || r?.code === "none" || r?.code === "bad_ticket"
       ? r.code
       : "error";
-  trackServer("Second Factor Code Rejected", ownerId, { purpose, reason: code }, opciones.email);
+  await trackAccount("Second Factor Code Rejected", ownerId, { purpose, reason: code }, opciones.email);
   return { ok: false, code, attemptsLeft: r?.attempts_left, channel: r?.channel, target: r?.target };
 }
 
@@ -432,6 +433,8 @@ export async function mySecondFactor(supabase: { rpc: (fn: string) => PromiseLik
 }
 
 export async function logSecurityAudit(ownerId: string, action: string, actor: string, detail: Record<string, unknown>): Promise<void> {
+  // «owner» is what every caller says about the person signed in; for an employee it is theirs.
+  if (actor === "owner" && (await securityAccount(ownerId)).isMember) actor = "member";
   const { error } = await createServiceClient().rpc("log_security_audit", {
     p_owner_id: ownerId,
     p_action: action,
@@ -475,7 +478,7 @@ export async function notifyAccountChange(opciones: {
     }
     const now = new Date().toISOString();
     const envio = await enviarAvisoAlDueno({
-      ownerId: opciones.ownerId,
+      ownerId: (await securityAccount(opciones.ownerId)).businessOwnerId,
       to: opciones.to,
       plantilla: "account_change_alert",
       periodKey: `${opciones.what}:${now}`,
@@ -487,7 +490,7 @@ export async function notifyAccountChange(opciones: {
       parametroBoton: { nombre: "1", texto: token },
     });
     const sent = envio.estado === "enviado";
-    if (sent) trackServer("Account Change Alert Sent", opciones.ownerId, { what: opciones.what }, opciones.email);
+    if (sent) await trackAccount("Account Change Alert Sent", opciones.ownerId, { what: opciones.what }, opciones.email);
     return sent;
   } catch (e) {
     console.error("[cambio de cuenta]:", e instanceof Error ? e.message : e);

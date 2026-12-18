@@ -1,6 +1,7 @@
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { NotificationList } from "@/components/dashboard/notification-list";
 import { MarkNotificationsSeen } from "@/components/dashboard/mark-notifications-seen";
+import { requirePageContext } from "@/lib/auth/session-context";
 import { getNotifications } from "@/app/(app)/actions";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 
@@ -9,6 +10,8 @@ import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 // Server-rendered rather than fetched on mount: there's nothing to open
 // first, so the list is just part of the page.
 export default async function NotificacionesPage() {
+  // Its own door: a layout does not stop its page from being sent (lib/security/reset-gate.ts).
+  await requirePageContext();
   const notifications = await getNotifications();
 
   return (

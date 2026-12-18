@@ -1,7 +1,8 @@
 "use server";
 
 import { normalizeClientEmail } from "@/lib/clients/email";
-import { trackServer } from "@/lib/mixpanel-server";
+import { actionContext, trackAs } from "@/lib/auth/action-context";
+import { can } from "@/lib/auth/session-context";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { readAllPages } from "@/lib/supabase/read-all";
@@ -34,9 +35,11 @@ export type ClienteQueChoca = {
   name: string;
   document_id: string | null;
   whatsapp: string | null;
-  balance: number;
-  balance_usd: number;
-  balance_eur: number;
+  // Null when whoever edits may not see balances (PL-52): the figure never leaves the
+  // server, and the dialog draws no amount instead of a false zero.
+  balance: number | null;
+  balance_usd: number | null;
+  balance_eur: number | null;
   // Fuera de la cartera: el aviso tiene que decirlo o el dueño va a Clientes a
   // buscar a alguien que no esta ahi. Al crear si se dice; al editar, no se
   // decia.
@@ -54,12 +57,10 @@ export async function updateClient(
   _prevState: EditClientState,
   formData: FormData,
 ): Promise<EditClientState> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Sesión expirada, vuelve a entrar.", success: false };
-  if (!(await puedeEscribir(supabase, user.id)))
+  const a = await actionContext("clients.edit");
+  if (!a.ok) return { error: a.error, success: false };
+  const { supabase, ctx } = a;
+  if (!(await puedeEscribir(supabase, ctx.ownerId)))
     return { error: MENSAJE_CUENTA_PAUSADA, success: false };
 
   const clientId = String(formData.get("client_id") ?? "");
@@ -112,7 +113,7 @@ export async function updateClient(
     // esta acción nunca la toca.
     .select("document_id, document_country")
     .eq("id", clientId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .maybeSingle();
 
   // Compared as text, which is enough now that the field only accepts digits:
@@ -167,7 +168,7 @@ export async function updateClient(
         supabase
           .from("clients")
           .select("id, name, document_id, whatsapp", { count: "exact" })
-          .eq("owner_id", user.id)
+          .eq("owner_id", ctx.ownerId)
           .neq("id", clientId)
           .not("document_id", "is", null)
           .order("id")
@@ -201,8 +202,9 @@ export async function updateClient(
       const { data: saldos } = await supabase
         .from("client_summary_all")
         .select("client_id, balance, balance_usd, balance_eur, trashed_at, deleted_at")
-        .eq("owner_id", user.id)
+        .eq("owner_id", ctx.ownerId)
         .in("client_id", ids);
+      const seesBalance = can(ctx, "clients.balance");
       const porId = new Map((saldos ?? []).map((s) => [s.client_id as string, s]));
       return {
         error: null,
@@ -214,9 +216,9 @@ export async function updateClient(
             name: c.name as string,
             document_id: c.document_id as string | null,
             whatsapp: (c as { whatsapp?: string | null }).whatsapp ?? null,
-            balance: (s?.balance as number | null) ?? 0,
-            balance_usd: (s?.balance_usd as number | null) ?? 0,
-            balance_eur: (s?.balance_eur as number | null) ?? 0,
+            balance: seesBalance ? ((s?.balance as number | null) ?? 0) : null,
+            balance_usd: seesBalance ? ((s?.balance_usd as number | null) ?? 0) : null,
+            balance_eur: seesBalance ? ((s?.balance_eur as number | null) ?? 0) : null,
             hidden: s?.deleted_at ? "definitivo" : s?.trashed_at ? "papelera" : null,
           };
         }),
@@ -248,7 +250,7 @@ export async function updateClient(
       ...(emailSent ? { email: correo.email } : {}),
     })
     .eq("id", clientId)
-    .eq("owner_id", user.id);
+    .eq("owner_id", ctx.ownerId);
 
   if (error) {
     return { error: mensajeDeError("guardar los cambios", error, "updateClient"), success: false };
@@ -278,12 +280,10 @@ export async function flagClient(
   _prevState: FlagClientState,
   formData: FormData,
 ): Promise<FlagClientState> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Sesión expirada, vuelve a entrar.", success: false };
-  if (!(await puedeEscribir(supabase, user.id)))
+  const a = await actionContext("clients.bad_payer");
+  if (!a.ok) return { error: a.error, success: false };
+  const { supabase, ctx } = a;
+  if (!(await puedeEscribir(supabase, ctx.ownerId)))
     return { error: MENSAJE_CUENTA_PAUSADA, success: false };
 
   const clientId = String(formData.get("client_id") ?? "");
@@ -294,7 +294,7 @@ export async function flagClient(
 
   const { error: flagError } = await supabase.from("client_flags").insert({
     client_id: clientId,
-    owner_id: user.id,
+    owner_id: ctx.ownerId,
     reason,
   });
   if (flagError) {
@@ -305,7 +305,7 @@ export async function flagClient(
     .from("clients")
     .update({ is_flagged: true })
     .eq("id", clientId)
-    .eq("owner_id", user.id);
+    .eq("owner_id", ctx.ownerId);
   if (updateError) {
     return { error: mensajeDeError("marcar al cliente", updateError, "flagClient"), success: false };
   }
@@ -316,26 +316,24 @@ export async function flagClient(
   // HOW MANY CLIENTS GET MARKED. Owner's request of 2026-11-04: *«Marcas de mala
   // paga»*. With `Mala Paga Warning Answered` it says whether the mark changes a
   // decision. The reason written by the shopkeeper never travels. Filed under the owner.
-  trackServer("Client Flagged", user.id, { client_id: clientId }, user.email);
+  trackAs(a, "Client Flagged", { client_id: clientId });
   return { error: null, success: true };
 }
 
 // Reverses flagClient — no reason needed, immediate, same "restore" precedent
 // as restoreMovement. The closed client_flags row stays as history.
 export async function unflagClient(clientId: string): Promise<{ error: string | null }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Sesión expirada, vuelve a entrar." };
-  if (!(await puedeEscribir(supabase, user.id)))
+  const a = await actionContext("clients.bad_payer");
+  if (!a.ok) return { error: a.error };
+  const { supabase, ctx } = a;
+  if (!(await puedeEscribir(supabase, ctx.ownerId)))
     return { error: MENSAJE_CUENTA_PAUSADA };
 
   const { error: closeError } = await supabase
     .from("client_flags")
     .update({ unflagged_at: new Date().toISOString() })
     .eq("client_id", clientId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .is("unflagged_at", null);
   if (closeError) {
     return { error: mensajeDeError("quitar la marca", closeError, "unflagClient") };
@@ -345,7 +343,7 @@ export async function unflagClient(clientId: string): Promise<{ error: string | 
     .from("clients")
     .update({ is_flagged: false })
     .eq("id", clientId)
-    .eq("owner_id", user.id);
+    .eq("owner_id", ctx.ownerId);
   if (updateError) {
     return { error: mensajeDeError("quitar la marca", updateError, "unflagClient") };
   }
@@ -354,7 +352,7 @@ export async function unflagClient(clientId: string): Promise<{ error: string | 
   revalidatePath("/dashboard");
 
   // DO MARKS COME OFF? If never, the list only grows and stops meaning anything.
-  trackServer("Client Unflagged", user.id, { client_id: clientId }, user.email);
+  trackAs(a, "Client Unflagged", { client_id: clientId });
   return { error: null };
 }
 
@@ -380,12 +378,10 @@ function revalidateClientSurfaces(clientId: string) {
 }
 
 export async function trashClient(clientId: string): Promise<HideClientState> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Sesión expirada, vuelve a entrar." };
-  if (!(await puedeEscribir(supabase, user.id)))
+  const a = await actionContext("clients.trash");
+  if (!a.ok) return { error: a.error };
+  const { supabase, ctx } = a;
+  if (!(await puedeEscribir(supabase, ctx.ownerId)))
     return { error: MENSAJE_CUENTA_PAUSADA };
   if (!clientId) return { error: "Cliente inválido." };
 
@@ -396,7 +392,7 @@ export async function trashClient(clientId: string): Promise<HideClientState> {
     .from("clients")
     .select("id, trashed_at")
     .eq("id", clientId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .maybeSingle();
   if (!client) return { error: "Cliente inválido." };
   if (client.trashed_at) return { error: null };
@@ -422,7 +418,7 @@ export async function trashClient(clientId: string): Promise<HideClientState> {
       trashed_balance_eur: summary?.balance_eur ?? 0,
     })
     .eq("id", clientId)
-    .eq("owner_id", user.id);
+    .eq("owner_id", ctx.ownerId);
   if (updateError) {
     return { error: mensajeDeError("mover el cliente a la papelera", updateError, "trashClient") };
   }
@@ -434,7 +430,7 @@ export async function trashClient(clientId: string): Promise<HideClientState> {
   // owner cannot act on.
   const { error: hideError } = await supabase.from("client_hides").insert({
     client_id: clientId,
-    owner_id: user.id,
+    owner_id: ctx.ownerId,
     action: "trashed",
   });
   if (hideError) console.error("trashClient: client_hides insert failed", hideError);
@@ -443,7 +439,7 @@ export async function trashClient(clientId: string): Promise<HideClientState> {
   // HOW MANY CLIENTS GO TO THE BIN, AND OWING MONEY. Moved here from the browser on
   // 2026-11-04: there it also counted a client who was already in the bin, and only
   // when the tap's answer came back. The series steps at that date. Filed under the owner.
-  trackServer("Client Trashed", user.id, { client_id: clientId, owed_money: await owesMoney(supabase, clientId) }, user.email);
+  trackAs(a, "Client Trashed", { client_id: clientId, owed_money: await owesMoney(supabase, clientId) });
   return { error: null };
 }
 
@@ -451,12 +447,10 @@ export async function restoreClient(
   clientId: string,
   source: "papelera" | "client_detail" | "notification" = "papelera",
 ): Promise<HideClientState> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Sesión expirada, vuelve a entrar." };
-  if (!(await puedeEscribir(supabase, user.id)))
+  const a = await actionContext("clients.trash");
+  if (!a.ok) return { error: a.error };
+  const { supabase, ctx } = a;
+  if (!(await puedeEscribir(supabase, ctx.ownerId)))
     return { error: MENSAJE_CUENTA_PAUSADA };
   if (!clientId) return { error: "Cliente inválido." };
 
@@ -464,7 +458,7 @@ export async function restoreClient(
     .from("clients")
     .select("id")
     .eq("id", clientId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .maybeSingle();
   if (!client) return { error: "Cliente inválido." };
 
@@ -483,14 +477,14 @@ export async function restoreClient(
       trashed_balance_eur: null,
     })
     .eq("id", clientId)
-    .eq("owner_id", user.id);
+    .eq("owner_id", ctx.ownerId);
   if (error) {
     return { error: mensajeDeError("restaurar el cliente", error, "restoreClient") };
   }
 
   const { error: hideError } = await supabase.from("client_hides").insert({
     client_id: clientId,
-    owner_id: user.id,
+    owner_id: ctx.ownerId,
     action: "restored",
   });
   if (hideError) console.error("restoreClient: client_hides insert failed", hideError);
@@ -499,7 +493,7 @@ export async function restoreClient(
   // DOES THE BIN GET USED, AND THROUGH WHICH DOOR? Moved from the browser on
   // 2026-11-04, when `source` stopped being overwritten too. Before that the door from
   // Notificaciones counted nothing. The series steps at that date. Filed under the owner.
-  trackServer("Client Restored", user.id, { client_id: clientId, source }, user.email);
+  trackAs(a, "Client Restored", { client_id: clientId, source });
   return { error: null };
 }
 
@@ -507,12 +501,10 @@ export async function hideClientPermanently(
   clientId: string,
   source: "papelera" | "client_detail" = "papelera",
 ): Promise<HideClientState> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Sesión expirada, vuelve a entrar." };
-  if (!(await puedeEscribir(supabase, user.id)))
+  const a = await actionContext(null);
+  if (!a.ok) return { error: a.error };
+  const { supabase, ctx } = a;
+  if (!(await puedeEscribir(supabase, ctx.ownerId)))
     return { error: MENSAJE_CUENTA_PAUSADA };
   if (!clientId) return { error: "Cliente inválido." };
 
@@ -520,7 +512,7 @@ export async function hideClientPermanently(
     .from("clients")
     .select("id, trashed_at, deleted_at")
     .eq("id", clientId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .maybeSingle();
   if (!client) return { error: "Cliente inválido." };
   if (client.deleted_at) return { error: null };
@@ -539,14 +531,14 @@ export async function hideClientPermanently(
     .from("clients")
     .update({ deleted_at: new Date().toISOString() })
     .eq("id", clientId)
-    .eq("owner_id", user.id);
+    .eq("owner_id", ctx.ownerId);
   if (error) {
     return { error: mensajeDeError("ocultar el cliente", error, "hideClient") };
   }
 
   const { error: hideError } = await supabase.from("client_hides").insert({
     client_id: clientId,
-    owner_id: user.id,
+    owner_id: ctx.ownerId,
     action: "hidden",
   });
   if (hideError) console.error("hideClientPermanently: client_hides insert failed", hideError);
@@ -554,12 +546,7 @@ export async function hideClientPermanently(
   revalidateClientSurfaces(clientId);
   // HOW MANY CLIENTS ARE HIDDEN FOR GOOD. The two doors used to send different
   // properties, so neither could be compared. Filed under the owner.
-  trackServer(
-    "Client Hidden Permanently",
-    user.id,
-    { client_id: clientId, owed_money: await owesMoney(supabase, clientId), source },
-    user.email,
-  );
+  trackAs(a, "Client Hidden Permanently", { client_id: clientId, owed_money: await owesMoney(supabase, clientId), source });
   return { error: null };
 }
 
@@ -570,7 +557,7 @@ export async function hideClientPermanently(
 // una carpeta que se llama como su propio id. Esta accion no toca el archivo,
 // solo apunta el cliente hacia él.
 //
-// El `.eq("owner_id", user.id)` no sobra por tener RLS detras: clientId llega
+// El `.eq("owner_id", ctx.ownerId)` no sobra por tener RLS detras: clientId llega
 // del navegador, y comprobar a quién pertenece antes de escribir es la regla
 // que este proyecto ya se saltó dos veces. Si el cliente no es suyo, la
 // actualización no encuentra fila y no pasa nada.
@@ -578,12 +565,10 @@ export async function setClientProfilePicture(
   clientId: string,
   path: string | null,
 ): Promise<{ error: string | null }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Sesión expirada, vuelve a entrar." };
-  if (!(await puedeEscribir(supabase, user.id)))
+  const a = await actionContext("clients.edit");
+  if (!a.ok) return { error: a.error };
+  const { supabase, ctx } = a;
+  if (!(await puedeEscribir(supabase, ctx.ownerId)))
     return { error: MENSAJE_CUENTA_PAUSADA };
   if (!clientId) return { error: "Cliente inválido." };
 
@@ -592,7 +577,7 @@ export async function setClientProfilePicture(
   // hacia la foto de un cliente ajeno — el bucket es público, así que bastaría
   // con saber la ruta. La política de Storage gobierna quién ESCRIBE archivos;
   // esta comprobación gobierna a cuál se puede APUNTAR.
-  if (path && !path.startsWith(`${user.id}/`)) {
+  if (path && !path.startsWith(`${ctx.ownerId}/`)) {
     return { error: "No pudimos guardar la foto." };
   }
 
@@ -603,7 +588,7 @@ export async function setClientProfilePicture(
     .from("clients")
     .select("profile_picture_path")
     .eq("id", clientId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .maybeSingle();
   if (!actual) return { error: "Cliente inválido." };
 
@@ -611,7 +596,7 @@ export async function setClientProfilePicture(
     .from("clients")
     .update({ profile_picture_path: path })
     .eq("id", clientId)
-    .eq("owner_id", user.id);
+    .eq("owner_id", ctx.ownerId);
 
   if (error) return { error: mensajeDeError("guardar la foto", error, "clientPhoto") };
 
@@ -663,18 +648,16 @@ export async function setClientWhatsappNotices(
   clientId: string,
   activar: boolean,
 ): Promise<{ error: string | null }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Sesión expirada, vuelve a entrar." };
+  const a = await actionContext(activar ? "clients.whatsapp_on" : "clients.whatsapp_off");
+  if (!a.ok) return { error: a.error };
+  const { supabase, ctx } = a;
 
   // PAUSED ACCOUNT: OFF YES, ON NO. Owner's decision of 2026-12-03: «puede apagarlos pero no
   // activarlos desde mi negocio y a cada cliente individual». The client's «no me mandes más»
   // reaches the shopkeeper at the counter, and Meta asks for it to be honoured, so revoking
   // stays open whatever the account's state. Recording a new consent does not. Neither RPC
   // (migration 098) checks the pause, so this line is the only thing that refuses it.
-  if (activar && !(await puedeEscribir(supabase, user.id))) {
+  if (activar && !(await puedeEscribir(supabase, ctx.ownerId))) {
     return { error: MENSAJE_CUENTA_PAUSADA };
   }
 
@@ -682,7 +665,7 @@ export async function setClientWhatsappNotices(
     .from("clients")
     .select("id, name")
     .eq("id", clientId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .is("trashed_at", null)
     .maybeSingle();
 
@@ -695,13 +678,13 @@ export async function setClientWhatsappNotices(
   const { data, error } = activar
     ? await supabase.rpc("record_owner_declared_whatsapp_consent", {
         p_client_id: clientId,
-        p_owner_id: user.id,
+        p_owner_id: ctx.ownerId,
         p_consent_text: textoPermisoDeclarado(cliente.name),
         p_source: "owner_client_profile",
       })
     : await supabase.rpc("revoke_owner_declared_whatsapp_consent", {
         p_client_id: clientId,
-        p_owner_id: user.id,
+        p_owner_id: ctx.ownerId,
       });
 
   if (error) {
@@ -721,7 +704,7 @@ export async function setClientWhatsappNotices(
   }
 
   // HOW MANY CLIENTS GET NOTICES, AND WHO TURNS THEM OFF. Decides the work of `MS-41`.
-  trackServer("Client Notices Changed", user.id, { client_id: clientId, enabled: activar }, user.email);
+  trackAs(a, "Client Notices Changed", { client_id: clientId, enabled: activar });
   revalidatePath(`/clients/${clientId}`);
   return { error: null };
 }
@@ -742,14 +725,12 @@ export type ClientMenuData =
   | { ok: false; error: string };
 
 export async function clientMenuData(clientId: string): Promise<ClientMenuData> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
+  const a = await actionContext("clients.view");
+  if (!a.ok) return { ok: false, error: a.error };
+  const { supabase, ctx } = a;
 
   const [{ data: client, error }, { data: aceptaAvisos }, { count }] = await Promise.all([
-    supabase.from("clients").select("*").eq("id", clientId).eq("owner_id", user.id).maybeSingle(),
+    supabase.from("clients").select("*").eq("id", clientId).eq("owner_id", ctx.ownerId).maybeSingle(),
     supabase.rpc("client_accepts_whatsapp", { p_client_id: clientId }),
     supabase
       .from("movements")
@@ -759,5 +740,9 @@ export async function clientMenuData(clientId: string): Promise<ClientMenuData> 
   ]);
   if (error) return { ok: false, error: mensajeDeError("abrir el cliente", error, "clientMenuData") };
   if (!client) return { ok: false, error: "No encontramos ese cliente." };
+  // `select("*")` brings the balances frozen when a client went to the trash.
+  if (!can(ctx, "clients.balance")) {
+    Object.assign(client, { trashed_balance: null, trashed_balance_usd: null, trashed_balance_eur: null });
+  }
   return { ok: true, client: client as Client, aceptaAvisos: aceptaAvisos === true, hasMovements: (count ?? 0) > 0 };
 }

@@ -4,6 +4,7 @@ import { trackServer } from "@/lib/mixpanel-server";
 import { readOwnerCountry } from "@/lib/owner-country";
 import { exportarCierre } from "@/lib/reports/exportar-cierre";
 import { getSessionContext } from "@/lib/auth/session-context";
+import { needsNewPassword } from "@/lib/security/reset-gate";
 
 // THE DAY'S AND THE MONTH'S CLOSE AS A FILE (owner's request of 2026-11-17). Same shape as
 // `/api/reportes/catalogo`: a GET that answers with an attachment, so the system's download
@@ -33,7 +34,7 @@ export async function GET(request: Request) {
   // PL-52 (D32): owner-only until phase 2 gives this download its permission.
   // An employee gets a plain 404, never another business's file.
   const ctx = await getSessionContext();
-  if (!ctx?.isOwner) return NextResponse.json({ error: "No encontrado." }, { status: 404 });
+  if (!ctx?.isOwner || (await needsNewPassword())) return NextResponse.json({ error: "No encontrado." }, { status: 404 });
 
   const que = new URL(request.url).searchParams.get("que");
   if (que !== "dia" && que !== "mes") return alError(request, "rango");

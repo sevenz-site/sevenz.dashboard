@@ -1,6 +1,6 @@
 "use server";
 
-import { trackServer } from "@/lib/mixpanel-server";
+import { trackAccount } from "@/lib/security/account";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -78,7 +78,7 @@ export async function login(_prevState: AuthState, formData: FormData): Promise<
 
     if (gate.must_reset) {
       await sendResetEmail(email);
-      trackServer("Login Blocked Pending Reset", gate.owner_id, {}, email);
+      await trackAccount("Login Blocked Pending Reset", gate.owner_id, {}, email);
       return { error: "Por seguridad, elige una contraseña nueva: te enviamos un enlace a tu correo.", email };
     }
 
@@ -120,7 +120,7 @@ export async function login(_prevState: AuthState, formData: FormData): Promise<
   if (data.user && (await mustResetPassword(supabase))) {
     await supabase.auth.signOut({ scope: "local" });
     await sendResetEmail(email);
-    trackServer("Login Blocked Pending Reset", data.user.id, {}, data.user.email);
+    await trackAccount("Login Blocked Pending Reset", data.user.id, {}, data.user.email);
     return {
       error: "Por seguridad, elige una contraseña nueva: te enviamos un enlace a tu correo.",
       email,
@@ -133,7 +133,7 @@ export async function login(_prevState: AuthState, formData: FormData): Promise<
   // HOW MANY COME BACK, and how many who signed up ever reach the app. Filed under the
   // owner. `new_device` says whether this sign-in came from a device Sevenz did not know;
   // `second_factor` whether a code was asked for on the way in (C1).
-  if (data.user) trackServer("Login Completed", data.user.id, { new_device: device?.isNew ?? false, second_factor: false }, data.user.email);
+  if (data.user) await trackAccount("Login Completed", data.user.id, { new_device: device?.isNew ?? false, second_factor: false }, data.user.email);
 
   redirect(await landingAfterLogin());
 }

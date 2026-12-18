@@ -5,6 +5,7 @@ import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { StickyActions } from "@/components/dashboard/sticky-actions";
 import { OrderStepCounter } from "@/components/dashboard/order-step-counter";
 import { cargarBloque } from "@/lib/orders/cargar-bloque";
+import { requirePageContext } from "@/lib/auth/session-context";
 import { createClient } from "@/lib/supabase/server";
 import { unicaMonedaDelPedido } from "@/lib/orders/pasos-del-registro";
 import { OrderTotalCard } from "@/components/dashboard/order-total-card";
@@ -56,6 +57,8 @@ export default async function ConfirmarBloquePage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ moneda?: string }>;
 }) {
+  // Its own door: a layout does not stop its page from being sent (lib/security/reset-gate.ts).
+  await requirePageContext();
   const { id } = await params;
   const { moneda } = await searchParams;
   const { pedido, bloque, bloques, rates, productosPorId, items, quitadas, ownerId } =
