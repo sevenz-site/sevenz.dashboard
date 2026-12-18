@@ -19,6 +19,7 @@ import {
 } from "@/lib/exchange-rate/convert";
 import { BS_DECIMALS, formatBs, formatBsAmount, formatDisplayCurrency, formatPlainAmount } from "@/lib/exchange-rate/format";
 import type { LedgerCurrency } from "@/lib/types";
+import { moneyDecimals } from "@/lib/money/decimals";
 
 // THE RATE CALCULATOR, SHARED BY BOTH FACES OF THE APP since 2026-11-19.
 //
@@ -49,13 +50,21 @@ import type { LedgerCurrency } from "@/lib/types";
 // camino del dinero, que es justo lo que `CT-17` todavía no autoriza.
 export type MonedaCalculadora = LedgerCurrency | "USDT";
 
-// What the client owes in each book, already rounded to cents. Only books with a
+// What the client owes in each book, already rounded at the book's precision (three decimals
+// for dollars and euros since 2026-12-17). Only books with a
 // debt (> 0) belong here: a book in the client's favour has nothing to pay.
 export type SaldoDelCliente = Partial<Record<LedgerCurrency, number>>;
 
-// The digits the cents mask holds for an amount: $23,00 -> "2300".
-function digitsOf(amount: number): string {
-  return String(Math.round(amount * 100));
+// HOW MANY DIGITS OF THE MASK ARE DECIMALS, per currency: three in dollars and euros (owner's
+// decision of 2026-12-17), four in bolívars (`BS_DECIMALS`), two in USDT. The same table as the
+// rest of the app, so the field reads back exactly the figure `formatDisplayCurrency` printed.
+function maskDecimals(currency: string): number {
+  return moneyDecimals(currency);
+}
+
+// The digits the mask holds for an amount: $23,000 -> "23000", 23,00 USDT -> "2300".
+function digitsOf(amount: number, currency: string): string {
+  return String(Math.round(amount * 10 ** maskDecimals(currency)));
 }
 
 // ===========================================================================
@@ -196,11 +205,12 @@ export function RateCalculator({
   const saldoDigits = (c: MonedaCalculadora): string | null => {
     if (!isClient || c === "USDT") return null;
     const amount = saldo?.[c];
-    return amount && amount > 0 ? digitsOf(amount) : null;
+    return amount && amount > 0 ? digitsOf(amount, c) : null;
   };
 
   // Digits-only "cents" mask — the same way a POS amount field works: typing
-  // shifts digits in from the right, the last two are always the decimals.
+  // shifts digits in from the right, the last ones are always the decimals (three in dollars
+  // and euros, four in bolívars, two in USDT: see `maskDecimals`).
   //
   // Seeded at 1.00 with the foreign currency on top, matching sevenz.site's
   // calculator. This reverses the original "start in bolívares" reasoning: it
@@ -214,9 +224,16 @@ export function RateCalculator({
   // starting point. With nothing owed — a balance in their favour — it opens
   // empty: there is no figure of theirs to write, and a made-up 1,00 would read
   // as a debt.
+  // The owner's seed is 1 in the pair's own precision: "1000" is $1,000, "100" is 1,00 USDT.
   const [rawDigits, setRawDigits] = useState(() =>
-    isClient ? (saldoDigits(pair) ?? "") : "100",
+    isClient ? (saldoDigits(pair) ?? "") : digitsOf(1, pair),
   );
+  // HOW MANY OF `rawDigits` ARE DECIMALS: the precision of the currency they were written in.
+  // Kept apart from the currency on screen because a tab can change that currency without
+  // anyone typing (the parent falls back from USDT to dollars when the price goes away), and
+  // with dollars at three decimals and USDT at two the same digits would then mean ten times
+  // the figure. Every place that writes `rawDigits` writes this too.
+  const [digitsScale, setDigitsScale] = useState(() => maskDecimals(pair));
   // Which currency sits in the TOP field. FOREIGN means the pair (USD/EUR) is
   // on top and bolívares below.
   const [entry, setEntry] = useState<"VES" | "FOREIGN">("FOREIGN");
@@ -263,10 +280,12 @@ export function RateCalculator({
   // `BS_DECIMALS`): the mask shifts digits in from the right and the last four are the decimals;
   // in dollars, euros or USDT the last two. The field's own text already prints that many, so the
   // digits read back from it always mean the figure on screen.
-  const decimalsOf = (c: MonedaVisible) => (c === "VES" ? BS_DECIMALS : 2);
+  //
+  // Owner's decision of 2026-12-17: three in dollars and euros. USDT keeps two.
+  const decimalsOf = (c: MonedaVisible) => (c === "VES" ? BS_DECIMALS : maskDecimals(c));
   const typedCurrency = source === "put" ? putCurrency : getCurrency;
   const cents = Number(rawDigits || "0");
-  const typed = cents / 10 ** decimalsOf(typedCurrency);
+  const typed = cents / 10 ** digitsScale;
   const hasAmount = typed > 0;
 
   // Con USDT de por medio la cuenta se hace AQUÍ y no en
@@ -372,6 +391,8 @@ export function RateCalculator({
       setPristine(false);
       setHasTyped(true);
       setRawDigits(e.target.value.replace(/[^0-9]/g, "").slice(0, 15));
+      // The field printed its own currency's decimals, so its digits are at that precision.
+      setDigitsScale(decimalsOf(field === "put" ? putCurrency : getCurrency));
     };
   }
 
@@ -388,6 +409,7 @@ export function RateCalculator({
       if (!pristine) return;
       setSource(field);
       setRawDigits("");
+      setDigitsScale(decimalsOf(field === "put" ? putCurrency : getCurrency));
       setPristine(false);
     };
   }
@@ -398,11 +420,21 @@ export function RateCalculator({
   // dollar debt relabelled as euros.
   function selectPair(next: MonedaCalculadora) {
     onPairChange(next);
-    if (!isClient || hasTyped) return;
+    if (!isClient || hasTyped) {
+      // The figure stays and only the currency changes, as always. When the typed field is
+      // the pair's (not bolívars), its digits are rewritten in the new pair's precision, so
+      // $5,000 becomes 5,00 USDT and not 50,00, and the field keeps showing what it computes.
+      if (typedCurrency !== "VES" && rawDigits !== "") {
+        setRawDigits(digitsOf(typed, next));
+        setDigitsScale(maskDecimals(next));
+      }
+      return;
+    }
     const digits = saldoDigits(next);
     setEntry("FOREIGN");
     setSource("put");
     setRawDigits(digits ?? "");
+    setDigitsScale(maskDecimals(next));
     setPristine(digits !== null);
   }
 
@@ -558,6 +590,7 @@ export function RateCalculator({
             // "€100.000" — the same number meaning something a thousand times
             // larger, with nothing on screen to say so.
             setRawDigits(String(Math.round(getAmount * 10 ** decimalsOf(getCurrency))));
+            setDigitsScale(decimalsOf(getCurrency));
             setSource("put");
             setPristine(false);
             // The turned-around figure is the client's now: a tab after this

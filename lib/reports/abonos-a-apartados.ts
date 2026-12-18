@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { IDS_PER_BATCH, readAllPages } from "@/lib/supabase/read-all";
-import { layawayBook } from "@/lib/layaways/book";
+import { layawayBook, layawayRound } from "@/lib/layaways/book";
 import type { Rango } from "@/lib/reports/rango";
 
 // «ABONOS A APARTADOS» IN REPORTES › FACTURACIÓN (CT-186, stage 5) -- frames 23 (`2424:26862`)
@@ -40,8 +40,6 @@ export type LayawayForPeriod = {
   retained: { currency: string; amount: number }[];
 };
 
-const r2 = (n: number) => Math.round(n * 100) / 100;
-
 /** Pure: the figure for a set of layaways and a period. No imports beyond `book.ts`. */
 export function heldFromPeriod(layaways: LayawayForPeriod[], rango: Rango): PorLibro {
   const desde = rango.desde.getTime();
@@ -70,7 +68,9 @@ export function heldFromPeriod(layaways: LayawayForPeriod[], rango: Rango): PorL
     }
   }
   const result: PorLibro = {};
-  for (const [c, v] of Object.entries(out)) result[c as keyof PorLibro] = r2(v);
+  // Each book at its currency's precision: 3 decimals for dollars and euros, 2 for pesos (owner's
+  // decision of 2026-12-17).
+  for (const [c, v] of Object.entries(out)) result[c as keyof PorLibro] = layawayRound(v, c);
   return result;
 }
 

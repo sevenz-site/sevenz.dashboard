@@ -1,5 +1,6 @@
 import { calcularCuotas } from "@/lib/cuotas";
 import { getClientStatus, type ClientStatus } from "@/lib/types";
+import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 
 // LOS TRES ESTADOS DE UN PLAZO, y a qué cuota pertenece cada abono.
 //
@@ -48,8 +49,12 @@ export type EstadoDelPlazo = "dentro" | "vencido" | "pagado";
  * but was invisible to the table. `pending` comes from `get_open_charges_for_client`, the queue
  * itself, so both are right by construction.
  */
-export function pagadoDelFiado(amount: number, pending: number): number {
-  return Math.max(0, Math.round((amount - pending) * 100) / 100);
+//
+// `currency` is the fiado's (`null` = pesos): three decimals in dollars and euros since the
+// owner's decision of 2026-12-17. Optional only so the callers written before it keep compiling;
+// left out, it rounds to two as it always did.
+export function pagadoDelFiado(amount: number, pending: number, currency?: string | null): number {
+  return Math.max(0, roundMoney(amount - pending, currency));
 }
 
 export const ETIQUETA_DEL_ESTADO: Record<EstadoDelPlazo, string> = {
@@ -61,7 +66,11 @@ export const ETIQUETA_DEL_ESTADO: Record<EstadoDelPlazo, string> = {
 // Medio céntimo, el mismo que usan `registrarVenta` y `registrarAbonoDirigido`
 // al comparar dinero. Sin él, una cuota cubierta por 33,329999 contra 33,33 se
 // leería como pendiente para siempre.
-const HOLGURA = 0.005;
+//
+// Per currency since the owner's decision of 2026-12-17: half a unit of the fiado's or the
+// ledger's own currency (0.0005 in dollars and euros, which carry three decimals now). A fixed
+// half cent would call a $0,004 cuota paid. `currency` undefined keeps the old half cent.
+const holgura = (currency: string | null | undefined): number => moneyTolerance(currency);
 
 export type AbonoParaEstado = {
   fecha: string;
@@ -104,6 +113,7 @@ export function estadosDelFiado({
   abonoInicial = 0,
   abonos = [],
   ahora = new Date(),
+  currency,
 }: {
   createdAt: string;
   plazoDias: number;
@@ -114,8 +124,15 @@ export function estadosDelFiado({
   abonoInicial?: number;
   abonos?: AbonoParaEstado[];
   ahora?: Date;
+  /**
+   * The fiado's currency (`null` = pesos): the precision of the split and of the running total,
+   * three decimals in dollars and euros since the owner's decision of 2026-12-17. Optional only
+   * so the callers written before it keep compiling; left out, everything rounds to two.
+   */
+  currency?: string | null;
 }): { cuotas: CuotaConEstado[]; abonos: EstadoDelPlazo[] } {
-  const filas = calcularCuotas({ createdAt, plazoDias, cuotas, amount, cuotaDays });
+  const filas = calcularCuotas({ createdAt, plazoDias, cuotas, amount, cuotaDays, currency });
+  const HOLGURA = holgura(currency);
 
   // El umbral acumulado de cada cuota: la 2 está cubierta cuando lo abonado
   // supera la 1 MÁS la 2, no solo la 2.
@@ -123,7 +140,7 @@ export function estadosDelFiado({
   let acumulado = 0;
   for (const f of filas) {
     acumulado += f.monto;
-    umbrales.push(Math.round(acumulado * 100) / 100);
+    umbrales.push(roundMoney(acumulado, currency));
   }
 
   // ── EL RECORRIDO, en orden de fecha ───────────────────────────────────
@@ -142,7 +159,7 @@ export function estadosDelFiado({
     // A QUÉ CUOTA SE ATRIBUYE: la primera que todavía no estaba cubierta
     // ANTES de este abono. Es la que el cliente estaba pagando.
     const objetivo = umbrales.findIndex((u) => pagado + HOLGURA < u);
-    pagado = Math.round((pagado + p.amount) * 100) / 100;
+    pagado = roundMoney(pagado + p.amount, currency);
 
     if (objetivo < 0) {
       // Pagó de más: no quedaba ninguna cuota por cubrir. No es un error —el
@@ -165,7 +182,7 @@ export function estadosDelFiado({
     pendiente:
       pagado + HOLGURA >= umbrales[i]
         ? 0
-        : Math.round(Math.min(f.monto, umbrales[i] - pagado) * 100) / 100,
+        : roundMoney(Math.min(f.monto, umbrales[i] - pagado), currency),
     estado:
       pagado + HOLGURA >= umbrales[i]
         ? "pagado"
@@ -197,6 +214,7 @@ export function estadoDelFiado({
   pendiente,
   cuotaDays,
   ahora = new Date(),
+  currency,
 }: {
   createdAt: string;
   plazoDias: number | null;
@@ -208,11 +226,13 @@ export function estadoDelFiado({
   /** `movements.cuota_days` (migration 257): the dates set by hand. Absent = the formula. */
   cuotaDays?: readonly number[] | null;
   ahora?: Date;
+  /** The fiado's currency, as in `estadosDelFiado` (owner's decision of 2026-12-17). */
+  currency?: string | null;
 }): EstadoDelPlazo | null {
   // SALDADO MANDA SOBRE TODO LO DEMÁS, incluso si se pagó tarde. La fila dice
   // en qué quedó la cuenta; que se pagara con retraso lo cuenta el chip del
   // abono que lo saldó, y lo cobra el puntaje.
-  if (pendiente <= HOLGURA) return "pagado";
+  if (pendiente <= holgura(currency)) return "pagado";
   if (plazoDias == null) return null;
 
   if (cuotas != null && cuotas > 1) {
@@ -236,8 +256,9 @@ export function estadoDelFiado({
       cuotas,
       amount,
       cuotaDays,
-      abonoInicial: pagadoDelFiado(amount, pendiente),
+      abonoInicial: pagadoDelFiado(amount, pendiente, currency),
       ahora,
+      currency,
     });
     const siguiente = filas.find((c) => c.estado !== "pagado");
     return siguiente ? siguiente.estado : "pagado";
@@ -283,6 +304,7 @@ export function vencimientoEfectivo({
   pendiente,
   cuotaDays,
   ahora = new Date(),
+  currency,
 }: {
   createdAt: string;
   plazoDias: number | null;
@@ -292,6 +314,8 @@ export function vencimientoEfectivo({
   /** `movements.cuota_days` (migration 257): the dates set by hand. Absent = the formula. */
   cuotaDays?: readonly number[] | null;
   ahora?: Date;
+  /** The fiado's currency, as in `estadosDelFiado` (owner's decision of 2026-12-17). */
+  currency?: string | null;
 }): Date | null {
   if (plazoDias == null) return null;
 
@@ -302,8 +326,9 @@ export function vencimientoEfectivo({
       cuotas,
       amount,
       cuotaDays,
-      abonoInicial: pagadoDelFiado(amount, pendiente),
+      abonoInicial: pagadoDelFiado(amount, pendiente, currency),
       ahora,
+      currency,
     });
     const siguiente = filas.find((c) => c.estado !== "pagado");
     // Todas cubiertas y aún queda pendiente: no puede pasar con los umbrales
@@ -328,6 +353,12 @@ export type FiadoOrdenable = {
    * `vencimientoEfectivo`, so a caller that fills it gets the manual dates with no other change.
    */
   cuotaDays?: readonly number[] | null;
+  /**
+   * The fiado's currency (`null` = pesos), for the precision of its cuota split: three decimals
+   * in dollars and euros since the owner's decision of 2026-12-17. Optional for the same reason
+   * as `cuotaDays`, and spread into `vencimientoEfectivo` the same way.
+   */
+  currency?: string | null;
 };
 
 /**
@@ -444,7 +475,7 @@ export function estadoPorLibro({
 }): Record<string, LibroJuzgado> {
   const porLibro: Record<string, CargoAbierto[]> = {};
   for (const c of abiertos) {
-    if (c.pendiente <= HOLGURA) continue;
+    if (c.pendiente <= holgura(c.currency)) continue;
     const libro = libroDe(c.currency);
     (porLibro[libro] ??= []).push(c);
   }
@@ -470,7 +501,8 @@ export function estadoPorLibro({
     // zero exactly, so a ledger left at 0,004 by rounding would be judged as
     // owing money while its card prints $0,00 — a chip contradicting the
     // figure right next to it.
-    const neto = Math.abs(saldo) <= HOLGURA ? 0 : saldo;
+    // The key is `libroDe`'s: «COP» is the pesos ledger, stored as null.
+    const neto = Math.abs(saldo) <= holgura(libro === "COP" ? null : libro) ? 0 : saldo;
 
     estados[libro] = {
       vencidos,
@@ -640,7 +672,7 @@ export function estadoDeCliente({
   for (const libro of libros) {
     // Medio céntimo no es una deuda — mismo umbral y misma razón que
     // `estadoPorLibro`: `getClientStatus` compara con cero exacto.
-    const neto = Math.abs(libro.saldo) <= HOLGURA ? 0 : libro.saldo;
+    const neto = Math.abs(libro.saldo) <= holgura(libro.currency) ? 0 : libro.saldo;
     const status = getClientStatus({
       balance: neto,
       daysSincePayment: fila.days_since_payment,

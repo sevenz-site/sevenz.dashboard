@@ -9,6 +9,7 @@ import { refreshStockAlerts } from "@/lib/stock-alerts";
 import { countUnreadNotifications } from "@/lib/notifications/unread-count";
 import type { LedgerCurrency, MovementCurrencyCode } from "@/lib/types";
 import { roundBs } from "@/lib/exchange-rate/format";
+import { roundMoney } from "@/lib/money/decimals";
 
 // ── WHERE THE SESSION ENDS: THIS DEVICE OR ALL OF THEM ──────────────────
 //
@@ -478,7 +479,11 @@ export async function getNotifications(): Promise<NotificationItem[]> {
     const cruzaLibros = delLibro.length !== lineas.length;
     return {
       lineas: lineas.length,
-      amount: Math.round(delLibro.reduce((s, l) => s + Number(l.amount), 0) * 100) / 100,
+      // At the book's precision: three decimals in dollars and euros (owner's decision of 2026-12-17).
+      amount: roundMoney(
+        delLibro.reduce((s, l) => s + Number(l.amount), 0),
+        mv.currency ?? null,
+      ),
       entryCurrency: todasEnBs ? ("VES" as const) : null,
       entryAmount: todasEnBs
         ? roundBs(lineas.reduce((s, l) => s + Number(l.entry_amount), 0))
@@ -823,10 +828,12 @@ export async function getNotifications(): Promise<NotificationItem[]> {
           occurredAt: r.deleted_at,
           saleId: r.sale_id,
           clientName: client?.name ?? "Cliente",
-          totals: [...porLibro].map(([currency, amount]) => ({
-            currency: currency === "USD" || currency === "EUR" ? currency : null,
-            amount: Math.round(amount * 100) / 100,
-          })),
+          totals: [...porLibro].map(([currency, amount]) => {
+            const book = currency === "USD" || currency === "EUR" ? currency : null;
+            // At the book's precision: three decimals in dollars and euros (owner's decision of
+            // 2026-12-17), two in pesos.
+            return { currency: book, amount: roundMoney(amount, book) };
+          }),
           restored,
           canRestore: !restored && !client?.deleted_at,
         };

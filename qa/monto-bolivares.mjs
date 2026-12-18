@@ -17,11 +17,11 @@ const PREVISTA = snap(842.2067, 977.8777773);
 
 // El caso del reporte, con numeros reales.
 const a = convertirDesdeBolivares(45000, "USD", VIGENTE);
-check("Bs. 45.000 a la tasa del viernes -> $54,05", a.monto === 54.05, `= ${a.monto}`);
+check("Bs. 45.000 a la tasa del viernes -> $54,055 (tres decimales desde el 2026-12-17)", a.monto === 54.055, `= ${a.monto}`);
 const b = convertirDesdeBolivares(45000, "USD", PREVISTA);
-check("Bs. 45.000 a la tasa del lunes -> $53,43", b.monto === 53.43, `= ${b.monto}`);
-check("la diferencia son los 62 centimos del reporte",
-  Math.round((a.monto - b.monto) * 100) === 62, `${(a.monto - b.monto).toFixed(2)}`);
+check("Bs. 45.000 a la tasa del lunes -> $53,431", b.monto === 53.431, `= ${b.monto}`);
+check("la diferencia son los 62 centimos del reporte (624 milésimas)",
+  Math.round((a.monto - b.monto) * 1000) === 624, `${(a.monto - b.monto).toFixed(3)}`);
 
 // Euros usan SU tasa, no la del dolar. Confundirlas es el fallo que este
 // producto ya cometio dos veces con la moneda.
@@ -29,9 +29,9 @@ const e = convertirDesdeBolivares(45000, "EUR", VIGENTE);
 check("euros usan la tasa del euro", Math.abs(e.monto - 45000 / 968.06734453) < 0.01, `= ${e.monto}`);
 check("euros y dolares dan cifras distintas", e.monto !== a.monto);
 
-// Redondeo a dos decimales, hacia arriba y hacia abajo.
-check("redondea hacia arriba", convertirDesdeBolivares(1000, "USD", snap(3, 3)).monto === 333.33);
-check("redondea hacia abajo", convertirDesdeBolivares(2000, "USD", snap(3, 3)).monto === 666.67);
+// Rounding to three decimals (dollars and euros since the owner's decision of 2026-12-17), up and down.
+check("redondea hacia arriba", convertirDesdeBolivares(1000, "USD", snap(3, 3)).monto === 333.333);
+check("redondea hacia abajo", convertirDesdeBolivares(2000, "USD", snap(3, 3)).monto === 666.667);
 
 // Lo tecleado queda anotado tal cual, que es el respaldo en una disputa.
 check("guarda los bolivares tecleados", a.entryAmount === 45000 && a.entryCurrency === "VES");

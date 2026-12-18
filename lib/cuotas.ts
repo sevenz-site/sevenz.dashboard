@@ -22,6 +22,8 @@
 // "Vencida" printed on a cuota the client actually paid would be worse than no
 // label at all. See `CT-89` in PENDIENTES.md.
 
+import { roundMoney } from "@/lib/money/decimals";
+
 export type Cuota = {
   /** 1-based, as the owner counts them. */
   numero: number;
@@ -80,6 +82,7 @@ export function calcularCuotas({
   cuotas,
   amount,
   cuotaDays,
+  currency,
 }: {
   createdAt: string;
   plazoDias: number;
@@ -87,13 +90,19 @@ export function calcularCuotas({
   amount: number;
   /** `movements.cuota_days`: the day of each cuota when set by hand. Absent = the formula. */
   cuotaDays?: readonly number[] | null;
+  /**
+   * The fiado's currency (`null` = pesos). It decides the precision of the split: three
+   * decimals in dollars and euros since the owner's decision of 2026-12-17. Optional only so the
+   * callers written before it keep compiling; left out, the split rounds to two as it always did.
+   */
+  currency?: string | null;
 }): Cuota[] {
   const inicio = new Date(createdAt).getTime();
 
   // THE LAST ONE ABSORBS THE REMAINDER. 100 in 3 cuotas is 33,33 + 33,33 +
   // 33,34, not three times 33,33 -- which would add up to 99,99 and leave the
   // owner looking for a cent that was never missing.
-  const base = Math.round((amount / cuotas) * 100) / 100;
+  const base = roundMoney(amount / cuotas, currency);
 
   return Array.from({ length: cuotas }, (_, i) => {
     const numero = i + 1;
@@ -104,7 +113,7 @@ export function calcularCuotas({
       fecha: new Date(inicio + dias * 86_400_000),
       monto:
         numero === cuotas
-          ? Math.round((amount - base * (cuotas - 1)) * 100) / 100
+          ? roundMoney(amount - base * (cuotas - 1), currency)
           : base,
     };
   });

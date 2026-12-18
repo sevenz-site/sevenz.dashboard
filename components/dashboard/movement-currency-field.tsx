@@ -1,5 +1,6 @@
 "use client";
 
+import { moneyDecimals } from "@/lib/money/decimals";
 import { parseMoneyInput } from "@/lib/products/price";
 import { useGroupedAmount } from "@/hooks/use-grouped-amount";
 import type React from "react";
@@ -18,6 +19,7 @@ import {
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toBs, type MovementRateContext } from "@/lib/exchange-rate/convert";
+import { bolivaresEnLibro } from "@/lib/exchange-rate/monto-en-bolivares";
 import { etiquetaDePrevista, tocaOfrecerPrevista } from "@/lib/exchange-rate/tasa-prevista";
 import { formatBs, formatDisplayCurrency } from "@/lib/exchange-rate/format";
 import { formatCurrency } from "@/lib/format";
@@ -209,7 +211,9 @@ export function montoConvertido(
   if (!porUnidad || porUnidad <= 0) return null;
   // Los mismos dos decimales que aplica el servidor. Si esta línea y la del
   // servidor se separaran, el dueño vería una cifra y se guardaría otra.
-  return Math.round((bs / porUnidad) * 100) / 100;
+  // Three decimals since the owner's decision of 2026-12-17: `bolivaresEnLibro` is the very
+  // conversion `convertirDesdeBolivares` runs on the server, so the two cannot drift apart.
+  return bolivaresEnLibro(bs, destino, tasa);
 }
 
 // Como se llama lo que se esta registrando, para que las dos tarjetas digan
@@ -398,7 +402,9 @@ export function MontoCard({
 
   // LOS MILES, MIENTRAS SE TECLEA. Pedido por el dueño el 2026-10-24 para toda
   // la app: *«al digitar se debe ver "1.000.000" y no "1000000"»*.
-  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(value, onChange);
+  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
+  // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
+  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(value, onChange, moneyDecimals(moneda));
 
   return (
     <div

@@ -56,6 +56,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync } from "node:fs";
 import { buildChargeLedger } from "../lib/credit-score.ts";
+import { moneyTolerance } from "../lib/money/decimals.ts";
 
 const env = Object.fromEntries(
   readFileSync(".env.local", "utf8")
@@ -84,7 +85,9 @@ const check = (nombre, pasa, detalle) => {
   console.log(`${pasa ? "PASS" : "FAIL"}  ${nombre}${detalle ? `  — ${detalle}` : ""}`);
 };
 
-const HOLGURA = 0.005;
+// Half a unit of each ledger's currency, as `buildChargeLedger` now rounds: 0.0005 in dollars and
+// euros since the owner's decision of 2026-12-17 (three decimals), half a cent in pesos (null).
+const holgura = (currency) => moneyTolerance(currency ?? null);
 const MARCA = "QA PUNTAJE CT-124";
 const creados = [];
 
@@ -110,15 +113,16 @@ async function comparar(clientId) {
   const base = new Map((abiertos ?? []).map((r) => [r.movement_id, Number(r.pending)]));
   const ts = new Map(
     buildChargeLedger(movs ?? [])
-      .filter((c) => c.remaining > HOLGURA)
+      .filter((c) => c.remaining > holgura(c.currency))
       .map((c) => [c.movementId, c.remaining]),
   );
+  const monedaDe = new Map((movs ?? []).map((m) => [m.id, m.currency ?? null]));
 
   const diffs = [];
   for (const id of new Set([...base.keys(), ...ts.keys()])) {
     const b = base.get(id) ?? 0;
     const t = ts.get(id) ?? 0;
-    if (Math.abs(b - t) > HOLGURA) diffs.push({ id, base: b, ts: t });
+    if (Math.abs(b - t) > holgura(monedaDe.get(id))) diffs.push({ id, base: b, ts: t });
   }
   return { diffs, cargosAbiertos: base.size };
 }

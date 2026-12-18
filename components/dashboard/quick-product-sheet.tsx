@@ -44,6 +44,7 @@ import { BarcodeField } from "@/components/barcode/barcode-field";
 import { PromoNewProductField } from "@/components/dashboard/promo-new-product-field";
 import { changedChoices, groupOf, initialChoices, type NewProductPromo, type NewProductPromoChoice } from "@/lib/promotions/new-product";
 import { applyPromotion } from "@/lib/promotions/pricing";
+import { roundMoney, moneyDecimals } from "@/lib/money/decimals";
 
 // REGISTRAR UN PRODUCTO SIN SALIR DE LA VENTA — frame `1389:9169`, 2026-10-18.
 //
@@ -195,7 +196,9 @@ export function QuickProductSheet({
   // Editing a product of this same sale reopens what was typed; a line from before the field
   // reopens empty and is saved uncounted, so an edit never invents a 1 for it.
   const [inventario, setInventario] = useState(editando ? (editando.inventario ?? "") : "1");
-  const { ref: refCosto, onChange: alTeclearCosto } = useGroupedAmount(costo, setCosto);
+  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
+  // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
+  const { ref: refCosto, onChange: alTeclearCosto } = useGroupedAmount(costo, setCosto, moneyDecimals(costoMoneda));
   const [error, setError] = useState<string | null>(null);
   const [guardando, startTransition] = useTransition();
   // TODAY'S RATES, for the «Bs. … hoy» line under the cost and the price (owner's request of
@@ -260,7 +263,7 @@ export function QuickProductSheet({
   const inventarioParsed = inventarioEscrito === "" ? null : parseTypedAmount(inventarioEscrito);
   const inventarioMal = inventarioEscrito !== "" && (inventarioParsed == null || inventarioParsed < 0);
   // LOS MILES, MIENTRAS SE TECLEA.
-  const { ref: refPrecio, onChange: alTeclearPrecio } = useGroupedAmount(precio, setPrecio);
+  const { ref: refPrecio, onChange: alTeclearPrecio } = useGroupedAmount(precio, setPrecio, moneyDecimals(moneda));
   // La coma como separador decimal, igual que en la ficha pública: un tendero
   // venezolano escribe «2,5» antes que «2.5».
   const unidades = Number(cantidad.replace(",", ".")) || 0;
@@ -270,7 +273,8 @@ export function QuickProductSheet({
     const g = !p.startsOn && p.saleApplies ? groupOf(p, promoChoices.find((c) => c.promotionId === p.id)) : null;
     return acc ?? (g ? g.percent : null);
   }, null);
-  const total = Math.round(applyPromotion(unitario, pctHoy, moneda) * unidades * 100) / 100;
+  // At the price currency's precision (owner's decision of 2026-12-17: $ and € keep three).
+  const total = roundMoney(applyPromotion(unitario, pctHoy, moneda) * unidades, moneda);
   // `unidades > 0` ENTRA EN EL GUARDIA desde que el campo se puede escribir.
   // Antes el estado era un número que nunca bajaba de 1, así que no hacía
   // falta; ahora el tendero puede dejarlo vacío o en 0 mientras teclea, y sin

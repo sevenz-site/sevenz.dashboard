@@ -24,7 +24,8 @@ igual("8. cubierta con saldo a favor: saldo, nunca fiado (CT-166)", paymentForm(
 igual("9. saldo que cubre una parte y el resto fiado: fiado", paymentForm({ totals: m({ USD: 15 }), collected: m({}), owed: m({ USD: 5 }) }), "fiado");
 igual("10. dólares cobrados y euros fiados: mixed", paymentForm({ totals: m({ USD: 10, EUR: 30 }), collected: m({ USD: 10 }), owed: m({ EUR: 30 }) }), "mixed");
 igual("11. dos monedas fiadas enteras siguen siendo fiado", paymentForm({ totals: m({ USD: 10, EUR: 30 }), collected: m({}), owed: m({ USD: 10, EUR: 30 }) }), "fiado");
-igual("12. medio céntimo no convierte un contado en fiado", paymentForm({ totals: m({ USD: 10 }), collected: m({ USD: 9.998 }), owed: m({ USD: 0.002 }) }), "cash");
+igual("12. medio milésimo no convierte un contado en fiado (tres decimales desde el 2026-12-17)", paymentForm({ totals: m({ USD: 10 }), collected: m({ USD: 9.9996 }), owed: m({ USD: 0.0004 }) }), "cash");
+igual("12b. pero $0,002 sí es deuda: con tres decimales ya no es medio céntimo", paymentForm({ totals: m({ USD: 10 }), collected: m({ USD: 9.998 }), owed: m({ USD: 0.002 }) }), "partial");
 
 const abiertos = [{ currency: "USD", pending: 30 }, { currency: "USD", pending: 20 }, { currency: "EUR", pending: 7 }];
 igual("13. pagar todo el libro lo salda aunque deba en otro", settlesDebt(abiertos, new Map([["USD", 50]])), true);

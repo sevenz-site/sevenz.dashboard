@@ -47,13 +47,15 @@ import { DEFAULT_PLAZO_PAGO } from "@/lib/types";
 import {
   formatAmountForInput,
   formatPriceAmount,
-  parseAmount,
+  parseMoneyInput,
   type BolivarRates,
   type PriceCurrency,
 } from "@/lib/products/price";
 import { MovementDescriptionField } from "@/components/dashboard/movement-description-field";
 import { ColumnaDeTotalDelPie } from "@/components/dashboard/columna-de-total-del-pie";
 import { onlyModeNote } from "@/lib/promotions/channels";
+import { bolivaresEnLibro } from "@/lib/exchange-rate/monto-en-bolivares";
+import { moneyTolerance, moneyUnit, roundMoney, splitMoney, moneyDecimals } from "@/lib/money/decimals";
 
 // CAPITALISED, UNLIKE `currencyName()` in `lib/products/price.ts`, which
 // returns a lowercase word for use inside a sentence. Here it is a label on
@@ -144,13 +146,17 @@ export type Registro = {
 // Se reparte en partes iguales y el resto se le suma a la ÚLTIMA: tres cuotas
 // de 10 son 3,33 · 3,33 · 3,34, no tres de 3,33 que suman 9,99. Ese céntimo
 // perdido es el que hace que un cliente que pagó todo siga debiendo.
+//
+// Split at the ledger's precision with `splitMoney`: three decimals for dollars and euros
+// (owner's decision of 2026-12-17), so $10 in three is 3,333 · 3,333 · 3,334.
 function calendarioDeCuotas(
   monto: number,
   plazoDias: number | null,
   cuotas: number,
+  currency: PriceCurrency,
 ): { numero: number; vence: string | null; monto: number }[] {
   const n = Math.max(1, cuotas);
-  const base = Math.floor((monto / n) * 100) / 100;
+  const partes = splitMoney(monto, n, currency);
   const hoy = Date.now();
   return Array.from({ length: n }, (_, i) => ({
     numero: i + 1,
@@ -158,13 +164,13 @@ function calendarioDeCuotas(
       plazoDias == null
         ? null
         : new Date(hoy + (plazoDias * (i + 1) * 86400000) / n).toISOString(),
-    monto:
-      i === n - 1 ? Math.round((monto - base * (n - 1)) * 100) / 100 : base,
+    monto: partes[i],
   }));
 }
 
 export function PagoCampos({
   etiquetaBoton,
+  bolivaresTecleados = null,
   // ── EL BOTÓN, PEGADO ABAJO A 40px ─────────────────────────────────
   //
   // Encargo del dueño el 2026-10-27: *«pega el botón Pagar abajo a 40px de
@@ -273,8 +279,21 @@ export function PagoCampos({
   // screen of frame `1564:11028` says «Pagar $00.00», with the figure. One
   // prop instead of two copies of six hundred lines.
   etiquetaBoton?: string;
+  // THE BOLÍVARES THE SHOPKEEPER TYPED FOR THIS TOTAL: a sale with no product typed in bolívares
+  // (2026-12-17). Used only while they still convert to exactly `total`: then the amount opens
+  // on them and the footer shows them, instead of a reconversion of `total` that would read
+  // Bs. 10.001,87 for Bs. 10.000 typed (CLAUDE.md, «SIEMPRE MANDA EL MONTO QUE TECLEÓ»).
+  bolivaresTecleados?: number | null;
 }) {
   const tasa = rates ? (moneda === "EUR" ? rates.eur : rates.usd) : null;
+  // Null once saldo a favor, a promotion or anything else makes `total` another figure.
+  const bsDelTotal =
+    bolivaresTecleados != null &&
+    rates &&
+    (moneda === "USD" || moneda === "EUR") &&
+    bolivaresEnLibro(bolivaresTecleados, moneda, rates) === total
+      ? bolivaresTecleados
+      : null;
   // THE PREVISTA'S RATE FOR THIS BOOK. Until 2026-11-29 the sheet only had the prevista's date:
   // the box was drawn and sent, but every bolívar was converted with `tasa`, today's, so ticking
   // it changed nothing on screen and the payment was sealed at today's rate (owner's report that
@@ -327,13 +346,18 @@ export function PagoCampos({
   // diezmilésimo no existe.
   const COMO_SE_ESCRIBE = { miles: true, maxDecimales: 4 } as const;
 
+  // The whole total, in bolívares at today's rate, is what the shopkeeper already typed: «De
+  // contado» puts that figure back, not a reconversion (Bs. 10.000,3894 for Bs. 10.000 typed,
+  // found 2026-12-17 tapping the chip).
   const enEntrega = (enElLibro: number) =>
-    formatAmountForInput(
-      entregaInicial === "VES" && tasa
-        ? enElLibro * (inicial?.usarPrevista && tasaPrevista ? tasaPrevista : tasa)
-        : enElLibro,
-      COMO_SE_ESCRIBE,
-    );
+    entregaInicial === "VES" && bsDelTotal != null && !inicial?.usarPrevista && Math.abs(enElLibro - total) < moneyTolerance(moneda)
+      ? formatAmountForInput(bsDelTotal, COMO_SE_ESCRIBE)
+      : formatAmountForInput(
+          entregaInicial === "VES" && tasa
+            ? enElLibro * (inicial?.usarPrevista && tasaPrevista ? tasaPrevista : tasa)
+            : enElLibro,
+          COMO_SE_ESCRIBE,
+        );
 
   const [monedaEntrega, setMonedaEntrega] = useState<"VES" | PriceCurrency>(
     entregaInicial,
@@ -343,7 +367,9 @@ export function PagoCampos({
       ? formatAmountForInput(inicial.entryAmount, COMO_SE_ESCRIBE)
       : !inicial && tipoInicial === "credito"
         ? ""
-        : enEntrega(inicial?.amount ?? total),
+        : !inicial && bsDelTotal != null && entregaInicial === "VES"
+          ? formatAmountForInput(bsDelTotal, COMO_SE_ESCRIBE)
+          : enEntrega(inicial?.amount ?? total),
   );
   // ── EL CURSOR, QUE HAY QUE DEVOLVER A MANO ────────────────────────────
   //
@@ -359,10 +385,12 @@ export function PagoCampos({
   // agrupación a los campos de dinero que faltaban: estas líneas estaban
   // copiadas en tres pantallas, idénticas, y un diff entre ellas no enseñaba
   // nada. Es la lección de `StickyActions` escrita en CLAUDE.md.
+  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
+  // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
   const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(
     monto,
     setMonto,
-    COMO_SE_ESCRIBE.maxDecimales,
+    moneyDecimals(monedaEntrega),
   );
 
   const [usarPrevista, setUsarPrevista] = useState(
@@ -406,7 +434,9 @@ export function PagoCampos({
   // pero abría la puerta a que el libro y lo entregado contaran historias
   // distintas sin que nada chille. Se sigue el frame.
   const entregaEnOtraMoneda = monedaEntrega === "VES";
-  const entregado = parseAmount(monto) ?? 0;
+  // `parseMoneyInput`: a grouped field, where «12,345» is twelve (owner's decision of 2026-12-17
+  // gives dollars and euros three decimals), never twelve thousand.
+  const entregado = parseMoneyInput(monto) ?? 0;
 
   // EL CÉNTIMO QUE CONVIERTE UNA VENTA PAGADA EN UN FIADO, y por qué hay un
   // ajuste aquí: 5.756,66 Bs a 985,73 son 5,8399… que redondea a 5,84 y
@@ -426,10 +456,12 @@ export function PagoCampos({
   // deja 19,99 sobre un total de 20 y la venta nace con un fiado de 0,01 que
   // nadie entiende y nadie cobra. Siendo la equivalencia calculada, el tendero
   // no puede corregirla, así que el ajuste está aquí.
+  // The snap is one unit of the ledger and the rounding its precision: $0,001 for dollars and
+  // euros since the owner's decision of 2026-12-17 (it was one cent).
   const enElLibro =
-    total > 0 && Math.abs(convertido - total) <= 0.01
+    total > 0 && Math.abs(convertido - total) <= moneyUnit(moneda)
       ? total
-      : Math.round(convertido * 100) / 100;
+      : roundMoney(convertido, moneda);
 
   // ── EL CHIP NO SE ELIGE: SE DEDUCE DEL MONTO ──────────────────────
   //
@@ -442,15 +474,15 @@ export function PagoCampos({
   // o no paga todo, y el chip lo dice. Es lo que hace imposible el caso que el
   // dueño vio en una captura —«Cobrado €5,84 · Fiado €2,03» sobre una venta de
   // 5,84— porque ya no hay dos cifras que puedan sumarse de más.
-  const esContado = Math.abs(enElLibro - total) <= 0.005;
-  const deMas = enElLibro - total > 0.005;
+  const esContado = Math.abs(enElLibro - total) <= moneyTolerance(moneda);
+  const deMas = enElLibro - total > moneyTolerance(moneda);
   // WHAT THIS CURRENCY ADDS UP TO with the payment as it stands: de contado, `total`; a fiado,
   // the a-fiado total when a promotion makes them differ.
   const aFiado = totalAFiado ?? total;
   const totalVigente = esContado ? total : aFiado;
-  const difiere = Math.abs(aFiado - total) > 0.005;
+  const difiere = Math.abs(aFiado - total) > moneyTolerance(moneda);
   // A discount only a fiado, paid whole today: `registrarVenta` refuses it, so the button too.
-  const fiadoSinDeuda = !esContado && difiere && aFiado < total && enElLibro >= aFiado - 0.005;
+  const fiadoSinDeuda = !esContado && difiere && aFiado < total && enElLibro >= aFiado - moneyTolerance(moneda);
 
   // ── CERO ENTREGADO ES UNA VENTA VÁLIDA: ES UN FIADO ENTERO ──────────
   //
@@ -526,10 +558,10 @@ export function PagoCampos({
       ? Number(plazo)
       : null;
   // LO QUE QUEDARÁ DEBIENDO, que es sobre lo que se reparten las cuotas.
-  const debe = Math.round((totalVigente - enElLibro) * 100) / 100;
+  const debe = roundMoney(totalVigente - enElLibro, moneda);
   const calendario = esContado
     ? []
-    : calendarioDeCuotas(debe, plazoDias, Number(cuotas) || 1);
+    : calendarioDeCuotas(debe, plazoDias, Number(cuotas) || 1, moneda);
   // Manual dates only count while their table is on screen: a fiado with a term and more than
   // one cuota. Anything else sends the automatic dates, as before.
   const conFechasAMano = !esContado && plazoDias != null && calendario.length > 1 && cuotaDays != null;
@@ -745,14 +777,16 @@ export function PagoCampos({
                           // `COMO_SE_ESCRIBE`, el campo se vería bien al
                           // abrir y se ensuciaría al tocar el desplegable
                           // — que es peor que verse mal desde el principio.
-                          const actual = parseAmount(monto) ?? 0;
+                          const actual = parseMoneyInput(monto) ?? 0;
                           const t = tasaDeCobro ?? tasa;
                           setMonto(
                             formatAmountForInput(
                               siguiente === "VES"
                                 ? actual * t
                                 : actual / t,
-                              COMO_SE_ESCRIBE,
+                              // The target currency's decimals: three in dollars and euros
+                              // since 2026-12-17, four in bolívares.
+                              { miles: true, maxDecimales: moneyDecimals(siguiente) },
                             ),
                           );
                           setMonedaEntrega(siguiente);
@@ -800,7 +834,7 @@ export function PagoCampos({
                   // MANDA EL MONTO QUE TECLEÓ EL TENDERO»).
                   const antes = usarPrevista && tasaPrevista ? tasaPrevista : tasa;
                   const despues = marcada && tasaPrevista ? tasaPrevista : tasa;
-                  const actual = parseAmount(monto);
+                  const actual = parseMoneyInput(monto);
                   // `total`, the figure the field opens with, and not `totalVigente`, which
                   // already depends on the chip this very amount decides.
                   if (antes && despues && actual != null && total > 0
@@ -936,7 +970,10 @@ export function PagoCampos({
           {mostrarTotal ? (
             <ColumnaDeTotalDelPie
               totales={[{ currency: moneda, amount: totalVigente }]}
-              bolivares={tasa ? totalVigente * tasa : null}
+              bolivares={
+                bsDelTotal != null && Math.abs(totalVigente - total) <= moneyTolerance(moneda) ? bsDelTotal : tasa ? totalVigente * tasa : null
+              }
+              bolivaresTecleados={bsDelTotal != null && Math.abs(totalVigente - total) <= moneyTolerance(moneda)}
             />
           ) : null}
           <Button
@@ -959,7 +996,7 @@ export function PagoCampos({
               onGuardar({
                 // LO QUE ENTRA HOY EN EL LIBRO. Lo que falte hasta el total es
                 // la deuda, y la calcula el servidor: aquí no se teclea.
-                amount: Math.round(enElLibro * 100) / 100,
+                amount: roundMoney(enElLibro, moneda),
                 entryCurrency: entregaEnOtraMoneda ? "VES" : null,
                 // LO ENTREGADO SE GUARDA SIEMPRE, no solo en bolívares. Con la
                 // misma moneda coincide con `amount` salvo por el ajuste del

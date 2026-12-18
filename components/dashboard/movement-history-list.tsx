@@ -5,6 +5,7 @@ import type { EstadoDelChip } from "@/components/dashboard/chip-de-estado";
 import { HistoryCard } from "@/components/dashboard/history-card";
 import { groupPayments } from "@/lib/history/group-payments";
 import { vencimientoEfectivo } from "@/lib/estado-del-plazo";
+import { moneyTolerance } from "@/lib/money/decimals";
 import { getClientStatus } from "@/lib/types";
 import {
   Pagination,
@@ -268,11 +269,14 @@ export function MovementHistoryList({
         //
         // UN FIADO SIN FECHA dice «Sin plazo» y no se queda en blanco, que es
         // lo que `getClientStatus` ya hace sin ayuda.
+        //
+        // «Pagado» below half a unit of the fiado's own currency: three decimals in dollars and
+        // euros since the owner's decision of 2026-12-17, so $0,004 still owed is not «Pagado».
         const chipDeLaFila: EstadoDelChip | null =
           m.type === "charge"
             ? pendienteDelFiado == null
               ? null
-              : pendienteDelFiado <= 0.005
+              : pendienteDelFiado <= moneyTolerance(m.currency)
                 ? "pagado"
                 : getClientStatus({
                     balance: pendienteDelFiado,
@@ -287,6 +291,7 @@ export function MovementHistoryList({
                         cuotaDays: m.cuota_days ?? null,
                         amount: Number(m.amount),
                         pendiente: pendienteDelFiado,
+                        currency: m.currency,
                       })?.toISOString() ?? null,
                   })
             : aFavor
@@ -534,7 +539,7 @@ export function MovementHistoryList({
             hay que cambiarla con él, o manda a buscar algo que no existe. */}
         <EmptyState
           title="Todavía no hay transacciones registradas"
-          subtitle="Para registrar una transacción selecciona “Agregar abono” o “Venta”"
+          subtitle="Para registrar una transacción selecciona “Abonar” o “Vender”"
         />
       </div>
     );

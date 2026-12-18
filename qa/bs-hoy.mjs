@@ -20,7 +20,7 @@ const archivos = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) 
 // A line written by hand: the word next to a figure, or «al día del pago» typed out.
 const escritaAMano = (linea) =>
   /(\}|\)|•) hoy\b/.test(linea) ||
-  /al día del? pago/.test(linea) ||
+  /al día del? (pago|la venta)/.test(linea) ||
   // The other two spellings the Figma file had: «Hoy:» in front, and a capital «Hoy» after.
   /[`"']Hoy: |Hoy: \$\{|(\}|\)) Hoy\b/.test(linea);
 // A rate of the sale (`exchangeRateUsed`) is sealed and must not say «hoy».
@@ -65,6 +65,7 @@ const malas = [
   "{formatBs(x)} hoy",
   "`Hoy: ${monto}`",
   "Bs. 10 al día de pago",
+  "`${formatBs(x)} al día de la venta`",
 ];
 const buenas = ["{conHoy(valor.secondary)}", "{formatBsHoy(x)}", '<EmptyState title="Hoy no registraste nada" />'];
 const ciegos = malas.filter((l) => !escritaAMano(l));

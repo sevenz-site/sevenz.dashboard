@@ -45,6 +45,8 @@ import { Label } from "@/components/ui/label";
 import { SearchField } from "@/components/dashboard/client-search-sheet";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { conHoy, formatBs } from "@/lib/exchange-rate/format";
+import { bolivaresEnLibro } from "@/lib/exchange-rate/monto-en-bolivares";
+import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ClientResultList } from "@/components/dashboard/client-result-list";
 import { StickyActions } from "@/components/dashboard/sticky-actions";
@@ -57,7 +59,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { ProductoParaVenta } from "@/app/(app)/ventas/actions";
-import { montoValido, PasoMonto, type MontoTecleado } from "@/components/dashboard/paso-monto";
+import {
+  libroDelMonto,
+  montoEnLibro,
+  montoValido,
+  PasoMonto,
+  type MontoTecleado,
+} from "@/components/dashboard/paso-monto";
 import { SaleScanner } from "@/components/barcode/sale-scanner";
 import { lineaParaProducto } from "@/lib/barcodes/sale-line";
 import { CurrencySheet } from "@/components/dashboard/currency-sheet";
@@ -379,12 +387,20 @@ export function NuevaVenta({
 
   // A PAYMENT WAS AGREED FOR THE AMOUNT THAT WAS THERE. Changing that amount drops the payment of
   // its currency, and step 3 asks for it again: kept, it could be larger than the sale.
+  //
+  // BY LEDGER, AND WITH THE TYPED BOLÍVARES IN THE COMPARISON (2026-12-17): a field typed in
+  // bolívares belongs to the ledger it is saved in, and Bs. 10.000 and Bs. 10.001 can both be
+  // $10,63 while the payment recorded the first as typed.
   function cambiarMontos(siguientes: MontoTecleado[]) {
+    const r = catalogo?.rates ?? delEscaner?.rates ?? null;
+    const firma = (m: MontoTecleado | undefined) =>
+      m ? `${montoEnLibro(m, r)}|${m.currency === "VES" ? montoValido(m.text, "VES") : ""}` : "";
     const distintas = new Set<PriceCurrency>();
-    for (const c of new Set([...montos, ...siguientes].map((m) => m.currency))) {
-      const antes = montos.find((m) => m.currency === c);
-      const ahora = siguientes.find((m) => m.currency === c);
-      if ((antes ? montoValido(antes.text) : null) !== (ahora ? montoValido(ahora.text) : null)) distintas.add(c);
+    const libros = [...montos, ...siguientes].map(libroDelMonto).filter((c): c is PriceCurrency => c != null);
+    for (const c of new Set(libros)) {
+      const antes = montos.find((m) => libroDelMonto(m) === c);
+      const ahora = siguientes.find((m) => libroDelMonto(m) === c);
+      if (firma(antes) !== firma(ahora)) distintas.add(c);
     }
     setMontosTecleados(siguientes);
     if (distintas.size > 0) {
@@ -412,14 +428,28 @@ export function NuevaVenta({
     () =>
       sinProducto
         ? montosTecleados.flatMap((m) => {
-            const amount = montoValido(m.text);
-            return amount == null
+            // Typed in bolívares: the ledger keeps the conversion, and only once it is chosen.
+            const currency = libroDelMonto(m);
+            const amount = montoEnLibro(m, catalogo?.rates ?? delEscaner?.rates ?? null);
+            return amount == null || currency == null
               ? []
-              : [{ currency: m.currency, amount, amountCredit: amount, amountLayaway: amount, listTotal: amount, aviso: null }];
+              : [{ currency, amount, amountCredit: amount, amountLayaway: amount, listTotal: amount, aviso: null }];
           })
         : totalesPorMoneda(lineas, catalogo?.rates ?? delEscaner?.rates ?? null, promocion),
     [sinProducto, montosTecleados, lineas, catalogo, delEscaner, promocion],
   );
+  // THE BOLÍVARES TYPED FOR EACH LEDGER of a sale with no product: sent so the server keeps them,
+  // and handed to the pay step so it opens on them instead of a reconversion.
+  const bolivaresTecleados = useMemo(() => {
+    const porLibro: Partial<Record<PriceCurrency, number>> = {};
+    if (!sinProducto) return porLibro;
+    for (const m of montosTecleados) {
+      const libro = libroDelMonto(m);
+      const bs = m.currency === "VES" ? montoValido(m.text, "VES") : null;
+      if (libro && bs != null) porLibro[libro] = bs;
+    }
+    return porLibro;
+  }, [sinProducto, montosTecleados]);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [duplicado, setDuplicado] = useState<{ id: string; name: string } | null>(null);
@@ -501,12 +531,14 @@ export function NuevaVenta({
   // LO COBRADO, LO FIADO Y LO QUE QUEDA SUELTO, por moneda. Se calcula en el
   // render y no se guarda aparte: un total derivado que vive por su cuenta es
   // un total que algún día se queda viejo.
+  // Rounded and compared at each currency's precision: three decimals for dollars and euros
+  // (owner's decision of 2026-12-17), via `roundMoney` / `moneyTolerance`.
   const cuentas = total.map((t) => {
     const r = registros[t.currency] ?? null;
     const cobrado = r?.amount ?? 0;
     const disponible = delElegido?.saldoAFavor?.[t.currency] ?? 0;
     const saldoPara = (monto: number) =>
-      conSaldo[t.currency] ? Math.round(Math.min(disponible, Math.max(0, monto - cobrado)) * 100) / 100 : 0;
+      conSaldo[t.currency] ? roundMoney(Math.min(disponible, Math.max(0, monto - cobrado)), t.currency) : 0;
     // ── DE CONTADO O A FIADO DECIDE EL TOTAL (migration 232) ──────────
     //
     // A promotion may hold only de contado or only a fiado, so a currency has two totals:
@@ -515,7 +547,7 @@ export function NuevaVenta({
     // favor -- covers the de-contado total, or it does not. Without a registered payment the
     // card shows the de-contado total, the one the pay sheet opens with.
     const saldoContado = saldoPara(t.amount);
-    const modo: PaymentMode = modeOf(cobrado + saldoContado, t.amount);
+    const modo: PaymentMode = modeOf(cobrado + saldoContado, t.amount, t.currency);
     const usaFiado = r != null && modo === "credit";
     const amount = usaFiado ? t.amountCredit : t.amount;
     const saldoUsado = usaFiado ? saldoPara(t.amountCredit) : saldoContado;
@@ -525,10 +557,10 @@ export function NuevaVenta({
       amountCash: t.amount,
       modo,
       // What the pay sheet works against, the saldo already taken off each.
-      aPagarContado: Math.round((t.amount - saldoContado) * 100) / 100,
-      aPagarFiado: Math.round((t.amountCredit - saldoPara(t.amountCredit)) * 100) / 100,
+      aPagarContado: roundMoney(t.amount - saldoContado, t.currency),
+      aPagarFiado: roundMoney(t.amountCredit - saldoPara(t.amountCredit), t.currency),
       // A discount only a fiado, with nothing left owed: `registrarVenta` refuses it.
-      conflicto: r != null && creditLeavesNothing(cobrado + saldoUsado, { cash: t.amount, credit: t.amountCredit }),
+      conflicto: r != null && creditLeavesNothing(cobrado + saldoUsado, { cash: t.amount, credit: t.amountCredit }, t.currency),
       registro: r,
       cobrado,
       saldoDisponible: disponible,
@@ -536,7 +568,7 @@ export function NuevaVenta({
       // LO QUE QUEDA DEBIENDO, calculado. Sin registro es la venta entera: una
       // moneda que el tendero no toca queda fiada completa, que es lo que el
       // paso 3 dice con «Finalizar».
-      debe: Math.round((amount - cobrado - saldoUsado) * 100) / 100,
+      debe: roundMoney(amount - cobrado - saldoUsado, t.currency),
     };
   });
 
@@ -545,7 +577,7 @@ export function NuevaVenta({
   // reads these, never `cuentas`: a currency set aside has no registro and would otherwise count
   // as «fiada entera».
   const cuentasDeVenta = cuentas.filter((c) => !apartada(c.currency));
-  const hayDeuda = cuentasDeVenta.some((c) => c.registro != null && c.debe > 0.005);
+  const hayDeuda = cuentasDeVenta.some((c) => c.registro != null && c.debe > moneyTolerance(c.currency));
 
   // ── ¿QUEDA ALGO DEBIENDO EN ESTA VENTA? ───────────────────────────
   //
@@ -556,7 +588,7 @@ export function NuevaVenta({
   //
   // Así que la pregunta del aviso es sobre `debe` a secas: una venta pagada
   // entera deja todas las cuentas en cero y no presta nada.
-  const quedaFiadoEnLaVenta = cuentasDeVenta.some((c) => c.debe > 0.005);
+  const quedaFiadoEnLaVenta = cuentasDeVenta.some((c) => c.debe > moneyTolerance(c.currency));
 
   // ── EL AVISO DE «MALA PAGA», IGUAL QUE EN EL PEDIDO ───────────────
   //
@@ -599,7 +631,7 @@ export function NuevaVenta({
   // carrito»): an empty cart counts the short way, «1/4», and a product in the other currency
   // makes it «1/5».
   const saldoPorSaber = paso === 3 && clienteId != null && delElegido == null;
-  const conTarjetas = total.length > 1 || saldoPorSaber || cuentas.some((c) => c.saldoDisponible > 0.005);
+  const conTarjetas = total.length > 1 || saldoPorSaber || cuentas.some((c) => c.saldoDisponible > moneyTolerance(c.currency));
   const nombresDePasos = [
     "Producto",
     sinProducto ? "Monto" : "Carrito",
@@ -726,7 +758,7 @@ export function NuevaVenta({
   // PAID ENTIRELY WITH SALDO A FAVOR COUNTS AS REGISTERED: there is nothing to
   // open the pay sheet for.
   // A CURRENCY SET ASIDE IS REGISTERED: the layaway's card is its decision.
-  const sinRegistrar = cuentasDeVenta.filter((c) => c.registro == null && c.debe > 0.005);
+  const sinRegistrar = cuentasDeVenta.filter((c) => c.registro == null && c.debe > moneyTolerance(c.currency));
 
   // SAVING THE LAYAWAY. Its own action, `crearApartado`, with only the lines of the currencies set
   // aside: nothing of the layaway's is written as a sale (no `sales`, no `movements`) until it is
@@ -855,7 +887,15 @@ export function NuevaVenta({
           currency: l.currency,
         })),
       sinProducto: sinProducto
-        ? { montos: total.map((t) => ({ currency: t.currency, amount: t.amount })), descripcion: descripcionVenta }
+        ? {
+            montos: total.map((t) => ({
+              currency: t.currency,
+              amount: t.amount,
+              // The server converts these again with the same formula and keeps them on the line.
+              ...(bolivaresTecleados[t.currency] != null ? { entryBs: bolivaresTecleados[t.currency] } : {}),
+            })),
+            descripcion: descripcionVenta,
+          }
         : undefined,
       pagos: cuentasDeVenta
         .filter((c) => c.cobrado > 0)
@@ -878,7 +918,7 @@ export function NuevaVenta({
       // Por eso lo pactado y lo que quedó suelto se mandan en una sola fila:
       // son la misma deuda.
       credito: cuentasDeVenta
-        .filter((c) => c.debe > 0.005)
+        .filter((c) => c.debe > moneyTolerance(c.currency))
         .map((c) => {
           const k = c.registro;
           const plazo = k?.plazo ?? "";
@@ -1284,6 +1324,7 @@ export function NuevaVenta({
 
       {paso === 3 ? (
         <PasoPago
+          bolivaresTecleados={bolivaresTecleados}
           directo={!conTarjetas}
           ocupado={guardando}
           malaPaga={cliente?.marcada === true}
@@ -1839,7 +1880,7 @@ function TarjetaDeLinea({
     .filter((o): o is { currency: PriceCurrency; precio: number } => o.precio != null)
     .map((o) => ({
       currency: o.currency,
-      subtotal: Math.round(o.precio * linea.quantity * 100) / 100,
+      subtotal: roundMoney(o.precio * linea.quantity, o.currency),
     }));
 
   return (
@@ -2063,7 +2104,10 @@ function PasoPago({
   directo = false,
   ocupado = false,
   malaPaga = false,
+  bolivaresTecleados = {},
 }: {
+  // A sale with no product typed in bolívares: the figure typed for each ledger.
+  bolivaresTecleados?: Partial<Record<PriceCurrency, number>>;
   // NO CARDS: one currency and no saldo a favor (owner, 2026-12-11; see `conTarjetas` in the
   // parent). «Registrar pago» of that currency is the whole step, and its button ends it.
   directo?: boolean;
@@ -2156,12 +2200,24 @@ function PasoPago({
   // cosa — lo que cuesta esta cesta, hoy, si se pagara entera — y es una
   // referencia para quien está cobrando. No se escribe en ninguna parte.
   // A currency set aside counts at its layaway total: a promotion may not reach it (migration 238).
+  // THE BOLÍVARES TYPED FOR A CURRENCY, while they still convert to exactly `amount` (2026-12-17).
+  // A card shows them as typed, without «hoy»; once saldo a favor or anything else changes the
+  // figure, the card goes back to today's equivalence.
+  const bsTecleadosDe = (currency: PriceCurrency, amount: number): number | null => {
+    const bs = bolivaresTecleados[currency];
+    if (bs == null || !rates || (currency !== "USD" && currency !== "EUR")) return null;
+    return bolivaresEnLibro(bs, currency, rates) === roundMoney(amount, currency) ? bs : null;
+  };
+  // «hoy» on the total unless every part of it was typed.
+  let totalTodoTecleado = true;
   const totalEnBolivares = rates
     ? cuentas.reduce((acc, c) => {
         const monto = esApartada(c.currency)
           ? (layaway?.totalesTodos.find((t) => t.currency === c.currency)?.amount ?? c.amount)
           : c.amount;
-        return acc + monto * (c.currency === "EUR" ? rates.eur : rates.usd);
+        const tecleado = bsTecleadosDe(c.currency, monto);
+        if (tecleado == null) totalTodoTecleado = false;
+        return acc + (tecleado ?? monto * (c.currency === "EUR" ? rates.eur : rates.usd));
       }, 0)
     : null;
 
@@ -2289,6 +2345,7 @@ function PasoPago({
               totalAFiado={cuentas.find((x) => x.currency === monedaEnPantalla)?.aPagarFiado}
               avisoPromo={cuentas.find((x) => x.currency === monedaEnPantalla)?.aviso ?? null}
               rates={rates}
+              bolivaresTecleados={bolivaresTecleados[monedaEnPantalla] ?? null}
               prevista={prevista}
               pideDescripcion={pideDescripcion}
               // Coming back from a currency set aside, nothing of it is registered.
@@ -2302,7 +2359,7 @@ function PasoPago({
               onGuardar={(r) => {
                 const aPagar = cuentas.find((x) => x.currency === monedaEnPantalla);
                 const falta = aPagar ? aPagar.aPagarContado : 0;
-                onPagoDecidido(monedaEnPantalla, r.amount <= 0 ? "none" : r.amount >= falta - 0.005 ? "full" : "partial");
+                onPagoDecidido(monedaEnPantalla, r.amount <= 0 ? "none" : r.amount >= falta - moneyTolerance(monedaEnPantalla) ? "full" : "partial");
                 // A PAYMENT SAVED HERE TAKES THIS CURRENCY OUT OF THE LAYAWAY, and only this one:
                 // the other currencies set aside stay set aside.
                 if (esApartada(monedaEnPantalla)) layaway?.onQuitarMoneda(monedaEnPantalla);
@@ -2341,7 +2398,7 @@ function PasoPago({
               empuja el contenedor, no qué tipo de dato es. */}
           <span className="ml-auto flex items-center gap-1 whitespace-nowrap">
             <span className="text-base font-semibold tabular-nums">
-              {conHoy(formatPriceAmount(totalEnBolivares, "VES"))}
+              {totalTodoTecleado ? formatBs(totalEnBolivares) : conHoy(formatPriceAmount(totalEnBolivares, "VES"))}
             </span>
             <CurrencyFlagIcon currency="VES" className="size-4" />
           </span>
@@ -2362,10 +2419,12 @@ function PasoPago({
               words={layaway.words}
               today={layaway.today}
               rates={rates}
+              bsTecleados={bsTecleadosDe(c.currency, delApartado.amount)}
               onAbrir={() => abrir(c.currency)}
             />
           );
         }
+        const bsTecleados = bsTecleadosDe(c.currency, c.amount);
         const bs = rates ? c.amount * (c.currency === "EUR" ? rates.eur : rates.usd) : null;
         // LA DEUDA QUE DEJA ESTA VENTA: lo pactado a crédito más lo que quedó
         // suelto. Las dos cosas acaban en el mismo cargo — el servidor calcula
@@ -2394,7 +2453,7 @@ function PasoPago({
                 <span className="flex items-center gap-1">
                   <CurrencyFlagIcon currency={c.currency} className="size-4 shrink-0" />
                   <PromoPrice
-                    before={c.listTotal > c.amount + 0.005 ? formatPriceAmount(c.listTotal, c.currency) : null}
+                    before={c.listTotal > c.amount + moneyTolerance(c.currency) ? formatPriceAmount(c.listTotal, c.currency) : null}
                   >
                     <span className="text-base font-semibold tabular-nums">
                       {formatPriceAmount(c.amount, c.currency)}
@@ -2404,7 +2463,10 @@ function PasoPago({
                 {/* «hoy»: worked out with today's rate, so it reads different tomorrow. Missing
                     until 2026-12-09, when the owner asked for it (CLAUDE.md, «"hoy" se escribe de
                     una sola forma»); `qa:bs-hoy` row 3 now fails on a bare one. */}
-                {bs != null ? (
+                {bsTecleados != null ? (
+                  // Typed in bolívares (2026-12-17): as typed, without «hoy».
+                  <span className="pl-5 text-xs tabular-nums text-muted-foreground">{formatBs(bsTecleados)}</span>
+                ) : bs != null ? (
                   <span className="pl-5 text-xs tabular-nums text-muted-foreground">
                     {conHoy(formatPriceAmount(bs, "VES"))}
                   </span>
@@ -2416,7 +2478,7 @@ function PasoPago({
                   una vez hay cifras debajo lo que se ofrece es volver a
                   abrirlas. Dejar «Pagar» sobre una tarjeta que ya enseña un
                   cobro haría dudar de si se va a cobrar dos veces. */}
-              {c.debe <= 0.005 && !registrado ? null : registrado ? (
+              {c.debe <= moneyTolerance(c.currency) && !registrado ? null : registrado ? (
                 <Button
                   type="button"
                   variant="ghost"
@@ -2442,7 +2504,7 @@ function PasoPago({
                 Owner's decision of 2026-11-03: the exchange of a returned
                 product has to work in a cash sale too. It lowers what is left
                 to pay, and the pay sheet opens for that remainder. */}
-            {c.saldoDisponible > 0.005 ? (
+            {c.saldoDisponible > moneyTolerance(c.currency) ? (
               <label className="flex items-center justify-between gap-2 border-t py-2 text-xs">
                 <span className="flex items-center gap-2">
                   <Checkbox
@@ -2474,7 +2536,7 @@ function PasoPago({
                   c.registro?.entryCurrency === "VES" && c.registro.entryAmount != null
                     ? c.registro.entryAmount
                     : null;
-                const esAbono = debeEstaVenta > 0.005;
+                const esAbono = debeEstaVenta > moneyTolerance(c.currency);
                 return (
                   <div className="flex items-start justify-between gap-1 border-t py-2">
                     {/* «Abonó» A SECAS, SIN LA MONEDA — frames `1606:11312` y
@@ -2534,7 +2596,7 @@ function PasoPago({
             ) : null}
 
             {/* ── LO QUE QUEDA DEBIENDO ──────────────────────────────── */}
-            {debeEstaVenta > 0.005 ? (
+            {debeEstaVenta > moneyTolerance(c.currency) ? (
               <div className="flex flex-col gap-2 border-t pt-3 pb-1">
                 <div className="flex items-center justify-end gap-1">
                   <span className="text-xs">Debe (esta venta)</span>
@@ -3188,7 +3250,8 @@ type LayawayEnPago = {
   onQuitarMoneda: (currency: PriceCurrency) => void;
 };
 
-const r2 = (n: number) => Math.round(n * 100) / 100;
+// At the currency's precision: three decimals for dollars and euros (owner's decision of 2026-12-17).
+const r2 = (n: number, currency: PriceCurrency) => roundMoney(n, currency);
 
 // THE LAYAWAY WITHOUT ONE OF ITS CURRENCIES, when the shopkeeper registers a sale payment for it
 // instead. What belonged to that currency goes with it: its «Otro monto» retention, and the
@@ -3210,7 +3273,7 @@ function sinMoneda(draft: LayawayDraft, c: PriceCurrency): LayawayDraft {
 // currency after the initial payment, which goes to one currency only.
 function faltaParaRetirar(draft: LayawayDraft, totales: LayawayTotal[]): string {
   const partes = totales.map((t) =>
-    formatPriceAmount(r2(t.amount - (draft.abono?.currency === t.currency ? draft.abono.amount : 0)), t.currency),
+    formatPriceAmount(r2(t.amount - (draft.abono?.currency === t.currency ? draft.abono.amount : 0), t.currency), t.currency),
   );
   return partes.length > 1 ? `${partes.slice(0, -1).join(", ")} y ${partes.at(-1)}` : (partes[0] ?? "");
 }
@@ -3229,6 +3292,7 @@ function TarjetaDeApartado({
   words,
   today,
   rates,
+  bsTecleados = null,
   onAbrir,
 }: {
   total: LayawayTotal;
@@ -3236,11 +3300,13 @@ function TarjetaDeApartado({
   words: LayawayWords;
   today: string;
   rates: BolivarRates | null;
+  // The bolívares typed for this total (a sale with no product, 2026-12-17), shown as typed.
+  bsTecleados?: number | null;
   onAbrir: () => void;
 }) {
   const c = total.currency;
   const abono = draft.abono?.currency === c ? draft.abono : null;
-  const falta = r2(total.amount - (abono?.amount ?? 0));
+  const falta = r2(total.amount - (abono?.amount ?? 0), c);
   const bs = rates && (c === "USD" || c === "EUR") ? total.amount * (c === "EUR" ? rates.eur : rates.usd) : null;
   const limite = addDays(today, draft.plazoDias);
   const conAnio = limite.slice(0, 4) !== today.slice(0, 4);
@@ -3251,11 +3317,13 @@ function TarjetaDeApartado({
           <span className="text-sm">Total en {NOMBRE[c] ?? c}</span>
           <span className="flex items-center gap-1">
             <CurrencyFlagIcon currency={c} className="size-4 shrink-0" />
-            <PromoPrice before={total.listTotal > total.amount + 0.005 ? formatPriceAmount(total.listTotal, c) : null}>
+            <PromoPrice before={total.listTotal > total.amount + moneyTolerance(c) ? formatPriceAmount(total.listTotal, c) : null}>
               <span className="text-base font-semibold tabular-nums">{formatPriceAmount(total.amount, c)}</span>
             </PromoPrice>
           </span>
-          {bs != null ? (
+          {bsTecleados != null ? (
+            <span className="pl-5 text-xs tabular-nums text-muted-foreground">{formatBs(bsTecleados)}</span>
+          ) : bs != null ? (
             <span className="pl-5 text-xs tabular-nums text-muted-foreground">{conHoy(formatPriceAmount(bs, "VES"))}</span>
           ) : null}
         </div>
@@ -3390,13 +3458,13 @@ function totalesPorMoneda(
     }
     porMoneda.set(l.currency, acc);
   }
-  const r2 = (n: number) => Math.round(n * 100) / 100;
   return [...porMoneda.entries()].map(([currency, a]) => ({
     currency,
-    amount: r2(a.cash),
-    amountCredit: r2(a.credit),
-    amountLayaway: r2(a.layaway),
-    listTotal: r2(a.list),
+    // Each total at its currency's precision (owner's decision of 2026-12-17: $ and € keep three).
+    amount: roundMoney(a.cash, currency),
+    amountCredit: roundMoney(a.credit, currency),
+    amountLayaway: roundMoney(a.layaway, currency),
+    listTotal: roundMoney(a.list, currency),
     aviso: a.nombres.length > 0 ? { pcts: a.pcts, nombres: a.nombres } : null,
   }));
 }

@@ -45,10 +45,9 @@ import { layawayWords } from "@/lib/layaways/naming";
 import { percentLabel } from "@/lib/layaways/percent";
 import type { PaymentMethod } from "@/lib/payments/methods";
 import { FALTA_METODO, mostrarCampoDeMetodo } from "@/lib/payments/required-method";
-import { formatAmountForInput, formatPriceAmount, parseAmount, type PriceCurrency } from "@/lib/products/price";
+import { moneyTolerance, moneyUnit, roundMoney, moneyDecimals } from "@/lib/money/decimals";
+import { formatAmountForInput, formatPriceAmount, parseMoneyInput, type PriceCurrency } from "@/lib/products/price";
 
-const COMO_SE_ESCRIBE = { miles: true, maxDecimales: 4 } as const;
-const r2 = (n: number) => Math.round(n * 100) / 100;
 const nombre = (c: PriceCurrency) => NOMBRE[c] ?? c;
 
 export function AbonarApartadoSheet({
@@ -78,7 +77,7 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
   const [trabajando, startTransition] = useTransition();
 
   // The books with something left: the only ones an abono can go to.
-  const libros = detalle.book.filter((b) => b.remaining > 0.005);
+  const libros = detalle.book.filter((b) => b.remaining > moneyTolerance(b.currency));
   const monedas = libros.map((b) => b.currency as PriceCurrency);
   const faltaEn = (c: PriceCurrency) => Math.max(libros.find((b) => b.currency === c)?.remaining ?? 0, 0);
   const totalEn = (c: PriceCurrency) => detalle.book.find((b) => b.currency === c)?.total ?? 0;
@@ -91,7 +90,13 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
   // 2026-10-18, and what frame 6 draws.
   const [enBs, setEnBs] = useState(hayBolivares && tasaDe(monedas[0] ?? "USD") != null);
   const [monto, setMonto] = useState("");
-  const { ref, onChange } = useGroupedAmount(monto, setMonto, COMO_SE_ESCRIBE.maxDecimales);
+  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
+  // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
+  const { ref, onChange } = useGroupedAmount(
+    monto,
+    setMonto,
+    moneyDecimals(enBs && tasaDe(destino) != null ? "VES" : destino),
+  );
   const [usarPrevista, setUsarPrevista] = useState(false);
   const [metodo, setMetodo] = useState<PaymentMethod | null>(null);
   const [faltaMetodo, setFaltaMetodo] = useState(false);
@@ -104,14 +109,17 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
   const bsDisponible = tasaDe(destino) != null;
   const usaBs = enBs && bsDisponible;
 
-  const tecleado = parseAmount(monto) ?? 0;
+  // A grouped field: `parseMoneyInput`, never `parseAmount`, which reads a typed $12,345 (three
+  // decimals, owner's decision of 2026-12-17) as twelve thousand.
+  const tecleado = parseMoneyInput(monto) ?? 0;
   const falta = faltaEn(destino);
   const convertido = usaBs && tasa ? tecleado / tasa : tecleado;
   // Within one cent of what is left, it IS what is left: the same rule as the server action, so
-  // the shopkeeper's exact bolívares are not refused for a cent of conversion.
-  const abono = convertido - falta > 0 && convertido - falta <= 0.01 ? falta : r2(convertido);
-  const deMas = abono - falta > 0.005;
-  const faltaBsHoy = tasaDe(destino) ? formatBsHoy(r2(falta * (tasaDe(destino) as number))) : null;
+  // the shopkeeper's exact bolívares are not refused for a cent of conversion. «One cent» is one
+  // unit of the book's currency since 2026-12-17: $0,001 for dollars and euros, 0,01 for pesos.
+  const abono = convertido - falta > 0 && convertido - falta <= moneyUnit(destino) ? falta : roundMoney(convertido, destino);
+  const deMas = abono - falta > moneyTolerance(destino);
+  const faltaBsHoy = tasaDe(destino) ? formatBsHoy(roundMoney(falta * (tasaDe(destino) as number), "VES")) : null;
 
   function cambiarMoneda(c: PriceCurrency) {
     setDestino(c);
@@ -226,9 +234,11 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
                       onSelect={() => {
                         if (bs === usaBs) return;
                         // Re-expressed, as in the sale's sheet: the figure keeps its value.
-                        const n = parseAmount(monto);
+                        const n = parseMoneyInput(monto);
                         const t = tasaDe(destino);
-                        if (n != null && n > 0 && t) setMonto(formatAmountForInput(bs ? n * t : n / t, COMO_SE_ESCRIBE));
+                        // Written with the target currency's decimals: three in dollars and euros since 2026-12-17.
+                        if (n != null && n > 0 && t)
+                          setMonto(formatAmountForInput(bs ? n * t : n / t, { miles: true, maxDecimales: moneyDecimals(bs ? "VES" : destino) }));
                         setEnBs(bs);
                       }}
                     >

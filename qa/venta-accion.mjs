@@ -477,14 +477,15 @@ try {
     r5.ok ? "SE GUARDÓ" : r5.error,
   );
 
-  // LA HOLGURA: medio céntimo. Dejar 0,004 sin cobrar no puede nacer un fiado.
+  // THE TOLERANCE: half a thousandth since 2026-12-17 (three decimals in dollars and euros, the
+  // owner's decision that day; it was half a cent). Leaving 0,0004 unpaid cannot give birth to a fiado.
   const r6 = await registrar({
     clientId: cliente.id,
     lineas: [linea],
-    pagos: [{ currency: "USD", amount: 9.997 }],
+    pagos: [{ currency: "USD", amount: 9.9996 }],
     credito: [],
   });
-  check("5a. dejar 0,003 sin cobrar: la venta entra sin pedir plazo", r6.ok === true, r6.ok ? "ok" : r6.error);
+  check("5a. dejar 0,0004 sin cobrar: la venta entra sin pedir plazo", r6.ok === true, r6.ok ? "ok" : r6.error);
   if (r6.ok) {
     const { count } = await admin
       .from("movements")
@@ -496,6 +497,19 @@ try {
       `movimientos ${count}`,
     );
   }
+
+  // And $0,003 is now a debt the screen shows («$0,003»), so it asks for a deadline like any other.
+  const r6b = await registrar({
+    clientId: cliente.id,
+    lineas: [linea],
+    pagos: [{ currency: "USD", amount: 9.997 }],
+    credito: [],
+  });
+  check(
+    "5c. pero dejar $0,003 sí es deuda con tres decimales: pide el plazo",
+    r6b.ok === false && /cuánto tiempo/i.test(r6b.error ?? ""),
+    r6b.ok ? "SE GUARDÓ SIN PLAZO" : r6b.error,
+  );
 
   // ══════════════════════════════════════════════════════════════════════
   // 4. EL PLAZO Y LAS CUOTAS

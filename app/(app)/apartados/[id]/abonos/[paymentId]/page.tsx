@@ -9,6 +9,7 @@ import { telefonoLegible } from "@/lib/phone";
 import { zonaDelNegocio } from "@/lib/format";
 import { LayawayPaymentCard } from "@/components/layaways/layaway-payment-card";
 import { layawayWords } from "@/lib/layaways/naming";
+import { roundMoney } from "@/lib/money/decimals";
 import type { PriceCurrency } from "@/lib/products/price";
 
 export const metadata = { title: "Abono del apartado — Sevenz" };
@@ -82,12 +83,14 @@ export default async function AbonoDelApartadoPage({
   // The % base is the currency's total, as on the detail: the lines still set aside, or all of
   // them once the layaway was cancelled and every line was released.
   const cancelado = apartado.status === "cancelled";
-  const total =
-    Math.round(
-      (lineas ?? [])
-        .filter((l) => l.currency === currency && (cancelado || !l.released_at))
-        .reduce((s, l) => s + Math.round(Number(l.quantity) * Number(l.unit_price) * 100) / 100, 0) * 100,
-    ) / 100;
+  // At the currency's precision (3 decimals for dollars and euros, 2 for pesos: owner's decision
+  // of 2026-12-17), the same as `layawayBook`.
+  const total = roundMoney(
+    (lineas ?? [])
+      .filter((l) => l.currency === currency && (cancelado || !l.released_at))
+      .reduce((s, l) => s + roundMoney(Number(l.quantity) * Number(l.unit_price), currency), 0),
+    currency,
+  );
 
   let photoUrl: string | null = null;
   if (pago.photo_path) {

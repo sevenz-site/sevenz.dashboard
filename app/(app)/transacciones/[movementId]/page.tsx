@@ -1,3 +1,4 @@
+import { moneyTolerance } from "@/lib/money/decimals";
 import { CatalogOrderTrace } from "@/components/dashboard/catalog-order-trace";
 import { redirect, notFound } from "next/navigation";
 import { CodigoDeTransaccion } from "@/components/dashboard/codigo-de-transaccion";
@@ -277,7 +278,7 @@ export default async function TransaccionPage({
       description: string | null;
     }[];
     const abierto = filasAbiertas.find((c) => c.movement_id === m.id);
-    puedePagar = abierto != null && Number(abierto.pending) > 0.005;
+    puedePagar = abierto != null && Number(abierto.pending) > moneyTolerance(abierto.currency);
 
     // WHAT THE RETURN MODAL NEEDS. Only a fiado that came from a sale has
     // products, and an old debt has no purchase. `otherFiados` is the SAME

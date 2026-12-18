@@ -32,6 +32,7 @@ import { registrarCliente, validarCliente } from "@/app/(app)/clients/nuevo/acti
 import { CONSENT_FIELD, CONSENT_SHOWN_FIELD, textoPermisoDeclarado } from "@/lib/whatsapp-opt-in";
 import { usePermisoDelNumero } from "@/hooks/use-permiso-del-numero";
 import { useGroupedAmount } from "@/hooks/use-grouped-amount";
+import { moneyDecimals } from "@/lib/money/decimals";
 import { AvisoNumeroYaAcepta } from "@/components/dashboard/aviso-numero-ya-acepta";
 import type { LedgerCurrency, OwnerCountry } from "@/lib/types";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
@@ -115,10 +116,16 @@ export function NewClientForm({
 
   // ── LA DEUDA ANTIGUA, PASO 2 ─────────────────────────────────────
   const [monto, setMonto] = useState("");
-  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(monto, setMonto, 2);
   // DÓLARES POR DEFECTO, como el frame. Un negocio colombiano no lleva
   // selector: tiene un solo libro.
   const [moneda, setMoneda] = useState<LedgerCurrency>("USD");
+  // As many decimals as the book keeps: three in dollars and euros since the owner's decision of
+  // 2026-12-17, two in pesos (a Colombian business has no selector and its book is pesos).
+  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(
+    monto,
+    setMonto,
+    moneyDecimals(ownerCountry === "VE" ? moneda : null),
+  );
   const [plazo, setPlazo] = useState("sin_especificar");
   const [cuotas, setCuotas] = useState("sin_especificar");
   const [photoPath, setPhotoPath] = useState<string | null>(null);

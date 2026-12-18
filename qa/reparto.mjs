@@ -642,6 +642,7 @@ const tres = [
 // bolivars per line never change: they are what the shopkeeper typed.
 {
   const r2 = (x) => Math.round(x * 100) / 100;
+  const r3 = (x) => Math.round(x * 1000) / 1000;
   const fiadosDe = (moneda, a, b) => [
     { movementId: "A", createdAt: "2026-10-25T00:00:00Z", plazoDias: 15, cuotas: null, amount: a, pendiente: a, currency: moneda },
     { movementId: "B", createdAt: "2026-10-28T00:00:00Z", plazoDias: 15, cuotas: null, amount: b, pendiente: b, currency: moneda },
@@ -736,23 +737,25 @@ const tres = [
   }
 
   {
+    // Euros keep three decimals since the owner's decision of 2026-12-17, so this ledger state
+    // is computed in thousandths; `r2` above stays for the dollar cases written in cents.
     // THE ONE-LEDGER STATE, the euro case of the same day: Bs 5.000 + 5.000
     // into euros is €5,04 + €5,04 = €10,08 line by line, €10,07 as a note.
     const adj = absorbPinnedCents({
       fiados: fiadosDe("EUR", 20, 20),
-      aMano: { A: r2(5000 / tEur), B: r2(5000 / tEur) },
+      aMano: { A: r3(5000 / tEur), B: r3(5000 / tEur) },
       aManoBs: { A: 5000, B: 5000 },
       ahora: AHORA,
       fromBolivars: (bs) => bs / tEur,
     });
-    const total = r2(adj.A + adj.B);
-    check("9f. un libro, euros: las líneas fijadas en Bs suman €10,07, no €10,08", total === r2(10000 / tEur) && total === 10.07, `A ${adj.A} · B ${adj.B}`);
+    const total = r3(adj.A + adj.B);
+    check("9f. un libro, euros: las líneas fijadas en Bs suman el billete, €10,073 (tres decimales desde el 2026-12-17)", total === r3(10000 / tEur) && total === 10.073, `A ${adj.A} · B ${adj.B}`);
     // And `repartir` places them exactly, so the server's whole-line check
     // (stored amount == adjusted pin) recognises both as typed in bolivars.
-    const r = repartir({ monto: total, fiados: fiadosDe("EUR", 20, 20), aMano: adj, ahora: AHORA });
+    const r = repartir({ monto: total, fiados: fiadosDe("EUR", 20, 20), aMano: adj, ahora: AHORA, currency: "EUR" });
     check(
       "9g. y repartir las coloca tal cual: ninguna línea pierde su cifra tecleada",
-      r.lineas.every((l) => l.asignado === adj[l.movementId]) && r.sinAsignar <= 0.005,
+      r.lineas.every((l) => l.asignado === adj[l.movementId]) && r.sinAsignar <= 0.0005,
       r.lineas.map((l) => `${l.movementId} ${l.asignado}`).join(" · "),
     );
   }
@@ -764,7 +767,7 @@ const tres = [
     for (let a = 500; a <= 9000; a += 250) {
       for (let b = 500; b <= 9000; b += 250) {
         total++;
-        const aMano = { A: r2(a / tEur), B: r2(b / tEur) };
+        const aMano = { A: r3(a / tEur), B: r3(b / tEur) };
         const adj = absorbPinnedCents({
           fiados: fiadosDe("EUR", 20, 20),
           aMano,
@@ -772,11 +775,11 @@ const tres = [
           ahora: AHORA,
           fromBolivars: (bs) => bs / tEur,
         });
-        const r = repartir({ monto: r2(adj.A + adj.B), fiados: fiadosDe("EUR", 20, 20), aMano: adj, ahora: AHORA });
+        const r = repartir({ monto: r3(adj.A + adj.B), fiados: fiadosDe("EUR", 20, 20), aMano: adj, ahora: AHORA, currency: "EUR" });
         const ok =
-          r2(adj.A + adj.B) === r2((a + b) / tEur) &&
-          Math.abs(adj.A - aMano.A) <= 0.0101 && Math.abs(adj.B - aMano.B) <= 0.0101 &&
-          r.lineas.every((l) => l.asignado === adj[l.movementId]) && r.sinAsignar <= 0.005;
+          r3(adj.A + adj.B) === r3((a + b) / tEur) &&
+          Math.abs(adj.A - aMano.A) <= 0.00101 && Math.abs(adj.B - aMano.B) <= 0.00101 &&
+          r.lineas.every((l) => l.asignado === adj[l.movementId]) && r.sinAsignar <= 0.0005;
         if (!ok) malos++;
       }
     }

@@ -12,6 +12,7 @@ import {
   type PriceCurrency,
   type PriceTier,
 } from "@/lib/products/price";
+import { roundMoney } from "@/lib/money/decimals";
 
 // ONE LINE OF THE ORDER, AS A CARD — frame `1518:10873`, block «Pedido».
 //
@@ -69,7 +70,8 @@ export function OrderProductCard({
   // The sheet's trigger, cloned onto the top row by `SheetTrigger asChild`.
   children: React.ReactNode;
 }) {
-  const total = Math.round(cantidad * precioUnitario * 100) / 100;
+  // At the line currency's precision (USD/EUR 3, COP 2, VES 4): owner's decision of 2026-12-17.
+  const total = roundMoney(cantidad * precioUnitario, moneda);
   const enBs =
     rates && moneda !== "VES"
       ? (priceIn("VES", { amount: total, currency: moneda }, rates)?.amount ?? null)

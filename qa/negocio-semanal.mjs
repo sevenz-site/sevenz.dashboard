@@ -61,11 +61,11 @@ const libro = (due, oc = 0, oa = 0, sc = 0, sa = 0) =>
   const p = mondayPlan(t);
   check("1a. lunes con deuda: negocio_resumen", p.template === "negocio_resumen", p.template ?? p.skip);
   check("1b. sus cuatro parámetros, con sus nombres y en orden", nombresEnOrden(p));
-  check("1c. por cobrar, cada libro por su lado", param(p, "amount_due") === "$1.000,00 y €200,00", param(p, "amount_due"));
+  check("1c. por cobrar, cada libro por su lado", param(p, "amount_due") === "$1.000,000 y €200,000", param(p, "amount_due"));
   check("1d. vencidos, cada cantidad pegada a su moneda (el ejemplo de CLAUDE.md)",
-    param(p, "overdue_summary") === "3 clientes por $120,00 y 1 cliente por €30,00", param(p, "overdue_summary"));
+    param(p, "overdue_summary") === "3 clientes por $120,000 y 1 cliente por €30,000", param(p, "overdue_summary"));
   check("1e. ventas por moneda (el ejemplo de CLAUDE.md)",
-    param(p, "sales_summary") === "5 ventas por $340,00 y 3 ventas por €50,00", param(p, "sales_summary"));
+    param(p, "sales_summary") === "5 ventas por $340,000 y 3 ventas por €50,000", param(p, "sales_summary"));
   check("1f. el lunes nunca dice «clientes nuevos»",
     !param(mondayPlan({ ...t, new_overdue_clients: 4 }), "overdue_summary").includes("nuevo"));
   check("1g. ningún parámetro vacío ni con salto de línea",
@@ -75,12 +75,12 @@ const libro = (due, oc = 0, oa = 0, sc = 0, sa = 0) =>
 }
 {
   const p = mondayPlan(base({ ledgers: { USD: libro(120, 1, 120) }, overdue_clients: 1, sales: { USD: { count: 1, amount: 9.5 } } }));
-  check("2a. una moneda en cero no se escribe", param(p, "amount_due") === "$120,00", param(p, "amount_due"));
-  check("2b. singular bien escrito", param(p, "overdue_summary") === "1 cliente por $120,00" && param(p, "sales_summary") === "1 venta por $9,50",
+  check("2a. una moneda en cero no se escribe", param(p, "amount_due") === "$120,000", param(p, "amount_due"));
+  check("2b. singular bien escrito", param(p, "overdue_summary") === "1 cliente por $120,000" && param(p, "sales_summary") === "1 venta por $9,500",
     `${param(p, "overdue_summary")} · ${param(p, "sales_summary")}`);
   const q = mondayPlan(base({ ledgers: { EUR: libro(80) } }));
   check("2c. sin vencidos ni ventas: «0 clientes» y «0 ventas»",
-    param(q, "overdue_summary") === "0 clientes" && param(q, "sales_summary") === "0 ventas" && param(q, "amount_due") === "€80,00",
+    param(q, "overdue_summary") === "0 clientes" && param(q, "sales_summary") === "0 ventas" && param(q, "amount_due") === "€80,000",
     `${param(q, "overdue_summary")} · ${param(q, "sales_summary")} · ${param(q, "amount_due")}`);
 }
 {
@@ -95,8 +95,8 @@ const libro = (due, oc = 0, oa = 0, sc = 0, sa = 0) =>
   check("4a. el pausado recibe cartera_pausada, con owner_name", pausado.template === "cartera_pausada" && nombresEnOrden(pausado), pausado.template);
   check("4b. y el jueves nada", thursdayPlan(base({ paused: true, ledgers: { USD: libro(50, 1, 50) } })).skip === "pausado");
   const vacio = mondayPlan(base());
-  check("4c. sin nada por cobrar, el lunes de antes: cartera_summary_v2 con customer_name y $0,00",
-    vacio.template === "cartera_summary_v2" && nombresEnOrden(vacio) && param(vacio, "amount_due") === "$0,00", vacio.template);
+  check("4c. sin nada por cobrar, el lunes de antes: cartera_summary_v2 con customer_name y $0,000",
+    vacio.template === "cartera_summary_v2" && nombresEnOrden(vacio) && param(vacio, "amount_due") === "$0,000", vacio.template);
   const prueba = mondayPlan(base({ is_test: true, ledgers: { USD: libro(50) } }));
   check("4d. una cuenta de prueba no recibe la familia", prueba.template === "cartera_summary_v2", prueba.template);
   check("4e. ni el jueves", thursdayPlan(base({ is_test: true, ledgers: { USD: libro(50, 1, 50) } })).skip === "cuenta_de_prueba");
@@ -115,7 +115,7 @@ const libro = (due, oc = 0, oa = 0, sc = 0, sa = 0) =>
   const ventas = mondayPlan(fam({ sales: { USD: { count: 5, amount: 340 }, EUR: { count: 3, amount: 50 } } }));
   check("4g. nada por cobrar y vendió: ventas_resumen, como lo aprobó Meta",
     ventas.template === "ventas_resumen" && nombresEnOrden(ventas)
-      && param(ventas, "sales_summary") === "5 ventas por $340,00 y 3 ventas por €50,00",
+      && param(ventas, "sales_summary") === "5 ventas por $340,000 y 3 ventas por €50,000",
     `${ventas.template} · ${nombres(ventas)} · ${param(ventas, "sales_summary")}`);
 
   const conDeuda = mondayPlan(fam({ ledgers: { USD: libro(80) }, sales: { USD: { count: 2, amount: 20 } } }));
@@ -135,7 +135,7 @@ const libro = (due, oc = 0, oa = 0, sc = 0, sa = 0) =>
   const nueva = mondayPlan(fam({ account_age_days: 6, first_week_sent: false, ledgers: { USD: libro(40) }, sales: { USD: { count: 1, amount: 9 } } }));
   check("4m. primera semana (6 días, registró algo): primera_semana sustituye al lunes, aunque deba",
     nueva.template === "primera_semana" && nombresEnOrden(nueva)
-      && param(nueva, "amount_due") === "$40,00" && param(nueva, "sales_summary") === "1 venta por $9,00",
+      && param(nueva, "amount_due") === "$40,000" && param(nueva, "sales_summary") === "1 venta por $9,000",
     `${nueva.template} · ${nombres(nueva)}`);
   check("4n. con 4 días todavía no", mondayPlan(fam({ account_age_days: 4, first_week_sent: false, clients_count: 1 })).template === "negocio_estado");
   check("4o. con 12 días ya no: pasó su primer lunes", mondayPlan(fam({ account_age_days: 12, first_week_sent: false, clients_count: 1 })).template === "negocio_estado");
@@ -159,7 +159,7 @@ const libro = (due, oc = 0, oa = 0, sc = 0, sa = 0) =>
 {
   const cobros = thursdayPlan(base({ ledgers: { USD: libro(170, 2, 120, 1, 50), EUR: libro(30, 1, 30) } }));
   check("6a. jueves con deudores y sin inventario ni pedidos: atencion_cobros", cobros.template === "atencion_cobros" && nombresEnOrden(cobros), cobros.template);
-  check("6b. por vencer, por moneda", param(cobros, "due_summary") === "1 cliente por $50,00", param(cobros, "due_summary"));
+  check("6b. por vencer, por moneda", param(cobros, "due_summary") === "1 cliente por $50,000", param(cobros, "due_summary"));
   const negocio = thursdayPlan(base({ ledgers: { USD: libro(50, 0, 0, 1, 50) }, out_of_stock: 2, low_stock: 0, open_orders: 1, new_attention_items: 1 }));
   check("6c. con productos o pedidos: atencion_negocio, seis parámetros en orden", negocio.template === "atencion_negocio" && nombresEnOrden(negocio), negocio.template);
   check("6d. solo por vencer, sin vencidos: sale igual, con «0 clientes» en vencidos",
@@ -197,11 +197,11 @@ const libro = (due, oc = 0, oa = 0, sc = 0, sa = 0) =>
 }
 {
   const t = base({ ledgers: { USD: libro(100, 2, 100) } });
-  check("7a. «(2 clientes nuevos esta semana)»", param(thursdayPlan({ ...t, new_overdue_clients: 2 }), "overdue_summary") === "2 clientes por $100,00 (2 clientes nuevos esta semana)",
+  check("7a. «(2 clientes nuevos esta semana)»", param(thursdayPlan({ ...t, new_overdue_clients: 2 }), "overdue_summary") === "2 clientes por $100,000 (2 clientes nuevos esta semana)",
     param(thursdayPlan({ ...t, new_overdue_clients: 2 }), "overdue_summary"));
   check("7b. singular: «(1 cliente nuevo esta semana)»", param(thursdayPlan({ ...t, new_overdue_clients: 1 }), "overdue_summary").endsWith("(1 cliente nuevo esta semana)"));
-  check("7c. cero nuevos: nada", param(thursdayPlan({ ...t, new_overdue_clients: 0 }), "overdue_summary") === "2 clientes por $100,00");
-  check("7d. sin jueves anterior (null): nada", param(thursdayPlan(t), "overdue_summary") === "2 clientes por $100,00");
+  check("7c. cero nuevos: nada", param(thursdayPlan({ ...t, new_overdue_clients: 0 }), "overdue_summary") === "2 clientes por $100,000");
+  check("7d. sin jueves anterior (null): nada", param(thursdayPlan(t), "overdue_summary") === "2 clientes por $100,000");
 }
 
 // ── 2. AGAINST THE DATABASE ───────────────────────────────────────────────
@@ -343,14 +343,14 @@ try {
 
   // Texts built from the database row.
   const lunes = mondayPlan(r);
-  check("17a. lunes: negocio_resumen con «2 clientes por $150,00 y 1 cliente por €30,00»",
-    lunes.template === "negocio_resumen" && param(lunes, "overdue_summary") === "2 clientes por $150,00 y 1 cliente por €30,00",
+  check("17a. lunes: negocio_resumen con «2 clientes por $150,000 y 1 cliente por €30,000»",
+    lunes.template === "negocio_resumen" && param(lunes, "overdue_summary") === "2 clientes por $150,000 y 1 cliente por €30,000",
     `${lunes.template} · ${param(lunes, "overdue_summary")}`);
   check("15b. sin jueves anterior, todo lo de hoy cuenta como nuevo: 1 agotado + 1 por agotarse + 1 pedido",
     Number(r.new_attention_items) === 3, String(r.new_attention_items));
   const jueves = thursdayPlan(r);
-  check("17b. jueves: atencion_negocio (hay agotados y un pedido), por vencer «1 cliente por $50,00»",
-    jueves.template === "atencion_negocio" && param(jueves, "due_summary") === "1 cliente por $50,00" && param(jueves, "open_orders") === "1",
+  check("17b. jueves: atencion_negocio (hay agotados y un pedido), por vencer «1 cliente por $50,000»",
+    jueves.template === "atencion_negocio" && param(jueves, "due_summary") === "1 cliente por $50,000" && param(jueves, "open_orders") === "1",
     `${jueves.template} · ${param(jueves, "due_summary")}`);
 
   // MIGRATION 207: the six figures the three Monday templates of 2026-11-15 need. Without

@@ -1,6 +1,7 @@
 import { cargarDevoluciones, lineasDevueltas, rankingDeDevueltos } from "@/lib/reports/devoluciones";
 import type { createClient } from "@/lib/supabase/server";
 import { readAllByIds, readAllPages } from "@/lib/supabase/read-all";
+import { roundMoney } from "@/lib/money/decimals";
 import type { Rango } from "@/lib/reports/rango";
 import type { BolivarRates, CostCurrency, PriceCurrency } from "@/lib/products/price";
 import { margenesPorMoneda, type MargenDeMoneda } from "@/lib/products/margin-price";
@@ -580,13 +581,13 @@ export async function cargarInventario({
       // mezclarla sería inventar una conversión que nadie pidió.
       const moneda = (p.cost_currency as string | null) ?? "USD";
       const clave = moneda === "OTHER" ? (p.cost_currency_other as string) || "OTRA" : moneda;
-      // EACH PRODUCT IS ROUNDED TO THE CENT BEFORE IT IS ADDED. Since
+      // EACH PRODUCT IS ROUNDED (at its currency's precision since 2026-12-17) BEFORE IT IS ADDED. Since
       // 2026-12-09 the «Dinero en inventario» sheet lists every product's
       // amount next to the total, and the owner can add them up. Unrounded,
       // they did not match: three euro rows read €21,87 + €6,30 + €3,53 =
       // €31,70 under a card that said €31,69 (measured in dev that day). A
       // kilo-priced product (1,25 kg × $1,15) does the same to the capital.
-      const monto = costo != null ? { currency: clave, amount: centavos(costo * cantidad) } : null;
+      const monto = costo != null ? { currency: clave, amount: centavos(costo * cantidad, clave) } : null;
       if (monto) {
         capitalPorMoneda[clave] = (capitalPorMoneda[clave] ?? 0) + monto.amount;
         if (cantidad <= umbral) {
@@ -597,7 +598,7 @@ export async function cargarInventario({
       const margenPct = p.margin_retail_pct == null ? null : Number(p.margin_retail_pct);
       const ganancia =
         monto != null && margenPct != null
-          ? { currency: monto.currency, amount: centavos((monto.amount * margenPct) / 100) }
+          ? { currency: monto.currency, amount: centavos((monto.amount * margenPct) / 100, monto.currency) }
           : null;
       if (ganancia) gananciaEstimada[ganancia.currency] = (gananciaEstimada[ganancia.currency] ?? 0) + ganancia.amount;
       if (monto && margenPct == null) sinMargenPorMoneda[clave] = (sinMargenPorMoneda[clave] ?? 0) + 1;
@@ -968,9 +969,13 @@ function monedasConocidasPrimero(ds: Dinero[]): Dinero[] {
   return [...ds.filter((d) => esMonedaConocida(d.currency)), ...ds.filter((d) => !esMonedaConocida(d.currency))];
 }
 
-/** Rounded to the cent, the precision every amount in these sheets is drawn with. */
-function centavos(n: number): number {
-  return Math.round(n * 100) / 100;
+/**
+ * Rounded at the currency's precision, the one every amount in these sheets is drawn with:
+ * three decimals for USD and EUR, two for pesos and a free-text currency, four for bolívares
+ * (owner's decision of 2026-12-17; it was a flat cent). The name is the old one.
+ */
+function centavos(n: number, currency: string): number {
+  return roundMoney(n, currency);
 }
 
 /**

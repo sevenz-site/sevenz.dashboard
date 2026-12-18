@@ -10,7 +10,7 @@
 //
 // No imports beyond `./book`, so `qa/` can load it.
 
-import { LAYAWAY_TOLERANCE, layawayBook, layawayStatus, type LayawayStatus } from "./book";
+import { layawayBook, layawayStatus, layawayTolerance, type LayawayStatus } from "./book";
 
 export type LayawayCardRow = {
   id: string;
@@ -66,7 +66,7 @@ export function layawayCard(row: LayawayCardRow, today: string): LayawayCard {
     status,
     products: [...byName].map(([name, quantity]) => ({ name, quantity })),
     remaining: book
-      .filter((b) => b.remaining > LAYAWAY_TOLERANCE)
+      .filter((b) => b.remaining > layawayTolerance(b.currency))
       .sort((a, b) => CURRENCY_ORDER.indexOf(a.currency) - CURRENCY_ORDER.indexOf(b.currency))
       .map((b) => ({ currency: b.currency, amount: b.remaining, total: b.total })),
   };

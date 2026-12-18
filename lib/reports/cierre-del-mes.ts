@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { readAllByIds, readAllPages } from "@/lib/supabase/read-all";
 import { methodLabel } from "@/lib/payments/methods";
 import { cargarDineroDeApartados } from "@/lib/reports/dinero-de-apartados";
+import { roundMoney } from "@/lib/money/decimals";
 
 // THE CLOSE OF A MONTH: WHAT WAS SOLD AND WHAT IT LEFT, IN ONE PLACE.
 //
@@ -158,7 +159,8 @@ export type CierreDelMes = {
   completo: boolean;
 };
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
+// At the book's precision: USD/EUR 3, COP 2 (owner's decision of 2026-12-17). Was a flat 2.
+const roundBook = (n: number, book: string) => roundMoney(n, book);
 
 /** Pure: no database, so `qa:cierre-mensual` can feed it every edge. */
 export function calcularCierre(
@@ -203,7 +205,7 @@ export function calcularCierre(
   for (const l of books) {
     const b = acc.get(l);
     if (!b) continue;
-    libros[l] = { ventas: b.sales.size, vendido: round2(b.vendido), ganancia: round2(b.ganancia), conCosto: b.conCosto };
+    libros[l] = { ventas: b.sales.size, vendido: roundBook(b.vendido, l), ganancia: roundBook(b.ganancia, l), conCosto: b.conCosto };
   }
   return {
     mes,
@@ -512,7 +514,10 @@ export async function cargarVentasDelDia(
         tipo: layaway ? "Apartado" : cargo ? "Fiado" : "De contado",
         detalle: delLibro.map((l) => `${l.name} ×${cantidad(Number(l.quantity))}`).join(", "),
         libro,
-        total: round2(delLibro.reduce((s, l) => s + Number(l.quantity) * Number(l.unit_price), 0)),
+        total: roundBook(
+          delLibro.reduce((s, l) => s + Number(l.quantity) * Number(l.unit_price), 0),
+          libro,
+        ),
         href: layaway
           ? `/apartados/${layaway}`
           : cargo
@@ -558,7 +563,7 @@ export async function cargarVentasDelDia(
       tipo: "Devolución",
       detalle: `${d.product_name} ×${cantidad(Number(d.quantity))}`,
       libro,
-      total: -round2(Number(d.amount)),
+      total: -roundBook(Number(d.amount), libro),
       href: mov ? `/transacciones/${mov.id}` : "/reportes",
     });
   }
@@ -591,7 +596,7 @@ export async function cargarVentasDelDia(
       const clave = `payment:${(m.payment_group_id as string | null) ?? m.id}:${libro}`;
       const previa = abonos.get(clave);
       if (previa) {
-        previa.total = round2(previa.total + Number(m.amount));
+        previa.total = roundBook(previa.total + Number(m.amount), libro);
         continue;
       }
       abonos.set(clave, {
@@ -604,7 +609,7 @@ export async function cargarVentasDelDia(
         detalle:
           methodLabel(m.payment_method as string | null, libro) ?? ((m.description as string | null)?.trim() || "Abono"),
         libro,
-        total: round2(Number(m.amount)),
+        total: roundBook(Number(m.amount), libro),
         href: `/transacciones/${m.id}`,
       });
     } else if (m.type === "charge" && !m.sale_id && !m.paid_with_credit) {
@@ -617,7 +622,7 @@ export async function cargarVentasDelDia(
         tipo: "Fiado",
         detalle: (m.description as string | null)?.trim() || "Fiado",
         libro,
-        total: round2(Number(m.amount)),
+        total: roundBook(Number(m.amount), libro),
         href: `/transacciones/${m.id}`,
       });
     }
@@ -659,7 +664,7 @@ export async function cargarVentasDelDia(
             ? `Apartado${metodo ? ` · ${metodo}` : ""}`
             : `Devuelto al cancelar el apartado${metodo ? ` · ${metodo}` : ""}`,
         libro,
-        total: d.kind === "payment" ? round2(d.amount) : -round2(d.amount),
+        total: d.kind === "payment" ? roundBook(d.amount, libro) : -roundBook(d.amount, libro),
         href: `/apartados/${d.layawayId}`,
       });
     });

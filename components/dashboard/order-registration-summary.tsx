@@ -16,6 +16,7 @@ import {
   type BolivarRates,
   type PriceCurrency,
 } from "@/lib/products/price";
+import { roundMoney } from "@/lib/money/decimals";
 
 // WHAT THIS ORDER WOULD BECOME, PER CURRENCY — frame `1564:11979`, the block
 // that appears inside «Pedido» once at least one line has been registered.
@@ -128,10 +129,12 @@ export function resumirPorMoneda(
         tier: edicion?.tier,
         promo,
       }),
+      moneda,
     ).cash;
 
     const acc = porMoneda.get(moneda) ?? { total: 0, abonado: 0 };
-    acc.total = Math.round((acc.total + total) * 100) / 100;
+    // At the currency's precision (USD/EUR 3, COP 2, VES 4): owner's decision of 2026-12-17.
+    acc.total = roundMoney(acc.total + total, moneda);
     porMoneda.set(moneda, acc);
   }
   // THE PRODUCTS ADDED ON STEP 1/3 (2026-11-19) are part of what this sale
@@ -154,14 +157,15 @@ export function resumirPorMoneda(
         tier: a.tier,
         promo,
       }),
+      moneda,
     ).cash;
     const acc = porMoneda.get(moneda) ?? { total: 0, abonado: 0 };
-    acc.total = Math.round((acc.total + total) * 100) / 100;
+    acc.total = roundMoney(acc.total + total, moneda);
     porMoneda.set(moneda, acc);
   }
   // Y el abono, una vez por moneda, después de haber sumado los totales.
   for (const [moneda, acc] of porMoneda) {
-    acc.abonado = Math.round((borrador.monedas[moneda]?.amount ?? 0) * 100) / 100;
+    acc.abonado = roundMoney(borrador.monedas[moneda]?.amount ?? 0, moneda);
   }
   return porMoneda;
 }
@@ -199,7 +203,7 @@ export function quedaFiado(
     // shelf until it is paid, so it does not ask the «mala paga» question. The sale wizard does
     // the same (`marcadaYFiando` in `nueva-venta.tsx`).
     if (borrador?.monedas[moneda]?.apartado) continue;
-    if (Math.round((total - abonado) * 100) / 100 > 0) return true;
+    if (roundMoney(total - abonado, moneda) > 0) return true;
   }
   return false;
 }
@@ -248,9 +252,9 @@ export function OrderRegistrationSummary({
       {[...porMoneda.entries()]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([moneda, { total, abonado }]) => {
-          const debeEstaVenta = Math.round((total - abonado) * 100) / 100;
+          const debeEstaVenta = roundMoney(total - abonado, moneda);
           const antigua = deudaAntigua[moneda] ?? 0;
-          const deudaTotal = Math.round((debeEstaVenta + antigua) * 100) / 100;
+          const deudaTotal = roundMoney(debeEstaVenta + antigua, moneda);
           const enBs =
             rates && moneda !== "VES"
               ? (priceIn("VES", { amount: total, currency: moneda }, rates)

@@ -41,10 +41,10 @@ import {
 } from "@/components/dashboard/apartado-detalle";
 import { entregarApartado, type FiadoDeEntrega } from "@/app/(app)/apartados/actions";
 import { formatCantidad } from "@/lib/products/cantidad";
+import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { PLAZO_PAGO_OPTIONS } from "@/lib/types";
 
-const r2 = (n: number) => Math.round(n * 100) / 100;
 const PLAZOS = PLAZO_PAGO_OPTIONS.filter((o) => o.days != null);
 const nombreDe = (l: LineaDelApartado) => `${l.name} (${formatCantidad(l.quantity)})`;
 const productos = (n: number) => `${n} ${n === 1 ? "producto" : "productos"}`;
@@ -94,7 +94,9 @@ function Contenido({
   const [trabajando, startTransition] = useTransition();
   const abiertas = detalle.lines.filter((l) => !l.deliveredAt && !l.releasedAt);
   const heldDe = (c: PriceCurrency) => Math.max(detalle.book.find((b) => b.currency === c)?.held ?? 0, 0);
-  const cubierta = (l: LineaDelApartado) => valorDeLinea(l) - heldDe(l.currency) <= 0.005;
+  // Half of the currency's smallest unit (owner's decision of 2026-12-17: 0.0005 for dollars and
+  // euros, 0.005 for pesos), the tolerance of `deliver_layaway`.
+  const cubierta = (l: LineaDelApartado) => valorDeLinea(l) - heldDe(l.currency) <= moneyTolerance(l.currency);
 
   const [marcadas, setMarcadas] = useState<string[]>(() => abiertas.filter(cubierta).map((l) => l.id));
   // The lines going in the fiado step: the ticked ones, or the one product of a secondary button.
@@ -109,15 +111,15 @@ function Contenido({
   // What the selected lines owe per currency, as `deliver_layaway` will compute it.
   function deudaPorMoneda(ids: string[]) {
     const valor = new Map<PriceCurrency, number>();
-    for (const l of abiertas.filter((x) => ids.includes(x.id))) valor.set(l.currency, r2((valor.get(l.currency) ?? 0) + valorDeLinea(l)));
+    for (const l of abiertas.filter((x) => ids.includes(x.id))) valor.set(l.currency, roundMoney((valor.get(l.currency) ?? 0) + valorDeLinea(l), l.currency));
     return [...valor].map(([currency, v]) => {
       const cubre = Math.min(v, heldDe(currency));
-      return { currency, valor: v, cubre: r2(cubre), debe: r2(v - cubre) };
+      return { currency, valor: v, cubre: roundMoney(cubre, currency), debe: roundMoney(v - cubre, currency) };
     });
   }
 
   function entregar(ids: string[]) {
-    const deudas = deudaPorMoneda(ids).filter((d) => d.debe > 0.005);
+    const deudas = deudaPorMoneda(ids).filter((d) => d.debe > moneyTolerance(d.currency));
     const fiados: FiadoDeEntrega[] = deudas.map((d) => {
       const n = Number(cuotas[d.currency] ?? "1");
       const dias = n > 1 ? (diasACuotas[d.currency] ?? null) : null;
@@ -152,7 +154,7 @@ function Contenido({
     return (
       <div className="flex flex-col gap-5 px-4 pt-4 pb-6">
         {deudas
-          .filter((d) => d.debe > 0.005)
+          .filter((d) => d.debe > moneyTolerance(d.currency))
           .map((d) => {
             const plazo = plazos[d.currency] ?? "15";
             return (
@@ -231,7 +233,7 @@ function Contenido({
 
   const elegidas = detalle.paused ? [] : marcadas;
   const sinCubrir = abiertas.filter((l) => !cubierta(l));
-  const faltaEnLoElegido = deudaPorMoneda(elegidas).some((d) => d.debe > 0.005);
+  const faltaEnLoElegido = deudaPorMoneda(elegidas).some((d) => d.debe > moneyTolerance(d.currency));
   const totalPaused = abiertas.length;
 
   return (
@@ -275,7 +277,7 @@ function Contenido({
                 {ok
                   ? `Cubierto: abonado ${formatPriceAmount(v, l.currency)} de ${formatPriceAmount(v, l.currency)}`
                   : `Abonado ${formatPriceAmount(held, l.currency)} de ${formatPriceAmount(v, l.currency)}. Falta ${formatPriceAmount(
-                      r2(v - held),
+                      roundMoney(v - held, l.currency),
                       l.currency,
                     )}.`}
               </span>

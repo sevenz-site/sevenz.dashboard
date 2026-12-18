@@ -111,12 +111,12 @@ console.log("\n── A. El texto y la decisión, sin base de datos ──\n");
 // A4-A6. «Abonado» at creation.
 {
   const sin = parse(apartado({ lines: [linea("Zapatos", 1, 60)] }));
-  check("A4. sin abono inicial, «Abonado» es «$0,00», nunca vacío (W2)", N.paidAtCreation(sin) === "$0,00", N.paidAtCreation(sin));
+  check("A4. sin abono inicial, «Abonado» es «$0,000», nunca vacío (W2)", N.paidAtCreation(sin) === "$0,000", N.paidAtCreation(sin));
   const usd = parse(apartado({ lines: [linea("Zapatos", 1, 60)], payments: [pago("USD", 20, { is_initial: true })] }));
-  check("A5. abono inicial de $20 sobre $60: «$20,00, el 33,3 % del total en dólares»", N.paidAtCreation(usd) === "$20,00, el 33,3 % del total en dólares", N.paidAtCreation(usd));
+  check("A5. abono inicial de $20 sobre $60: «$20,000, el 33,3 % del total en dólares»", N.paidAtCreation(usd) === "$20,000, el 33,3 % del total en dólares", N.paidAtCreation(usd));
   const ves = parse(apartado({ lines: [linea("Zapatos", 1, 60)], payments: [pago("USD", 20, { is_initial: true, entry_currency: "VES", entry_amount: 17724.6 })] }));
   // Four decimals: the owner's rule of 2026-11-17 for every bolivar in the app, so the message reads like the screen.
-  check("A6. abono tecleado en bolívares: sale lo tecleado (4 decimales, como la pantalla), y el equivalente entre paréntesis", N.paidAtCreation(ves) === "Bs. 17.724,6000 ($20,00), el 33,3 % del total en dólares", N.paidAtCreation(ves));
+  check("A6. abono tecleado en bolívares: sale lo tecleado (4 decimales, como la pantalla), y el equivalente entre paréntesis", N.paidAtCreation(ves) === "Bs. 17.724,6000 ($20,000), el 33,3 % del total en dólares", N.paidAtCreation(ves));
 }
 
 // A7. «Si cancelas».
@@ -128,22 +128,22 @@ console.log("\n── A. El texto y la decisión, sin base de datos ──\n");
   check("A7a. sin retención: «te devuelven todo lo abonado»", N.cancellationTerms(nada) === "te devuelven todo lo abonado");
   check(
     "A7b. mismo % en las dos monedas: una sola cifra de %",
-    N.cancellationTerms(igual) === "el negocio retiene $6,00 y €1,50, el 10 % del total, nunca más de lo que hayas abonado",
+    N.cancellationTerms(igual) === "el negocio retiene $6,000 y €1,500, el 10 % del total, nunca más de lo que hayas abonado",
     N.cancellationTerms(igual),
   );
   check(
     "A7c. % distinto por moneda: cada monto con el suyo",
-    N.cancellationTerms(distinto) === "el negocio retiene $6,00 (10 %) y €3,00 (20 %) del total, nunca más de lo que hayas abonado",
+    N.cancellationTerms(distinto) === "el negocio retiene $6,000 (10 %) y €3,000 (20 %) del total, nunca más de lo que hayas abonado",
     N.cancellationTerms(distinto),
   );
-  // The owner's case of 2026-12-10, in the message: $3,05 at 10 % keeps $0,31, which worked back
+  // The owner's case of 2026-12-10, in the message: $3,050 at 10 % keeps $0,310, which worked back
   // from the amount is 10,2 %. With the percentage `layaway_as_json` returns from migration 248 on,
   // the customer reads the 10 % that was agreed.
   const gustavo = [linea("Harina", 1, 1.6), linea("Arroz", 1, 1.45)];
   const acordado = parse(apartado({ lines: gustavo, retentions: [{ currency: "USD", amount: 0.31, percent: 10 }] }));
   check(
-    "A7d. $0,31 de $3,05 acordado al 10 %: el mensaje dice «el 10 % del total», no 10,2 %",
-    N.cancellationTerms(acordado) === "el negocio retiene $0,31, el 10 % del total, nunca más de lo que hayas abonado",
+    "A7d. $0,310 de $3,050 acordado al 10 %: el mensaje dice «el 10 % del total», no 10,2 %",
+    N.cancellationTerms(acordado) === "el negocio retiene $0,310, el 10 % del total, nunca más de lo que hayas abonado",
     N.cancellationTerms(acordado),
   );
 }
@@ -161,7 +161,7 @@ console.log("\n── A. El texto y la decisión, sin base de datos ──\n");
     JSON.stringify(p1.map((p) => p.nombre)) === JSON.stringify(PLANTILLAS_ESPERADAS.layaway_created.cuerpo),
     p1.map((p) => p.nombre).join(","),
   );
-  check("A8b. T1: total por moneda, «$60,00 y €15,00»; plazo «30 de enero»; «apartado»", valor(p1, "total") === "$60,00 y €15,00" && valor(p1, "deadline") === "30 de enero" && valor(p1, "layaway_name") === "apartado", `${valor(p1, "total")} · ${valor(p1, "deadline")} · ${valor(p1, "layaway_name")}`);
+  check("A8b. T1: total por moneda, «$60,000 y €15,000»; plazo «30 de enero»; «apartado»", valor(p1, "total") === "$60,000 y €15,000" && valor(p1, "deadline") === "30 de enero" && valor(p1, "layaway_name") === "apartado", `${valor(p1, "total")} · ${valor(p1, "deadline")} · ${valor(p1, "layaway_name")}`);
 
   // T3: the dollar line was delivered early, then everything paid with a payment in bolívares.
   const raw3 = apartado({
@@ -174,9 +174,9 @@ console.log("\n── A. El texto y la decisión, sin base de datos ──\n");
     "A9. T3 lleva sus 6 variables en el orden APROBADO",
     JSON.stringify(p3.map((p) => p.nombre)) === JSON.stringify(PLANTILLAS_ESPERADAS.layaway_ready_for_pickup.cuerpo),
   );
-  check("A9b. T3: el abono que lo completó, como se tecleó: «Bs. 3.700,0000 (€3,75)»", valor(p3, "payment_amount") === "Bs. 3.700,0000 (€3,75)", valor(p3, "payment_amount"));
+  check("A9b. T3: el abono que lo completó, como se tecleó: «Bs. 3.700,0000 (€3,750)»", valor(p3, "payment_amount") === "Bs. 3.700,0000 (€3,750)", valor(p3, "payment_amount"));
   check("A9c. T3: «Productos» solo lo que sigue en el negocio (lo entregado antes no)", valor(p3, "products") === "Cartera (1)", valor(p3, "products"));
-  check("A9d. T3: «Abonado» por moneda, «$60,00 y €15,00»", valor(p3, "paid") === "$60,00 y €15,00", valor(p3, "paid"));
+  check("A9d. T3: «Abonado» por moneda, «$60,000 y €15,000»", valor(p3, "paid") === "$60,000 y €15,000", valor(p3, "paid"));
   check("A9e. y el apartado se lee «Pagado, por entregar», lo que pide T3 para salir", l3.status === "paid_to_deliver", l3.status);
 
   const todos = [...p1, ...p3];
@@ -207,8 +207,8 @@ console.log("\n── A. El texto y la decisión, sin base de datos ──\n");
   const a = hoy.notices[0];
   check("A11. 5 días antes de la cuota 1 sale el aviso (misma regla que el fiado)", hoy.notices.length === 1 && a.dueDay === "2026-12-21", JSON.stringify(a?.params));
   check(
-    "A11b. «cuota 1 de 3», «21 de diciembre», falta $20,00, queda $60,00",
-    a?.params.installment === "cuota 1 de 3" && a?.params.due_date === "21 de diciembre" && a?.params.installment_due === "$20,00" && a?.params.remaining === "$60,00",
+    "A11b. «cuota 1 de 3», «21 de diciembre», falta $20,000, queda $60,000",
+    a?.params.installment === "cuota 1 de 3" && a?.params.due_date === "21 de diciembre" && a?.params.installment_due === "$20,000" && a?.params.remaining === "$60,000",
     JSON.stringify(a?.params),
   );
   check("A12. el día antes y el día después de esa fecha no sale nada", N.planLayawayInstallmentNotices([fila()], el("2026-12-15")).notices.length === 0 && N.planLayawayInstallmentNotices([fila()], el("2026-12-17")).notices.length === 0);
@@ -216,7 +216,7 @@ console.log("\n── A. El texto y la decisión, sin base de datos ──\n");
   const pagada = N.planLayawayInstallmentNotices([fila({}, { payments: [pago("USD", 20)] })], el("2026-12-16"));
   check("A13. una cuota ya cubierta por un abono no avisa", pagada.notices.length === 0);
   const media = N.planLayawayInstallmentNotices([fila({}, { payments: [pago("USD", 5)] })], el("2026-12-16"));
-  check("A13b. media cuota pagada: avisa lo que falta de ESA cuota, $15,00, y queda $55,00", media.notices[0]?.params.installment_due === "$15,00" && media.notices[0]?.params.remaining === "$55,00", JSON.stringify(media.notices[0]?.params));
+  check("A13b. media cuota pagada: avisa lo que falta de ESA cuota, $15,000, y queda $55,000", media.notices[0]?.params.installment_due === "$15,000" && media.notices[0]?.params.remaining === "$55,000", JSON.stringify(media.notices[0]?.params));
   // $80 with $20 down: the three $20 installments are the $60 left AFTER the initial payment, as
   // `create_layaway` requires (`cuotas_no_cuadran`). Until 2026-12-09 this row used the $60
   // layaway above with a $20 initial payment on top, a calendar the database refuses; it passed
@@ -228,7 +228,7 @@ console.log("\n── A. El texto y la decisión, sin base de datos ──\n");
   );
   check(
     "A13c. el abono inicial NO cubre la cuota 1 (el calendario reparte lo que falta después de él)",
-    inicial.notices.length === 1 && inicial.notices[0]?.params.installment_due === "$20,00" && inicial.notices[0]?.params.remaining === "$60,00",
+    inicial.notices.length === 1 && inicial.notices[0]?.params.installment_due === "$20,000" && inicial.notices[0]?.params.remaining === "$60,000",
     `${inicial.notices.length} aviso · ${JSON.stringify(inicial.notices[0]?.params ?? null)}`,
   );
 
@@ -257,7 +257,7 @@ console.log("\n── A. El texto y la decisión, sin base de datos ──\n");
     })],
     el("2026-12-16"),
   );
-  check("A17. cuota en dos monedas: «$20,00 y €5,00», queda «$60,00 y €15,00»", mixta.notices[0]?.params.installment_due === "$20,00 y €5,00" && mixta.notices[0]?.params.remaining === "$60,00 y €15,00", JSON.stringify(mixta.notices[0]?.params));
+  check("A17. cuota en dos monedas: «$20,000 y €5,000», queda «$60,000 y €15,000»", mixta.notices[0]?.params.installment_due === "$20,000 y €5,000" && mixta.notices[0]?.params.remaining === "$60,000 y €15,000", JSON.stringify(mixta.notices[0]?.params));
 
   const pagado = N.planLayawayInstallmentNotices([fila({}, { payments: [pago("USD", 60)] })], el("2026-12-16"));
   const cancelado = N.planLayawayInstallmentNotices([fila({}, { status: "cancelled" })], el("2026-12-16"));
@@ -417,9 +417,9 @@ try {
   check("B4. el botón lleva el enlace del cliente, sin parameter_name", problemaDelBoton("layaway_created", boton1) === null && boton1?.parameters?.[0]?.text?.startsWith(`${link?.token}/w/`) && /\/w\/[A-Za-z0-9_-]{12}$/.test(boton1?.parameters?.[0]?.text ?? ""), problemaDelBoton("layaway_created", boton1) ?? `token ${link?.token}`);
   check("B5. sale por el número de CLIENTES", m1?.__url.includes(PHONE_ID_CLIENTS) && !m1?.__url.includes(PHONE_ID_OWNERS));
   check(
-    "B6. T1 con los datos del apartado real: abonado $20,00 (33,3 %), retiene $6,00",
-    p1.find((p) => p.parameter_name === "paid")?.text === "$20,00, el 33,3 % del total en dólares" &&
-      p1.find((p) => p.parameter_name === "cancellation_terms")?.text === "el negocio retiene $6,00, el 10 % del total, nunca más de lo que hayas abonado",
+    "B6. T1 con los datos del apartado real: abonado $20,000 (33,3 %), retiene $6,000",
+    p1.find((p) => p.parameter_name === "paid")?.text === "$20,000, el 33,3 % del total en dólares" &&
+      p1.find((p) => p.parameter_name === "cancellation_terms")?.text === "el negocio retiene $6,000, el 10 % del total, nunca más de lo que hayas abonado",
   );
   const { data: fila1 } = await admin.from("whatsapp_sends").select("id, ok, reminder, client_id, audience").eq("period_key", `apartado:${ap1}:creado`).maybeSingle();
   if (fila1) sendIds.push(fila1.id);
@@ -475,10 +475,10 @@ try {
   const p3 = cuerpoDe(m3);
   check("B15. T3 sale con el pago completo", r3.estado === "enviado" && m3?.template?.name === "layaway_ready_for_pickup", JSON.stringify(r3));
   check(
-    "B16. T3: orden aprobado, abonó $25,00, abonado $60,00, el producto",
+    "B16. T3: orden aprobado, abonó $25,000, abonado $60,000, el producto",
     JSON.stringify(p3.map((p) => p.parameter_name)) === JSON.stringify(PLANTILLAS_ESPERADAS.layaway_ready_for_pickup.cuerpo) &&
-      p3.find((p) => p.parameter_name === "payment_amount")?.text === "$25,00" &&
-      p3.find((p) => p.parameter_name === "paid")?.text === "$60,00" &&
+      p3.find((p) => p.parameter_name === "payment_amount")?.text === "$25,000" &&
+      p3.find((p) => p.parameter_name === "paid")?.text === "$60,000" &&
       p3.find((p) => p.parameter_name === "products")?.text === `${MARK} Zapatos deportivos (1)`,
     p3.map((p) => `${p.parameter_name}=${p.text}`).join(" | "),
   );
@@ -500,7 +500,7 @@ try {
   check("B19. el apartado nuevo está entre los candidatos de T4", !eC && (cand ?? []).some((c) => c.layaway_id === ap4), eC?.message);
   const mios = (cand ?? []).filter((c) => c.layaway_id === ap4);
   const plan = N.planLayawayInstallmentNotices(mios, new Date());
-  check("B20. el plan lo avisa hoy: «cuota 1 de 2», $30,00", plan.notices[0]?.params.installment === "cuota 1 de 2" && plan.notices[0]?.params.installment_due === "$30,00", JSON.stringify(plan.notices[0]?.params));
+  check("B20. el plan lo avisa hoy: «cuota 1 de 2», $30,000", plan.notices[0]?.params.installment === "cuota 1 de 2" && plan.notices[0]?.params.installment_due === "$30,000", JSON.stringify(plan.notices[0]?.params));
   check("B21. los candidatos no traen el apartado ya pagado entero", !(cand ?? []).some((c) => c.layaway_id === ap1));
 
   // The fiado's notice this week holds it (T-tope).

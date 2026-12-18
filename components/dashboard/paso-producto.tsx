@@ -38,6 +38,7 @@ import {
 import type { DatosRapidos } from "@/components/dashboard/quick-product-sheet";
 import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 import { priceToday, type OwnerPromotion } from "@/lib/promotions/owner";
+import { roundMoney } from "@/lib/money/decimals";
 import { useRouter } from "next/navigation";
 
 const QuickProductSheet = dynamic(
@@ -294,7 +295,8 @@ export function PasoProducto({
       const lista = precioEnMoneda(bloque ?? null, c, rates);
       if (lista == null) return [];
       const unitario = priceToday(promocion, canal, p.id, escalon ?? "retail", lista, c)?.unitPrice ?? lista;
-      return [{ currency: c, subtotal: Math.round(unitario * unidades * 100) / 100 }];
+      // At the currency's precision (owner's decision of 2026-12-17: $ and € keep three decimals).
+      return [{ currency: c, subtotal: roundMoney(unitario * unidades, c) }];
     });
     setEligiendo({ linea, opciones });
   }

@@ -1,5 +1,6 @@
 "use client";
 
+import { moneyTolerance } from "@/lib/money/decimals";
 import { useBorrador } from "@/components/dashboard/order-registration-summary";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { formatBsHoy } from "@/lib/exchange-rate/format";
@@ -127,7 +128,7 @@ export function ImporteDeLinea({
     tier: edicion?.tier,
     promo: promoDelPedido,
   });
-  const { cash: porPagar, list: sinDescuento } = totalesDeLasPartes(partes);
+  const { cash: porPagar, list: sinDescuento } = totalesDeLasPartes(partes, moneda);
   const pct = partes.find((p) => p.percent && p.cash)?.percent ?? null;
   const enBs =
     rates != null && !movidaA
@@ -158,7 +159,7 @@ export function ImporteDeLinea({
             {/* THE DISCOUNT IS SEEN (CLAUDE.md, «Todo descuento se ve», 2026-11-28). */}
             {hayProducto && pct ? <PromoChip percent={pct} /> : null}
             <PromoPrice
-              before={hayProducto && sinDescuento > porPagar + 0.005 ? formatPriceAmount(sinDescuento, moneda) : null}
+              before={hayProducto && sinDescuento > porPagar + moneyTolerance(moneda) ? formatPriceAmount(sinDescuento, moneda) : null}
             >
               <span className="font-semibold tabular-nums">
                 {hayProducto ? formatPriceAmount(porPagar, moneda) : "—"}

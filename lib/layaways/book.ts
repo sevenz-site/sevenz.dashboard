@@ -6,7 +6,8 @@
 // his list, the client's card and the customer's link grade a layaway with this, so they cannot
 // contradict each other in front of the customer.
 //
-//   total      Σ round(quantity × unit_price, 2) of the lines not released
+//   total      Σ round(quantity × unit_price, d) of the lines not released, d = 3 for dollars
+//              and euros, 2 for pesos (owner's decision of 2026-12-17, see `layawayDecimals`)
 //   delivered  the part of `total` already taken home
 //   charged    the part of delivered lines that became a fiado (early delivery, D8)
 //   paid       Σ payments
@@ -39,9 +40,26 @@ export type LayawayBookRow = {
   held: number;
 };
 
-const r2 = (n: number) => Math.round(n * 100) / 100;
-// Half a cent, the tolerance of every ceiling in migrations 236-238.
-export const LAYAWAY_TOLERANCE = 0.005;
+// DECIMALS PER CURRENCY. Owner's decision of 2026-12-17: dollars and euros are typed, stored and
+// rounded with 3 decimals, pesos keep 2. The same answer as `moneyDecimals` in
+// `lib/money/decimals.ts`, written out here because this file has no imports (header) and a
+// layaway only ever holds USD, EUR or COP. The SQL `layaway_book()` must round the same way:
+// 3 for USD/EUR, 2 for COP, or the screen and the database grade a layaway differently.
+export function layawayDecimals(currency: string): number {
+  return currency === "USD" || currency === "EUR" ? 3 : 2;
+}
+export function layawayRound(n: number, currency: string): number {
+  const f = 10 ** layawayDecimals(currency);
+  return Math.round(n * f) / f;
+}
+// Half of the currency's smallest unit: 0.0005 for dollars and euros, 0.005 for pesos. It was a
+// flat half cent (0.005) until 2026-12-17, which with three decimals would call $0,004 «paid».
+export function layawayTolerance(currency: string): number {
+  return 0.5 / 10 ** layawayDecimals(currency);
+}
+// For a caller with no currency at hand: the smallest half-unit of the three, 0.0005. Correct for
+// pesos too, since their figures are rounded to whole cents and never fall between 0 and 0.005.
+export const LAYAWAY_TOLERANCE = 0.0005;
 
 export function layawayBook(lines: LayawayLineForBook[], payments: LayawayPaymentForBook[]): LayawayBookRow[] {
   const order: string[] = [];
@@ -58,20 +76,21 @@ export function layawayBook(lines: LayawayLineForBook[], payments: LayawayPaymen
   for (const l of lines) {
     if (l.releasedAt) continue;
     const r = row(l.currency);
-    const value = r2(l.quantity * l.unitPrice);
-    r.total = r2(r.total + value);
+    const rd = (n: number) => layawayRound(n, l.currency);
+    const value = rd(l.quantity * l.unitPrice);
+    r.total = rd(r.total + value);
     if (l.deliveredAt) {
-      r.delivered = r2(r.delivered + value);
-      r.charged = r2(r.charged + (l.chargedAmount ?? 0));
+      r.delivered = rd(r.delivered + value);
+      r.charged = rd(r.charged + (l.chargedAmount ?? 0));
     }
   }
   for (const p of payments) {
     const r = row(p.currency);
-    r.paid = r2(r.paid + p.amount);
+    r.paid = layawayRound(r.paid + p.amount, p.currency);
   }
   for (const r of by.values()) {
-    r.remaining = r2(r.total - r.charged - r.paid);
-    r.held = r2(r.paid - (r.delivered - r.charged));
+    r.remaining = layawayRound(r.total - r.charged - r.paid, r.currency);
+    r.held = layawayRound(r.paid - (r.delivered - r.charged), r.currency);
   }
   return order.map((c) => by.get(c) as LayawayBookRow);
 }
@@ -98,7 +117,7 @@ export function layawayStatus({
 }): LayawayStatus {
   if (stored === "cancelled") return "cancelled";
   if (stored === "delivered") return "delivered";
-  const paidInFull = book.every((b) => b.remaining <= LAYAWAY_TOLERANCE);
+  const paidInFull = book.every((b) => b.remaining <= layawayTolerance(b.currency));
   const someDelivered = lines.some((l) => l.deliveredAt && !l.releasedAt);
   // ORDER OF PRECEDENCE, when two apply at once: see PRECEDENCE below.
   for (const s of PRECEDENCE) {

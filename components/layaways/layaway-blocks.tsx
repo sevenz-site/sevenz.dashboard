@@ -26,6 +26,7 @@ import type { InstallmentRowStatus } from "@/lib/layaways/installment-status";
 import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import { percentLabel, retainedPercentLabel } from "@/lib/layaways/percent";
 import { joinWithY } from "@/lib/layaways/retention-phrase";
+import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { dayLabel } from "@/lib/promotions/rules";
@@ -35,7 +36,8 @@ export type Voz = "dueno" | "cliente";
 export const ORDEN_DE_MONEDAS: PriceCurrency[] = ["USD", "EUR", "COP"];
 const NOMBRE_DE_MONEDA: Partial<Record<PriceCurrency, string>> = { USD: "Dólares", EUR: "Euros", COP: "Pesos" };
 export const nombreDeMoneda = (c: PriceCurrency) => NOMBRE_DE_MONEDA[c] ?? c;
-const r2 = (n: number) => Math.round(n * 100) / 100;
+// Amounts are rounded and compared at their currency's precision: 3 decimals for dollars and
+// euros, 2 for pesos (owner's decision of 2026-12-17). It was cents for every currency until then.
 
 export function FilaDato({
   rotulo,
@@ -152,8 +154,8 @@ export function ProductosDeLaMoneda({
                 sealed in the line, never today's. */}
             <span className="flex flex-wrap items-center justify-end gap-1">
               {l.promoPercent ? <PromoChip percent={l.promoPercent} /> : null}
-              <PromoPrice before={l.listPrice != null ? formatPriceAmount(r2(l.quantity * l.listPrice), c) : null}>
-                <span className="text-sm font-semibold tabular-nums">{formatPriceAmount(r2(l.quantity * l.unitPrice), c)}</span>
+              <PromoPrice before={l.listPrice != null ? formatPriceAmount(roundMoney(l.quantity * l.listPrice, c), c) : null}>
+                <span className="text-sm font-semibold tabular-nums">{formatPriceAmount(roundMoney(l.quantity * l.unitPrice, c), c)}</span>
               </PromoPrice>
             </span>
             {l.deliveredAt ? (
@@ -178,7 +180,7 @@ export function TarjetaDePagos({ fila }: { fila: LayawayBookRow }) {
       <TituloDeTarjeta currency={c} />
       <FilaConPorcentaje rotulo="Total" cifra={f(fila.total)} />
       <FilaConPorcentaje rotulo="Abonado" cifra={f(fila.paid)} pct={percentLabel(fila.paid, fila.total)} verde />
-      {fila.charged > 0.005 ? (
+      {fila.charged > moneyTolerance(c) ? (
         <FilaConPorcentaje rotulo="Quedó como fiado" cifra={f(fila.charged)} pct={percentLabel(fila.charged, fila.total)} />
       ) : null}
       <div className="h-px w-full bg-border" />
@@ -233,10 +235,10 @@ export function QuePasoConLoAbonado({
             <TituloDeTarjeta currency={x.currency} />
             <FilaConPorcentaje rotulo="Abonado" cifra={f(x.held)} pct={percentLabel(x.held, t)} verde />
             <FilaConPorcentaje rotulo="Devuelto" cifra={f(x.refunded)} pct={x.refunded > 0 ? percentLabel(x.refunded, t) : null} />
-            {x.toFiados > 0.005 ? <FilaConPorcentaje rotulo={`A ${su}s fiados`} cifra={f(x.toFiados)} pct={percentLabel(x.toFiados, t)} /> : null}
-            {x.toCredit > 0.005 ? <FilaConPorcentaje rotulo={`A ${su} favor`} cifra={f(x.toCredit)} pct={percentLabel(x.toCredit, t)} /> : null}
+            {x.toFiados > moneyTolerance(x.currency) ? <FilaConPorcentaje rotulo={`A ${su}s fiados`} cifra={f(x.toFiados)} pct={percentLabel(x.toFiados, t)} /> : null}
+            {x.toCredit > moneyTolerance(x.currency) ? <FilaConPorcentaje rotulo={`A ${su} favor`} cifra={f(x.toCredit)} pct={percentLabel(x.toCredit, t)} /> : null}
             <div className="h-px w-full bg-border" />
-            <FilaConPorcentaje rotulo="Retenido" cifra={f(x.retained)} pct={x.retained > 0 ? retainedPercentLabel(x.retained, retentions.find((r) => r.currency === x.currency), t, sinEntregarDe(x.currency)) : null} total />
+            <FilaConPorcentaje rotulo="Retenido" cifra={f(x.retained)} pct={x.retained > 0 ? retainedPercentLabel(x.retained, retentions.find((r) => r.currency === x.currency), t, sinEntregarDe(x.currency), x.currency) : null} total />
           </div>
         );
       })}
@@ -306,7 +308,7 @@ export function FilaMovimiento({
 // «Próximas cuotas» on both faces and by the deadline sheet's preview, so the three agree.
 export function MontoDeCuota({ parts }: { parts: { currency: string; amount: number; missing: number }[] }) {
   const entero = joinWithY(parts.map((p) => formatPriceAmount(p.amount, p.currency as PriceCurrency)));
-  const pendientes = parts.filter((p) => p.missing > 0.005);
+  const pendientes = parts.filter((p) => p.missing > moneyTolerance(p.currency));
   if (pendientes.length === 0) return <>{entero}</>;
   const queda = joinWithY(pendientes.map((p) => formatPriceAmount(p.missing, p.currency as PriceCurrency)));
   if (queda === entero) return <>{entero}</>;
@@ -320,7 +322,7 @@ export function MontoDeCuota({ parts }: { parts: { currency: string; amount: num
 
 // What is left of a row, for one-line places such as «Próxima cuota» on the customer's card.
 export function quedaDeCuota(parts: { currency: string; amount: number; missing: number }[]): string {
-  const pendientes = parts.filter((p) => p.missing > 0.005);
+  const pendientes = parts.filter((p) => p.missing > moneyTolerance(p.currency));
   const lista = pendientes.length > 0 ? pendientes.map((p) => [p.missing, p.currency] as const) : parts.map((p) => [p.amount, p.currency] as const);
   return joinWithY(lista.map(([n, c]) => formatPriceAmount(n, c as PriceCurrency)));
 }
@@ -346,7 +348,7 @@ export function TablaDeCuotas({ filas }: { filas: InstallmentRowStatus[] }) {
         // «y» is glued to the amount after it, so when the pill has to break it breaks after
         // «Falta» or before «y €7,80», never inside an amount: «Falta $1,50» / «y €7,80».
         const falta = joinWithY(
-          f.parts.filter((p) => p.missing > 0.005).map((p) => formatPriceAmount(p.missing, p.currency as PriceCurrency)),
+          f.parts.filter((p) => p.missing > moneyTolerance(p.currency)).map((p) => formatPriceAmount(p.missing, p.currency as PriceCurrency)),
         ).replace(/ y /g, " y ");
         return (
           <div key={f.dueDate} className="flex items-center gap-2 text-xs">

@@ -9,8 +9,9 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { dibujarResumenDeVenta } from "@/lib/sales/resumen-imagen";
-import { formatBs } from "@/lib/exchange-rate/format";
+import { formatBs, formatBsDeLaVenta } from "@/lib/exchange-rate/format";
 import { formatCantidad } from "@/lib/products/cantidad";
+import { moneyTolerance } from "@/lib/money/decimals";
 import { formatPriceAmount, priceIn, type BolivarRates } from "@/lib/products/price";
 import type { BloqueDelResumen, CompradorDelResumen } from "@/app/(app)/ventas/actions";
 import { PromoChip, PromoPrice } from "@/components/public/promo-price";
@@ -194,7 +195,8 @@ export function VentaResumen({
 
 function TarjetaDeMoneda({ bloque, rates }: { bloque: BloqueDelResumen; rates: BolivarRates | null }) {
   const nombre = NOMBRE_MONEDA[bloque.currency] ?? bloque.currency;
-  const hayDeuda = bloque.debe > 0.005;
+  // Half a unit of the block's currency: $0,0005 since the owner's decision of 2026-12-17.
+  const hayDeuda = bloque.debe > moneyTolerance(bloque.currency);
   const totalDeuda = bloque.debe + (bloque.deudaAntigua ?? 0);
   const enBs =
     rates && hayDeuda
@@ -235,6 +237,10 @@ function TarjetaDeMoneda({ bloque, rates }: { bloque: BloqueDelResumen; rates: B
                     {formatPriceAmount(l.total, bloque.currency)}
                   </PromoPrice>
                 </span>
+                {/* Typed in bolívares (migration 271): as typed, without «hoy». */}
+                {l.entryBs != null ? (
+                  <span className="block text-xs text-muted-foreground">{formatBs(l.entryBs)}</span>
+                ) : null}
               </td>
             </tr>
           ))}
@@ -244,6 +250,7 @@ function TarjetaDeMoneda({ bloque, rates }: { bloque: BloqueDelResumen; rates: B
       <Fila
         etiqueta={`Total en ${nombre}`}
         valor={formatPriceAmount(bloque.total, bloque.currency)}
+        bolivares={bloque.totalBs ? formatBsDeLaVenta(bloque.totalBs) : null}
       />
 
       {bloque.cobrado > 0 ? (
@@ -255,10 +262,11 @@ function TarjetaDeMoneda({ bloque, rates }: { bloque: BloqueDelResumen; rates: B
           // el cliente la mira.
           etiqueta={hayDeuda ? `Abonó en ${nombre}` : "Pago de contado"}
           valor={formatPriceAmount(bloque.cobrado, bloque.currency)}
+          bolivares={bloque.cobradoBs ? formatBsDeLaVenta(bloque.cobradoBs) : null}
         />
       ) : null}
 
-      {bloque.saldoUsado > 0.005 ? (
+      {bloque.saldoUsado > moneyTolerance(bloque.currency) ? (
         <Fila etiqueta="Saldo a favor" valor={formatPriceAmount(bloque.saldoUsado, bloque.currency)} />
       ) : null}
 
@@ -301,11 +309,17 @@ function TarjetaDeMoneda({ bloque, rates }: { bloque: BloqueDelResumen; rates: B
 
 // Cada total del frame va en su propia franja, separada por una línea que
 // cruza la tarjeta entera.
-function Fila({ etiqueta, valor }: { etiqueta: string; valor: string }) {
+//
+// `bolivares`, under the figure, since 2026-12-17: the total's equivalence «al día de la
+// venta», or the bolívares as typed (owner's request; see `totalBs` in the summary).
+function Fila({ etiqueta, valor, bolivares }: { etiqueta: string; valor: string; bolivares?: string | null }) {
   return (
-    <div className="flex items-center justify-between gap-1 border-t py-3 text-xs">
+    <div className="flex items-start justify-between gap-1 border-t py-3 text-xs">
       <span>{etiqueta}</span>
-      <span className="tabular-nums">{valor}</span>
+      <span className="flex flex-col items-end gap-1">
+        <span className="tabular-nums">{valor}</span>
+        {bolivares ? <span className="tabular-nums text-muted-foreground">{bolivares}</span> : null}
+      </span>
     </div>
   );
 }
@@ -346,19 +360,25 @@ function textoDelResumen(
           // CT-184: WhatsApp's `~struck~` and the % (frame 26, approved 2026-11-28).
           (l.promoPercent && l.listTotal != null
             ? ` ~${formatPriceAmount(l.listTotal, b.currency)}~ (−${String(l.promoPercent).replace(".", ",")}%)`
-            : ""),
+            : "") +
+          // Typed in bolívares (migration 271): the figure as typed.
+          (l.entryBs != null ? ` (${formatBs(l.entryBs)})` : ""),
       );
     }
-    lineas.push(`Total en ${nombre}: ${formatPriceAmount(b.total, b.currency)}`);
+    lineas.push(
+      `Total en ${nombre}: ${formatPriceAmount(b.total, b.currency)}` +
+        (b.totalBs ? ` (${formatBsDeLaVenta(b.totalBs)})` : ""),
+    );
     if (b.cobrado > 0) {
       lineas.push(
-        `${b.debe > 0.005 ? `Abonó en ${nombre}` : "Pago de contado"}: ${formatPriceAmount(b.cobrado, b.currency)}`,
+        `${b.debe > moneyTolerance(b.currency) ? `Abonó en ${nombre}` : "Pago de contado"}: ${formatPriceAmount(b.cobrado, b.currency)}` +
+          (b.cobradoBs ? ` (${formatBsDeLaVenta(b.cobradoBs)})` : ""),
       );
     }
-    if (b.saldoUsado > 0.005) {
+    if (b.saldoUsado > moneyTolerance(b.currency)) {
       lineas.push(`Saldo a favor: ${formatPriceAmount(b.saldoUsado, b.currency)}`);
     }
-    if (b.debe > 0.005) {
+    if (b.debe > moneyTolerance(b.currency)) {
       lineas.push(`Debe (esta venta): ${formatPriceAmount(b.debe, b.currency)}`);
       if (b.deudaAntigua != null) {
         lineas.push(`Deuda antigua: ${formatPriceAmount(b.deudaAntigua, b.currency)}`);

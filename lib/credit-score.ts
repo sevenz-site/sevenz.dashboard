@@ -5,6 +5,7 @@ import {
   type LedgerCurrency,
   type Movement,
 } from "@/lib/types";
+import { roundMoney } from "@/lib/money/decimals";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -72,7 +73,10 @@ export type ChargeLedgerEntry = {
   closedByReturn?: boolean;
 };
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
+// At the ledger currency's precision, as the database stores it: three decimals in dollars and
+// euros since the owner's decision of 2026-12-17, two in pesos (`currency` null). Each walk below
+// stays inside one ledger, so the currency of the row at hand is the ledger's.
+const roundIn = (n: number, currency: string | null) => roundMoney(n, currency);
 
 // One ledger per currency, with NULL as a ledger of its own.
 //
@@ -179,7 +183,7 @@ export function buildChargeLedger(movements: MovementInput[]): ChargeLedgerEntry
       if (m.applies_to_movement_id) {
         const destino = charges.find((c) => c.movementId === m.applies_to_movement_id);
         if (destino) {
-          destino.remaining = round2(Math.max(destino.remaining - m.amount, 0));
+          destino.remaining = roundIn(Math.max(destino.remaining - m.amount, 0), m.currency);
           // Only the FIRST time it reaches zero. A later directed payment onto
           // an already-settled fiado must not move its close date forward and
           // turn a punctual payment into a late one.
@@ -201,8 +205,8 @@ export function buildChargeLedger(movements: MovementInput[]): ChargeLedgerEntry
         if (resto <= 0) break;
         if (charge.remaining <= 0) continue;
         const aplicado = Math.min(charge.remaining, resto);
-        charge.remaining = round2(charge.remaining - aplicado);
-        resto = round2(resto - aplicado);
+        charge.remaining = roundIn(charge.remaining - aplicado, m.currency);
+        resto = roundIn(resto - aplicado, m.currency);
         if (charge.remaining <= 0 && charge.closedAt === null) {
           charge.closedAt = m.created_at;
           charge.closedByReturn = m.type === "return";

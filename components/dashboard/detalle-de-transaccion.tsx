@@ -24,6 +24,7 @@ import { formatLedgerAmount, type LedgerDisplay } from "@/lib/exchange-rate/move
 import type { SaleLineRow } from "@/lib/sale-lines";
 import type { ReturnMenuContext } from "@/components/dashboard/producto-mas-menu";
 import { estadosDelFiado, pagadoDelFiado } from "@/lib/estado-del-plazo";
+import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 import type { LedgerCurrency, MovementCurrencyCode, MovementType } from "@/lib/types";
 
 // EL CUERPO DEL DETALLE DE UNA TRANSACCIÓN — frames `1465:18349` (abono) y
@@ -306,6 +307,9 @@ export function DetalleDeTransaccion({
           cuotaDays: fiadoAplicado.cuotaDays ?? null,
           amount: fiadoAplicado.amount,
           abonos: [{ fecha: createdAt, amount }],
+          // A directed abono lives in its fiado's book, so this movement's currency is the
+          // fiado's: three decimals in dollars and euros (owner's decision of 2026-12-17).
+          currency,
         }).abonos[0] ?? null)
       : null;
 
@@ -324,7 +328,7 @@ export function DetalleDeTransaccion({
         // FROM AN ABONO, THE FIADO IT PAID, AS IT STANDS TODAY. Until 2026-11-22 this was zero
         // and the table drew every cuota unpaid, so an abono that settled cuota 1 showed it
         // «Vencida». `pending` comes with `fiadoAplicado` on both sides (owner and client).
-        pagado: pagadoDelFiado(fiadoAplicado.amount, fiadoAplicado.pending),
+        pagado: pagadoDelFiado(fiadoAplicado.amount, fiadoAplicado.pending, currency),
       }
     : {
         plazoDias,
@@ -338,7 +342,7 @@ export function DetalleDeTransaccion({
         // falls back to the directed payments, the best this screen can say.
         pagado:
           pendienteDelFiado != null
-            ? pagadoDelFiado(amount, pendienteDelFiado)
+            ? pagadoDelFiado(amount, pendienteDelFiado, currency)
             : (abonosRecibidos ?? []).reduce((suma, a) => suma + a.amount, 0),
       };
 
@@ -384,6 +388,7 @@ export function DetalleDeTransaccion({
           // WITHOUT the payment at the sale in front, since 2026-11-22: it pays no cuota (see
           // `pagadoDelFiado`), and putting it first pushed every abono's chip one cuota later.
           abonos: abonosEnOrden.map((a) => ({ fecha: a.fecha, amount: a.amount })),
+          currency,
         }).abonos
       : [];
 
@@ -548,7 +553,7 @@ export function DetalleDeTransaccion({
                 cifra={t.primary}
                 bolivares={t.secondary ? conHoy(t.secondary) : null}
                 moneda={currency}
-                tono={pendienteDelFiado > 0.005 ? "debe" : "neutro"}
+                tono={pendienteDelFiado > moneyTolerance(currency) ? "debe" : "neutro"}
               />
             );
           })()
@@ -655,7 +660,7 @@ export function DetalleDeTransaccion({
                   amount: abonoInicial ?? 0,
                   descripcion: null,
                   tasaSellada:
-                    (abonoInicial ?? 0) > 0.005
+                    (abonoInicial ?? 0) > moneyTolerance(currency)
                       ? exchangeRateUsed
                       : currency != null
                         ? 0
@@ -709,7 +714,8 @@ export function DetalleDeTransaccion({
                 // orden en que hay que ir restando.
                 let queda = amount ?? 0;
                 for (const a of abonosEnOrden) {
-                  queda = Math.round((queda - a.amount) * 100) / 100;
+                  // At the book's precision (three decimals in dollars and euros, 2026-12-17).
+                  queda = roundMoney(queda - a.amount, currency);
                   porAbono.set(a.movementId, queda);
                 }
                 return abonosEnOrden.map((a, i) => (
@@ -882,6 +888,7 @@ export function DetalleDeTransaccion({
             copia de algo que ya está escrito tres veces de acuerdo. */}
         <CuotasTable
             sinFilaDeCuotas
+            currency={currency ?? null}
             createdAt={acuerdo.desde}
             plazoDias={acuerdo.plazoDias}
             cuotas={acuerdo.cuotas ?? 1}
