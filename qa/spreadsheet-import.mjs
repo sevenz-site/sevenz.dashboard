@@ -107,6 +107,8 @@ check("5b. el costo en bolívares sí se queda en bolívares", bs.cost === 500 &
 const mezcla = csv("Producto;Precio\nA uno;$5\nB dos;€6\nC tres;$7\n");
 check("5c. cada celda manda sobre su columna", mezcla.m.priceCurrency === "USD" && mezcla.products[1].priceCurrency === "EUR", mezcla.products);
 const co = csv("Producto;Precio\nArepa;$ 3.500\nPan;$ 12.000,50\n", "COP");
+const miles = csv("Articulo;Valor;Costo\nBujía;$ 14.900;$ 9.800\nFiltro;$ 38,000;$ 27,500\n", "COP").products;
+check("5d2. en pesos, punto o coma antes de tres cifras son miles, y no pide revisar", miles[0].price === 14900 && miles[0].cost === 9800 && miles[1].price === 38000 && miles[1].cost === 27500 && miles.every((x) => x.notes.length === 0), miles);
 check("5d. en Colombia «$» son pesos", co.products[0].priceCurrency === "COP" && co.products[0].price === 3500, co.products[0]);
 const ultimo = csv("Producto;Costo\nPan;5\n", "USD", "EUR");
 check("5e. sin moneda a la vista, el costo usa la del último producto", ultimo.m.costCurrency === "EUR", ultimo.m);

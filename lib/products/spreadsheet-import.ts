@@ -238,7 +238,7 @@ export function decimalStyle(cells: readonly SheetCell[]): DecimalStyle {
   return comma > dot ? "comma" : "dot";
 }
 
-export function readNumber(c: SheetCell | undefined, style: DecimalStyle): { value: number | null; guessed: boolean; unreadable: boolean } {
+export function readNumber(c: SheetCell | undefined, style: DecimalStyle, pesos = false): { value: number | null; guessed: boolean; unreadable: boolean } {
   const none = { value: null, guessed: false, unreadable: false };
   if (!c || c.value == null) return none;
   // Four decimals is what the columns keep; the rest is a formula's tail (1.2000000000000002).
@@ -262,6 +262,10 @@ export function readNumber(c: SheetCell | undefined, style: DecimalStyle): { val
     if (behind !== 3) decimal = sep;
     else if (style === "comma") decimal = sep === "," ? "," : null;
     else if (style === "dot") decimal = sep === "." ? "." : null;
+    // PESOS ARE NOT WRITTEN WITH THREE DECIMALS: «$ 27.500» and «$ 27,500» are both twenty-seven
+    // thousand. It is not a guess, so the row does not ask for a review: a Colombian list asked for
+    // one on every row (2026-12-18).
+    else if (pesos) decimal = null;
     else {
       // As Venezuela writes it: the comma is the decimal, the dot the thousands.
       decimal = sep === "," ? "," : null;
@@ -350,7 +354,7 @@ export function readRows(
       const cell = index < 0 ? undefined : row[index];
       const shown = cellCurrency(cell, home);
       const currency = shown ?? fallback;
-      const r = readNumber(cell, st);
+      const r = readNumber(cell, st, currency === "COP");
       if (r.unreadable) notes.push(`No entendimos ${what}: «${text(cell).slice(0, 40)}».`);
       if (r.value == null || r.value === 0) return { amount: null, currency };
       if (r.value < 0 || r.value >= MAX_MONEY) {
