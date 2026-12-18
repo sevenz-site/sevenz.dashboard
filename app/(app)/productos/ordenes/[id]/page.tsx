@@ -1,3 +1,4 @@
+import { moneyTolerance } from "@/lib/money/decimals";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { notFound } from "next/navigation";
@@ -545,7 +546,7 @@ export default async function OrdenPage({
                         request of 2026-11-28, with the capture of this card: the lines
                         carried the discount and the total did not). */}
                     <PromoPrice
-                      before={t.listAmount > t.amount + 0.005 ? formatPriceAmount(t.listAmount, moneda) : null}
+                      before={t.listAmount > t.amount + moneyTolerance(moneda) ? formatPriceAmount(t.listAmount, moneda) : null}
                       beforeClassName="text-sm"
                     >
                       <span className="text-2xl font-semibold text-money-in tabular-nums">

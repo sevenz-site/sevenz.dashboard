@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { ScanBarcode } from "lucide-react";
 import { toast } from "sonner";
-import { CameraFeed, scanFeedback, type CameraStatus, type Torch } from "@/components/barcode/camera-feed";
-import { TorchButton } from "@/components/barcode/torch-button";
+import { scanFeedback } from "@/components/barcode/camera-feed";
+import { CameraOverlay } from "@/components/barcode/camera-overlay";
+import { cn } from "@/lib/utils";
 import { useBarcodeScanner } from "@/components/barcode/scanner-provider";
 import { productoPorCodigo } from "@/app/(app)/productos/actions";
 import { monedasDelNegocio, productoParaVentaPorId } from "@/app/(app)/ventas/actions";
@@ -24,7 +25,15 @@ const QuickProductSheet = dynamic(
 // flow, approved by the owner on 2026-11-23, with his «Apruebo» to «cada escaneo suma una
 // unidad al carrito, sin preguntar; un código desconocido abre la creación rápida y vuelve».
 //
-// TWO DOORS, ONE PATH. The camera strip (opened with «Escanear productos») and the gun
+// FULL SCREEN SINCE 2026-12-17 (owner: «Todos los botones para abrir el scaner abrirán el scaner
+// en pantalla completa», frame `2703:22643`). Until then the sale's camera was a 200px strip at
+// the top of the cart. It is now the same `CameraOverlay` Home and the orders use, in its
+// continuous mode: it STAYS OPEN after each read, saying what the read did («Aceite vegetal 1 L ·
+// ahora 1»), so a counter of products is scanned without reopening it, and its ✕ leaves the
+// shopkeeper on the cart (owner's answer of 2026-12-17, option a). The strip's flashlight, its
+// «aleja el teléfono» hint and its message for a refused camera are the overlay's own.
+//
+// TWO DOORS, ONE PATH. The camera (opened with «Escanear productos») and the gun
 // (through the scanner provider, which hands every code to the sale while it is mounted)
 // both end in `leer`.
 //
@@ -45,7 +54,10 @@ export function SaleScanner({
   monedas,
   onLinea,
   onIrAlCarrito,
+  fabClassName,
 }: {
+  /** The floating button's `bottom`, clear of the bar the step has under it. */
+  fabClassName?: string;
   // Steps 1 and 2: where a code may still change the cart.
   cartOpen: boolean;
   /** What a code read while the cart is closed answers. A sale with no product has no cart. */
@@ -59,8 +71,6 @@ export function SaleScanner({
   const router = useRouter();
   const { enabled, registerSaleHandler } = useBarcodeScanner();
   const [camera, setCamera] = useState(false);
-  const [status, setStatus] = useState<CameraStatus>("starting");
-  const [torch, setTorch] = useState<Torch | null>(null);
   const [ultimo, setUltimo] = useState<string | null>(null);
   const [creando, setCreando] = useState<string | null>(null);
   const known = useRef(new Map<string, string>());
@@ -155,74 +165,41 @@ export function SaleScanner({
 
   return (
     <>
-      {cartOpen ? (
-        camera ? (
-          <div className="relative h-[200px] w-full overflow-hidden rounded-xl bg-neutral-900">
-            {status === "denied" || status === "unavailable" || status === "failed" ? (
-              <p className="flex h-full items-center justify-center px-6 text-center text-sm text-white">
-                Sevenz no puede usar la cámara. Dale permiso en los ajustes de tu navegador.
-              </p>
-            ) : (
-              <>
-                <CameraFeed
-                  onCode={(code) => {
-                    scanFeedback();
-                    void leer(code, "camera");
-                  }}
-                  onStatus={setStatus}
-                  onTorch={setTorch}
-                  className="absolute inset-0 size-full object-cover"
-                />
-                <div className="pointer-events-none absolute top-1/2 left-1/2 h-[110px] w-[220px] -translate-x-1/2 -translate-y-1/2">
-                  <span className="absolute top-0 left-0 size-6 rounded-tl-xl border-t-4 border-l-4 border-white" />
-                  <span className="absolute top-0 right-0 size-6 rounded-tr-xl border-t-4 border-r-4 border-white" />
-                  <span className="absolute bottom-0 left-0 size-6 rounded-bl-xl border-b-4 border-l-4 border-white" />
-                  <span className="absolute right-0 bottom-0 size-6 rounded-br-xl border-r-4 border-b-4 border-white" />
-                  <span className="absolute top-1/2 right-4 left-4 h-0.5 bg-red-500" />
-                </div>
-                {status === "scanning" ? (
-                  <p className="pointer-events-none absolute inset-x-3 bottom-2 text-center text-xs text-white [text-shadow:0_1px_3px_rgb(0_0_0/0.9)]">
-                    Aleja el teléfono un palmo para que enfoque.
-                  </p>
-                ) : null}
-              </>
-            )}
-            {/* «CERRAR CÁMARA» ON THE LEFT, THE FLASHLIGHT ON THE RIGHT (owner's request of
-                2026-12-11: «Intercambiar botones de linterna y "Cerrar cámara", linterna a la derecha
-                y cerrar cámara a la izquierda»). The full-screen scanner (`camera-overlay.tsx`)
-                already had its flashlight on the right, so the two now agree. */}
-            <button
-              type="button"
-              onClick={() => setCamera(false)}
-              className="absolute top-2.5 left-2.5 rounded-full bg-black/55 px-3 py-1.5 text-sm font-medium text-white"
-            >
-              Cerrar cámara
-            </button>
-            <TorchButton torch={torch} className="absolute top-1.5 right-2.5" />
-          </div>
-        ) : (
-          // A FLOATING BUTTON ON THE RIGHT, steps 1 and 2 (owner's request of 2026-11-23,
-          // «debe ser botón flotante a la derecha para que siempre se vea cuando se hace
-          // scroll down»). It replaced a full-width button at the top that scrolled away
-          // with the product grid. Phone only: on the web the gun scans and there is no
-          // camera button (owner's decision of the same day). From step 1 it goes to the
-          // cart and opens the camera there, at the top, where frame 10 draws it.
-          <button
-            type="button"
-            aria-label="Escanear productos"
-            onClick={() => {
-              onIrAlCarrito();
-              setCamera(true);
-              window.scrollTo({ top: 0, behavior: "smooth" });
-            }}
-            className="fixed right-4 bottom-[calc(env(safe-area-inset-bottom)+6.5rem)] z-40 flex size-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-colors active:bg-primary/90 focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none md:hidden"
-          >
-            <ScanBarcode className="size-6" aria-hidden="true" />
-          </button>
-        )
+      {/* MOUNTED ONLY WHILE OPEN: a camera overlay left mounted is a camera left on. */}
+      {cartOpen && camera ? (
+        <CameraOverlay
+          onCode={(code) => void leer(code, "camera")}
+          onClose={() => {
+            setCamera(false);
+            // ON THE CART, as the owner chose; with nothing scanned there is no cart to show, and
+            // the shopkeeper stays where he opened it.
+            if (lineasRef.current.length > 0) onIrAlCarrito();
+          }}
+          aviso={ultimo}
+        />
       ) : null}
 
-      {ultimo ? (
+      {cartOpen && !camera ? (
+        // A FLOATING BUTTON ON THE RIGHT, steps 1 and 2 (owner's request of 2026-11-23,
+        // «debe ser botón flotante a la derecha para que siempre se vea cuando se hace
+        // scroll down»). It replaced a full-width button at the top that scrolled away
+        // with the product grid. Phone only: on the web the gun scans and there is no
+        // camera button (owner's decision of the same day, confirmed on 2026-12-17).
+        <button
+          type="button"
+          aria-label="Escanear productos"
+          onClick={() => setCamera(true)}
+          className={cn(
+            "fixed right-4 bottom-[calc(env(safe-area-inset-bottom)+6.5rem)] z-40 flex size-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-colors active:bg-primary/90 focus-visible:ring-3 focus-visible:ring-ring focus-visible:outline-none md:hidden",
+            fabClassName,
+          )}
+        >
+          <ScanBarcode className="size-6" aria-hidden="true" />
+        </button>
+      ) : null}
+
+      {/* THE GUN'S «· AHORA 3». With the camera open the overlay says it over the picture. */}
+      {ultimo && !camera ? (
         <div
           role="status"
           // Above the floating scan button, so a long product name never runs under it.

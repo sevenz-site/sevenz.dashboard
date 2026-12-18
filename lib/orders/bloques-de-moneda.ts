@@ -243,7 +243,7 @@ export function totalesDelBloque(
       }),
     });
   }
-  const t = totalesDeLasPartes(porLinea.flatMap((x) => x.partes));
+  const t = totalesDeLasPartes(porLinea.flatMap((x) => x.partes), moneda);
   return { ...t, aviso: avisoDeLasPartes(porLinea) };
 }
 

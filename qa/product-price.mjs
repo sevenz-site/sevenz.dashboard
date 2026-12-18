@@ -32,6 +32,7 @@ import {
   marginFromPrice,
   priceFromCost,
   parseAmount,
+  parseMoneyInput,
   formatAmountForInput,
   formatAmountWhileTyping,
   VE_PRICE_CURRENCIES,
@@ -62,7 +63,7 @@ check(
 // $12 × 160 = Bs 1.920. Entre 180 = €10,67.
 const enEur = priceIn("EUR", BASE, TASAS);
 const enVes = priceIn("VES", BASE, TASAS);
-check("2a. a euros: 12 × 160 ÷ 180 = 10,67", enEur.amount === 10.67, String(enEur.amount));
+check("2a. a euros: 12 × 160 ÷ 180 = 10,667 (tres decimales desde el 2026-12-17)", enEur.amount === 10.667, String(enEur.amount));
 check("2b. a bolívares: 12 × 160 = 1.920", enVes.amount === 1920, String(enVes.amount));
 check(
   "2d. las dos salen marcadas como calculadas",
@@ -305,10 +306,15 @@ check(
 );
 
 const IDA_Y_VUELTA_MILES = [5760.4761, 1234567, 999, 12000, 1125, 1.125, 0.5, 11.5, 1234.56];
+// A grouped field is read with `parseMoneyInput` (the comma is the decimal), never `parseAmount`.
+// Since 2026-12-17 dollars and euros carry three decimals, so the grouped writer no longer pads
+// «1,125» to «1,1250» and this round trip goes through the reader the app actually uses.
 for (const n of IDA_Y_VUELTA_MILES) {
   const escrito = formatAmountForInput(n, MILES);
-  check(`8e. ${n} → "${escrito}" → ${parseAmount(escrito)}`, parseAmount(escrito) === n);
+  check(`8e. ${n} → "${escrito}" → ${parseMoneyInput(escrito)}`, parseMoneyInput(escrito) === n);
 }
+check("8e2. $1,125 en un campo agrupado se escribe «1,125», sin un cuarto cero", formatAmountForInput(1.125, MILES) === "1,125");
+check("8e3. y «1,125» tecleado en un precio es $1,125, no 1125", parseMoneyInput("1,125") === 1.125 && parseMoneyInput("1.125,5") === 1125.5);
 
 // ── 8f. AGRUPAR MIENTRAS SE TECLEA ────────────────────────────────────────
 //
@@ -406,6 +412,14 @@ check(
 );
 
 // ── PEGAR ──────────────────────────────────────────────────────────────
+// A lone comma pasted whole is the field's decimal mark (2026-12-17): «10,125» is $10,125 now that
+// dollars carry three decimals, not ten thousand. With both marks the order still decides.
+const pega = (t) => formatAmountWhileTyping(t, "", t.length, 3).texto;
+check("8p1. pegar «10,125» deja 10,125 y no 10.125", pega("10,125") === "10,125", pega("10,125"));
+check("8p2. pegar «1234,567» deja 1.234,567", pega("1234,567") === "1.234,567", pega("1234,567"));
+check("8p3. pegar «1.234,56» y «1,234.56» sigue leyendo el orden", pega("1.234,56") === "1.234,56" && pega("1,234.56") === "1.234,56", `${pega("1.234,56")} | ${pega("1,234.56")}`);
+check("8p4. pegar «1250.50» sigue siendo 1.250,5", pega("1250.50") === "1.250,5", pega("1250.50"));
+
 const pegado = formatAmountWhileTyping("5760.4761499999", "", 15);
 check(
   `8f. pegar 5760.4761499999 → "${pegado.texto}"`,

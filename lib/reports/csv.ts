@@ -26,6 +26,8 @@
 //    el fichero se abre en la máquina de otra persona.
 // ═══════════════════════════════════════════════════════════════════════
 
+import { moneyDecimals, roundMoney } from "@/lib/money/decimals";
+
 const BOM = "﻿";
 const EOL = "\r\n";
 const SEP = ";";
@@ -52,8 +54,8 @@ export function fila(celdas: Array<string | number | null | undefined>): string 
 }
 
 /**
- * Un importe para la columna de dinero: dos decimales y COMA, sin separador
- * de miles.
+ * Un importe para la columna de dinero: los decimales de su moneda y COMA, sin
+ * separador de miles.
  *
  * SIN SEPARADOR DE MILES A PROPÓSITO. `1.234,50` es lo correcto en español y
  * es exactamente lo que Excel NO reconoce como número cuando el punto es
@@ -61,7 +63,18 @@ export function fila(celdas: Array<string | number | null | undefined>): string 
  * texto y la suma de la columna da cero. `1234,50` lo lee bien en es-VE y en
  * es-CO, que es donde se va a abrir.
  */
-export function importe(n: number): string {
+// THE CURRENCY'S OWN DECIMALS: three for USD and EUR, two for pesos (`null` or "COP"), four for
+// bolívares. Owner's decision of 2026-12-17, «Igual en todo»: the exported file shows what the
+// app shows. Rounded with `roundMoney` first, because `toFixed` alone works on the binary value
+// and writes 1.0005 as "1,000". The currency is required so a new export cannot fall back to
+// two decimals by forgetting it; a figure that is not money (a %) goes through `decimal`.
+export function importe(n: number, currency: string | null): string {
+  const d = moneyDecimals(currency);
+  return roundMoney(n, currency).toFixed(d).replace(".", ",");
+}
+
+/** A number that is not money (a margin %), with two decimals and COMMA, as before. */
+export function decimal(n: number): string {
   return n.toFixed(2).replace(".", ",");
 }
 

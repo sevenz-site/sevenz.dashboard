@@ -1,5 +1,6 @@
 "use client";
 
+import { moneyTolerance, moneyDecimals } from "@/lib/money/decimals";
 import { track } from "@/lib/mixpanel";
 import { conHoy } from "@/lib/exchange-rate/format";
 import { newFlowId } from "@/lib/analytics/flow-client";
@@ -27,6 +28,7 @@ import {
   formatPriceAmount,
   marginFromPrice,
   parseAmount,
+  parseMoneyInput,
   parseTypedAmount,
   priceFromCost,
   priceIn,
@@ -74,6 +76,16 @@ import { DescriptionField } from "@/components/dashboard/description-field";
 import { DescriptionText } from "@/components/description-text";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { StickyActions } from "@/components/dashboard/sticky-actions";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 const DEFAULT_MARGIN: Record<PriceTier, string> = { retail: "30", wholesale: "15" };
 
@@ -183,6 +195,9 @@ export function ProductoFlujo({
   const router = useRouter();
   const [saving, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  // THE TIER WHOSE PRICE WAS MISSING when «Continuar» was tapped: its price fields go red with
+  // the notice, and both clear as soon as a price is typed (owner's request of 2026-12-17).
+  const [faltaPrecio, setFaltaPrecio] = useState<PriceTier | null>(null);
 
   // BARCODES (CT-182), only when the business works with them (frame 13 of the scanner
   // flow, approved 2026-11-23). Editing, the product's codes are read first; until they
@@ -257,6 +272,83 @@ export function ProductoFlujo({
   // puertas --el botón flotante y el del estado vacío--.
   const salir = () => router.push("/productos");
 
+  // ── THE PHONE'S BACK BUTTON GOES BACK ONE STEP, AND STAYS IN THE FLOW ───────────────────────
+  //
+  // Owner's request of 2026-12-13: «Al seleccionar el botón nativo del widget "<" atrás, el botón
+  // saca al usuario del flujo, está mal, lo que debería pasar es devolver al usuario al paso
+  // anterior». The rule «VOLVER … NUNCA SACA DE UN FLUJO A MEDIAS» (CLAUDE.md, 2026-12-11) already
+  // said so; this screen was built before it. The steps live in `useState`, so the browser held
+  // ONE entry for the whole flow and its back button left the page with everything typed.
+  //
+  // Same mechanism as the sale (`nueva-venta.tsx`): every step moved FORWARD to pushes a history
+  // entry with no URL, and the back button pops it. A move BACK made inside the flow (the arrow,
+  // «Editar» on 4/4, the repeated-name and below-cost dialogs) rewinds to the entry it already
+  // has instead of pushing, so one tap is always one step. Entries left by an earlier flow are
+  // skipped, so going back after saving does not land on taps that do nothing.
+  const pila = useRef<(1 | 2 | 3 | 4)[]>([]);
+  const indice = useRef(0);
+  useEffect(() => {
+    const actual = pila.current[indice.current];
+    if (actual == null) {
+      pila.current = [paso];
+      indice.current = 0;
+      window.history.replaceState({ ...window.history.state, sevenzProducto: { flujo, i: 0 } }, "");
+      return;
+    }
+    if (actual === paso) return;
+    const atras = pila.current.lastIndexOf(paso, indice.current - 1);
+    if (atras >= 0) {
+      window.history.go(atras - indice.current);
+      indice.current = atras;
+      return;
+    }
+    pila.current = [...pila.current.slice(0, indice.current + 1), paso];
+    indice.current += 1;
+    window.history.pushState({ sevenzProducto: { flujo, i: indice.current } }, "");
+    // Only when the step changes; `flujo` never changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paso]);
+  useEffect(() => {
+    function alRetroceder(e: PopStateEvent) {
+      const marca = (e.state as { sevenzProducto?: { flujo: string; i: number } } | null)?.sevenzProducto;
+      if (!marca) return;
+      if (marca.flujo !== flujo) {
+        window.history.back();
+        return;
+      }
+      const destino = pila.current[marca.i];
+      if (destino == null) return;
+      indice.current = marca.i;
+      setError(null);
+      setPaso(destino);
+    }
+    window.addEventListener("popstate", alRetroceder);
+    return () => window.removeEventListener("popstate", alRetroceder);
+  }, [flujo]);
+
+  // ── «CANCELAR» LEAVES THE FLOW, AFTER ASKING ────────────────────────────────────────────────
+  //
+  // Owner's request of 2026-12-13: «En los 4/4 pasos para crear un producto agrega el botón
+  // "Cancelar" con modal de confirmación, mismo patrón para cancelar una venta». On all four
+  // steps (unlike the sale, whose step 1 keeps «Omitir»), and when editing too, since it is the
+  // same screen; there it discards the changes and the product stays as it was.
+  //
+  // IT REWINDS THE WHOLE FLOW to the page it was opened from (the catalogue, the scanner's
+  // «Código nuevo», a product's detail), like the sale. Opened with nothing before it in the
+  // history, there is nowhere to rewind to, so after a moment it goes to the catalogue.
+  //
+  // Not an analytics event of its own: leaving shows in the funnel as the step nobody completed
+  // («Product Step Completed»).
+  const [cancelando, setCancelando] = useState(false);
+  function cancelarFlujo() {
+    setCancelando(false);
+    const ruta = window.location.pathname;
+    window.history.go(-(indice.current + 1));
+    window.setTimeout(() => {
+      if (window.location.pathname === ruta) router.replace("/productos");
+    }, 600);
+  }
+
   // ── «CONTINUAR» VALIDATES ITS OWN SCREEN ─────────────────────────────
   //
   // Owner's instruction on 2026-10-20: *«la validación del nombre debe
@@ -297,12 +389,17 @@ export function ProductoFlujo({
     if (paso === 2) {
       if (ventaRetail && !tienePrecio("retail")) {
         setError("Debes fijar al menos un precio al detal");
+        setFaltaPrecio("retail");
+        document.getElementById("precio_retail")?.focus();
         return;
       }
       if (ventaWholesale && !tienePrecio("wholesale")) {
         setError("Debes fijar al menos un precio al mayor");
+        setFaltaPrecio("wholesale");
+        document.getElementById("precio_wholesale")?.focus();
         return;
       }
+      setFaltaPrecio(null);
     }
     // THE NOTICE CLEARS ON THE WAY FORWARD. Without this, one screen's notice
     // hangs at the foot of the next one — half of what the owner reported.
@@ -582,7 +679,9 @@ export function ProductoFlujo({
   // costo recalcula los dos precios: el formateo tiene que ocurrir ANTES de
   // que `recalcularDesdeCosto` lea el texto, o leería lo que el navegador puso
   // y no lo que queda en pantalla.
-  const { ref: refCosto, onChange: alTeclearCosto } = useGroupedAmount(cost, handleCost);
+  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
+  // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
+  const { ref: refCosto, onChange: alTeclearCosto } = useGroupedAmount(cost, handleCost, moneyDecimals(costCurrency));
 
   function handleCost(next: string) {
     setCost(next);
@@ -897,7 +996,36 @@ export function ProductoFlujo({
         onClick={() => (paso === 1 ? salir() : setPaso((p) => (p - 1) as 1 | 2 | 3))}
         label={paso === 1 ? "Volver al catálogo" : "Volver al paso anterior"}
         soloEnTelefono={false}
+        acciones={
+          <Button
+            type="button"
+            variant="ghost"
+            className="-my-1 -mr-2 h-10"
+            disabled={saving}
+            onClick={() => setCancelando(true)}
+          >
+            Cancelar
+          </Button>
+        }
       />
+      <AlertDialog open={cancelando} onOpenChange={setCancelando}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{editing ? "¿Cancelar los cambios?" : "¿Cancelar este producto?"}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {editing
+                ? "Se pierde lo que cambiaste. El producto queda como estaba."
+                : "Se pierde lo que escribiste. El producto no se guarda."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{editing ? "Seguir editando" : "Seguir creando"}</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={cancelarFlujo}>
+              {editing ? "Descartar cambios" : "Cancelar producto"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <div className="flex flex-col gap-2">
         {/* «EDITAR» LIVES IN THE HEADER ON 4/4 since 2026-11-12, owner's request with the
@@ -1175,6 +1303,7 @@ export function ProductoFlujo({
               }
               ultimaTecleada={ultimaTecleada.retail}
               onTyped={(c) => setUltimaTecleada((u) => (u.retail === c ? u : { ...u, retail: c }))}
+              sinPrecio={faltaPrecio === "retail" && ventaRetail && !tienePrecio("retail")}
             />
 
             <TierSection
@@ -1201,6 +1330,7 @@ export function ProductoFlujo({
               onTyped={(c) =>
                 setUltimaTecleada((u) => (u.wholesale === c ? u : { ...u, wholesale: c }))
               }
+              sinPrecio={faltaPrecio === "wholesale" && ventaWholesale && !tienePrecio("wholesale")}
               extra={
                 <Stepper
                   id="producto_min_mayor"
@@ -1336,7 +1466,11 @@ export function ProductoFlujo({
         />
       ) : null}
 
-      {error ? <p className="text-sm text-destructive">{error}</p> : null}
+      {/* The missing-price notice goes with its red fields: once that tier has a price, neither
+          shows (2026-12-17). Every other notice stays until the next step, as before. */}
+      {error && !(faltaPrecio && tienePrecio(faltaPrecio)) ? (
+        <p role="alert" className="text-sm text-destructive">{error}</p>
+      ) : null}
 
       {/* ── LOS BOTONES ──────────────────────────────────────────────────
           `StickyActions` y no un pie suelto: es la barra del flujo de
@@ -1564,7 +1698,9 @@ function PublishCheck({
 // mismos números y por la razón de siempre -- la restricción de la base es la
 // garantía, y esto y aquello son la cortesía.
 function excedeTecho(valor: string, techo: number): boolean {
-  const n = parseAmount(valor);
+  // The grouped field's own reader (a comma is the decimal): `parseAmount` read a price of
+  // «1,125» as 1125 and warned about a ceiling nobody was near.
+  const n = parseMoneyInput(valor);
   return n != null && n >= techo;
 }
 
@@ -1732,6 +1868,7 @@ function TierSection({
   onTyped,
   disabled,
   extra,
+  sinPrecio = false,
 }: {
   tier: PriceTier;
   label: string;
@@ -1762,6 +1899,8 @@ function TierSection({
   onTyped: (c: PriceCurrency) => void;
   disabled: boolean;
   extra?: React.ReactNode;
+  // «Continuar» found no price in this tier: its fields are drawn red.
+  sinPrecio?: boolean;
 }) {
   const base = currencies[0];
   const priceNumber = (() => {
@@ -1847,7 +1986,7 @@ function TierSection({
     precioDeLaUltima != null && costUsable && cost != null && rates != null
       ? (MARGIN_PRESETS as readonly number[]).find((m) => {
           const p = priceFromCost(cost, costCurrency, m, deLaUltima, rates);
-          return p != null && Math.abs(p - precioDeLaUltima) < 0.005;
+          return p != null && Math.abs(p - precioDeLaUltima) < moneyTolerance(deLaUltima);
         })
       : undefined;
 
@@ -1949,6 +2088,7 @@ function TierSection({
         onEspejo={onEspejo}
         onTyped={onTyped}
         disabled={disabled}
+        sinPrecio={sinPrecio}
       />
 
       {extra}
@@ -2068,6 +2208,7 @@ function PriceRows({
   onEspejo,
   onTyped,
   disabled,
+  sinPrecio = false,
 }: {
   tier: PriceTier;
   price: string;
@@ -2084,6 +2225,7 @@ function PriceRows({
   // Which currency was typed last, so the margin above can read its price.
   onTyped: (c: PriceCurrency) => void;
   disabled: boolean;
+  sinPrecio?: boolean;
 }) {
   const base = currencies[0];
 
@@ -2098,6 +2240,7 @@ function PriceRows({
         onChange={onPriceChange}
         disabled={disabled}
         inputId={`precio_${tier}`}
+        invalido={sinPrecio}
       />
     );
   }
@@ -2180,6 +2323,7 @@ function PriceRows({
                     : formatAmountForInput(calculado, { miles: true })
             }
             disabled={disabled}
+            invalido={sinPrecio}
             inputId={esBase ? `precio_${tier}` : `precio_${tier}_${currency}`}
             onChange={(next) => {
               onTyped(currency);
@@ -2272,6 +2416,7 @@ function PriceRow({
   onBlur,
   onRemove,
   bolivares,
+  invalido = false,
 }: {
   currency: PriceCurrency;
   label: string;
@@ -2283,6 +2428,8 @@ function PriceRow({
   onBlur?: () => void;
   onRemove?: (() => void) | null;
   bolivares?: string | null;
+  // Red like any required field left empty (DESIGN-SYSTEM.md, required inputs).
+  invalido?: boolean;
 }) {
   // LOS MILES, MIENTRAS SE TECLEA. Una fila, un componente, un hook: este
   // componente se pinta dentro de un `.map` sobre las monedas del escalón, y
@@ -2293,7 +2440,9 @@ function PriceRow({
   // En una fila CALCULADA (`readOnly`) el `onChange` no se dispara nunca, así
   // que el hook no hace nada: lo que la deja agrupada es que quien calcula su
   // valor ya lo escribe con `formatAmountForInput(..., { miles: true })`.
-  const { ref: refPrecio, onChange: alTeclearPrecio } = useGroupedAmount(value, (t) => onChange?.(t));
+  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
+  // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
+  const { ref: refPrecio, onChange: alTeclearPrecio } = useGroupedAmount(value, (t) => onChange?.(t), moneyDecimals(currency));
 
   return (
     <div className="flex flex-col gap-1">
@@ -2318,6 +2467,7 @@ function PriceRow({
             ref={refPrecio}
             onChange={alTeclearPrecio}
             onBlur={onBlur}
+            aria-invalid={invalido || undefined}
             placeholder="00.00"
             className={`h-10 w-32 text-right tabular-nums ${readOnly ? "bg-muted/50" : ""}`}
           />

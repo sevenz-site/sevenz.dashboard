@@ -40,9 +40,10 @@ import { formatBs, formatBsHoy } from "@/lib/exchange-rate/format";
 import { toBs } from "@/lib/exchange-rate/convert";
 import {
   formatPriceAmount,
-  parseAmount,
+  parseMoneyInput,
   type PriceCurrency,
 } from "@/lib/products/price";
+import { moneyTolerance, roundMoney, moneyDecimals } from "@/lib/money/decimals";
 import { useGroupedAmount } from "@/hooks/use-grouped-amount";
 import type { LedgerCurrency, MonedaTecleada } from "@/lib/types";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
@@ -96,6 +97,7 @@ export function AbonoMonto({
   pasoUnico = false,
   enReparto = false,
   sufijoDelOrigen = "",
+  abrirEnBolivares = false,
 }: {
   ownerId: string;
   fiadoId: string;
@@ -119,6 +121,8 @@ export function AbonoMonto({
   // flecha de allí funcionaría hasta el primer reparto y después no. Ver
   // `desde` en `abono-reparto.tsx`.
   sufijoDelOrigen?: string;
+  // The owner's last abono was typed in bolívares (2026-12-17): the amount opens in them.
+  abrirEnBolivares?: boolean;
 }) {
   // THE DIRECTED PAYMENT, from «Pagar» on a fiado. Inside a split this screen saves
   // nothing and belongs to that flow, so it sends nothing. Filed under the owner.
@@ -142,7 +146,9 @@ export function AbonoMonto({
   // guardar sería peor que no ofrecerlos.
   const puedeBolivares = llevaDivisas && rateContext != null;
 
-  const [monedaTecleada, setMonedaTecleada] = useState<MonedaTecleada>(libro ?? "USD");
+  const [monedaTecleada, setMonedaTecleada] = useState<MonedaTecleada>(
+    abrirEnBolivares && puedeBolivares ? "VES" : (libro ?? "USD"),
+  );
   const [monto, setMonto] = useState("");
 
   // ── EL MONTO SE AGRUPA MIENTRAS SE TECLEA ─────────────────────────────
@@ -162,7 +168,9 @@ export function AbonoMonto({
   // agrupación a los campos de dinero que faltaban: estas líneas estaban
   // copiadas en tres pantallas, idénticas, y un diff entre ellas no enseñaba
   // nada. Es la lección de `StickyActions` escrita en CLAUDE.md.
-  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(monto, setMonto);
+  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
+  // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
+  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(monto, setMonto, moneyDecimals(monedaTecleada));
 
   const [usarPrevista, setUsarPrevista] = useState(false);
   // IN A SPLIT, THE DESCRIPTION IS THE SPLIT'S: one bill, one note on every line. This screen
@@ -204,7 +212,9 @@ export function AbonoMonto({
   // `parseAmount` es el lector de dinero del repo y entiende las dos
   // convenciones, los miles y los decimales. Su comentario ya lo decía: dos
   // copias de un lector de dinero son dos oportunidades de arreglar solo una.
-  const escrito = parseAmount(monto) ?? 0;
+  // `parseMoneyInput` since 2026-12-17: with three decimals in dollars and euros, `parseAmount`
+  // would read a typed «12,345» (twelve dollars) as twelve thousand.
+  const escrito = parseMoneyInput(monto) ?? 0;
 
   // La misma tasa que el servidor va a sellar, no una copia: el objeto viene
   // del servidor y la casilla solo elige cuál de las dos usar.
@@ -276,7 +286,7 @@ export function AbonoMonto({
         (s, [id, v]) => (id === fiadoId ? s : s + v),
         0,
       );
-      return Math.max(0, Math.round((b.totalEnLibro - otras) * 100) / 100);
+      return Math.max(0, roundMoney(b.totalEnLibro - otras, moneda));
     },
     () => DESCONOCIDO,
   );
@@ -289,7 +299,7 @@ export function AbonoMonto({
   // mensaje: «lo que debe este fiado» y «lo que queda del abono» se corrigen
   // de formas distintas.
   const topeEnLibro = restanteDelAbono != null ? Math.min(pendiente, restanteDelAbono) : pendiente;
-  const mandaElAbono = restanteDelAbono != null && restanteDelAbono < pendiente - 0.005;
+  const mandaElAbono = restanteDelAbono != null && restanteDelAbono < pendiente - moneyTolerance(moneda);
 
   // EL TOPE, EN LA MONEDA EN QUE SE ESTÁ ESCRIBIENDO. Comparar bolívares
   // tecleados contra una deuda en dólares es un fallo que ya estuvo en
@@ -305,11 +315,13 @@ export function AbonoMonto({
   const topeLegible =
     monedaTecleada === "VES" ? formatBs(topeTecleado ?? 0) : formatPriceAmount(topeEnLibro, moneda);
 
-  const deMas = enElLibro - topeEnLibro > 0.005;
+  // Half a unit of the ledger's currency: 0.0005 in dollars and euros since the owner's
+  // decision of 2026-12-17, or $0,004 over the cap would pass as nothing.
+  const deMas = enElLibro - topeEnLibro > moneyTolerance(moneda);
   // Sin nada que repartir no hay cifra válida que escribir, y decirlo aquí
   // ahorra que el tendero pruebe números hasta rendirse: el abono entero ya
   // está puesto en otras líneas.
-  const abonoAgotado = restanteDelAbono != null && restanteDelAbono <= 0.005;
+  const abonoAgotado = restanteDelAbono != null && restanteDelAbono <= moneyTolerance(moneda);
   const listo = enElLibro > 0 && !deMas && borradorLeido;
 
   // ===========================================================================
@@ -557,7 +569,7 @@ export function AbonoMonto({
 
             SOLO CON UNA CIFRA ESCRITA: «Bs. 0,00» debajo de un campo vacío no
             informa de nada y empuja hacia abajo el aviso del tope. */}
-        {rateContext && libro && (parseAmount(monto) ?? 0) > 0 ? (
+        {rateContext && libro && (parseMoneyInput(monto) ?? 0) > 0 ? (
           monedaTecleada === "VES" ? (
             <MontoARegistrarRow
               bolivares={monto}

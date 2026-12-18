@@ -508,7 +508,7 @@ try {
   const alFinal =
     codigo("components/product-photo.tsx").replace(/\s+/g, "").includes("className={cn(className,PRODUCT_PHOTO_FIT)}") &&
     miniatura.includes("className={cn(className,fitClass)}") &&
-    miniatura.includes('fitClass=fit==="card"?PRODUCT_CARD_FIT:PRODUCT_PHOTO_FIT') &&
+    miniatura.includes('fitClass=fit==="card"?PRODUCT_CARD_FIT:fit==="list"?PRODUCT_LIST_FIT:PRODUCT_PHOTO_FIT') &&
     miniatura.includes('fit="whole"');
   check(
     "8d. toda foto de producto se ve entera fuera de las tarjetas: pasa por ProductPhoto o ProductThumbnail, con object-contain al final",
@@ -516,20 +516,43 @@ try {
     conUrlDeFoto.length ? `la dibujan a mano: ${conUrlDeFoto.join(", ")}` : `ajuste «${ajuste}», al final: ${alFinal}`,
   );
   // The owner's 2026-12-09 decision, «Llena solo en tarjetas» and «Igual en las dos caras»: the
-  // photo fills only the cards of these four grids. A fifth screen passing `fit="card"` would
-  // crop a photo the owner chose to keep whole, so the list is exact, not a minimum.
+  // photo fills only the cards of these grids. A screen passing `fit="card"` that is not one of
+  // them would crop a photo the owner chose to keep whole, so the list is exact, not a minimum.
+  // Three since 2026-12-17: the sale's «1/4 Producto» became a list of rows (frame `2703:22670`)
+  // and its photo moved to `fit="list"`, below.
   const tarjetas = [
     "app/c/[token]/page.tsx",
     "components/dashboard/catalog-table.tsx",
-    "components/dashboard/paso-producto.tsx",
     "components/public/catalog-strip.tsx",
   ];
   const conTarjeta = fuentes.filter((f) => codigo(f).includes('fit="card"')).sort();
   const ajusteTarjeta = codigo("components/product-photo.tsx").match(/PRODUCT_CARD_FIT = "([^"]*)"/)?.[1] ?? "";
   check(
-    "8e. la foto llena el cuadro solo en las tarjetas de las cuatro cuadrículas, en las dos caras",
+    "8e. la foto llena el cuadro solo en las tarjetas de las tres cuadrículas, en las dos caras",
     JSON.stringify(conTarjeta) === JSON.stringify(tarjetas) && /\bobject-cover\b/.test(ajusteTarjeta),
     `con fit="card": ${conTarjeta.join(", ") || "ninguna"} · ajuste «${ajusteTarjeta}»`,
+  );
+  // The owner's 2026-12-13 decision, «Todas las miniaturas» and «Igual en las dos caras»: a
+  // list's small square fills too. Exact, like 8e: a large photo passing `fit="list"` would crop
+  // what must stay whole, and a list that drops it would show bands beside the others.
+  const listas = [
+    "components/barcode/scanner-provider.tsx",
+    "components/dashboard/foto-de-la-linea.tsx",
+    "components/dashboard/nueva-venta.tsx",
+    "components/dashboard/order-product-card.tsx",
+    "components/dashboard/order-product-sheet.tsx",
+    "components/dashboard/paso-producto.tsx",
+    "components/dashboard/promotion-wizard.tsx",
+    "components/dashboard/reportes-aviso-sheet.tsx",
+    "components/dashboard/reportes-productos-sheet.tsx",
+    "components/public/cart-screen.tsx",
+  ];
+  const conLista = fuentes.filter((f) => codigo(f).includes('fit="list"')).sort();
+  const ajusteLista = codigo("components/product-photo.tsx").match(/PRODUCT_LIST_FIT = "([^"]*)"/)?.[1] ?? "";
+  check(
+    "8f. la miniatura de una lista llena su cuadrito, en las dos caras",
+    JSON.stringify(conLista) === JSON.stringify(listas) && /\bobject-cover\b/.test(ajusteLista),
+    `con fit="list": ${conLista.join(", ") || "ninguna"} · ajuste «${ajusteLista}»`,
   );
 
   // ── 7. The cap, through the real server action ───────────────────────────

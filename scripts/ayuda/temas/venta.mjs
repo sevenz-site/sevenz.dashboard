@@ -16,8 +16,8 @@ const HAS_BUTTON = (t) => `[...document.querySelectorAll('button')].some(b=>(b.g
 await go("/dashboard", 4000);
 await shot(S, 1, "Registrar");
 await click("Registrar", { wait: 1200 });
-await shot(S, 2, "Fiado o venta", { scope: DIALOG });
-await click("Fiado o venta", { wait: 2000 });
+await shot(S, 2, "Venta", { scope: DIALOG });
+await click("Venta", { wait: 2000 });
 // A cold route takes its time on the dev server: wait for the products, not for a clock.
 await waitFor(HAS_BUTTON("Ver Harina de maíz 1 kg"));
 await sleep(800);

@@ -12,8 +12,15 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { track } from "@/lib/mixpanel";
-import { subscribePush } from "@/app/(app)/profile/push-actions";
-import { pushCapability, pushOffHere, pushSource, setPushOffHere, subscribeThisDevice } from "@/lib/push/client";
+import { readPushSettings, subscribePush } from "@/app/(app)/profile/push-actions";
+import {
+  currentEndpoint,
+  pushCapability,
+  pushOffHere,
+  pushSource,
+  setPushOffHere,
+  subscribeThisDevice,
+} from "@/lib/push/client";
 import { installSource } from "@/lib/install-source";
 import { useCuentaPausada } from "@/components/dashboard/cuenta-pausada";
 
@@ -77,14 +84,36 @@ export function PushPromptDialog({ otherDialogOpen }: { otherDialogOpen: boolean
       return;
     }
     if (asked) return;
-    if (capability === "default" || capability === "denied" || capability === "granted") {
-      try {
-        window.sessionStorage.setItem(ASKED_KEY, "1");
-      } catch {}
-      const next: Mode = capability === "denied" ? "blocked" : "ask";
-      // Deferred a tick: the answer comes from the browser, read here once after mount.
-      queueMicrotask(() => setMode(next));
-    }
+    if (capability !== "default" && capability !== "denied" && capability !== "granted") return;
+    try {
+      window.sessionStorage.setItem(ASKED_KEY, "1");
+    } catch {}
+
+    // Not cancelled when the effect cleans up, on purpose: the mark above is already set, so a
+    // second run (React runs effects twice in development, and `otherDialogOpen` can change)
+    // returns early, and cancelling this one would leave the opening without the window at all.
+    // Tried on 2026-12-13: with a cancel flag the window never showed in development.
+    void (async () => {
+      // THE OFF-HERE MARK IS A HINT, THE SERVER IS THE ANSWER. Reported by the owner in production
+      // on 2026-12-13, the day v0.19.0 shipped: «la modal ... sigue apareciendo cuando el usuario
+      // regresa al app sin cerrar sesión habiendo seleccionado la opción "Activar"». The mark
+      // set when push is switched off in Mi negocio was only cleared at the very end of
+      // «Activar», after the server saved the device. Anything that cut that short (the app sent
+      // to the background or closed while the save was on its way) could leave the device
+      // switched on and the mark still set, so every opening asked again for something already
+      // done: reproduced in dev that day with the v0.19.0 code, a device on and the mark set. So
+      // before asking, a phone that holds a subscription asks the server whether it is on; if it
+      // is, the mark is stale: it is cleared and nothing is shown.
+      if (capability === "granted") {
+        const endpoint = await currentEndpoint();
+        const settings = endpoint ? await readPushSettings(endpoint) : null;
+        if (settings?.deviceOn) {
+          setPushOffHere(false);
+          return;
+        }
+      }
+      setMode(capability === "denied" ? "blocked" : "ask");
+    })();
   }, [pausada, otherDialogOpen]);
 
   function activate() {
@@ -98,6 +127,12 @@ export function PushPromptDialog({ otherDialogOpen }: { otherDialogOpen: boolean
         // «No permitir» in the phone's own question: from now on the browser will not ask
         // again, so the next opening shows the blocked version.
         setMode(null);
+        // A failure that is not an answer from the owner (the phone could not create the
+        // subscription) used to close the window in silence, so «Activar» looked done and the
+        // window came back at the next opening. Same words as the switch in Mi negocio.
+        if (r.reason === "error" || r.reason === "unsupported") {
+          toast.error("Este teléfono no pudo activar los avisos. Intenta de nuevo.");
+        }
         return;
       }
       setMode(null);

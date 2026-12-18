@@ -41,9 +41,9 @@ import { agreedRetentionStillSetAside, r4, retentionPercentLabel } from "@/lib/l
 import { joinWithY } from "@/lib/layaways/retention-phrase";
 import type { PaymentMethod } from "@/lib/payments/methods";
 import { FALTA_METODO, mostrarCampoDeMetodo } from "@/lib/payments/required-method";
-import { formatPriceAmount, parseAmount, type PriceCurrency } from "@/lib/products/price";
+import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
+import { formatPriceAmount, parseMoneyInput, type PriceCurrency } from "@/lib/products/price";
 
-const r2 = (n: number) => Math.round(n * 100) / 100;
 const ORDEN: PriceCurrency[] = ["USD", "EUR", "COP"];
 
 type Destino = "devolver" | "retener" | "favor" | "otro_producto" | "fiados";
@@ -79,7 +79,9 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
   // What the business holds per currency: the only money this sheet decides about.
   const tenidos = ORDEN.flatMap((c) => {
     const b = detalle.book.find((x) => x.currency === c);
-    return b && b.held > 0.005 ? [{ currency: c, held: r2(b.held) }] : [];
+    // At the book's precision: 3 decimals for dollars and euros, 2 for pesos (owner's decision of
+    // 2026-12-17).
+    return b && b.held > moneyTolerance(c) ? [{ currency: c, held: roundMoney(b.held, c) }] : [];
   });
   const hayDinero = tenidos.length > 0;
   const lista = (f: (c: PriceCurrency, held: number) => number) =>
@@ -126,9 +128,9 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
     for (const t of tenidos) {
       let resto = t.held;
       for (const f of fiadosEn(t.currency)) {
-        const v = r2(Math.min(resto, f.pending));
+        const v = roundMoney(Math.min(resto, f.pending), t.currency);
         if (v > 0) base[f.movementId] = String(v).replace(".", ",");
-        resto = r2(resto - v);
+        resto = roundMoney(resto - v, t.currency);
       }
     }
     return base;
@@ -146,17 +148,19 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
       return { ...base, retained: ret, refunded: r4(t.held - ret) };
     }
     if (destinoEfectivo === "favor" || destinoEfectivo === "otro_producto") return { ...base, toCredit: t.held };
+    // Read with `parseMoneyInput`: the field is prefilled «12,345» (comma decimal) and with three
+    // decimals (2026-12-17) `parseAmount` would read that as twelve thousand.
     const fiados = fiadosEn(c)
-      .map((f) => ({ fiadoId: f.movementId, amount: r2(parseAmount(aFiados[f.movementId] ?? "") ?? 0) }))
+      .map((f) => ({ fiadoId: f.movementId, amount: roundMoney(parseMoneyInput(aFiados[f.movementId] ?? "") ?? 0, c) }))
       .filter((f) => f.amount > 0);
-    const aplicado = r2(fiados.reduce((s, f) => s + f.amount, 0));
-    return { ...base, fiados, refunded: r2(t.held - aplicado) };
+    const aplicado = roundMoney(fiados.reduce((s, f) => s + f.amount, 0), c);
+    return { ...base, fiados, refunded: roundMoney(t.held - aplicado, c) };
   });
   const fiadoDeMas = detalle.openFiados.some((f) => {
-    const v = parseAmount(aFiados[f.movementId] ?? "") ?? 0;
-    return v - f.pending > 0.005;
+    const v = parseMoneyInput(aFiados[f.movementId] ?? "") ?? 0;
+    return v - f.pending > moneyTolerance(f.currency);
   });
-  const repartoDeMas = reparto.some((x) => x.refunded < -0.005);
+  const repartoDeMas = reparto.some((x) => x.refunded < -moneyTolerance(x.currency));
   // Same threshold as the server's «refunded > 0»: a refund of half a cent still needs its method.
   const hayDevolucion = reparto.some((x) => x.refunded > 0.00005);
   const faltaDecidirInventario = sumados.some((l) => !inventario[l.id]);
@@ -243,8 +247,8 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
                 <div className="flex flex-col gap-3 pt-2">
                   {tenidos.flatMap((t) =>
                     fiadosEn(t.currency).map((f) => {
-                      const v = parseAmount(aFiados[f.movementId] ?? "") ?? 0;
-                      const deMas = v - f.pending > 0.005;
+                      const v = parseMoneyInput(aFiados[f.movementId] ?? "") ?? 0;
+                      const deMas = v - f.pending > moneyTolerance(f.currency);
                       return (
                         <div key={f.movementId} className="flex flex-col gap-1">
                           <div className="flex items-center justify-between gap-2">

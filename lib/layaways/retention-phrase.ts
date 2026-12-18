@@ -10,6 +10,7 @@
 // decision B replaced: it would be false now.
 
 import { formatBs } from "@/lib/exchange-rate/format";
+import { moneyTolerance } from "@/lib/money/decimals";
 import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import { agreedRetentionStillSetAside, retentionPercentLabel } from "@/lib/layaways/percent";
 import type { PriceCurrency } from "@/lib/products/price";
@@ -63,13 +64,15 @@ function keptFigures(
 ): string | null {
   const kept = retentions.filter((r) => r.amount > 0);
   if (kept.length === 0) return null;
-  const somethingStillSetAside = ORDEN.some((c) => undeliveredOf(c) > 0.005);
+  // Half of each currency's smallest unit (owner's decision of 2026-12-17: 3 decimals for dollars
+  // and euros, so 0.0005; 0.005 for pesos). A flat 0.005 would call $0,004 still set aside «nothing».
+  const somethingStillSetAside = ORDEN.some((c) => undeliveredOf(c) > moneyTolerance(c));
   const figures = ORDEN.flatMap((c) => {
     const r = kept.find((x) => x.currency === c);
     if (!r) return [];
     const total = totalOf(c);
     const undelivered = undeliveredOf(c);
-    if (somethingStillSetAside && total - undelivered > 0.005) {
+    if (somethingStillSetAside && total - undelivered > moneyTolerance(c)) {
       const due = agreedRetentionStillSetAside(r.amount, total, undelivered);
       return due > 0 ? [`${formatExactAmount(due, c)} (${retentionPercentLabel(r, total)})`] : [];
     }

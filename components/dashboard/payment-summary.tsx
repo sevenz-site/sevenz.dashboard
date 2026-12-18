@@ -7,6 +7,7 @@ import { TARJETA, TITULO_DE_SECCION } from "@/components/dashboard/detail-rows";
 import { NOMBRE_DE_MONEDA } from "@/components/dashboard/detail-rows";
 import { formatBs, conHoy, roundBs } from "@/lib/exchange-rate/format";
 import { formatLedgerAmount, type LedgerDisplay } from "@/lib/exchange-rate/movement-display";
+import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 import { Fecha } from "@/components/fecha";
 import { FilaDeTotal } from "@/components/dashboard/fila-de-total";
 import { estadosDelFiado, type EstadoDelPlazo } from "@/lib/estado-del-plazo";
@@ -92,7 +93,11 @@ function bolivaresDeLaLinea(l: PaymentLine): number | null {
 
 // How this line arrived against its fiado's term -- the same function and the
 // same inputs the old single-abono chip used, so nothing changes for one row.
-function estadoDeLaLinea(l: PaymentLine, fechaDelAbono: string): EstadoDelPlazo | null {
+function estadoDeLaLinea(
+  l: PaymentLine,
+  fechaDelAbono: string,
+  currency: LedgerCurrency | null,
+): EstadoDelPlazo | null {
   if (!l.fiado || l.fiado.plazoDias == null) return null;
   return (
     estadosDelFiado({
@@ -102,6 +107,7 @@ function estadoDeLaLinea(l: PaymentLine, fechaDelAbono: string): EstadoDelPlazo 
       cuotaDays: l.fiado.cuotaDays ?? null,
       amount: l.fiado.amount,
       abonos: [{ fecha: fechaDelAbono, amount: l.amount }],
+      currency,
     }).abonos[0] ?? null
   );
 }
@@ -134,14 +140,16 @@ export function PaymentSummary({
   lines = [...lines].sort((a, b) =>
     a.fiado && b.fiado ? a.fiado.fecha.localeCompare(b.fiado.fecha) : a.fiado ? -1 : b.fiado ? 1 : 0,
   );
-  const total = Math.round(lines.reduce((sum, l) => sum + l.amount, 0) * 100) / 100;
+  // At the ledger's precision (null = pesos, two decimals; dollars and euros three since the
+  // owner's decision of 2026-12-17).
+  const total = roundMoney(lines.reduce((sum, l) => sum + l.amount, 0), currency);
   // Bolivars only where the business has them: a Colombian book is `null`.
   const bsPorLinea = currency ? lines.map(bolivaresDeLaLinea) : lines.map(() => null);
   const bsTotal =
     currency && bsPorLinea.every((b) => b != null)
       ? roundBs(bsPorLinea.reduce<number>((sum, b) => sum + (b ?? 0), 0))
       : null;
-  const chipArriba = lines.length === 1 ? estadoDeLaLinea(lines[0], createdAt) : null;
+  const chipArriba = lines.length === 1 ? estadoDeLaLinea(lines[0], createdAt, currency) : null;
   const flag = currency ? (
     <CurrencyFlagIcon currency={currency as PriceCurrency} className="size-4 shrink-0" />
   ) : null;
@@ -192,8 +200,8 @@ export function PaymentSummary({
                   cifra={s.primary}
                   bolivares={s.secondary ? conHoy(s.secondary) : null}
                   moneda={currency}
-                  tono={saldoDelLibro > 0.005 ? "debe" : saldoDelLibro < -0.005 ? "a_favor" : "neutro"}
-                  aFavor={saldoDelLibro < -0.005}
+                  tono={saldoDelLibro > moneyTolerance(currency) ? "debe" : saldoDelLibro < -moneyTolerance(currency) ? "a_favor" : "neutro"}
+                  aFavor={saldoDelLibro < -moneyTolerance(currency)}
                 />
               </div>
             );
@@ -210,7 +218,7 @@ export function PaymentSummary({
       <p className={`py-2 ${TITULO_DE_SECCION}`}>Fiados a los que abonó</p>
       <ul className="flex flex-col">
         {lines.map((l, i) => {
-          const estado = estadoDeLaLinea(l, createdAt);
+          const estado = estadoDeLaLinea(l, createdAt, currency);
           const bs = bsPorLinea[i];
           const izquierda = l.fiado ? (
             <span className="flex min-w-0 flex-1 flex-col items-start gap-1">

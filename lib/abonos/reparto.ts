@@ -1,6 +1,7 @@
 import { porGravedad, type FiadoOrdenable } from "@/lib/estado-del-plazo";
 import type { LedgerCurrency } from "@/lib/types";
 import { roundBs } from "@/lib/exchange-rate/format";
+import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 
 // CÓMO SE REPARTE UN ABONO ENTRE VARIOS FIADOS.
 //
@@ -33,6 +34,10 @@ import { roundBs } from "@/lib/exchange-rate/format";
 // exigir al escribir. Esta función no vuelve a mirarlo porque no sabría qué
 // hacer con la respuesta: no tiene pantalla donde decirlo.
 
+// IN BOLÍVARES ONLY since 2026-12-17: what is left of the note (`quedaBs`). A ledger amount
+// compares against `moneyTolerance(currency)` instead, half a unit of ITS currency, because
+// dollars and euros carry three decimals since the owner's decision of 2026-12-17 and half a
+// cent would call $0,004 nothing.
 const HOLGURA = 0.005;
 
 export type FiadoParaRepartir = FiadoOrdenable & {
@@ -75,11 +80,16 @@ export function repartir({
   fiados,
   aMano = {},
   ahora = new Date(),
+  currency,
 }: {
   monto: number;
   fiados: FiadoParaRepartir[];
   aMano?: Record<string, number>;
   ahora?: Date;
+  // The ledger's currency (null for a Colombian one): it decides the rounding, three decimals
+  // in dollars and euros since the owner's decision of 2026-12-17. Optional only so the callers
+  // written before it keep compiling; left out, it rounds to two as it always did.
+  currency?: string | null;
 }): Reparto {
   const porOrden = [...fiados].sort(porGravedad(ahora));
 
@@ -109,31 +119,31 @@ export function repartir({
   for (const f of porOrden) {
     const puesto = aMano[f.movementId];
     if (puesto == null) continue;
-    const v = redondear(Math.max(0, Math.min(puesto, f.pendiente, queda)));
+    const v = redondear(Math.max(0, Math.min(puesto, f.pendiente, queda)), currency);
     lineas.set(f.movementId, { movementId: f.movementId, asignado: v, aMano: true });
-    queda = redondear(queda - v);
+    queda = redondear(queda - v, currency);
   }
 
   // Y EL RESTO BAJA POR GRAVEDAD HASTA AGOTARSE.
   for (const f of porOrden) {
     if (lineas.has(f.movementId)) continue;
-    if (queda <= HOLGURA) {
+    if (queda <= moneyTolerance(currency)) {
       lineas.set(f.movementId, { movementId: f.movementId, asignado: 0, aMano: false });
       continue;
     }
-    const v = redondear(Math.min(f.pendiente, queda));
+    const v = redondear(Math.min(f.pendiente, queda), currency);
     lineas.set(f.movementId, { movementId: f.movementId, asignado: v, aMano: false });
-    queda = redondear(queda - v);
+    queda = redondear(queda - v, currency);
   }
 
   // SE DEVUELVEN EN EL ORDEN DE GRAVEDAD, no en el que llegaron: es el que la
   // pantalla dibuja, y el que explica por qué al primero le tocó todo.
   const enOrden = porOrden.map((f) => lineas.get(f.movementId)!);
-  const repartido = redondear(enOrden.reduce((s, l) => s + l.asignado, 0));
+  const repartido = redondear(enOrden.reduce((s, l) => s + l.asignado, 0), currency);
 
   return {
     lineas: enOrden,
-    sinAsignar: redondear(Math.max(0, monto) - repartido),
+    sinAsignar: redondear(Math.max(0, monto) - repartido, currency),
     repartido,
   };
 }
@@ -144,15 +154,21 @@ export function repartir({
  * Decisión del dueño del 2026-10-21: *«El abono no puede exceder el saldo
  * total de lo que ese cliente debe»*.
  */
-export function deudaDelLibro(fiados: FiadoParaRepartir[]): number {
-  return redondear(fiados.reduce((s, f) => s + f.pendiente, 0));
+export function deudaDelLibro(
+  fiados: FiadoParaRepartir[],
+  // Same as `repartir`'s: the ledger's currency, optional only for the older callers.
+  currency?: string | null,
+): number {
+  return redondear(fiados.reduce((s, f) => s + f.pendiente, 0), currency);
 }
 
 // Al céntimo, y en cada paso y no solo al final: sin esto, restar 0,1 tres
 // veces de 60 deja 59,699999999999996 arrastrándose por todo el reparto y la
 // última línea sale con una cifra que nadie escribió.
-function redondear(n: number): number {
-  return Math.round(n * 100) / 100;
+// At the ledger currency's precision since the owner's decision of 2026-12-17: three decimals
+// in dollars and euros, two in pesos (`lib/money/decimals.ts`).
+function redondear(n: number, currency: string | null | undefined): number {
+  return roundMoney(n, currency);
 }
 
 // ===========================================================================
@@ -184,12 +200,16 @@ function redondear(n: number): number {
 export function absorbLedgerCents(
   lines: { movementId: string; asignado: number; bs: number; pendiente: number }[],
   fromBolivars: (bs: number) => number | null,
+  // The ledger's currency: the "cent" moved is one unit of it, 0,001 in dollars and euros since
+  // the owner's decision of 2026-12-17. Optional only for the older callers (two decimals).
+  currency?: string | null,
 ): Map<string, number> {
+  const tolerance = moneyTolerance(currency);
   const result = new Map(lines.map((l) => [l.movementId, l.asignado]));
   const exact = lines.filter((l) => {
-    if (!(l.asignado > HOLGURA) || !(l.bs > 0)) return false;
+    if (!(l.asignado > tolerance) || !(l.bs > 0)) return false;
     const own = fromBolivars(l.bs);
-    return own != null && Math.abs(own - l.asignado) <= HOLGURA;
+    return own != null && Math.abs(own - l.asignado) <= tolerance;
   });
   if (exact.length < 2) return result;
   const converted = fromBolivars(roundBs(exact.reduce((acc, l) => acc + l.bs, 0)));
@@ -197,12 +217,12 @@ export function absorbLedgerCents(
   // Rounded to the cent BEFORE comparing: the screen converts with `priceIn`,
   // which does not round, and the server does. Unrounded, the two could move
   // the cent to different lines.
-  const total = redondear(converted);
-  const diff = redondear(total - exact.reduce((acc, l) => acc + l.asignado, 0));
-  if (Math.abs(diff) <= HOLGURA) return result;
+  const total = redondear(converted, currency);
+  const diff = redondear(total - exact.reduce((acc, l) => acc + l.asignado, 0), currency);
+  if (Math.abs(diff) <= tolerance) return result;
   for (let i = exact.length - 1; i >= 0; i--) {
-    const next = redondear(exact[i].asignado + diff);
-    if (next > HOLGURA && next <= exact[i].pendiente + 1e-9) {
+    const next = redondear(exact[i].asignado + diff, currency);
+    if (next > tolerance && next <= exact[i].pendiente + 1e-9) {
       result.set(exact[i].movementId, next);
       break;
     }
@@ -250,7 +270,7 @@ export function absorbPinnedCents({
     byLedger.set(key, group);
   }
   for (const { currency, lines } of byLedger.values()) {
-    const fixed = absorbLedgerCents(lines, (bs) => fromBolivars(bs, currency));
+    const fixed = absorbLedgerCents(lines, (bs) => fromBolivars(bs, currency), currency);
     for (const l of lines) {
       const value = fixed.get(l.movementId);
       if (value != null && value !== l.asignado) adjusted[l.movementId] = value;
@@ -411,16 +431,17 @@ export function repartirEnBolivares({
     const tomaBs = roundBs(Math.min(enBs, quedaBs));
     const enSuLibro = desdeBolivares(tomaBs, f.currency);
     // EL SEGUNDO TOPE, tras la vuelta. Ver la cabecera.
-    const asignado = enSuLibro == null ? 0 : redondear(Math.min(enSuLibro, f.pendiente));
+    const asignado = enSuLibro == null ? 0 : redondear(Math.min(enSuLibro, f.pendiente), f.currency);
+    const tolerance = moneyTolerance(f.currency);
 
     lineas.set(f.movementId, {
       movementId: f.movementId,
       asignado,
-      asignadoBs: asignado > HOLGURA ? tomaBs : 0,
+      asignadoBs: asignado > tolerance ? tomaBs : 0,
       currency: f.currency,
       aMano: aManoFlag,
     });
-    if (asignado > HOLGURA) quedaBs = roundBs(quedaBs - tomaBs);
+    if (asignado > tolerance) quedaBs = roundBs(quedaBs - tomaBs);
   };
 
   // PRIMERO LO FIJADO A MANO. Su decisión manda sobre el automático, y hasta
@@ -432,7 +453,7 @@ export function repartirEnBolivares({
     const tope = Math.max(0, Math.min(puesto, f.pendiente));
     const bs = aManoBs[f.movementId];
     const enSuLibro = bs != null && bs > 0 ? desdeBolivares(bs, f.currency) : null;
-    const bsValidos = enSuLibro != null && Math.abs(enSuLibro - tope) <= HOLGURA ? bs : null;
+    const bsValidos = enSuLibro != null && Math.abs(enSuLibro - tope) <= moneyTolerance(f.currency) ? bs : null;
     colocar(f, tope, true, bsValidos);
   }
 
@@ -461,6 +482,7 @@ export function repartirEnBolivares({
         return { movementId: f.movementId, asignado: l.asignado, bs: l.asignadoBs, pendiente: f.pendiente };
       }),
       (bs) => desdeBolivares(bs, moneda),
+      moneda,
     );
     for (const [id, asignado] of ajustadas) {
       const l = lineas.get(id)!;
@@ -609,7 +631,7 @@ export function sumFixedLines({
     // 2026-10-24; the conversion is only for a line he pinned in the ledger's
     // own currency, where there is no typed bolivar figure to respect.
     const suyos = aManoBs[f.movementId];
-    if (suyos != null && Math.abs(puesto - f.pendiente) > 0.005) return suma + suyos;
+    if (suyos != null && Math.abs(puesto - f.pendiente) > moneyTolerance(f.currency ?? null)) return suma + suyos;
     if (suyos != null && puesto <= f.pendiente) return suma + suyos;
     return suma + (aBolivares(topado, (f.currency ?? null) as LedgerCurrency | null) ?? 0);
   }, 0);

@@ -1,3 +1,4 @@
+import { moneyTolerance } from "@/lib/money/decimals";
 import { notFound, redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
@@ -224,7 +225,7 @@ export default async function ApartadoDetallePage({
   // 2026-12-04) and to hide «Dejar a favor» while he owes in that book: the same function
   // `cancel_layaway` checks against, so the screen never offers what the database refuses.
   type FilaCargo = { movement_id: string; sale_id: string | null; charge_at: string; currency: string | null; pending: number; description: string | null };
-  const filas = ((abiertos.data ?? []) as FilaCargo[]).filter((f) => Number(f.pending) > 0.005);
+  const filas = ((abiertos.data ?? []) as FilaCargo[]).filter((f) => Number(f.pending) > moneyTolerance(f.currency));
   const saleIds = [...new Set(filas.map((f) => f.sale_id).filter((x): x is string => x != null))];
   const nombres = new Map<string, string[]>();
   if (saleIds.length) {

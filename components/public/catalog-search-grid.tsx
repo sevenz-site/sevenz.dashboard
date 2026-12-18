@@ -8,7 +8,7 @@ import { PRODUCTS_PER_PAGE, clampPage, pageCount } from "@/lib/products/paginati
 import type { ReactNode } from "react";
 import { SearchField } from "@/components/dashboard/client-search-sheet";
 import { EmptyState } from "@/components/dashboard/empty-state";
-import { foldForSearch } from "@/lib/search/fold";
+import { forgivingSearch } from "@/lib/search/forgiving";
 import { CategoryChips } from "@/components/category-chips";
 import type { Categoria } from "@/lib/products/categories";
 import { useCatalogPromoFocus } from "@/components/public/catalog-promo-focus";
@@ -120,19 +120,20 @@ export function CatalogSearchGrid({
     arribaDeLaLista.current?.scrollIntoView({ block: "start", behavior: "smooth" });
   };
 
-  // `foldForSearch`, EXACTLY what the owner's catalogue does in
-  // `catalog-filters.tsx`: «azucar» finding a product on the shopkeeper's
-  // screen but not on the customer's is a bug nobody would trace to two search
-  // functions. Both moved to accent-insensitive together on 2026-10-31.
   // With the promotion open, everything below (chips, counts, search, pages) works on its
   // products only.
   const base = useMemo(() => (promoOpen ? items.filter((i) => i.inPromo) : items), [items, promoOpen]);
   const enPromo = useMemo(() => items.filter((i) => i.inPromo).length, [items]);
+  // THE SEARCH FORGIVES TYPOS since 2026-12-17 (owner's request: «aplícalo también al
+  // buscador del catálogo del cliente»), with the same function as step 1 of the sale,
+  // `lib/search/forgiving.ts`: spelling slips, word order and plurals, closest first. Its
+  // first rule is the one this box used before (`foldForSearch`, accent-insensitive, the
+  // text inside the name), so everything the customer found is still found, and on top.
+  // The owner's own catalogue (`catalog-filters.tsx`) moved to accent-insensitive together
+  // with this box on 2026-10-31 and is still on the old rule.
   const visibles = useMemo(() => {
-    const q = foldForSearch(query.trim());
-    return base.filter(
-      (i) => (!categoryId || i.categoryId === categoryId) && (!q || foldForSearch(i.name).includes(q)),
-    );
+    const enCategoria = base.filter((i) => !categoryId || i.categoryId === categoryId);
+    return query.trim() ? forgivingSearch(query, enCategoria, (i) => i.name) : enCategoria;
   }, [base, query, categoryId]);
 
   // Counted over what this page lists, which is only what the shop published

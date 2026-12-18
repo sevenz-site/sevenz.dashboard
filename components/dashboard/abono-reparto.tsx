@@ -57,13 +57,14 @@ import {
 import { formatBs, conHoy, formatBsHoy, roundBs } from "@/lib/exchange-rate/format";
 import {
   formatPriceAmount,
-  parseAmount,
+  parseMoneyInput,
   priceIn,
   type BolivarRates,
   type PriceCurrency,
 } from "@/lib/products/price";
 import type { LedgerCurrency } from "@/lib/types";
 import { useGroupedAmount } from "@/hooks/use-grouped-amount";
+import { moneyDecimals, moneyTolerance } from "@/lib/money/decimals";
 import { foldForSearch } from "@/lib/search/fold";
 import { MovementDescriptionField } from "@/components/dashboard/movement-description-field";
 
@@ -80,6 +81,7 @@ export function AbonoReparto({
   rates,
   paisVE,
   desde,
+  abrirEnBolivares = false,
 }: {
   // Whose folder a photo is uploaded to (`AttachmentUploader`), since 2026-11-22.
   ownerId: string;
@@ -112,6 +114,8 @@ export function AbonoReparto({
   // Since 2026-12-11 also the three client lists, from their long-press menu
   // (`lib/payment-origin.ts`).
   desde: PaymentOrigin;
+  // The owner's last abono was typed in bolívares (2026-12-17): the amount opens in them.
+  abrirEnBolivares?: boolean;
 }) {
   // THE PAYMENT FUNNEL. Owner's request of 2026-11-04: *«entender dónde ocurren los
   // drop-off de cada flujo»*. Started in the client search or here, on a profile.
@@ -206,8 +210,12 @@ export function AbonoReparto({
   // agrupación a los campos de dinero que faltaban: estas líneas estaban
   // copiadas en tres pantallas, idénticas, y un diff entre ellas no enseñaba
   // nada. Es la lección de `StickyActions` escrita en CLAUDE.md.
-  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(monto, setMonto);
-  const enBolivares = enBolivaresEditado ?? borrador?.enBolivares ?? false;
+  // Opens in bolívares when the owner's last abono was typed in them (2026-12-17). The ledger is
+  // still the debt's: only the currency of the amount is remembered.
+  const enBolivares = enBolivaresEditado ?? borrador?.enBolivares ?? (abrirEnBolivares && paisVE);
+  // The cap follows the currency being typed: three decimals in dollars and euros (owner,
+  // 2026-12-17), four in bolívares. Called after `enBolivares` for that reason.
+  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(monto, setMonto, moneyDecimals(enBolivares ? "VES" : libro));
   // `SIN_AJUSTES` y no `{}`: un objeto nuevo en cada render haría que el
   // `useMemo` del reparto y el efecto que guarda el borrador se dispararan
   // siempre, o sea escribir en `sessionStorage` en cada pintado.
@@ -403,7 +411,14 @@ export function AbonoReparto({
   // la moneda del libro si no.
   const deuda = cruzaLibros
     ? deudaEnBolivares(paraRepartir, aBolivares)
-    : deudaDelLibro(paraRepartir);
+    : deudaDelLibro(paraRepartir, libro);
+  // HALF A UNIT OF THE SPLIT'S UNIT, the same the server compares with: half a cent of a bolívar
+  // when crossing books (its `HOLGURA`), half a unit of the ledger's currency otherwise, which is
+  // 0.0005 in dollars and euros since the owner's decision of 2026-12-17 (three decimals).
+  const holguraDelReparto = cruzaLibros ? 0.005 : moneyTolerance(libro);
+  // A line's own amount is always in its fiado's currency, whatever unit the split counts in.
+  const holguraDeLinea = (movementId: string) =>
+    moneyTolerance(paraRepartir.find((f) => f.movementId === movementId)?.currency ?? null);
   // `parseAmount` Y NO `Number(...)`, que es lo que había aquí.
   //
   // `Number("0,95")` es `NaN`, y con `|| 0` eso se convierte en CERO sin que
@@ -421,7 +436,10 @@ export function AbonoReparto({
   // coma, así que con miles agrupados `12.345,6789` se volvía
   // `12.345.6789` --dos puntos-- y `Number` devolvía `NaN`. Cero otra vez,
   // y con el reparto entero desaparecido de la pantalla.
-  const montoNum = parseAmount(monto) ?? 0;
+  //
+  // `parseMoneyInput` since 2026-12-17: with three decimals in dollars and euros, `parseAmount`
+  // would read a typed «12,345» (twelve dollars) as twelve thousand.
+  const montoNum = parseMoneyInput(monto) ?? 0;
 
   // LO QUE SE TECLEA PUEDE SER BOLÍVARES Y EL LIBRO SER DÓLARES, así que el
   // reparto se hace SIEMPRE sobre la cifra del libro. Sin tasa no se puede
@@ -459,7 +477,7 @@ export function AbonoReparto({
     return priceIn(libro, { amount: montoNum, currency: "VES" }, rates).amount ?? 0;
   }, [modoSeleccion, delLibro, aManoAjustado, aManoBs, aBolivares, cruzaLibros, enBolivares, montoNum, libro, rates]);
 
-  const excede = enElLibro - deuda > 0.005;
+  const excede = enElLibro - deuda > holguraDelReparto;
 
   // ═══════════════════════════════════════════════════════════════════════
   // EL REPARTO, EN UNA FORMA SOLA PARA LAS DOS ARITMÉTICAS
@@ -490,8 +508,14 @@ export function AbonoReparto({
         sinAsignar: r.sinAsignarBs,
       };
     }
-    return repartir({ monto: excede ? 0 : enElLibro, fiados: paraRepartir, aMano: aManoAjustado, ahora });
-  }, [cruzaLibros, excede, enElLibro, paraRepartir, aMano, aManoAjustado, aManoBs, ahora, aBolivares, desdeBolivares]);
+    return repartir({
+      monto: excede ? 0 : enElLibro,
+      fiados: paraRepartir,
+      aMano: aManoAjustado,
+      ahora,
+      currency: libro,
+    });
+  }, [cruzaLibros, excede, enElLibro, paraRepartir, aMano, aManoAjustado, aManoBs, ahora, aBolivares, desdeBolivares, libro]);
 
   // EL BORRADOR SE GUARDA EN CUANTO CAMBIA ALGO, no al salir: salir puede ser
   // un gesto de «atrás» del sistema, y entonces no hay dónde enganchar el
@@ -570,7 +594,7 @@ export function AbonoReparto({
   // que `cubreTodo` compara dos cifras de la misma moneda. Comparar `montoNum`
   // con `deuda` sería comparar bolívares con dólares en cuanto se tecleara en
   // bolívares, que es la trampa que esta pantalla ya documenta dos veces.
-  const cubreTodo = enElLibro > 0.005 && deuda - enElLibro <= 0.005;
+  const cubreTodo = enElLibro > holguraDelReparto && deuda - enElLibro <= holguraDelReparto;
 
   // Ver `desde` arriba. Se calcula aquí y no en la fila para que el destino y
   // la etiqueta no puedan separarse.
@@ -607,7 +631,7 @@ export function AbonoReparto({
   // trocear, y entonces manda la conversión de siempre.
   const trozoDelBillete = (movementId: string): number | null => {
     if (!enBolivares || montoNum <= 0) return null;
-    const conImporte = reparto.lineas.filter((l) => l.asignado > 0.005);
+    const conImporte = reparto.lineas.filter((l) => l.asignado > holguraDeLinea(l.movementId));
     const i = conImporte.findIndex((l) => l.movementId === movementId);
     if (i < 0) return null;
     // EL PESO DE CADA LÍNEA. Cruzando libros son sus bolívares, que es lo
@@ -832,7 +856,8 @@ export function AbonoReparto({
     });
   };
 
-  const puedeGuardar = enElLibro > 0.005 && !excede && reparto.repartido > 0.005 && !guardando;
+  const puedeGuardar =
+    enElLibro > holguraDelReparto && !excede && reparto.repartido > holguraDelReparto && !guardando;
 
   // ═══════════════════════════════════════════════════════════════════════
   // LA FILA DE LA HOJA «REPARTIR ABONO»: ELEGIR, NO MIRAR EL REPARTO
@@ -981,7 +1006,7 @@ export function AbonoReparto({
       suyos != null &&
       (cruzaLibros
         ? Math.abs((asignadoBs.get(f.movementId) ?? 0) - suyos) <= 0.005
-        : Math.abs((aManoAjustado[f.movementId] ?? 0) - toca) <= 0.005);
+        : Math.abs((aManoAjustado[f.movementId] ?? 0) - toca) <= moneyTolerance(libro));
     // ── Y SI NO LA FIJÓ A MANO, SU TROZO DEL BILLETE ──────────────────
     //
     // Tecleando Bs. 1.000 sobre un fiado que debe de sobra, la tarjeta decía
@@ -1381,7 +1406,7 @@ export function AbonoReparto({
           {/* EN SELECCIÓN LA LISTA SALE SIEMPRE, aunque todavía no haya nada
               fijado: es la lista de fiados entre los que elegir, y esconderla
               dejaría la pantalla con un buscador y nada que buscar. */}
-          {modoSeleccion || (enElLibro > 0.005 && !excede) ? (
+          {modoSeleccion || (enElLibro > holguraDelReparto && !excede) ? (
             <div className="flex flex-col gap-3">
               {/* «FIADOS» EN SELECCIÓN Y «ASÍ SE REPARTE EL PAGO» CUANDO HAY
                   BILLETE — frame `1564:11211`. No son dos nombres para lo
@@ -1440,7 +1465,7 @@ export function AbonoReparto({
                     // frame `1564:11211`, y es lo que hace que la pantalla
                     // sirva para lo que el dueño quiere: ir pagando de uno en
                     // uno sin perder de vista lo que ya lleva puesto.
-                    (asignado.get(f.movementId) ?? 0) <= 0.005
+                    (asignado.get(f.movementId) ?? 0) <= moneyTolerance(f.currency ?? null)
                       ? filaParaElegir(f)
                       : filaDeFiado(f),
                   )}
@@ -1637,7 +1662,7 @@ export function AbonoReparto({
           <Button type="button" className="h-10 w-full" disabled={!puedeGuardar} onClick={guardar}>
             {guardando
               ? "Guardando…"
-              : enElLibro > 0.005 && !excede
+              : enElLibro > holguraDelReparto && !excede
                 ? // CRUZANDO LIBROS EL TOTAL ESTÁ EN BOLÍVARES y no en ningún
                   // libro: es la única moneda en la que ese billete existe
                   // entero. Enseñarlo en dólares exigiría sumar dólares y

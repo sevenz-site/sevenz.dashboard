@@ -146,7 +146,11 @@ try {
   {
     const propios = new Set(usuarios);
     // A's Monday stayed silent; L's sent something, so L waits; B has no WhatsApp Monday.
-    const lunes = new Date("2026-11-23T13:00:00Z");
+    // THE MOST RECENT MONDAY, not a fixed date. It was 2026-11-23 until 2026-12-17: the batch stamps
+    // the turn with this day and the list reads «three weeks» against the real clock, so from
+    // 2026-12-14 on check 3h failed by the calendar alone, with nothing broken.
+    const hoy = new Date();
+    const lunes = new Date(Date.UTC(hoy.getUTCFullYear(), hoy.getUTCMonth(), hoy.getUTCDate() - ((hoy.getUTCDay() + 6) % 7), 13));
     const tanda = await sendInactivityNudges(new Set([A.id]), lunes, propios);
     const wa = aKapso.map((m) => ({ to: m.to, name: m.template?.name, boton: (m.template?.components ?? []).find((c) => c.type === "button") }));
     check("3a. WhatsApp solo al del lunes libre, con la primera de la ronda", wa.length === 1 && wa[0].to === A.whatsapp && wa[0].name === "inactive_nudge_credit", JSON.stringify(wa));

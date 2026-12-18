@@ -613,7 +613,7 @@ export async function exportarMovimientos({
         null,
         null,
         null,
-        importe(corriente),
+        importe(corriente, libro),
         null,
         // «CERO PORQUE NO PASÓ NADA» Y «CERO PORQUE NADIE MIRÓ» NO SE LEEN
         // IGUAL, así que la fila sale siempre y la nota dice cuál es.
@@ -651,7 +651,7 @@ export async function exportarMovimientos({
             venta.clients?.document_id ?? "",
             "De contado",
             libro,
-            importe(monto),
+            importe(monto, libro),
             null,
             null,
             null,
@@ -686,20 +686,20 @@ export async function exportarMovimientos({
           esFiado ? "Fiado" : esDevolucion ? "Devolución" : "Abono",
           libro,
           null,
-          esFiado ? importe(Number(f.amount)) : null,
-          esFiado || esDevolucion ? null : importe(Number(f.amount)),
+          esFiado ? importe(Number(f.amount), libro) : null,
+          esFiado || esDevolucion ? null : importe(Number(f.amount), libro),
           // A row that only handed cash back has 0 here, and an empty cell says
           // that better than a figure that looks like a return of nothing.
-          esDevolucion && Number(f.amount) > 0 ? importe(Number(f.amount)) : null,
-          esDevolucion && efectivo > 0 ? importe(efectivo) : null,
+          esDevolucion && Number(f.amount) > 0 ? importe(Number(f.amount), libro) : null,
+          esDevolucion && efectivo > 0 ? importe(efectivo, libro) : null,
           // DOS COLUMNAS DE DINERO Y NO UNA CON SIGNO: es la forma de la
           // libreta de papel, y la autosuma de Excel sobre `fiado` contesta
           // «cuánto fié» sin escribir una fórmula.
-          f.running_balance == null ? null : importe(Number(f.running_balance)),
+          f.running_balance == null ? null : importe(Number(f.running_balance), libro),
           // ESTE SALDO LO RECALCULA EL FICHERO, no la base: así la fila de
           // apertura, las de en medio y la de cierre cuadran entre sí y el
           // fichero es comprobable por dentro.
-          importe(corriente),
+          importe(corriente, libro),
           f.description ?? "",
           // Every return writes a row for its own fiado, even at 0 when the whole
           // value went elsewhere. The row stays, because the count above checks it.
@@ -731,7 +731,7 @@ export async function exportarMovimientos({
         null,
         null,
         null,
-        importe(corriente),
+        importe(corriente, libro),
         null,
         delLibro.length ? "saldo final" : "saldo final · sin movimientos en el rango",
         null,

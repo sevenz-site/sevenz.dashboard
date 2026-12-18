@@ -79,6 +79,7 @@ import { layawayWords } from "@/lib/layaways/naming";
 import { shareLayaway } from "@/components/dashboard/apartado-compartir";
 import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import { percentLabel } from "@/lib/layaways/percent";
+import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 import { joinWithY, retentionPhrase } from "@/lib/layaways/retention-phrase";
 import { formatPriceAmount, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
 import { dayLabel } from "@/lib/promotions/rules";
@@ -164,18 +165,22 @@ export type DetalleDeApartado = {
 };
 
 const ORDEN: PriceCurrency[] = ["USD", "EUR", "COP"];
-const r2 = (n: number) => Math.round(n * 100) / 100;
 const MESES_LARGOS = [
   "enero", "febrero", "marzo", "abril", "mayo", "junio",
   "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
 ];
 
-/** The line's value as the database adds it: each line rounded, then the sum. */
-export const valorDeLinea = (l: { quantity: number; unitPrice: number }) => r2(l.quantity * l.unitPrice);
+/**
+ * The line's value as the database adds it: each line rounded, then the sum. Rounded at the
+ * line's currency precision, 3 decimals for dollars and euros and 2 for pesos (owner's decision
+ * of 2026-12-17), the same as `layawayBook`.
+ */
+export const valorDeLinea = (l: { quantity: number; unitPrice: number; currency: string }) =>
+  roundMoney(l.quantity * l.unitPrice, l.currency);
 
 /** The total of a currency, released lines included: the base of every percentage. */
 export function totalDeMoneda(lines: LineaDelApartado[], c: PriceCurrency): number {
-  return r2(lines.filter((l) => l.currency === c && !l.releasedAt).reduce((s, l) => s + valorDeLinea(l), 0));
+  return roundMoney(lines.filter((l) => l.currency === c && !l.releasedAt).reduce((s, l) => s + valorDeLinea(l), 0), c);
 }
 
 /** «María», for the notices. */
@@ -219,11 +224,11 @@ export function ApartadoDetalle({
   // A cancelled layaway's lines are all released, so its totals come from every line.
   const totalDe = (c: PriceCurrency) =>
     cancelado
-      ? r2(detalle.lines.filter((l) => l.currency === c).reduce((sum, l) => sum + valorDeLinea(l), 0))
+      ? roundMoney(detalle.lines.filter((l) => l.currency === c).reduce((sum, l) => sum + valorDeLinea(l), 0), c)
       : totalDeMoneda(detalle.lines, c);
   // What was never delivered, per currency: the part an agreed retention still applies to.
   const sinEntregarDe = (c: PriceCurrency) =>
-    r2(detalle.lines.filter((l) => l.currency === c && !l.deliveredAt).reduce((sum, l) => sum + valorDeLinea(l), 0));
+    roundMoney(detalle.lines.filter((l) => l.currency === c && !l.deliveredAt).reduce((sum, l) => sum + valorDeLinea(l), 0), c);
   const nombreCorto = primerNombre(detalle.clientName);
 
   // ── THE NOTICE (frames 4, 18 and 21) ──────────────────────────────────
@@ -242,7 +247,7 @@ export function ApartadoDetalle({
 
   // ── ACTIONS PER STATE (frames 3, 4, 18, 19; 20 and 21 have only «Compartir») ──
   const quedanPorEntregar = detalle.lines.some((l) => !l.deliveredAt && !l.releasedAt);
-  const faltaPagar = detalle.book.some((b) => b.remaining > 0.005);
+  const faltaPagar = detalle.book.some((b) => b.remaining > moneyTolerance(b.currency));
 
   return (
     <div className="flex flex-1 flex-col">
@@ -511,7 +516,7 @@ function MenuDelApartado({
   const abonado = joinWithY(
     ORDEN.flatMap((c) => {
       const b = detalle.book.find((x) => x.currency === c);
-      return b && b.paid > 0.005 ? [formatPriceAmount(b.paid, c)] : [];
+      return b && b.paid > moneyTolerance(c) ? [formatPriceAmount(b.paid, c)] : [];
     }),
   );
 

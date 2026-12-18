@@ -7,6 +7,7 @@ import {
   type BolivarRates,
   type PriceCurrency,
 } from "@/lib/products/price";
+import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 
 // THE SEALED LINE OF A CATALOGUE ORDER — «Producto · Cantidad · Por pagar».
 //
@@ -41,7 +42,8 @@ export function OrderLineSealedCard({
   monedaHoy: PriceCurrency | null;
   rates: BolivarRates | null;
 }) {
-  const porPagar = Math.round(cantidad * precioUnitario * 100) / 100;
+  // At the line currency's precision (USD/EUR 3, COP 2, VES 4): owner's decision of 2026-12-17.
+  const porPagar = roundMoney(cantidad * precioUnitario, moneda);
   const enBs =
     rates && moneda !== "VES"
       ? (priceIn("VES", { amount: porPagar, currency: moneda }, rates)?.amount ?? null)
@@ -63,7 +65,9 @@ export function OrderLineSealedCard({
   const cambioDePrecio =
     totalHoy != null &&
     monedaHoy != null &&
-    (Math.abs(totalHoy - porPagar) >= 0.01 || monedaHoy !== moneda);
+    // Half a unit of the currency, not a flat cent: with dollars at three decimals a
+    // $0,005 change is a real price change (owner's decision of 2026-12-17).
+    (Math.abs(totalHoy - porPagar) >= moneyTolerance(moneda) || monedaHoy !== moneda);
 
   return (
     <div className="flex flex-col justify-center rounded-[10px] border p-2.5">
@@ -130,5 +134,5 @@ export function totalDeHoy(
     | PriceCurrency
     | null;
   if (unidad == null || moneda == null) return { total: null, moneda: null };
-  return { total: Math.round(cantidad * Number(unidad) * 100) / 100, moneda };
+  return { total: roundMoney(cantidad * Number(unidad), moneda), moneda };
 }

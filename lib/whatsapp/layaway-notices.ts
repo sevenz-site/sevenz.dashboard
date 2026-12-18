@@ -1,6 +1,7 @@
 import { createServiceClient } from "@/lib/supabase/service";
 import { zonaDelNegocio } from "@/lib/format";
 import { formatBs } from "@/lib/exchange-rate/format";
+import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
@@ -52,8 +53,8 @@ function clientNoticesEnabled(): boolean {
 
 const ORDER: Currency[] = ["USD", "EUR", "COP"];
 const WORD: Record<Currency, string> = { USD: "dólares", EUR: "euros", COP: "pesos" };
-const TOLERANCE = 0.005;
-const r2 = (n: number) => Math.round(n * 100) / 100;
+// Half of each currency's smallest unit, and its rounding: 3 decimals for dollars and euros, 2 for
+// pesos (owner's decision of 2026-12-17). A flat 0.005 would hide a $0,004 still owed.
 
 const byOrder = <T extends { currency: string }>(rows: T[]) =>
   [...rows].sort((a, b) => (ORDER.indexOf(a.currency as Currency) + 1 || 99) - (ORDER.indexOf(b.currency as Currency) + 1 || 99));
@@ -131,7 +132,7 @@ export function paidAtCreation(l: SharedLayaway): string {
 //   same %        «el negocio retiene $6,00 y €1,50, el 10 % del total, nunca más de lo que hayas abonado»
 //   different %   «el negocio retiene $6,00 (10 %) y €3,00 (20 %) del total, nunca más de lo que hayas abonado»
 export function cancellationTerms(l: SharedLayaway): string {
-  const kept = byOrder(l.retentions.filter((r) => r.amount > TOLERANCE));
+  const kept = byOrder(l.retentions.filter((r) => r.amount > moneyTolerance(r.currency)));
   if (kept.length === 0) return "te devuelven todo lo abonado";
   // Exact, as the screens write it (owner's decision of 2026-12-10): «$0,145», never «$0,15».
   const withPct = kept.map((r) => ({ text: formatExactAmount(r.amount, r.currency as PriceCurrency), pct: retentionPercentLabel(r, totalOf(l, r.currency)) }));
@@ -144,7 +145,7 @@ export function cancellationTerms(l: SharedLayaway): string {
 
 function bookAmounts(l: SharedLayaway, field: "total" | "paid" | "remaining"): string {
   const parts = byOrder(l.book)
-    .filter((b) => b[field] > TOLERANCE)
+    .filter((b) => b[field] > moneyTolerance(b.currency))
     .map((b) => money(b[field], b.currency));
   // W2: never empty.
   return parts.length ? joinAmounts(parts) : money(0, byOrder(l.book)[0]?.currency ?? "USD");
@@ -439,7 +440,7 @@ export function planLayawayInstallmentNotices(
 
     for (const row of rowsOfDates) {
       if (row.status === "paid") continue;
-      const missing = byOrder(row.parts.filter((p) => p.missing > TOLERANCE));
+      const missing = byOrder(row.parts.filter((p) => p.missing > moneyTolerance(p.currency)));
       if (missing.length === 0) continue;
       if (addDays(row.dueDate, -before) !== today) continue;
       const list = byRecipient.get(key) ?? [];
@@ -453,7 +454,7 @@ export function planLayawayInstallmentNotices(
           installment: n === 1 ? "pago" : `cuota ${row.position} de ${n}`,
           business_name: cleanParam(r.business_name),
           due_date: longDay(row.dueDate),
-          installment_due: joinAmounts(missing.map((p) => money(r2(p.missing), p.currency))),
+          installment_due: joinAmounts(missing.map((p) => money(roundMoney(p.missing, p.currency), p.currency))),
           remaining: bookAmounts(l, "remaining"),
           layaway_name: layawayWords(r.country).lower,
         },

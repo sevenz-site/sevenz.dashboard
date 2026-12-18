@@ -1,5 +1,6 @@
 import type { MovementRateSnapshot } from "@/lib/exchange-rate/resolve-movement-rate";
 import type { LedgerCurrency } from "@/lib/types";
+import { roundUsdEur } from "@/lib/money/decimals";
 
 // Convierte lo que el dueño tecleó en bolívares al monto que se guarda.
 //
@@ -57,7 +58,7 @@ export function convertirDesdeBolivares(
     };
   }
 
-  const monto = Math.round((bolivares / porUnidad) * 100) / 100;
+  const monto = bolivaresEnLibro(bolivares, destino, { usd: tasa?.usd ?? 0, eur: tasa?.eur ?? 0 }) ?? 0;
 
   // Una cantidad de bolívares tan pequeña que no llega a un céntimo dejaría un
   // movimiento de cero, que no es un movimiento. Se rechaza en vez de guardarlo.
@@ -91,4 +92,24 @@ export function topeEnBolivares(
   if (!porUnidad || porUnidad <= 0) return null;
   // Four decimals since 2026-11-17 (`BS_DECIMALS`), still DOWN for the same reason.
   return Math.floor(deuda * porUnidad * 10_000) / 10_000;
+}
+
+/**
+ * Typed bolívares in a ledger currency, rounded to the cent the ledger keeps. Null without a rate.
+ *
+ * THE ONE FORMULA, for the screen and for the server. The sale with no product typed in bolívares
+ * (2026-12-17) shows «Guardar en dólares · $10,63» before saving and the server converts again
+ * when it saves; two formulas written apart would drift the day one of them is corrected, and the
+ * row the owner tapped would no longer be the figure kept. `convertirDesdeBolivares` uses it too.
+ */
+export function bolivaresEnLibro(
+  bolivares: number,
+  destino: LedgerCurrency,
+  rates: { usd: number; eur: number },
+): number | null {
+  const porUnidad = destino === "USD" ? rates.usd : rates.eur;
+  if (!Number.isFinite(bolivares) || !porUnidad || porUnidad <= 0) return null;
+  // Three decimals since 2026-12-17 (`lib/money/decimals.ts`): Bs. 10.000 at 940,7704 is
+  // $10,630, not $10,63.
+  return roundUsdEur(bolivares / porUnidad);
 }

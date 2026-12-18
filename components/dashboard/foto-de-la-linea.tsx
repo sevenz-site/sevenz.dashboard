@@ -59,6 +59,7 @@ function Cuadrado({ photoPath, alt }: { photoPath: string | null; alt: string })
       alt={alt}
       width={40}
       height={40}
+      fit="list"
       className={LADO}
     />
   );

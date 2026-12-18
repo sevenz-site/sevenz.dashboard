@@ -185,7 +185,7 @@ check(
 );
 check(
   "1o. con tasa, convierte por bolívares igual que `priceIn`",
-  precioEnMoneda(elCasoDelDueno.retail, "EUR", TASA) === 4.17,
+  precioEnMoneda(elCasoDelDueno.retail, "EUR", TASA) === 4.167, // three decimals since 2026-12-17
   `5 USD a 100/120 = ${precioEnMoneda(elCasoDelDueno.retail, "EUR", TASA)}`,
 );
 

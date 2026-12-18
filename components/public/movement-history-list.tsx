@@ -20,6 +20,7 @@ import type { EstadoDelChip } from "@/components/dashboard/chip-de-estado";
 import { HistoryCard } from "@/components/dashboard/history-card";
 import { groupPayments } from "@/lib/history/group-payments";
 import { vencimientoEfectivo } from "@/lib/estado-del-plazo";
+import { moneyTolerance } from "@/lib/money/decimals";
 import { getClientStatus } from "@/lib/types";
 import type { LedgerDisplay } from "@/lib/exchange-rate/movement-display";
 import { formatBs } from "@/lib/exchange-rate/format";
@@ -83,7 +84,7 @@ export type SharedVentaDeContado = {
   currency: LedgerCurrency | null;
   amount: number;
   // `list_price` and `promo_percent` since migration 232 (absent before it).
-  lineas: { name: string; quantity: number; unit_price: number; devuelto?: number; list_price?: number | null; promo_percent?: number | null; /* 249 */ photo_path?: string | null; }[];
+  lineas: { name: string; quantity: number; unit_price: number; devuelto?: number; list_price?: number | null; promo_percent?: number | null; /* 249 */ photo_path?: string | null; /* 271 */ entry_currency?: string | null; entry_amount?: number | string | null; }[];
   // Lo que el cliente entregó y en qué, más la tasa sellada el día del pago y
   // la nota. La lista no los usa --los usa el detalle, que lee el mismo
   // payload-- y van en el tipo para que haya UN solo contrato con la `131`.
@@ -228,11 +229,14 @@ export function MovementHistoryList({
         //
         // UN FIADO SIN FECHA dice «Sin plazo» y no se queda en blanco, que es
         // lo que `getClientStatus` ya hace sin ayuda.
+        //
+        // «Pagado» below half a unit of the fiado's own currency: three decimals in dollars and
+        // euros since the owner's decision of 2026-12-17, so $0,004 still owed is not «Pagado».
         const chipDeLaFila: EstadoDelChip | null =
           m.type === "charge"
             ? pendienteDelFiado == null
               ? null
-              : pendienteDelFiado <= 0.005
+              : pendienteDelFiado <= moneyTolerance(m.currency)
                 ? "pagado"
                 : getClientStatus({
                     balance: pendienteDelFiado,
@@ -247,6 +251,7 @@ export function MovementHistoryList({
                         cuotaDays: m.cuota_days ?? null,
                         amount: Number(m.amount),
                         pendiente: pendienteDelFiado,
+                        currency: m.currency,
                       })?.toISOString() ?? null,
                   })
             : aFavor

@@ -260,7 +260,7 @@ const CON_CASCO = new Map([[CASCO.id, CASCO]]);
 
 check(
   "9a. una línea en euros SÍ tiene precio, convertido con la tasa",
-  precioUnitario(CASCO, linea("casco", 1, "EUR"), TASA)?.amount === 37.92,
+  precioUnitario(CASCO, linea("casco", 1, "EUR"), TASA)?.amount === 37.917, // three decimals since 2026-12-17
   `45,50 USD a 100/120 = ${precioUnitario(CASCO, linea("casco", 1, "EUR"), TASA)?.amount}`,
 );
 check(
@@ -298,7 +298,7 @@ check(
 );
 check(
   "9g. el escalón sigue mandando sobre el importe convertido",
-  precioUnitario(CASCO, linea("casco", 6, "EUR"), TASA)?.amount === 33.54,
+  precioUnitario(CASCO, linea("casco", 6, "EUR"), TASA)?.amount === 33.542,
   `40,25 al mayor, no 45,50: ${precioUnitario(CASCO, linea("casco", 6, "EUR"), TASA)?.amount}`,
 );
 check(
@@ -313,7 +313,7 @@ check(
 check(
   "9i. los subtotales mezclan convertido y base sin inventar un total único",
   igual(subtotales([linea("casco", 1, "EUR"), linea("casco", 1, "USD")], CON_CASCO, TASA), [
-    { currency: "EUR", amount: 37.92 },
+    { currency: "EUR", amount: 37.917 },
     { currency: "USD", amount: 45.5 },
   ]),
   JSON.stringify(subtotales([linea("casco", 1, "EUR"), linea("casco", 1, "USD")], CON_CASCO, TASA)),

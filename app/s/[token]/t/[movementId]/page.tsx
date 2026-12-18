@@ -22,6 +22,7 @@ import type { ReturnSummary } from "@/lib/returns/read";
 import type { ExchangeRateMode, LedgerCurrency, MovementCurrencyCode } from "@/lib/types";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { IconoVolver } from "@/components/dashboard/screen-chrome";
+import { bolivaresTecleadosDe } from "@/lib/sale-lines";
 
 export const metadata = { title: "Detalle de transacción — Sevenz" };
 
@@ -73,7 +74,7 @@ type SharedMovement = {
   // el código y la base no coinciden; ausente cae en `[]` y la tabla no se
   // dibuja, que es exactamente como estaba antes.
   // `list_price` and `promo_percent` since migration 232 (absent before it).
-  productos?: { name: string; quantity: number; unit_price: number; devuelto?: number; list_price?: number | null; promo_percent?: number | null; /* 249 */ photo_path?: string | null; }[] | null;
+  productos?: { name: string; quantity: number; unit_price: number; devuelto?: number; list_price?: number | null; promo_percent?: number | null; /* 249 */ photo_path?: string | null; /* 271 */ entry_currency?: string | null; entry_amount?: number | string | null; }[] | null;
 };
 
 // LA TARJETA DE UN FIADO, tal y como la entrega la migración `128`: todo lo
@@ -518,6 +519,8 @@ export default async function DetalleDelClientePage({
           // que añade este campo al JSON de `get_shared_balance`. Mientras
           // tanto el cuadrado dibuja su hueco: no hay error ni imagen rota.
           photoPath: l.photo_path ?? null,
+          // Migration 271: the bolívares typed for a sale with no product. `undefined` until it runs.
+          entryBs: bolivaresTecleadosDe(l),
         }))}
         pagadoConSaldo={m.paid_with_credit === true}
         plazoDias={m.plazo_dias}

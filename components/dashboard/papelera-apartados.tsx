@@ -1,5 +1,6 @@
 "use client";
 
+import { moneyTolerance } from "@/lib/money/decimals";
 // THE LAYAWAYS IN THE TRASH (CT-186, stage 4; owner's decision of 2026-12-04, «Construir
 // restaurar»).
 //
@@ -94,7 +95,7 @@ export function PapeleraApartados({ apartados, country }: { apartados: ApartadoE
                   <span className="text-muted-foreground">Total</span>
                   <span className="tabular-nums">
                     {formatPriceAmount(t.total, t.currency)}
-                    {t.paid > 0.005 ? ` · abonó ${formatPriceAmount(t.paid, t.currency)}` : ""}
+                    {t.paid > moneyTolerance(t.currency) ? ` · abonó ${formatPriceAmount(t.paid, t.currency)}` : ""}
                   </span>
                 </div>
               ))}
