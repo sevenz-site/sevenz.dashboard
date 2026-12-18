@@ -10,8 +10,9 @@ import { useTour } from "@/components/dashboard/tour-context";
 import { useUnsavedChangesGuard } from "@/components/unsaved-changes-context";
 import { useRevisionEnCurso } from "@/components/import/revision-en-curso";
 import { RegisterSheet } from "@/components/dashboard/register-sheet";
+import { CreateProductSheet } from "@/components/dashboard/create-product-sheet";
 import { cn } from "@/lib/utils";
-import { isCatalogBrandingRoute, isCreateWithAiRoute, isProductDetailRoute, isPromotionsRoute } from "@/lib/products/routes";
+import { isCatalogBrandingRoute, isProductIntakeRoute, isProductDetailRoute, isPromotionsRoute } from "@/lib/products/routes";
 import { useGuardiaDeCuentaPausada } from "@/components/dashboard/cuenta-pausada";
 import { useSearchFocus } from "@/components/dashboard/search-focus-context";
 import { useKeyboardOpen } from "@/hooks/use-keyboard-open";
@@ -237,7 +238,7 @@ function NavItem({
 // SE DESMONTA ENTERA cuando hay un diálogo encima (`return null`, más abajo).
 // Por eso recibe `onRegistrar` en vez de abrir la hoja ella misma: ver el
 // comentario de `MobileNav`, al final del archivo, que cuenta el cuelgue.
-function MobileNavBar({ onRegistrar }: { onRegistrar: () => void }) {
+function MobileNavBar({ onRegistrar, onCrearProducto }: { onRegistrar: () => void; onCrearProducto: () => void }) {
   const pathname = usePathname();
   const scanner = useBarcodeScanner();
   const router = useRouter();
@@ -323,7 +324,7 @@ function MobileNavBar({ onRegistrar }: { onRegistrar: () => void }) {
     // comentario de arriba midió en otra pantalla, donde el síntoma era «le di
     // y no hizo nada».
     // «Crear con AI» (2026-12-13): a step of creating a product, no bar and no floating button.
-    isCreateWithAiRoute(pathname) ||
+    isProductIntakeRoute(pathname) ||
     isProductDetailRoute(pathname) ||
     // «Personalizar catálogo» (CT-170), since 2026-11-15: «Guardar cambios» sits where
     // this bar would be.
@@ -401,7 +402,6 @@ function MobileNavBar({ onRegistrar }: { onRegistrar: () => void }) {
   // dos controles con la misma etiqueta a cinco centímetros en una pantalla
   // que solo pide que uses uno. Ver `pantalla-vacia.ts`.
   const pantallaVacia = usePantallaVacia();
-  const agregarHref = "/productos/nuevo";
   const agregarLabel = enCatalogo ? "Crear producto" : "Registrar";
 
   // NADA DE "AGREGAR" EN EL FLUJO DE SUBIR LIBRETA. Decision del dueno el
@@ -810,19 +810,16 @@ function MobileNavBar({ onRegistrar }: { onRegistrar: () => void }) {
             // unreachable from a client's page now that this returns null
             // there, but the guard stays cheap and correct if that changes.
             if (tour.step === 1) tour.advance();
+            // THE CATÁLOGO OPENS ITS OWN SHEET since 2026-12-18 (owner: «Al seleccionar botón
+            // flotante "Crear producto" desde la sección de catálogo, se debe mostrar sheet»).
+            // Until that day it navigated straight to `/productos/nuevo`, now the first option.
+            //
             // FUERA DEL CATÁLOGO NO NAVEGA: abre la hoja aquí mismo. Es lo que
             // quita el parpadeo de ir a otra pantalla para elegir entre tres
             // cosas, y lo que deja que el botón funcione igual desde Clientes
             // o Malas pagas sin mandar al tendero a Inicio primero.
-            if (!enCatalogo) {
-              onRegistrar();
-              return;
-            }
-            setGoingTo(agregarHref);
-            // `push` y no `replace`: desde el 2026-10-20 es una RUTA, no un
-            // marcador, y la flecha del paso 1/4 tiene que poder volver aquí.
-            // Ver el comentario de `agregarHref`.
-            startTransition(() => router.push(agregarHref));
+            if (enCatalogo) onCrearProducto();
+            else onRegistrar();
           });
         }}
         // Sits one gap above the bar, inside the strip `AppMain` already
@@ -843,11 +840,7 @@ function MobileNavBar({ onRegistrar }: { onRegistrar: () => void }) {
             button that happens to have a word stuck to it. */}
         {agregarLabel}
         <span className="flex size-10 items-center justify-center">
-          {isPending && goingTo === agregarHref ? (
-            <Loader2 className="size-6 animate-spin" aria-hidden="true" />
-          ) : (
-            <Plus className="size-6" aria-hidden="true" />
-          )}
+          <Plus className="size-6" aria-hidden="true" />
         </span>
       </button>
       )}
@@ -939,10 +932,12 @@ function MobileNavBar({ onRegistrar }: { onRegistrar: () => void }) {
 // niveles distintos, y por eso el estado vive aquí arriba.
 export function MobileNav() {
   const [registrar, setRegistrar] = useState(false);
+  const [crearProducto, setCrearProducto] = useState(false);
   return (
     <>
-      <MobileNavBar onRegistrar={() => setRegistrar(true)} />
+      <MobileNavBar onRegistrar={() => setRegistrar(true)} onCrearProducto={() => setCrearProducto(true)} />
       <RegisterSheet open={registrar} onOpenChange={setRegistrar} surface="fab" />
+      <CreateProductSheet open={crearProducto} onOpenChange={setCrearProducto} />
     </>
   );
 }

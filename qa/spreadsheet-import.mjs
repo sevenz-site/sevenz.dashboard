@@ -1,0 +1,152 @@
+// NO DATABASE. «Importar excel» (lib/products/spreadsheet-read.ts and spreadsheet-import.ts), fed
+// with files as shopkeepers write them.
+//
+// WHY A SUITE: every failure here is silent and comes two hundred at a time. A cost read as a price
+// sells the whole catalogue at cost; «1.250» read as 1,25 prices a chair at a dollar; a total row
+// becomes a product called «TOTAL». Nothing errors.
+//
+// Run: npm run qa:spreadsheet-import
+
+import { readFileSync } from "node:fs";
+import { readSpreadsheet, SheetError, MAX_SHEET_ROWS } from "../lib/products/spreadsheet-read.ts";
+import { decimalStyle, existingIndex, priceWithMargin, readNumber, readRows, rowState, suggestMapping } from "../lib/products/spreadsheet-import.ts";
+
+const filas = [];
+function check(nombre, pasa, detalle) {
+  filas.push({ nombre, pasa });
+  console.log(`${pasa ? "PASS" : "FAIL"}  ${nombre}${detalle !== undefined && !pasa ? `  — ${JSON.stringify(detalle)}` : ""}`);
+}
+let n = 0;
+const ids = () => `r${++n}`;
+const utf8 = (s) => new TextEncoder().encode(s);
+const latin = (s) => Uint8Array.from(Buffer.from(s, "latin1"));
+const csv = (s, home = "USD", lastCost = null) => {
+  const sheet = readSpreadsheet(typeof s === "string" ? utf8(s) : s, "lista.csv")[0];
+  const m = suggestMapping(sheet.rows, home, lastCost);
+  return { sheet, m, ...readRows(sheet, m, home, ids) };
+};
+const fails = (bytes) => {
+  try {
+    readSpreadsheet(bytes, "x");
+    return null;
+  } catch (e) {
+    return e instanceof SheetError ? e.message : `NO ES SheetError: ${e}`;
+  }
+};
+
+// ── 1. A real .xlsx, written by another program ─────────────────────────
+const bytes = new Uint8Array(readFileSync(new URL("./fixtures/inventory.xlsx", import.meta.url)));
+const book = readSpreadsheet(bytes, "inventory.xlsx");
+check("1a. lee las dos hojas visibles y salta la oculta", book.map((s) => s.name).join() === "Inventario,Ropa", book.map((s) => s.name));
+const inv = suggestMapping(book[0].rows, "USD");
+check("1b. encuentra los títulos debajo del nombre del negocio", inv.headerRow === 1, inv.headerRow);
+check("1c. reconoce las columnas en cualquier orden, y «Total» no se importa", inv.fields.join() === "stock,cost,name,price,barcode,category,supplier,ignore", inv.fields);
+check("1d. la moneda sale del formato de la celda: costo $ y precio €", inv.costCurrency === "USD" && inv.priceCurrency === "EUR", inv);
+const invRows = readRows(book[0], inv, "USD", ids);
+const [harina, azucar, aceite, refresco] = invRows.products;
+check("1e. cuatro productos: la fila TOTAL y la vacía no lo son", invRows.products.length === 4 && invRows.skipped === 1, invRows);
+check("1f. números exactos", harina.price === 1.5 && harina.cost === 1 && harina.stock === 20 && azucar.stock === 10.5, harina);
+check("1g. el resto de una fórmula se redondea (1,2000000000000002)", azucar.cost === 1.2, azucar.cost);
+check("1h. el código de barras no pierde dígitos", harina.barcode === "7591002000011", harina.barcode);
+check("1i. acentos, & y < sobreviven", harina.supplier === "Distribuidora Lara & Hijos" && azucar.name === "Azúcar Montalbán" && aceite.name === "Aceite <Vatel> 1 L", [harina.supplier, aceite.name]);
+check("1j. sin precio queda vacío, nunca cero", aceite.price === null && aceite.stock === 0, aceite);
+check("1k. un código no válido se avisa y no se guarda", aceite.barcode === null && aceite.notes.some((x) => x.includes("«ABC»")), aceite.notes);
+check("1l. una cantidad negativa queda vacía y avisa", refresco.stock === null && refresco.notes.some((x) => x.includes("-2")), refresco);
+check("1m. el número de fila es el de Excel, contando las vacías", harina.line === 4 && aceite.line === 7, [harina.line, aceite.line]);
+const ropa = suggestMapping(book[1].rows, "USD");
+check("1n. entre «Precio Bs» y «Precio $» se queda con dólares", ropa.fields.join() === "name,name_extra,name_extra,ignore,price" && ropa.priceCurrency === "USD", ropa);
+const ropaRows = readRows(book[1], ropa, "USD", ids).products.map((p) => p.name);
+check("1o. talla y color van al nombre, sin repetir la talla que ya está", ropaRows.join("|") === "Camisa Polo M Azul|Camisa Polo L Azul|Camisa Polo M Rojo", ropaRows);
+
+// ── 2. CSV: separators, encodings, quotes ───────────────────────────────
+const es = csv(latin("Producto;Precio;Cantidad\r\nAzúcar;1,50;10\r\nCafé;1.250,50;3\r\n"));
+check("2a. «;», coma decimal y la codificación de Excel en español", es.products[0].name === "Azúcar" && es.products[0].price === 1.5 && es.products[1].price === 1250.5, es.products);
+const en = csv('\uFEFFname,price,qty\n"Rice, white",1.50,4\n"Screw 1/2""",0.1,9\n');
+check("2b. «,» con comillas y BOM", en.products[0].name === "Rice, white" && en.products[0].price === 1.5 && en.products[1].name === 'Screw 1/2"' && en.products[1].stock === 9, en.products);
+const tab = csv("Nombre\tCosto\nPan\t2\n");
+check("2c. tabulador (pegado desde Excel)", tab.products[0].name === "Pan" && tab.products[0].cost === 2, tab);
+const sci = csv("Producto;Código de barras;Precio\nHarina;7,59E+12;2\n");
+check("2d. un código recortado por Excel (7,59E+12) avisa y no se guarda", sci.products[0].barcode === null && sci.products[0].notes[0].includes("recortó"), sci.products[0]);
+
+// ── 3. Thousands and decimals written as text ───────────────────────────
+const cells = (...v) => v.map((value) => ({ value }));
+const read = (v, ...column) => readNumber({ value: v }, decimalStyle(cells(v, ...column)));
+check("3a. «1.250» con una coma decimal en la columna es mil doscientos cincuenta", read("1.250", "12,50").value === 1250);
+check("3b. «1.250» con puntos decimales en la columna es 1,25", read("1.250", "12.50").value === 1.25);
+check("3c. «1,250» con puntos decimales es mil doscientos cincuenta", read("1,250", "12.50").value === 1250);
+check("3d. «1,250.50» y «1.250,50» se leen igual", read("1,250.50").value === 1250.5 && read("1.250,50").value === 1250.5);
+const guess = read("1.250");
+check("3e. sin nada que lo diga, se lee como en Venezuela Y se avisa", guess.value === 1250 && guess.guessed, guess);
+check("3f. símbolos y palabras fuera: «$ 1,50», «Bs. 900,00», «12 und»", read("$ 1,50").value === 1.5 && read("Bs. 900,00").value === 900 && read("12 und").value === 12, [read("$ 1,50"), read("Bs. 900,00"), read("12 und")]);
+check("3g. lo que no es un número no se inventa", read("consultar").unreadable && read("consultar").value === null && read("-").value === null && !read("-").unreadable);
+check("3h. «1.234.567» son millones", read("1.234.567").value === 1234567);
+const avisa = csv("Producto;Precio\nSilla;1.250\n").products[0];
+check("3i. la duda llega a la fila como aviso", avisa.price === 1250 && avisa.notes.some((x) => x.startsWith("Revisa el precio")), avisa);
+
+// ── 4. Titles ───────────────────────────────────────────────────────────
+const codigo = csv("Código;Descripción;Precio\n001;Martillo;5\n002;Clavo;1\n");
+check("4a. «Código» interno no se guarda como código de barras", codigo.m.fields.join() === "ignore,name,price", codigo.m.fields);
+const codigoBarras = csv("Código;Descripción;Precio\n7591002000011;Harina;5\n");
+check("4b. «Código» con códigos de barras de verdad, sí", codigoBarras.m.fields[0] === "barcode", codigoBarras.m.fields);
+const desc = csv("Nombre;Descripción;Precio de venta;Precio de compra;Precio al mayor\nA1 Taza;Blanca;5;3;4\n");
+check("4c. descripción, venta, compra y mayor a la vez", desc.m.fields.join() === "name,description,price,cost,wholesale", desc.m.fields);
+const sinTitulos = csv("Harina PAN;2,5;10\nArroz Mary;1,5;4\nAceite;3;1\n");
+check("4d. sin títulos: la primera fila también es un producto", sinTitulos.m.headerRow === -1 && sinTitulos.products.length === 3 && sinTitulos.products[0].name === "Harina PAN", sinTitulos);
+check("4e. sin títulos, los números no se adivinan: los elige el dueño", sinTitulos.m.fields.join() === "name,ignore,ignore", sinTitulos.m.fields);
+const numeros = csv("Producto,2024\nVenta,12\n");
+check("4f. no revienta con un archivo raro", Array.isArray(numeros.products));
+const soloNombre = csv("Producto\nPan\nQueso\n");
+check("4g. una sola columna con los nombres", soloNombre.products.map((p) => p.name).join() === "Pan,Queso", soloNombre);
+
+// ── 5. Currencies ───────────────────────────────────────────────────────
+const bs = csv("Producto;Precio Bs;Costo Bs\nPan;900;500\n").products[0];
+check("5a. un precio en bolívares no se guarda como dólares ni se convierte: pide el precio", bs.price === null && bs.priceCurrency === "USD" && bs.priceInBs === 900, bs);
+const estado = (row, match = null) => rowState(row, { match, reviewed: false, rates: null, home: "USD" });
+check("5a2. y el aviso se va al ponerle precio, sin pedir otra revisión", estado(bs).state === "no_price" && estado(bs).notes[0].includes("bolívares") && estado({ ...bs, price: 2 }).state === "ready" && estado({ ...bs, price: 2 }).notes.length === 0, estado({ ...bs, price: 2 }));
+check("5b. el costo en bolívares sí se queda en bolívares", bs.cost === 500 && bs.costCurrency === "VES", bs);
+const mezcla = csv("Producto;Precio\nA uno;$5\nB dos;€6\nC tres;$7\n");
+check("5c. cada celda manda sobre su columna", mezcla.m.priceCurrency === "USD" && mezcla.products[1].priceCurrency === "EUR", mezcla.products);
+const co = csv("Producto;Precio\nArepa;$ 3.500\nPan;$ 12.000,50\n", "COP");
+check("5d. en Colombia «$» son pesos", co.products[0].priceCurrency === "COP" && co.products[0].price === 3500, co.products[0]);
+const ultimo = csv("Producto;Costo\nPan;5\n", "USD", "EUR");
+check("5e. sin moneda a la vista, el costo usa la del último producto", ultimo.m.costCurrency === "EUR", ultimo.m);
+
+// ── 6. Repeated, and what he already has ────────────────────────────────
+const rep = csv("Producto;Precio;EAN\nHarina Pan;1;7591002000011\nharina  PAN;2;7591002000011\n").products;
+check("6a. un nombre repetido en el archivo avisa con su fila", rep[1].notes.some((x) => x.includes("fila 2")), rep[1].notes);
+check("6b. un código repetido se queda solo en la primera", rep[0].barcode === "7591002000011" && rep[1].barcode === null, rep);
+const find = existingIndex([
+  { id: "p1", name: "Harina Pan", stock: 5, price: 1.5, priceCurrency: "USD", otherPrices: [], codes: [] },
+  { id: "p2", name: "Otra cosa", stock: null, price: 1, priceCurrency: "USD", otherPrices: [], codes: ["7591002000011"] },
+]);
+check("6c. mismo nombre sin mirar acentos ni mayúsculas", find({ name: "HARINA PÁN", barcode: null })?.id === "p1");
+check("6d. mismo código de barras, aunque el nombre sea otro", find({ name: "Harina Pan", barcode: "7591002000011" })?.id === "p2");
+check("6e. un nombre parecido no es el mismo producto", find({ name: "Harina Pan 2 kg", barcode: null }) === null);
+
+check("6f. lo que ya tiene nunca entra en «Crear N productos»", estado({ ...rep[0] }, { id: "p1" }).state === "exists");
+const alReves = csv("Producto;Costo;Precio\nPan;5;3\n").products[0];
+check("6g. con las columnas de costo y precio cambiadas, la fila se para", estado(alReves).state === "review" && estado(alReves).notes[0].includes("por debajo del costo"), estado(alReves));
+
+// ── 7. Margins ──────────────────────────────────────────────────────────
+const rates = { usd: 100, eur: 120 };
+const costo = (cost, costCurrency) => ({ cost, costCurrency });
+check("7a. $1 al 30 % son $1,30", priceWithMargin(costo(1, "USD"), 30, "USD", null) === 1.3);
+check("7b. sin costo no hay precio", priceWithMargin(costo(null, "USD"), 30, "USD", rates) === null);
+check("7c. un costo en bolívares necesita la tasa", priceWithMargin(costo(100, "VES"), 30, "USD", null) === null && priceWithMargin(costo(100, "VES"), 30, "USD", rates) === 1.3, priceWithMargin(costo(100, "VES"), 30, "USD", rates));
+check("7d. pesos sin tasa, en su moneda", priceWithMargin(costo(1000, "COP"), 50, "COP", null) === 1500);
+
+// ── 8. Files that cannot be read say what to do ─────────────────────────
+check("8a. un .xls antiguo o con contraseña", fails(Uint8Array.from([0xd0, 0xcf, 0x11, 0xe0, 1, 2]))?.includes(".xlsx"));
+check("8b. un PDF", fails(utf8("%PDF-1.7"))?.includes("PDF"));
+check("8c. vacío", fails(new Uint8Array())?.includes("vacío"));
+check("8d. un zip dañado", fails(bytes.slice(0, 900))?.includes("dañado"), fails(bytes.slice(0, 900)));
+check("8e. un binario cualquiera", fails(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0]))?.includes("No podemos leer"));
+const largo = `Producto;Precio\n${Array.from({ length: MAX_SHEET_ROWS + 50 }, (_, i) => `P${i};1`).join("\n")}`;
+check("8f. demasiadas filas se rechaza, no se corta en silencio", fails(utf8(largo))?.includes("Divídelo"), fails(utf8(largo)));
+const antes = performance.now();
+csv(`Producto;Costo;Precio\n${Array.from({ length: MAX_SHEET_ROWS }, (_, i) => `Producto número ${i};1,5;2,5`).join("\n")}`);
+check("8g. 2.000 filas se leen en menos de 2 segundos", performance.now() - antes < 2000, performance.now() - antes);
+
+const mal = filas.filter((f) => !f.pasa).length;
+console.log(`\n${filas.length - mal}/${filas.length}`);
+process.exit(mal ? 1 : 0);

@@ -32,7 +32,7 @@
 //
 // Needs `npm run dev`. Dev only.
 import { readFileSync, existsSync } from "node:fs";
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { createRequire } from "node:module";
 import { MANIFEST } from "./attack-surface.mjs";
@@ -290,7 +290,7 @@ try {
     const [cli, mov, prod, ven, ped, flags, hides, links, sub, ev, own, pagos, cats, promos, grupos, items, team] = await Promise.all([
       svc.from("clients").select("id,name,document_id,whatsapp,trashed_at,deleted_at,is_flagged,profile_picture_path").eq("owner_id", o).order("id"),
       svc.from("movements").select("id,amount,type,deleted_at,client_id,description").eq("client_id", c).order("id"),
-      svc.from("products").select("id,name,price_retail,published_retail,published_wholesale,trashed_at,owner_id,category_id").eq("owner_id", o).order("id"),
+      svc.from("products").select("id,name,price_retail,stock_opening,published_retail,published_wholesale,trashed_at,owner_id,category_id").eq("owner_id", o).order("id"),
       svc.from("sales").select("id,deleted_at,client_id").eq("owner_id", o).order("id"),
       svc.from("catalog_orders").select("id,status,sale_id,discarded_at").eq("owner_id", o).order("id"),
       svc.from("client_flags").select("id,unflagged_at").eq("owner_id", o).order("id"),
@@ -315,7 +315,7 @@ try {
   // ── Warm-up: compile every page so every action is in the manifest ────
   const rutas = [
     ["/dashboard", A.cookie], ["/clients", A.cookie], [`/clients/${ctx.cA}`, A.cookie], ["/clients/nuevo", A.cookie],
-    ["/productos", A.cookie], ["/productos/nuevo", A.cookie], [`/productos/${ctx.pA}`, A.cookie], [`/productos/${ctx.pA}/editar`, A.cookie],
+    ["/productos", A.cookie], ["/productos/nuevo", A.cookie], ["/productos/importar-excel", A.cookie], ["/productos/crear-con-ai", A.cookie], [`/productos/${ctx.pA}`, A.cookie], [`/productos/${ctx.pA}/editar`, A.cookie],
     ["/productos/ordenes", A.cookie], [`/productos/ordenes/${ctx.oA}`, A.cookie], [`/productos/ordenes/${ctx.oA}/registrar`, A.cookie],
     ["/ventas/nueva", A.cookie], [`/ventas/${ctx.sA}`, A.cookie], ["/abonos/nuevo", A.cookie], [`/abonos/nuevo/${ctx.mA}`, A.cookie],
     [`/abonos/nuevo/${ctx.mA}/monto`, A.cookie], [`/abonos/${ctx.mA}`, A.cookie], ["/import", A.cookie], ["/profile", A.cookie], ["/productos/personalizar", A.cookie],
@@ -510,6 +510,12 @@ try {
           (files ?? []).some((o) => o.name === "logo.png");
       } },
     { clave: P("productos/actions.ts#createProduct"), fase: 2, ataques: [["crea un producto con owner_id de B", A.cookie, () => [{ ...productoBase("ZZ plantado"), owner_id: B.id }]], ["crea un producto en la categoría de B (184)", A.cookie, () => [{ ...productoBase("ZZ categoría ajena"), categoryId: ctx.catB }]]], control: [A.cookie, () => [{ ...productoBase("ZZ propio"), categoryId: ctx.catA }]] },
+    // «Importar excel» (2026-12-18): the row carries the id its product will have. Sent with the id of
+    // B's product it must neither overwrite it nor answer that it is «already created».
+    { clave: P("productos/actions.ts#createProductsFromSheet"), fase: 2, ataques: [["manda una fila con el id del producto de B", A.cookie, () => [[filaDeExcel(ctx.pB, "HACKED")], true]], ["un anónimo crea productos", null, () => [[filaDeExcel(randomUUID(), "ZZ anónimo")], true]]], control: [A.cookie, () => [[filaDeExcel(randomUUID(), "ZZ de excel")], false]] },
+    { clave: P("productos/actions.ts#updateProductFromSheet"), fase: 2, ataques: [["cambia precio y cantidad del producto de B", A.cookie, () => [ctx.pB, { price: 1, priceCurrency: "USD", stock: 99 }]], ["un anónimo los cambia", null, () => [ctx.pB, { price: 1, priceCurrency: "USD", stock: 99 }]]], control: [A.cookie, () => [ctx.pA, { price: null, priceCurrency: "USD", stock: 7 }]] },
+    // «Crear con AI» (CT-195). Its control needs migration 268: without it the row says SIN PROBAR.
+    { clave: P("productos/crear-con-ai/actions.ts#addStockFromReading"), fase: 2, ataques: [["suma inventario al producto de B", A.cookie, () => [sumaDeFactura(ctx.pB)]], ["un anónimo lo suma", null, () => [sumaDeFactura(ctx.pB)]]], control: [A.cookie, () => [sumaDeFactura(ctx.pA)]] },
     { clave: P("productos/actions.ts#updateProduct"), fase: 2, ataques: [["edita el producto de B", A.cookie, () => [ctx.pB, productoBase("HACKED")]], ["pone su producto en la categoría de B (184)", A.cookie, () => [ctx.pA, { ...productoBase("Producto de A"), categoryId: ctx.catB }]]], control: [A.cookie, () => [ctx.pA, { ...productoBase("Producto de A"), categoryId: ctx.catA }]] },
     // 2026-11-26: «Editar» of a catalogue product from inside a sale. The reader takes a product
     // id from the browser and returns its cost; the writer saves through `updateProduct`.
@@ -689,6 +695,12 @@ try {
       juzgar: async () => !(await puedeEntrar(A.email, "zzZZ1234!a")),
       control: ["RECUPERACION", () => [null, fd({ new_password: "zzZZ1234!y", confirm_password: "zzZZ1234!y" })]], exitoAsync: async () => puedeEntrar(A.email, "zzZZ1234!y") },
   ];
+  function filaDeExcel(id, name) {
+    return { id, name, price: 3, priceCurrency: "USD", wholesale: null, wholesaleCurrency: "USD", cost: 2, costCurrency: "USD", stock: 4, barcode: null, supplier: null, category: null, description: null };
+  }
+  function sumaDeFactura(productId) {
+    return { productId, quantity: 5, source: "invoice", receiptKey: null, supplierName: null, documentNumber: null, documentDate: null, currency: "USD", unitCost: 1, rawText: null };
+  }
   function productoBase(name) {
     return { name, unit: null, activeCurrenciesRetail: ["USD"], activeCurrenciesWholesale: ["USD"], priceRetail: "10", priceWholesale: "9", fixedRetail: {}, fixedWholesale: {}, cost: null, costCurrency: null, costCurrencyOther: null, marginRetailPct: null, marginWholesalePct: null, stockOpening: null, supplier: null, wholesaleMinQuantity: "5", publishedRetail: false, publishedWholesale: false, photoPath: null, description: null };
   }

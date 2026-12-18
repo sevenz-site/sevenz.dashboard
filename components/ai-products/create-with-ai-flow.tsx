@@ -86,7 +86,7 @@ function jobLines(job: AiJob): ReadLine[] {
 
 export function CreateWithAiFlow() {
   const router = useRouter();
-  const { jobs, isProcessing, outcomes, showResults, setShowResults, start, removeJob, clearJobs, setOutcome, setPending } = useCreateWithAi();
+  const { jobs, isProcessing, outcomes, showResults, setShowResults, backHref, start, removeJob, clearJobs, setOutcome, setPending } = useCreateWithAi();
   const [adding, startAdding] = useTransition();
   const [addingLine, setAddingLine] = useState<string | null>(null);
 
@@ -159,7 +159,7 @@ export function CreateWithAiFlow() {
   // ── THE UPLOAD ────────────────────────────────────────────────────────
   return (
     <div className="flex flex-1 flex-col gap-4 md:mx-auto md:w-full md:max-w-[560px]">
-      <ScreenBackRow href="/productos/nuevo" label="Volver a Crear producto" soloEnTelefono={false} />
+      <ScreenBackRow href={backHref} label={backHref === "/productos" ? "Volver al catálogo" : "Volver a Crear producto"} soloEnTelefono={false} />
       <ScreenTitle>Crear con AI</ScreenTitle>
       <ol className="-mt-2 list-decimal space-y-1 pl-5 text-sm text-muted-foreground marker:font-medium marker:text-foreground">
         {STEPS.map((s) => (

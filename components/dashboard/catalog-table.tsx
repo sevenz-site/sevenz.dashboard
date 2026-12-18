@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ImageOff, Pencil, Plus, Share2, Trash2 } from "lucide-react";
+import { ImageOff, Pencil, Share2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,7 @@ import { useCatalogFilters } from "@/components/dashboard/catalog-filters";
 import { setProductPublished } from "@/app/(app)/productos/actions";
 import { formatPriceAmount } from "@/lib/products/price";
 import { ProductThumbnail } from "@/components/product-thumbnail";
+import { CreateFirstProductButton, CreateProductMenu } from "@/components/dashboard/create-product-sheet";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { ListPagination, PAGE_SIZE } from "@/components/dashboard/list-pagination";
 import { marcarPantallaVacia } from "@/components/dashboard/pantalla-vacia";
@@ -199,9 +200,8 @@ export function CatalogTable({ loadFailed, sharePriceLines, catalogToken, promoP
           title="Todavía no tienes productos"
           subtitle="Los productos que agregues acá podrán verse reflejados en el catálogo."
         >
-          <Button type="button" className="h-10 w-full text-base font-semibold" onClick={() => router.push("/productos/nuevo")}>
-            <Plus className="size-5" /> Crear producto
-          </Button>
+          {/* The three ways to create, not only the form: see `create-product-sheet.tsx`. */}
+          <CreateFirstProductButton />
         </EmptyState>
       </>
     );
@@ -213,9 +213,7 @@ export function CatalogTable({ loadFailed, sharePriceLines, catalogToken, promoP
           barra de abajo, que navega a `?nuevo=1`. Dos disparadores visibles a
           la vez en el mismo tamaño serian dos puertas al mismo cajon. */}
       <div className="hidden md:flex md:justify-end">
-        <Button type="button" onClick={() => router.push("/productos/nuevo")}>
-          <Plus className="size-4" /> Crear producto
-        </Button>
+        <CreateProductMenu />
       </div>
 
       {visible.length === 0 ? (
