@@ -3,6 +3,7 @@ import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { can, getSessionContext, type SessionContext } from "@/lib/auth/session-context";
 import { permissionLabel, type PermissionKey } from "@/lib/permissions/catalog";
+import { needsNewPassword } from "@/lib/security/reset-gate";
 import { trackServer } from "@/lib/mixpanel-server";
 import type { EventName, EventProps } from "@/lib/analytics/events";
 
@@ -43,8 +44,9 @@ export async function actionContext(
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: SESSION_EXPIRED };
-  const ctx = await getSessionContext();
-  if (!ctx) return { ok: false, error: SESSION_EXPIRED };
+  const [ctx, locked] = await Promise.all([getSessionContext(), needsNewPassword()]);
+  // After «No fui yo» nothing is saved until the password changes.
+  if (!ctx || locked) return { ok: false, error: SESSION_EXPIRED };
   if (key === null ? !ctx.isOwner : !can(ctx, key)) return { ok: false, error: notAllowed(key) };
   return { ok: true, supabase, user, ctx };
 }

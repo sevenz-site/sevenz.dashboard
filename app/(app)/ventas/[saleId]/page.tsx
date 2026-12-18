@@ -1,5 +1,5 @@
-import { notFound, redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { notFound } from "next/navigation";
+import { requirePageContext } from "@/lib/auth/session-context";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
 import { VentaResumen } from "@/components/dashboard/venta-resumen";
@@ -25,11 +25,8 @@ export default async function ResumenDeVentaPage({
   if (!isSupabaseConfigured()) return <SetupNotice />;
 
   const { saleId } = await params;
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect("/login");
+  // Its own door: a layout does not stop its page from being sent (lib/security/reset-gate.ts).
+  await requirePageContext();
 
   const resumen = await resumenDeVenta(saleId);
   // UN 404 Y NO UN MENSAJE DE ERROR. Una venta que no es suya y una que no

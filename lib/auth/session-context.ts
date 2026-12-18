@@ -2,6 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { notFound, redirect } from "next/navigation";
 import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
+import { closeIfResetPending } from "@/lib/security/reset-gate";
 
 // WHO IS THIS SESSION, FOR THE BUSINESS (PL-52, employees and permissions;
 // plan in ../docs/EMPLEADOS-PLAN.md, section 3.4).
@@ -99,7 +100,7 @@ export function can(ctx: SessionContext, key: string): boolean {
 // phase 2 opens the others; one removed or without a place in the plan goes
 // to frame 10 or 9c. Still nobody but the owner gets past this door.
 export async function requirePageContext(): Promise<SessionContext> {
-  const ctx = await getSessionContext();
+  const [ctx] = await Promise.all([getSessionContext(), closeIfResetPending()]);
   if (!ctx || !ctx.isOwner) {
     const user = await getCurrentUser();
     if (!user) redirect("/login");

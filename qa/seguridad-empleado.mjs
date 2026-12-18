@@ -192,7 +192,25 @@ try {
   check("«No fui yo» de Luis no toca la sesión de Marta", martaOk.data?.user?.id === marta.id, martaOk.error?.message);
   const luis2 = await session(luis.email);
   const blocked = await get("/equipo/perfil", cookieOf(luis2));
-  check("Hasta cambiar la clave, Luis solo ve «elige una contraseña nueva»", blocked.text.includes("elige una contraseña nueva") && !blocked.text.includes("WhatsApp de la cuenta"));
+  check("Hasta cambiar la clave, «Mi perfil» lo manda a «elige una contraseña nueva» sin ningún dato",
+    landed(blocked) === "/cuenta/clave-nueva" && !blocked.text.includes("584140000002"), `${blocked.status} → ${landed(blocked)}`);
+  const gate = await get("/cuenta/clave-nueva", cookieOf(luis2));
+  check("Y esa pantalla es la única que se ve", gate.text.includes("elige una contraseña nueva") && !gate.text.includes("584140000002"), `${gate.status}`);
+  // The owner's app had the same door with the data underneath (found 2026-12-18).
+  const { data: secret } = await svc.from("clients").insert({ owner_id: marta.id, name: "ZzClienteSecreto", document_country: "VE" }).select("id").single();
+  await svc.from("owners").update({ onboarding_completed_at: new Date().toISOString() }).eq("id", marta.id);
+  const martaDoors = ["/clients", `/clients/${secret.id}`, "/dashboard"];
+  const openDoor = await get("/clients", cookieOf(martaS));
+  check("Control: sin bloqueo, Marta ve a su cliente", openDoor.text.includes("ZzClienteSecreto"));
+  await svc.from("owner_security_state").upsert({ owner_id: marta.id, must_reset_password: true, reason: "not_me" });
+  const leaks = [];
+  for (const p of martaDoors) {
+    const full = await get(p, cookieOf(martaS));
+    const soft = await (await fetch(BASE + p, { headers: { cookie: cookieOf(martaS), rsc: "1" }, redirect: "manual" })).text();
+    if (landed(full) !== "/cuenta/clave-nueva" || full.text.includes("ZzClienteSecreto") || soft.includes("ZzClienteSecreto")) leaks.push(p);
+  }
+  check("Cuenta de la dueña bloqueada: ninguna pantalla lleva a su cliente, ni al navegar", leaks.length === 0, leaks.join(" "));
+  await svc.rpc("clear_must_reset_password", { p_owner_id: marta.id });
   await svc.rpc("clear_must_reset_password", { p_owner_id: luisId });
   const back = await get("/equipo/perfil", cookieOf(luis2));
   check("Con la clave nueva, vuelve a su perfil", back.text.includes("WhatsApp de la cuenta"));

@@ -6,6 +6,7 @@ import { cargarBloque } from "@/lib/orders/cargar-bloque";
 import { unicaMonedaDelPedido } from "@/lib/orders/pasos-del-registro";
 import { OrderTotalCard } from "@/components/dashboard/order-total-card";
 import { findOrderClient } from "@/lib/orders/order-client-match";
+import { requirePageContext } from "@/lib/auth/session-context";
 import { createClient } from "@/lib/supabase/server";
 import { readOwnerCountry } from "@/lib/owner-country";
 import type { PriceCurrency } from "@/lib/products/price";
@@ -44,6 +45,8 @@ export default async function PagoDeBloquePage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ moneda?: string }>;
 }) {
+  // Its own door: a layout does not stop its page from being sent (lib/security/reset-gate.ts).
+  await requirePageContext();
   const { id } = await params;
   const { moneda } = await searchParams;
   const { pedido, bloque, bloques, rates, prevista, ownerId, quitadas, items } =

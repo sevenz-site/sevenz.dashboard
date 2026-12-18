@@ -2,6 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
 import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
+import { closeIfResetPending } from "@/lib/security/reset-gate";
 
 // WHAT A SIGNED-IN PERSON WHO IS NOT AN OWNER IS (migration 275's
 // my_membership). The employee screens of phase 1 branch on `access`:
@@ -69,7 +70,7 @@ export function memberHome(m: Membership | null): string {
 export async function requireMembership(access: Membership["access"]): Promise<Membership> {
   const user = await getCurrentUser();
   if (!user) redirect("/login");
-  const m = await getMyMembership();
+  const [m] = await Promise.all([getMyMembership(), closeIfResetPending()]);
   if (!m) redirect("/dashboard"); // an owner, or nobody we know: the app decides
   if (m.access !== access) redirect(memberHome(m));
   return m;

@@ -10,8 +10,9 @@ const initial: ForgotPasswordState = { error: null, success: false };
 
 // THE SCREEN AN ACCOUNT SEES AFTER «NO FUI YO», UNTIL THE PASSWORD CHANGES (C2 of PL-22).
 //
-// Drawn by the app layout instead of a redirect: /login bounces a signed-in visitor to
-// /dashboard, so redirecting there would loop. It replaces the whole app, so whoever holds a
+// Drawn at /cuenta/clave-nueva since 2026-12-18, where every screen of the app sends while the
+// reset is pending. The layouts used to draw it over the page, and the page's data still
+// travelled underneath: see lib/security/reset-gate.ts. Whoever holds a
 // session that survived the purge (an access token has up to 60 minutes left) sees no screen
 // and no data. The thief and the owner see the same thing; only the owner's mailbox has the
 // way out.

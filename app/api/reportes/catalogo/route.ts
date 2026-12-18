@@ -5,6 +5,7 @@ import { getOwnerRateContext } from "@/lib/exchange-rate/owner-rate";
 import { deISO, rangoDe } from "@/lib/reports/rango";
 import { exportarInventario, exportarProveedores } from "@/lib/reports/exportar-inventario";
 import { getSessionContext } from "@/lib/auth/session-context";
+import { needsNewPassword } from "@/lib/security/reset-gate";
 
 // ═══════════════════════════════════════════════════════════════════════
 // LA DESCARGA DE «INVENTARIO» Y «PROVEEDORES»
@@ -48,7 +49,7 @@ export async function GET(request: Request) {
   // PL-52 (D32): owner-only until phase 2 gives this download its permission.
   // An employee gets a plain 404, never another business's file.
   const ctx = await getSessionContext();
-  if (!ctx?.isOwner) return NextResponse.json({ error: "No encontrado." }, { status: 404 });
+  if (!ctx?.isOwner || (await needsNewPassword())) return NextResponse.json({ error: "No encontrado." }, { status: 404 });
 
   const url = new URL(request.url);
   const que = url.searchParams.get("que");

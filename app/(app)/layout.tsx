@@ -21,8 +21,6 @@ import { UnsavedChangesProvider } from "@/components/unsaved-changes-context";
 import { CuentaPausadaProvider } from "@/components/dashboard/cuenta-pausada";
 import { PushCashSound } from "@/components/push-cash-sound";
 import { motivoDeBloqueo } from "@/lib/cuenta-pausada-server";
-import { mustResetPassword } from "@/lib/security/new-device";
-import { ResetRequired } from "@/components/reset-required";
 import { cookies } from "next/headers";
 import { countUnreadNotifications } from "@/lib/notifications/unread-count";
 import { refreshStockAlerts } from "@/lib/stock-alerts";
@@ -48,6 +46,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   }
   // PL-52 (D32): every screen of the app is the owner's until phase 2 gives
   // each one its permission. This is the door for all of them at once.
+  // It also closes the app after «No fui yo» (lib/security/reset-gate.ts).
   const ctx = await requirePageContext();
 
   // The proxy already ran today's refresh on the first page visit of the day
@@ -55,7 +54,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const stockAlertsDue =
     (await cookies()).get(STOCK_ALERTS_DAY_COOKIE)?.value !== stockAlertsDayValue(ctx.ownerId);
 
-  const [{ data: owner }, unreadCount, importUsage, motivo, mustReset, barcodes, reportUnread] = await Promise.all([
+  const [{ data: owner }, unreadCount, importUsage, motivo, barcodes, reportUnread] = await Promise.all([
     // Shared with the page and the rate helpers through React cache(): one
     // `owners` read per request instead of one per caller.
     getOwnerShellRow(supabase, ctx.ownerId),
@@ -73,20 +72,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     // el aviso tiene que salir se entre por donde se entre, y porque desde
     // aqui lo ve cualquier pantalla que rechace una escritura.
     motivoDeBloqueo(supabase, ctx.ownerId),
-    // After «No fui yo» (C2 of PL-22): the whole app is replaced by one screen until the
-    // password changes. In the layout and not a redirect because /login bounces a signed-in
-    // visitor back to /dashboard. A read of one boolean, through `my_security_state`.
-    mustResetPassword(supabase),
     // CT-182: whether the scan button, the code field and the gun's sheets are on.
     getBarcodeSettings(supabase, ctx.ownerId),
     // The red dot on «Reportes» (2026-11-25): two one-row reads. See
     // lib/reports/assistant/unread.ts.
     hasUnreadAssistantNote(supabase, ctx.ownerId),
   ]);
-
-  if (mustReset) {
-    return <ResetRequired email={user.email ?? null} />;
-  }
 
   return (
     <ZonaDelNegocioProvider country={owner?.country ?? null}>
