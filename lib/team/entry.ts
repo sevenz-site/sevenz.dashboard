@@ -4,7 +4,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 // THE EMPLOYEE'S FIRST ENTRY (frames 8 and 8b of PL-52).
 //
 // The link carries a 32-byte random token; the server looks it up in
-// business_member_invite_links, which no browser can read (migration 274).
+// business_member_invite_links, which no browser can read (migration 275).
 // A link is good while its row exists, the person is still «invited» and the
 // 48 hours (D7) have not run out. Using it deletes the row, so it works once.
 

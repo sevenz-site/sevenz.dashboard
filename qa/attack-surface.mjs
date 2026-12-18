@@ -182,7 +182,7 @@ export const MANIFEST = {
     // owner reads the team, a member reads their own row); only the server writes.
     business_job_titles: { via: "owner" },
     business_members: { via: "owner" },
-    // 274 (PL-52 phase 1): the invitation tokens. No session may read or write
+    // 275 (PL-52 phase 1): the invitation tokens. No session may read or write
     // them, not even the owner's: only the server, which checks who asks.
     business_member_invite_links: { via: "none" },
     catalog_order_items: { via: "order" },
@@ -309,7 +309,7 @@ export const MANIFEST = {
     member_can: "public",
     // 262: the same, in one call, for the server's getSessionContext().
     my_session_context: "owner",
-    // 274 (PL-52 phase 1). The cap, the plan-change sync, the pick and the
+    // 275 (PL-52 phase 1). The cap, the plan-change sync, the pick and the
     // session ending are the server's (it checks the owner first). The two
     // «my_» ones answer only about the caller and take no id.
     team_cap: "service",
