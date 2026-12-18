@@ -9,33 +9,48 @@ import { cn } from "@/lib/utils";
 // both of 2026-12-17. One component because it is one drawing on two screens (CLAUDE.md, «Un valor
 // visual que sale en más de una pantalla NACE en un componente»).
 //
-// One figure per currency and never one sum: dollars and euros are two ledgers. The first
-// currency large, the others under it, as the cart's frame draws them.
+// One figure per currency and never one sum: dollars and euros are two ledgers. WITH TWO
+// CURRENCIES THE LABEL SAYS «TOTAL POR MONEDA», both figures weigh the same and a line parts them
+// (owner's frame `2737:24804`, 2026-12-18). Until that day the first was large and the second
+// small under it, which read as a total and its equivalence. With one currency it stays large.
 //
 // EACH FIGURE HAS ITS OWN BOLÍVARES UNDER IT since 2026-12-18 (owner: «El total en el paso "2/4
 // Carrito" también debe mostrar la equivalencia en bolívares»). Under each and not one sum of both,
 // for the same reason the figures are not added. `bsSinHoy`: the bolívares were typed, or come
 // from another day's rate, so they do not say «hoy».
+//
+// `dineroQueEntra`: the figure in green, for «Paga ahora» (owner's frames `2737:24466`, same day).
+// The same green as «Equivalencia», the same money a little above on that screen.
 export function ColumnaDeTotalDelPie({
-  etiqueta = "Total",
+  etiqueta,
   totales,
+  dineroQueEntra = false,
   className,
 }: {
   etiqueta?: string;
   totales: { currency: PriceCurrency; amount: number; bolivares?: number | null; bsSinHoy?: boolean }[];
+  dineroQueEntra?: boolean;
   className?: string;
 }) {
   const usdEur = useUsdEurDecimals();
+  const variasMonedas = totales.length > 1;
   return (
     <div className={cn("flex min-w-0 flex-1 flex-col", className)}>
-      <span className="text-sm font-medium text-muted-foreground">{etiqueta}</span>
+      <span className="text-sm font-medium text-muted-foreground">
+        {etiqueta ?? (variasMonedas ? "Total por moneda" : "Total")}
+      </span>
       {totales.map((t, i) => (
-        <span key={t.currency} className="flex flex-col">
+        <span key={t.currency} className={cn("flex flex-col", i > 0 && "mt-2 border-t pt-2")}>
           <span
-            className={cn("flex items-center gap-1 tabular-nums", i === 0 ? "text-2xl leading-8 font-semibold" : "text-sm")}
+            className={cn(
+              "flex items-center gap-1 font-semibold tabular-nums",
+              variasMonedas ? "text-base" : "text-2xl leading-8",
+            )}
           >
             <CurrencyFlagIcon currency={t.currency} className="size-4 shrink-0" />
-            {formatPriceAmount(t.amount, t.currency, usdEur)}
+            <span className={dineroQueEntra ? "text-green-700" : undefined}>
+              {formatPriceAmount(t.amount, t.currency, usdEur)}
+            </span>
           </span>
           {t.bolivares != null ? (
             <span className="text-xs text-muted-foreground tabular-nums">

@@ -51,7 +51,7 @@ import { bolivaresEnLibro } from "@/lib/exchange-rate/monto-en-bolivares";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ClientResultList } from "@/components/dashboard/client-result-list";
 import { StickyActions } from "@/components/dashboard/sticky-actions";
-import { CrearProductoParaVenta, PasoProducto, type LineaVenta } from "@/components/dashboard/paso-producto";
+import { CrearProductoParaVenta, CreateProductButton, PasoProducto, type LineaVenta } from "@/components/dashboard/paso-producto";
 import { ProductSheet } from "@/components/dashboard/product-sheet";
 import {
   DropdownMenu,
@@ -1074,19 +1074,7 @@ export function NuevaVenta({
             <div className="min-w-0 flex-1">
               <SearchField value={busqueda} onChange={buscarEnElPaso} placeholder="Buscar producto" />
             </div>
-            {/* DISABLED UNTIL THE CURRENCIES ARE KNOWN: the sheet offers the business's
-                currencies, and opened before them (a fast tap on a slow signal) it offered an
-                empty list and saved the product in dollars. */}
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-10 shrink-0 px-2.5"
-              disabled={monedasDelLibro.length === 0}
-              onClick={() => setCreandoProducto(true)}
-            >
-              Crear
-              <Plus className="size-6" aria-hidden="true" />
-            </Button>
+            <CreateProductButton disabled={monedasDelLibro.length === 0} onClick={() => setCreandoProducto(true)} />
           </div>
         </ScreenBackRow>
       ) : paso === 4 ? (
@@ -1202,12 +1190,12 @@ export function NuevaVenta({
           setPaso(2);
         }}
         // CLEAR OF THE BAR UNDER IT: «Continuar sin producto» on 1/4 (about 92px with the safe
-        // area's 40) and the total with «Ir a pago» on 2/4 (121px with one currency, 157 with two:
+        // area's 40) and the total with «Ir a pago» on 2/4 (121px with one currency, 169 with two:
         // each has its bolívares under it since 2026-12-18).
         fabClassName={
           paso === 2 && busqueda.trim() === ""
             ? total.length > 1
-              ? "bottom-[calc(env(safe-area-inset-bottom)+10.75rem)]"
+              ? "bottom-[calc(env(safe-area-inset-bottom)+11.5rem)]"
               : "bottom-[calc(env(safe-area-inset-bottom)+8.5rem)]"
             : "bottom-[calc(env(safe-area-inset-bottom)+6.5rem)]"
         }
@@ -1796,13 +1784,12 @@ function PasoCarrito({
           por moneda y su total. Ponerlo aquí además sería la misma cifra dicha
           dos veces, y la primera —sin el contexto del cobro— no decide nada. */}
       {/* «TOTAL» BESIDE «IR A PAGO» (frame `2703:23105`, 2026-12-17). Until then the cart had no
-          total, each line carrying its subtotal. One figure per currency and never one sum:
-          dollars and euros are two ledgers. The first currency large, the others under it, as
-          the frame draws them. */}
+          total, each line carrying its subtotal. With two currencies it reads «Total por
+          moneda» (see `ColumnaDeTotalDelPie`). */}
       <StickyActions>
         <div className="flex items-center gap-4">
           <ColumnaDeTotalDelPie
-            totales={totales.map((t) => ({ ...t, bolivares: bolivarsToday(t.amount, t.currency, rates) }))}
+            totales={totales.map((t) => ({ ...t, bolivares: bolivarsToday(t.amount, t.currency, rates, usdEur) }))}
           />
           <Button type="button" className="h-10 flex-1" onClick={onIrAPago}>
             <Banknote className="size-6" aria-hidden="true" />

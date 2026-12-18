@@ -582,9 +582,10 @@ export function PagoCampos({
       // 2026-12-18 it used the opening ones: switched to dollars, «De contado» wrote the total's
       // bolívares as dollars ($2.728,234 on a $2,900 sale), and with the prevista ticked it wrote
       // today's bolívares, which at that rate fall short and turn a cash sale into a fiado.
+      // The total goes in whole: cut to the business's two decimals, one of $0,125 would be $0,13.
       setMonto(
         monedaEntrega !== "VES"
-          ? formatAmountForInput(total, { miles: true, maxDecimales: moneyDecimals(moneda) })
+          ? formatAmountForInput(total, COMO_SE_ESCRIBE)
           : usarPrevista && tasaPrevista
             ? formatAmountForInput(total * tasaPrevista, COMO_SE_ESCRIBE)
             : formatAmountForInput(bsDelTotal ?? (tasa ? total * tasa : total), COMO_SE_ESCRIBE),
@@ -1006,6 +1007,7 @@ export function PagoCampos({
               <ColumnaDeTotalDelPie
                 className="min-w-fit"
                 etiqueta="Paga ahora"
+                dineroQueEntra
                 totales={[
                   {
                     currency: moneda,
