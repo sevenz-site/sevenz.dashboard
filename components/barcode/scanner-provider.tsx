@@ -231,11 +231,15 @@ export function BarcodeScannerProvider({
       // 2026-11-29: «redirigirá al flujo de crear el producto completo del catálogo solo cuando el
       // producto haya sido escaneado … desde la pantalla de "Catálogo"», frames 50 to 53). Anywhere
       // else the quick sheet and «Guardar y vender» stay as they were (frame 8, 2026-11-23).
-      onCreate={(code) =>
-        panel?.kind === "new" && panel.fromCatalog
-          ? go(`/productos/nuevo?codigo=${encodeURIComponent(code)}`)
-          : void startCreating(code)
-      }
+      //
+      // ANYWHERE ELSE, TWO DOORS since 2026-12-17 (owner: «se debe mostrar en componente sheet …
+      // con opciones "Vender" y "Crear producto", si selecciona "Vender" abre el flujo de creación
+      // del producto con hoja rápida y continúa con el flujo de venta, si selecciona "Crear
+      // producto" abre el flujo de creación del producto del catálogo»). «Vender» is what the
+      // single «Crear producto» did since 2026-11-23 (frame 8); «Crear producto» is now the
+      // catalogue's full flow, as from the Catálogo. The Catálogo keeps its one door.
+      onCreate={(code) => go(`/productos/nuevo?codigo=${encodeURIComponent(code)}`)}
+      onCreateAndSell={(code) => void startCreating(code)}
       onRestore={(id) => void restoreAndSell(id)}
     />
   ) : null;
@@ -348,6 +352,7 @@ function PanelContent({
   onView,
   onScanAgain,
   onCreate,
+  onCreateAndSell,
   onRestore,
 }: {
   panel: Panel;
@@ -360,6 +365,8 @@ function PanelContent({
   onView: (id: string) => void;
   onScanAgain: () => void;
   onCreate: (code: string) => void;
+  // The quick sheet and «Guardar y vender». Not offered from the Catálogo.
+  onCreateAndSell: (code: string) => void;
   onRestore: (id: string) => void;
 }) {
   const title =
@@ -408,12 +415,24 @@ function PanelContent({
       {panel.kind === "new" ? (
         <>
           <p className="text-base">
-            {/* From the Catálogo the flow does not end in a sale, so the sentence says what it does. */}
-            El código {panel.code} no está en tus productos.{" "}
-            {panel.fromCatalog ? "Créalo con todos sus datos." : "Créalo y véndelo de una vez."}
+            {/* From the Catálogo the flow does not end in a sale, so the sentence says what it does.
+                Elsewhere the two options say it themselves (2026-12-17), and «Créalo y véndelo de
+                una vez» would only describe the first. */}
+            El código {panel.code} no está en tus productos.
+            {panel.fromCatalog ? " Créalo con todos sus datos." : null}
           </p>
+          {/* «VENDER» FIRST, AS IN THE «REGISTRAR» SHEET: same row (`OptionRow`, the same classes
+              as `RegisterSheet`) and the same icon as «Venta» there. */}
+          {panel.fromCatalog ? null : (
+            <OptionRow
+              icon={busy ? <Loader2 className="size-6 animate-spin" aria-hidden="true" /> : <ArrowUpRight className="size-6" aria-hidden="true" />}
+              label="Vender"
+              disabled={busy}
+              onClick={() => onCreateAndSell(panel.code)}
+            />
+          )}
           <OptionRow
-            icon={busy ? <Loader2 className="size-6 animate-spin" aria-hidden="true" /> : <PackagePlus className="size-6" aria-hidden="true" />}
+            icon={<PackagePlus className="size-6" aria-hidden="true" />}
             label="Crear producto"
             disabled={busy}
             onClick={() => onCreate(panel.code)}

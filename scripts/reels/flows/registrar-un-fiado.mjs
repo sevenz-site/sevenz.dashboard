@@ -16,7 +16,7 @@ export default async function registrarUnFiado(r) {
   await r.tap(r.FIND("Registrar"));
   await r.sleep(1400);
   r.mark("fiado_o_venta");
-  await r.tap(r.FIND("Fiado o venta", r.DIALOG));
+  await r.tap(r.FIND("Venta", r.DIALOG));
   await r.server(() => r.waitFor(`${r.FIND("Ver Harina de maíz 1 kg")}`));
   await r.sleep(1400);
 
