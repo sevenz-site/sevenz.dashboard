@@ -18,6 +18,8 @@ import { guardarPermisoDeclarado } from "@/lib/whatsapp/declared-consent";
 import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
 import { getOwnerRateContext, getOwnerRateContextResult } from "@/lib/exchange-rate/owner-rate";
 import { combinedBalanceUsd } from "@/lib/exchange-rate/convert";
+import { bolivaresEnLibro } from "@/lib/exchange-rate/monto-en-bolivares";
+import { roundBs } from "@/lib/exchange-rate/format";
 import { computeCreditScore, type CreditScoreResult } from "@/lib/credit-score";
 import { resolveMovementRateSnapshot } from "@/lib/exchange-rate/resolve-movement-rate";
 import { getBolivarRates } from "@/lib/products/catalog";
@@ -60,6 +62,7 @@ import { forgivingSearch } from "@/lib/search/forgiving";
 import { PRODUCTS_PER_PAGE, clampPage, pageCount } from "@/lib/products/pagination";
 import type { CategoriaConProductos } from "@/components/category-chips";
 import { readAllPages } from "@/lib/supabase/read-all";
+import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 
 // LOS PRODUCTOS QUE EL TENDERO PUEDE VENDER, con sus precios ya resueltos.
 //
@@ -937,6 +940,7 @@ export async function cuentaDelCliente(clientId: string): Promise<CuentaDelClien
       cuotaDays: m.cuota_days ?? null,
       amount: Number(m.amount),
       pendiente,
+      currency: m.currency,
     });
   }
 
@@ -1149,7 +1153,16 @@ export type CreditoDeVentaEntrada = {
 // the server could read instead. It is the shopkeeper's own figure, like the amount of an abono.
 // It is why it goes in its own field and never as a `lineas` entry with an optional price: a
 // price next to a product id is exactly the hole this action exists not to have.
-export type MontoSinProducto = { currency: PriceCurrency; amount: number };
+export type MontoSinProducto = {
+  currency: PriceCurrency;
+  amount: number;
+  /**
+   * The bolívares the shopkeeper typed, when the amount was typed in them (2026-12-17). `amount`
+   * is then the screen's conversion, checked here against this action's own, and the figure is
+   * kept on the line (`sale_lines.entry_amount`, migration 271).
+   */
+  entryBs?: number;
+};
 
 /** The name of a sale with no product when the shopkeeper wrote no description. */
 const NOMBRE_SIN_PRODUCTO = "Venta sin producto registrado";
@@ -1202,12 +1215,19 @@ export type ResultadoVenta =
 // Dos decimales, redondeo corriente: el mismo que usa el resto del código de
 // precios, para que el total de la pantalla y el del servidor no se separen por
 // un escalón de redondeo.
-const redondear = (n: number) => Math.round(n * 100) / 100;
+//
+// PER CURRENCY since the owner's decision of 2026-12-17: dollars and euros keep three decimals,
+// pesos two (`roundMoney`). The screen rounds with the same helper, so a $13,120 sale is not cut
+// to $13,12 here and then refused against what the screen showed.
+const redondear = (n: number, currency: string | null | undefined) => roundMoney(n, currency);
 
 // Medio céntimo de holgura al comparar pagado contra total. Sin ella, una venta
 // pagada completa con tres líneas convertidas puede quedar con un resto de
 // 0,004 y nacer con un fiado de cero que nadie entiende.
-const HOLGURA = 0.005;
+//
+// Half a unit of the currency, the same tolerance the screen uses: $0,0005 for dollars and euros
+// since 2026-12-17. A fixed 0,005 would call a $0,004 rest «nothing owed».
+const HOLGURA = (currency: string | null | undefined) => moneyTolerance(currency);
 
 // La moneda del catálogo traducida al libro de `movements`: un negocio
 // colombiano guarda `currency` nulo, que es la respuesta y no una ausencia.
@@ -1246,6 +1266,8 @@ export type LineaResuelta = {
   // split in two (the units ordered and the units added) carries it on both halves: both came
   // from that card of the order.
   orderItemId?: string | null;
+  // A sale with no product typed in bolívares: the figure as typed (migration 271).
+  entryBs?: number | null;
 };
 
 type LineasResueltas =
@@ -1452,10 +1474,32 @@ async function resolverLineasDeVenta(
     if (lineasResueltas.some((l) => l.currency === m.currency)) {
       return fallo("invalid_amount", "Hay dos montos en la misma moneda.");
     }
-    const monto = Number.isFinite(m.amount) ? redondear(m.amount) : 0;
+    const monto = Number.isFinite(m.amount) ? redondear(m.amount, m.currency) : 0;
     // The ceiling is the one of `sale_lines.unit_price` (migration 124).
     if (monto <= 0 || monto > 1e11) return fallo("invalid_amount", "Revisa el monto de la venta.");
+    // TYPED IN BOLÍVARES (2026-12-17): converted again here, with the screen's own formula and
+    // this business's rate. The screen showed «Guardar en dólares · $10,63» and charged against
+    // it; if the rate moved while the sale was being written, the two disagree, and saving either
+    // one silently would keep a figure the shopkeeper did not see. Refused, so the screen is read
+    // again.
+    let entryBs: number | null = null;
+    if (m.entryBs != null) {
+      // Four decimals, as typed (owner's rule of 2026-11-17, `BS_DECIMALS`).
+      const bs = Number.isFinite(m.entryBs) ? roundBs(m.entryBs) : 0;
+      if (bs <= 0 || bs > 1e13) return fallo("invalid_amount", "Revisa el monto en bolívares.");
+      if (!rates || (m.currency !== "USD" && m.currency !== "EUR")) {
+        return fallo("context_unavailable", "No pudimos leer la tasa del día para convertir los bolívares.");
+      }
+      if (bolivaresEnLibro(bs, m.currency, rates) !== monto) {
+        return fallo(
+          "invalid_amount",
+          "La tasa cambió mientras registrabas la venta. Vuelve al monto y revisa la equivalencia.",
+        );
+      }
+      entryBs = bs;
+    }
     lineasResueltas.push({
+      entryBs,
       productId: null,
       name: args.descripcionSinProducto?.trim().slice(0, 120) || NOMBRE_SIN_PRODUCTO,
       quantity: 1,
@@ -1691,7 +1735,7 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
   // ── TOTALES Y RESTO, POR MONEDA ─────────────────────────────────────
   const totales = new Map<PriceCurrency, number>();
   for (const l of lineasResueltas) {
-    totales.set(l.currency, redondear((totales.get(l.currency) ?? 0) + l.quantity * l.unitPrice));
+    totales.set(l.currency, redondear((totales.get(l.currency) ?? 0) + l.quantity * l.unitPrice, l.currency));
   }
 
   const pagado = new Map<PriceCurrency, number>();
@@ -1756,6 +1800,14 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
         return rechazar("rate_missing", "Ahora mismo no tenemos la tasa del BCV para convertir los bolívares.");
       }
       rateUsed = tasa;
+    } else if (rates && (pago.currency === "USD" || pago.currency === "EUR")) {
+      // A CURRENCY PAYMENT SEALS THE SALE'S RATE TOO, since 2026-12-17. The success screen shows
+      // each total «al día de la venta» (owner's choice that day), and a figure about the past
+      // cannot be computed with today's rate (CLAUDE.md, «UNA CIFRA DEL PASADO…»). Before this
+      // only a bolívar payment kept its rate, so a dollar sale had nothing to convert with later.
+      // Every reader of `rate_used` already treats it as «the rate of that payment», so they all
+      // start showing the same sealed figure.
+      rateUsed = pago.currency === "USD" ? rates.usd : rates.eur;
     }
 
     if (!Number.isFinite(pago.amount) || pago.amount <= 0) {
@@ -1768,7 +1820,7 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       return rechazar("payment_method_invalid", "Elige el método de pago otra vez.");
     }
 
-    const enElLibro = redondear(pago.amount);
+    const enElLibro = redondear(pago.amount, pago.currency);
     pagosResueltos.push({
       currency: pago.currency,
       amount: enElLibro,
@@ -1779,7 +1831,7 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       description: pago.description?.trim() ? pago.description.trim().slice(0, 500) : null,
       paymentMethod: pago.paymentMethod ?? null,
     });
-    pagado.set(pago.currency, redondear((pagado.get(pago.currency) ?? 0) + enElLibro));
+    pagado.set(pago.currency, redondear((pagado.get(pago.currency) ?? 0) + enElLibro, pago.currency));
   }
 
   // ── DE CONTADO O A FIADO, POR MONEDA, Y CON ELLO EL DESCUENTO (migration 232) ──
@@ -1796,7 +1848,7 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
   // fake a contado.
   const saldoPedido = new Map<PriceCurrency, number>();
   for (const uso of entrada.saldoAFavor ?? []) {
-    if (Number.isFinite(uso.amount) && uso.amount > 0) saldoPedido.set(uso.currency, redondear((saldoPedido.get(uso.currency) ?? 0) + uso.amount));
+    if (Number.isFinite(uso.amount) && uso.amount > 0) saldoPedido.set(uso.currency, redondear((saldoPedido.get(uso.currency) ?? 0) + uso.amount, uso.currency));
   }
   const modoPorMoneda = new Map<PriceCurrency, PaymentMode>();
   for (const currency of totales.keys()) {
@@ -1808,9 +1860,9 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       cash: l.promoCash ?? true,
       credit: l.promoCredit ?? true,
     }));
-    const porModo = totalsByMode(comoCanal);
+    const porModo = totalsByMode(comoCanal, currency);
     const hoy = (pagado.get(currency) ?? 0) + (saldoPedido.get(currency) ?? 0);
-    if (creditLeavesNothing(hoy, porModo)) {
+    if (creditLeavesNothing(hoy, porModo, currency)) {
       // Filed as "overpayment": it is paying today all a fiado allows. Confirmed by the owner on 2026-11-28 («Sí, las 4»),
       // knowing it mixes with ordinary overpayments in Mixpanel. A reason of its own would be a
       // change to the event (analytics-event skill and its workbook), left for when this turns
@@ -1820,7 +1872,7 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
         "Ese descuento es solo para ventas a fiado: tiene que quedar algo por pagar. Si paga todo hoy, cobra el precio de contado.",
       );
     }
-    const modo = modeOf(hoy, porModo.cash);
+    const modo = modeOf(hoy, porModo.cash, currency);
     modoPorMoneda.set(currency, modo);
     for (const l of delaMoneda) {
       if (l.listPrice == null) continue;
@@ -1833,17 +1885,17 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
         l.promoPercent = null;
       }
     }
-    totales.set(currency, redondear(delaMoneda.reduce((s, l) => s + l.quantity * l.unitPrice, 0)));
+    totales.set(currency, redondear(delaMoneda.reduce((s, l) => s + l.quantity * l.unitPrice, 0), currency));
   }
 
   const restos: { currency: PriceCurrency; amount: number }[] = [];
   for (const [currency, total] of totales) {
     const abonado = pagado.get(currency) ?? 0;
-    if (abonado - total > HOLGURA) {
+    if (abonado - total > HOLGURA(currency)) {
       return rechazar("overpayment", "Estás cobrando más de lo que suma la venta en esa moneda.");
     }
-    const resto = redondear(total - abonado);
-    if (resto > HOLGURA) restos.push({ currency, amount: resto });
+    const resto = redondear(total - abonado, currency);
+    if (resto > HOLGURA(currency)) restos.push({ currency, amount: resto });
   }
 
   // UNA VENTA DE MOSTRADOR NO PUEDE QUEDAR FIADA, y no es una restricción
@@ -1863,16 +1915,16 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
     for (const uso of entrada.saldoAFavor ?? []) {
       if (!Number.isFinite(uso.amount) || uso.amount <= 0) continue;
       const resto = restos.find((r) => r.currency === uso.currency)?.amount ?? 0;
-      if (uso.amount - (disponible[uso.currency] ?? 0) > HOLGURA || uso.amount - resto > HOLGURA) {
+      if (uso.amount - (disponible[uso.currency] ?? 0) > HOLGURA(uso.currency) || uso.amount - resto > HOLGURA(uso.currency)) {
         return rechazar("credit_changed", "El saldo a favor de este cliente cambió. Revísalo y vuelve a intentarlo.");
       }
-      usoDeSaldo.set(uso.currency, redondear(uso.amount));
+      usoDeSaldo.set(uso.currency, redondear(uso.amount, uso.currency));
     }
   }
 
   // FULLY COVERED BY THE SALDO: nothing is owed, so there is no plazo to agree.
   const cubiertoConSaldo = (r: { currency: PriceCurrency; amount: number }) =>
-    (usoDeSaldo.get(r.currency) ?? 0) >= r.amount - HOLGURA;
+    (usoDeSaldo.get(r.currency) ?? 0) >= r.amount - HOLGURA(r.currency);
 
   const creditoPorMoneda = new Map(entrada.credito.map((c) => [c.currency, c]));
   for (const resto of restos) {
@@ -2001,6 +2053,9 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       // the line carried a promotion, so a sale without one still saves where 231 has not run.
       ...(l.listPrice != null && l.promoPercent != null ? { list_price: l.listPrice, promo_percent: l.promoPercent } : {}),
       supplier: (l.productId ? costoPorId.get(l.productId)?.proveedor : null) ?? null,
+      // Migration 271: the bolívares typed for a sale with no product. Only sent when there are
+      // some, so every other sale still saves where 271 has not run.
+      ...(l.entryBs != null ? { entry_currency: "VES", entry_amount: l.entryBs } : {}),
     })),
   );
   if (errorLineas) {
@@ -2160,7 +2215,7 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
   // order registers through this same action, so `origin` keeps the two apart.
   // Filed under the owner. Supabase stays the source of truth for money.
   const adeudado = new Map(
-    restos.map((r) => [r.currency, redondear(r.amount - (usoDeSaldo.get(r.currency) ?? 0))] as const),
+    restos.map((r) => [r.currency, redondear(r.amount - (usoDeSaldo.get(r.currency) ?? 0), r.currency)] as const),
   );
   trackServer(
     "Sale Completed",
@@ -2380,7 +2435,7 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
   }
 
   const totales = new Map<PriceCurrency, number>();
-  for (const l of lineas) totales.set(l.currency, redondear((totales.get(l.currency) ?? 0) + redondear(l.quantity * l.unitPrice)));
+  for (const l of lineas) totales.set(l.currency, redondear((totales.get(l.currency) ?? 0) + redondear(l.quantity * l.unitPrice, l.currency), l.currency));
   for (const [currency, total] of totales) {
     // A layaway of nothing has nothing to give back or to deliver: a cart of free items is
     // refused rather than stored as a promise of zero.
@@ -2414,9 +2469,9 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
       rateUsed = await tasaPara(a.currency, a.usarPrevista === true);
       if (!rateUsed) return fallo("Ahora mismo no tenemos la tasa del BCV para convertir los bolívares.", "rate_missing");
     }
-    const amount = redondear(a.amount);
+    const amount = redondear(a.amount, a.currency);
     // The trigger refuses it too; asked here so the message names the case.
-    if (amount - (totales.get(a.currency) ?? 0) > HOLGURA) return fallo(ERRORES_DEL_APARTADO.abono_excede_lo_que_falta, "exceeds_remaining");
+    if (amount - (totales.get(a.currency) ?? 0) > HOLGURA(a.currency)) return fallo(ERRORES_DEL_APARTADO.abono_excede_lo_que_falta, "exceeds_remaining");
     pagado.set(a.currency, amount);
     abono = {
       currency: a.currency,
@@ -2446,7 +2501,7 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
       retenciones.push({ currency, percent: 0, amount: 0, entry_currency: null, entry_amount: null, rate_used: null });
     } else if (r.tipo === "porcentaje") {
       // Exact, never rounded to cents (owner's decision of 2026-12-10, `retentionAmountOfPercent`).
-      retenciones.push({ currency, percent: r.porcentaje, amount: retentionAmountOfPercent(total, r.porcentaje), entry_currency: null, entry_amount: null, rate_used: null });
+      retenciones.push({ currency, percent: r.porcentaje, amount: retentionAmountOfPercent(total, r.porcentaje, currency), entry_currency: null, entry_amount: null, rate_used: null });
     } else {
       const m = r.montos.find((x) => x.currency === currency);
       if (!m) return fallo(ERRORES_DEL_APARTADO.falta_la_retencion, "retention_missing");
@@ -2460,13 +2515,13 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
         if (!m.entryAmount || !Number.isFinite(m.entryAmount) || m.entryAmount < 0) return fallo(ERRORES_DEL_APARTADO.retencion_no_valida, "retention_invalid");
         const tasa = await tasaPara(currency, false);
         if (!tasa) return fallo("Ahora mismo no tenemos la tasa del BCV para convertir los bolívares.", "rate_missing");
-        amount = redondear(m.entryAmount / tasa);
+        amount = redondear(m.entryAmount / tasa, currency);
         entry = { entry_currency: "VES", entry_amount: m.entryAmount, rate_used: tasa };
       } else {
-        amount = redondear(Number(m.amount));
+        amount = redondear(Number(m.amount), currency);
       }
       if (!Number.isFinite(amount) || amount < 0) return fallo(ERRORES_DEL_APARTADO.retencion_no_valida, "retention_invalid");
-      if (amount - total > HOLGURA) return fallo("Lo que retienes no puede pasar del total de esa moneda.", "retention_invalid");
+      if (amount - total > HOLGURA(currency)) return fallo("Lo que retienes no puede pasar del total de esa moneda.", "retention_invalid");
       retenciones.push({ currency, percent: percentOfTotal(amount, total), amount, ...entry });
     }
   }
@@ -2474,7 +2529,7 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
 
   // ── THE CALENDAR: what is left per currency, in equal installments up to the deadline ──
   const falta: Record<string, number> = {};
-  for (const [currency, total] of totales) falta[currency] = redondear(total - (pagado.get(currency) ?? 0));
+  for (const [currency, total] of totales) falta[currency] = redondear(total - (pagado.get(currency) ?? 0), currency);
   const calendario = layawayInstallments({ today, days: plazo, count: cuotas, remaining: falta });
 
   // ── THE COST OF THE DAY, frozen on the line (CLAUDE.md, «UNA CIFRA DEL PASADO…»): delivering
@@ -2591,12 +2646,19 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
 export type BloqueDelResumen = {
   currency: PriceCurrency;
   // CT-184: `listTotal` and `promoPercent` when the line carried the promotion (migration 231).
-  lineas: { name: string; quantity: number; total: number; listTotal?: number | null; promoPercent?: number | null }[];
+  // `entryBs`: the bolívares typed for a sale with no product (migration 271).
+  lineas: { name: string; quantity: number; total: number; listTotal?: number | null; promoPercent?: number | null; entryBs?: number | null }[];
   total: number;
   // Lo que el cliente entregó hoy en este libro.
   cobrado: number;
   // Lo que quedó debiendo de ESTA venta.
   debe: number;
+  // THE BOLÍVARES OF `total` AND `cobrado`, «al día de la venta» (owner's request of
+  // 2026-12-17). `typed` when the shopkeeper wrote that very figure in bolívares, which is shown
+  // as typed; otherwise the amount at the rate the sale sealed. `null` when the sale sealed no
+  // rate (a dollar sale before 2026-12-17, a Colombian business): no line, rather than today's.
+  totalBs: { amount: number; typed: boolean } | null;
+  cobradoBs: { amount: number; typed: boolean } | null;
   // What the client's saldo a favor covered of this sale. Read from the book
   // before the sale, so a plain fiado that absorbed a saldo says it too.
   saldoUsado: number;
@@ -2734,7 +2796,10 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
       .select("name, quantity, unit_price, currency, list_price, promo_percent")
       .in("sale_id", idsDeLaCompra),
     // bounded: the payments of ONE purchase.
-    supabase.from("sale_payments").select("currency, amount").in("sale_id", idsDeLaCompra),
+    supabase
+      .from("sale_payments")
+      .select("currency, amount, entry_currency, entry_amount, rate_used")
+      .in("sale_id", idsDeLaCompra),
     supabase
       .from("clients")
       // `id` LO LLEVA EL COMPRADOR desde el 2026-10-19, para el botón «Ver
@@ -2786,13 +2851,32 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
   }
 
   const totales = new Map<PriceCurrency, number>();
+  // THE BOLÍVARES TYPED FOR A SALE WITH NO PRODUCT (migration 271), read apart from the lines:
+  // before 271 runs this query fails on its own and the summary keeps every line. Such a sale has
+  // exactly one line per currency, so the figure belongs to the line of its currency.
+  const { data: tecleados } = await supabase
+    .from("sale_lines")
+    .select("currency, entry_amount")
+    .in("sale_id", idsDeLaCompra)
+    .eq("entry_currency", "VES");
+  const bsPorMoneda = new Map<PriceCurrency, number>();
+  for (const t of tecleados ?? []) {
+    const n = Number(t.entry_amount);
+    if (Number.isFinite(n) && n > 0) bsPorMoneda.set(t.currency as PriceCurrency, n);
+  }
+  const lineasPorMoneda = new Map<PriceCurrency, number>();
+  for (const l of lineas ?? []) {
+    const c = l.currency as PriceCurrency;
+    lineasPorMoneda.set(c, (lineasPorMoneda.get(c) ?? 0) + 1);
+  }
+
   const porMoneda = new Map<
     PriceCurrency,
-    { name: string; quantity: number; total: number; listTotal?: number | null; promoPercent?: number | null }[]
+    { name: string; quantity: number; total: number; listTotal?: number | null; promoPercent?: number | null; entryBs?: number | null }[]
   >();
   for (const l of lineas ?? []) {
     const moneda = l.currency as PriceCurrency;
-    const total = redondear(Number(l.quantity) * Number(l.unit_price));
+    const total = redondear(Number(l.quantity) * Number(l.unit_price), moneda);
     porMoneda.set(moneda, [
       ...(porMoneda.get(moneda) ?? []),
       {
@@ -2800,18 +2884,57 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
         quantity: Number(l.quantity),
         total,
         ...(l.promo_percent != null && l.list_price != null
-          ? { listTotal: redondear(Number(l.quantity) * Number(l.list_price)), promoPercent: Number(l.promo_percent) }
+          ? { listTotal: redondear(Number(l.quantity) * Number(l.list_price), moneda), promoPercent: Number(l.promo_percent) }
           : {}),
+        ...(bsPorMoneda.has(moneda) && lineasPorMoneda.get(moneda) === 1 ? { entryBs: bsPorMoneda.get(moneda) } : {}),
       },
     ]);
-    totales.set(moneda, redondear((totales.get(moneda) ?? 0) + total));
+    totales.set(moneda, redondear((totales.get(moneda) ?? 0) + total, moneda));
   }
 
   const cobrados = new Map<PriceCurrency, number>();
   for (const p of pagos ?? []) {
     const moneda = p.currency as PriceCurrency;
-    cobrados.set(moneda, redondear((cobrados.get(moneda) ?? 0) + Number(p.amount)));
+    cobrados.set(moneda, redondear((cobrados.get(moneda) ?? 0) + Number(p.amount), moneda));
   }
+
+  // ── THE RATE THE SALE SEALED, per currency ──────────────────────────
+  //
+  // A payment's own rate first (every currency payment seals one since 2026-12-17), then the
+  // rate the sale's fiado sealed, for a sale that took no payment in that currency. Never
+  // today's: this screen can be reopened next month, and its bolívares must still say what the
+  // sale was worth that day (CLAUDE.md, «UNA CIFRA DEL PASADO NO SE CALCULA CON DATOS DE HOY»).
+  const tasaSellada = new Map<PriceCurrency, number>();
+  for (const p of pagos ?? []) {
+    const c = p.currency as PriceCurrency;
+    if (!tasaSellada.has(c) && p.rate_used != null && Number(p.rate_used) > 0) tasaSellada.set(c, Number(p.rate_used));
+  }
+  const { data: cargosDeLaVenta } = await supabase
+    .from("movements")
+    .select("currency, exchange_rate_used")
+    .in("sale_id", idsDeLaCompra)
+    .not("exchange_rate_used", "is", null);
+  for (const m of cargosDeLaVenta ?? []) {
+    const c = m.currency as PriceCurrency;
+    if (!tasaSellada.has(c) && Number(m.exchange_rate_used) > 0) tasaSellada.set(c, Number(m.exchange_rate_used));
+  }
+  // The payments of a currency count as typed only when EVERY one of them was typed in
+  // bolívares: with one in bolívares and one in dollars, no typed figure describes the sum.
+  const bsCobradoTecleado = (currency: PriceCurrency): number | null => {
+    const deEsa = (pagos ?? []).filter((p) => p.currency === currency);
+    if (deEsa.length === 0 || !deEsa.every((p) => p.entry_currency === "VES" && p.entry_amount != null)) return null;
+    return roundBs(deEsa.reduce((s, p) => s + Number(p.entry_amount), 0));
+  };
+  const enBsDeLaVenta = (
+    currency: PriceCurrency,
+    amount: number,
+    tecleado: number | null,
+  ): { amount: number; typed: boolean } | null => {
+    if (amount <= 0) return null;
+    if (tecleado != null) return { amount: tecleado, typed: true };
+    const tasa = tasaSellada.get(currency);
+    return tasa ? { amount: roundBs(amount * tasa), typed: false } : null;
+  };
 
   // EL ORDEN ES EL DEL FRAME —dólares, euros, pesos—, no el de llegada de las
   // filas: dos ventas con los mismos libros tienen que enseñar sus tarjetas en
@@ -2823,23 +2946,29 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
   const bloques: BloqueDelResumen[] = monedas.map((currency) => {
     const total = totales.get(currency) ?? 0;
     const cobrado = cobrados.get(currency) ?? 0;
-    const sinCobrar = redondear(Math.max(0, total - cobrado));
+    const sinCobrar = redondear(Math.max(0, total - cobrado), currency);
     const saldoUsado = esMostrador
       ? 0
-      : redondear(Math.min(Math.max(0, -(deudaPrevia.get(currency) ?? 0)), sinCobrar));
-    const debe = redondear(sinCobrar - saldoUsado);
+      : redondear(Math.min(Math.max(0, -(deudaPrevia.get(currency) ?? 0)), sinCobrar), currency);
+    const debe = redondear(sinCobrar - saldoUsado, currency);
     return {
       currency,
       lineas: porMoneda.get(currency) ?? [],
       total,
       cobrado,
       debe,
+      totalBs: enBsDeLaVenta(
+        currency,
+        total,
+        bsPorMoneda.has(currency) && lineasPorMoneda.get(currency) === 1 ? bsPorMoneda.get(currency)! : null,
+      ),
+      cobradoBs: enBsDeLaVenta(currency, cobrado, bsCobradoTecleado(currency)),
       saldoUsado,
       // Una deuda previa negativa es un cliente con saldo a favor. Se enseña
       // como cero y no en negativo: la fila dice «Deuda antigua», y un número
       // rojo con signo menos debajo de esa palabra se lee al revés de lo que
       // significa.
-      deudaAntigua: esMostrador ? null : redondear(Math.max(0, deudaPrevia.get(currency) ?? 0)),
+      deudaAntigua: esMostrador ? null : redondear(Math.max(0, deudaPrevia.get(currency) ?? 0), currency),
     };
   });
 

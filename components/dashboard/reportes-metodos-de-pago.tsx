@@ -1,3 +1,4 @@
+import { moneyTolerance } from "@/lib/money/decimals";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { methodLabel, SIN_METODO } from "@/lib/payments/methods";
@@ -28,7 +29,7 @@ export function MetodosDePago({
   oculto: boolean;
 }) {
   const conDatos = libros.filter((l) =>
-    Object.values(porMetodo[l] ?? {}).some((v) => Math.abs(v) >= 0.005),
+    Object.values(porMetodo[l] ?? {}).some((v) => Math.abs(v) >= moneyTolerance(l)),
   );
   if (conDatos.length === 0) {
     return (
@@ -42,7 +43,7 @@ export function MetodosDePago({
     <div className="flex flex-col gap-3">
       {conDatos.map((libro) => {
         const filas = Object.entries(porMetodo[libro] ?? {})
-          .filter(([, v]) => Math.abs(v) >= 0.005)
+          .filter(([, v]) => Math.abs(v) >= moneyTolerance(libro))
           .map(([clave, valor]) => ({
             clave,
             etiqueta: clave ? (methodLabel(clave, libro) ?? clave) : SIN_METODO,

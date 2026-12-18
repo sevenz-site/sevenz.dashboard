@@ -15,7 +15,8 @@ export const RETENTION_PRESETS = [5, 10, 15, 20, 25, 30] as const;
  * A PERCENTAGE THE SHOPKEEPER MAY AGREE AS RETENTION: a preset, or one he typed under «Otro
  * porcentaje» (owner's request of 2026-12-11). WHOLE, FROM 1 TO 100. Whole because the amount is
  * stored exact to four decimals (migration 250) and a whole percentage of an amount in cents
- * always fits in four; 12,5 % of $1,45 is $0,18125, which would not, and «exacta» would stop
+ * always fits in four (in thousandths, dollars and euros since 2026-12-17, it can need a fifth:
+ * see `retentionAmountOfPercent`); 12,5 % of $1,45 is $0,18125, which would not, and «exacta» would stop
  * being true in the fifth decimal. Zero is not here: keeping nothing is «Devolver todo lo
  * abonado», its own option. The form and `crearApartado` both ask this one function.
  */
@@ -103,16 +104,26 @@ export function retainedPercentLabel(
   agreed: { amount: number; percent?: number | null } | null | undefined,
   total: number,
   undelivered: number = total,
+  // The layaway block's currency: «the same amount» is within half of ITS smallest unit, 0.0005
+  // for dollars and euros since the owner's decision of 2026-12-17 (was a flat 0.005, which with
+  // three decimals would read $0,307 kept of $0,31 agreed as «10 %»).
+  currency?: string,
 ): string {
   if (agreed && agreed.amount > 0) {
     const due = agreedRetentionStillSetAside(agreed.amount, total, undelivered);
-    if (due > 0 && Math.abs(retained - due) < 0.005) return retentionPercentLabel(agreed, total);
+    if (due > 0 && Math.abs(retained - due) < halfUnitOf(currency)) return retentionPercentLabel(agreed, total);
   }
   return percentLabel(retained, total);
 }
 
 /** Four decimals, what the retention columns keep (migration 250). */
 export const r4 = (n: number) => Math.round(n * 10_000) / 10_000;
+
+// Decimals per currency, owner's decision of 2026-12-17: dollars and euros 3, pesos 2. The same
+// answer as `moneyDecimals` (lib/money/decimals.ts), copied because this file has no imports.
+// No currency (a `qa/` call from before that day): 2, the precision those callers were written for.
+const decimalsOf = (currency: string | undefined) => (currency === "USD" || currency === "EUR" ? 3 : 2);
+const halfUnitOf = (currency: string | undefined) => 0.5 / 10 ** decimalsOf(currency);
 
 /**
  * A PRESET RETENTION IS THE PERCENTAGE OF THE TOTAL, EXACT, not rounded to cents.
@@ -125,9 +136,10 @@ export const r4 = (n: number) => Math.round(n * 10_000) / 10_000;
  * chose the exact figure, told its cost: it is the only dollar amount of the app with a third or
  * fourth decimal, and cash cannot pay «Devuelves $1,305» to the last digit.
  *
- * FOUR DECIMALS ARE ENOUGH AND EXACT: a total has cents and a preset is a whole percentage, so
- * cents × percent is an integer and dividing it by 10.000 needs no fifth decimal. Integer
- * arithmetic on purpose, for the float above.
+ * FOUR DECIMALS WERE ENOUGH AND EXACT while a total had cents: cents × percent is an integer and
+ * dividing it by 10.000 needs no fifth decimal. Integer arithmetic on purpose, for the float above.
+ * Since 2026-12-17 a dollar or euro total has thousandths, and the result is rounded to the
+ * fourth (see the body). `currency` is required: the precision of the total depends on it.
  *
  * ONE FUNCTION FOR THE FORM AND THE SERVER (`layaway-payment-fields.tsx`, `crearApartado`), so the
  * «Retienes …» the shopkeeper reads before saving is the figure that gets stored.
@@ -136,9 +148,17 @@ export const r4 = (n: number) => Math.round(n * 10_000) / 10_000;
  * payment does), and what the business holds. A layaway agreed before migration 250 keeps the
  * rounded amount it was agreed with: the past is not recomputed.
  */
-export function retentionAmountOfPercent(total: number, percent: number): number {
+export function retentionAmountOfPercent(total: number, percent: number, currency: string): number {
   if (!(total > 0) || !(percent > 0)) return 0;
-  return Math.round(Math.round(total * 100) * percent) / 10_000;
+  // The total in its currency's smallest unit (thousandths of a dollar or euro since the owner's
+  // decision of 2026-12-17, cents of a peso), times a whole percentage, is an integer of
+  // hundred-thousandths (dollars, euros) or ten-thousandths (pesos). Pesos fit the four decimals
+  // the columns keep, exact. Dollars and euros can need a FIFTH ($1,455 at 15 % is $0,21825):
+  // rounded half-up to the fourth here, the precision of `layaway_retentions.amount`. Exact
+  // whenever the total's third decimal is zero or the percentage is a multiple of 10.
+  const d = decimalsOf(currency);
+  const units = Math.round(total * 10 ** d);
+  return Math.round((units * percent) / 10 ** (d - 2)) / 10_000;
 }
 
 /**

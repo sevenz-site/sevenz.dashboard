@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readAllByIds, readAllPages } from "@/lib/supabase/read-all";
 import { documento, fila, importe } from "@/lib/reports/csv";
+import { roundMoney } from "@/lib/money/decimals";
 import type { Exportacion } from "@/lib/reports/exportar-movimientos";
 import { cargarFacturacion, type Facturacion } from "@/lib/reports/facturacion";
 import {
@@ -40,7 +41,7 @@ function resumen(
     const b = libros[l];
     if (!b || b.ventas === 0) continue;
     // No line with a cost: the profit is unknown, not zero («Vacío no es cero», CLAUDE.md).
-    out.push(fila([NOMBRE[l], importe(b.vendido), b.ventas, b.conCosto === 0 ? "—" : importe(b.ganancia)]));
+    out.push(fila([NOMBRE[l], importe(b.vendido, l), b.ventas, b.conCosto === 0 ? "—" : importe(b.ganancia, l)]));
   }
   if (out.length === 1) out.push(fila(["Sin ventas"]));
   // THE FOUR TYPES, as on the card (owner's request of 2026-11-17): the Facturación cards'
@@ -58,7 +59,7 @@ function resumen(
     for (const [rotulo, clave, monto] of tipos) {
       const cuenta = desglose.recuentos[l]?.[clave] ?? 0;
       const valor = Number(desglose[monto][l] ?? 0);
-      out.push(fila([NOMBRE[l], rotulo, cuenta, importe(Math.abs(valor))]));
+      out.push(fila([NOMBRE[l], rotulo, cuenta, importe(Math.abs(valor), l)]));
     }
   }
   out.push("");
@@ -111,8 +112,8 @@ export async function exportarCierre({
           v.cliente,
           v.detalle,
           NOMBRE[v.libro],
-          v.total >= 0 ? importe(v.total) : "",
-          v.total < 0 ? importe(-v.total) : "",
+          v.total >= 0 ? importe(v.total, v.libro) : "",
+          v.total < 0 ? importe(-v.total, v.libro) : "",
         ]),
       ),
     ];
@@ -140,8 +141,8 @@ export async function exportarCierre({
     fila(["Producto", "Moneda", "Cantidad", "Vendido", "Devuelto"]),
     ...productos.map((p) =>
       p.vendido >= 0
-        ? fila([p.nombre, NOMBRE[p.libro], p.cantidad, importe(p.vendido), ""])
-        : fila([p.nombre, NOMBRE[p.libro], Math.abs(p.cantidad), "", importe(-p.vendido)]),
+        ? fila([p.nombre, NOMBRE[p.libro], p.cantidad, importe(p.vendido, p.libro), ""])
+        : fila([p.nombre, NOMBRE[p.libro], Math.abs(p.cantidad), "", importe(-p.vendido, p.libro)]),
     ),
   ];
   return {
@@ -223,6 +224,7 @@ async function productosDelPeriodo(
     sumar(d.product_name as string, (d.currency as string | null) ?? "COP", -Number(d.quantity), -Number(d.amount));
   }
   return [...acc.values()]
-    .map((p) => ({ ...p, cantidad: Math.round(p.cantidad * 1000) / 1000, vendido: Math.round(p.vendido * 100) / 100 }))
+    // `vendido` at the book's precision (USD/EUR 3, COP 2: owner's decision of 2026-12-17).
+    .map((p) => ({ ...p, cantidad: Math.round(p.cantidad * 1000) / 1000, vendido: roundMoney(p.vendido, p.libro) }))
     .sort((a, b) => b.vendido - a.vendido);
 }

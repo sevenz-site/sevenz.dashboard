@@ -56,10 +56,11 @@ import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import { RETENTION_PRESETS, isRetentionPercent, percentLabel, retentionAmountOfPercent } from "@/lib/layaways/percent";
 import type { PaymentMethod } from "@/lib/payments/methods";
 import { FALTA_METODO, mostrarCampoDeMetodo } from "@/lib/payments/required-method";
+import { moneyTolerance, moneyUnit, roundMoney, moneyDecimals } from "@/lib/money/decimals";
 import {
   formatAmountForInput,
   formatPriceAmount,
-  parseAmount,
+  parseMoneyInput,
   type BolivarRates,
   type PriceCurrency,
 } from "@/lib/products/price";
@@ -70,8 +71,6 @@ const nombre = (c: PriceCurrency) => NOMBRE[c] ?? c;
 
 // Same as the sale's amount field: thousands separators, four decimals at most (the column's own).
 const COMO_SE_ESCRIBE = { miles: true, maxDecimales: 4 } as const;
-
-const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /** What the sheet hands back. `retencion` is already the shape `crearApartado` takes. */
 export type LayawayDraft = {
@@ -206,7 +205,9 @@ export function LayawayPaymentFields({
   const [monto, setMonto] = useState(() =>
     inicial?.abono ? formatAmountForInput(inicial.abono.entryAmount, COMO_SE_ESCRIBE) : "",
   );
-  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(monto, setMonto, COMO_SE_ESCRIBE.maxDecimales);
+  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
+  // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
+  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(monto, setMonto, moneyDecimals(entrega));
   // «¿A qué moneda abona?» -- only asked when the money is bolívares and the layaway has two
   // books. Paid in dollars, it goes to the dollars: there is nothing to ask.
   const [destinoVes, setDestinoVes] = useState<PriceCurrency>(
@@ -217,13 +218,17 @@ export function LayawayPaymentFields({
   const tasaPrevista = prevista && (destino === "USD" || destino === "EUR") ? (destino === "EUR" ? prevista.eur : prevista.usd) : null;
   const tasaDeCobro = usarPrevista && tasaPrevista ? tasaPrevista : tasaDe(destino);
 
-  const entregado = parseAmount(monto) ?? 0;
+  // A grouped field: `parseMoneyInput`, never `parseAmount`, which reads a typed $12,345 (three
+  // decimals, owner's decision of 2026-12-17) as twelve thousand.
+  const entregado = parseMoneyInput(monto) ?? 0;
   const convertido = entrega === "VES" && tasaDeCobro ? entregado / tasaDeCobro : entregado;
   const totalDestino = totalDe(destino);
   // The cent that a conversion leaves: within one of the total, it IS the total (the sale's rule,
-  // see `enElLibro` in `pago-campos.tsx`), or a whole payment would leave $0,01 to collect.
-  const abonado = totalDestino > 0 && Math.abs(convertido - totalDestino) <= 0.01 ? totalDestino : r2(convertido);
-  const abonoDeMas = abonado - totalDestino > 0.005;
+  // see `enElLibro` in `pago-campos.tsx`), or a whole payment would leave $0,01 to collect. One
+  // unit of the book's currency since 2026-12-17: $0,001 for dollars and euros, 0,01 for pesos.
+  const abonado =
+    totalDestino > 0 && Math.abs(convertido - totalDestino) <= moneyUnit(destino) ? totalDestino : roundMoney(convertido, destino);
+  const abonoDeMas = abonado - totalDestino > moneyTolerance(destino);
   const hayAbono = abonado > 0;
 
   // THE METHOD, asked whenever something was typed (the sale's rule of 2026-11-26) and required.
@@ -286,7 +291,7 @@ export function LayawayPaymentFields({
   const retenidoEn = (c: PriceCurrency): number | null => {
     if (retencion === "") return null;
     if (retencion === "ninguna") return 0;
-    return porcentaje == null ? null : retentionAmountOfPercent(totalDe(c), porcentaje);
+    return porcentaje == null ? null : retentionAmountOfPercent(totalDe(c), porcentaje, c);
   };
   const [faltaOtro, setFaltaOtro] = useState(false);
 
@@ -311,11 +316,12 @@ export function LayawayPaymentFields({
     if (siguiente === entrega) return;
     // RE-EXPRESSED, as in the sale's sheet: leaving 17.724,60 labelled «Dólares» would be a scare
     // and a re-type of something the app knows how to convert.
-    const actual = parseAmount(monto);
+    const actual = parseMoneyInput(monto);
     if (actual != null && actual > 0) {
       const desdeVes = entrega === "VES" ? actual : actual * (tasaDe(entrega) ?? 0);
       const hacia = siguiente === "VES" ? desdeVes : tasaDe(siguiente) ? desdeVes / (tasaDe(siguiente) as number) : null;
-      setMonto(hacia != null && desdeVes > 0 ? formatAmountForInput(hacia, COMO_SE_ESCRIBE) : "");
+      // Written with the target currency's decimals: three in dollars and euros since 2026-12-17.
+      setMonto(hacia != null && desdeVes > 0 ? formatAmountForInput(hacia, { miles: true, maxDecimales: moneyDecimals(siguiente) }) : "");
     }
     if (siguiente !== "VES") setDestinoVes(siguiente);
     setEntrega(siguiente);
@@ -384,7 +390,7 @@ export function LayawayPaymentFields({
             <span className="text-sm">Total en {nombre(t.currency)}</span>
             <span className="flex items-center gap-2">
               <CurrencyFlagIcon currency={t.currency} className="size-4 shrink-0" />
-              <PromoPrice before={t.listTotal > t.amount + 0.005 ? formatPriceAmount(t.listTotal, t.currency) : null}>
+              <PromoPrice before={t.listTotal > t.amount + moneyTolerance(t.currency) ? formatPriceAmount(t.listTotal, t.currency) : null}>
                 <span className="text-base font-semibold tabular-nums">{formatPriceAmount(t.amount, t.currency)}</span>
               </PromoPrice>
             </span>

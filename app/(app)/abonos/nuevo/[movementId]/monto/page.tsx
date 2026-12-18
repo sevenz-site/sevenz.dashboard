@@ -8,6 +8,7 @@ import { AbonoMonto } from "@/components/dashboard/abono-monto";
 import type { MovementRateContext } from "@/lib/exchange-rate/convert";
 import type { LedgerCurrency } from "@/lib/types";
 import { requirePageContext } from "@/lib/auth/session-context";
+import { ultimoAbonoEnBolivares } from "@/lib/moneda-habitual";
 
 export const metadata = { title: "Monto a abonar — Sevenz" };
 
@@ -126,9 +127,10 @@ export default async function MontoDelAbonoPage({
   // propia aquí serían dos definiciones de «acepta», y la que decide si sale un
   // mensaje es la suya. Pregunta por TELÉFONO y no por ficha, que es la
   // diferencia que importa: media docena de fichas comparten número.
-  const { data: acepta } = await supabase.rpc("client_accepts_whatsapp", {
-    p_client_id: cliente.id,
-  });
+  const [{ data: acepta }, enBolivares] = await Promise.all([
+    supabase.rpc("client_accepts_whatsapp", { p_client_id: cliente.id }),
+    ultimoAbonoEnBolivares(supabase, ctx.ownerId),
+  ]);
 
   return (
     <AbonoMonto
@@ -144,6 +146,7 @@ export default async function MontoDelAbonoPage({
       pasoUnico={desdeElDetalle}
       enReparto={reparto === "1"}
       sufijoDelOrigen={sufijoDelOrigen}
+      abrirEnBolivares={enBolivares}
     />
   );
 }

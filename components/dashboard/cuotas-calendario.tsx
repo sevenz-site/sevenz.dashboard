@@ -49,7 +49,7 @@ export function CuotasCalendario({
   const [ahora] = useState(() => new Date());
   const hoy = ymdInZone(ahora, zona);
   const ymds = dias ? dias.map((d) => addDaysYmd(hoy, d)) : autoCuotaYmds(ahora, plazoDias, cuotas, zona);
-  const montos = splitCuotas(monto, cuotas);
+  const montos = splitCuotas(monto, cuotas, moneda);
   const error = cuotaDaysError(dias, cuotas);
   const ultimo = dias ? dias[dias.length - 1] : null;
 

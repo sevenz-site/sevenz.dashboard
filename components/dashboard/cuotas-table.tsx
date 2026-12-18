@@ -54,6 +54,7 @@ export function CuotasTable({
   cuotas,
   amount,
   formatearMonto,
+  currency,
   pagado,
   cuotaDays = null,
   sinFilaDeCuotas = false,
@@ -95,6 +96,10 @@ export function CuotasTable({
   // formatting it inside would have made this table guess, and the guess for a
   // missing ledger is Colombian pesos -- printing a dollar fiado as pesos.
   formatearMonto: (monto: number) => string;
+  // The fiado's ledger (null = pesos), only for its decimals: three in dollars and euros since the
+  // owner's decision of 2026-12-17. Required so a screen that forgets it does not compile and
+  // silently split the cuotas in cents.
+  currency: string | null;
 }) {
   const { cuotas: filas } = estadosDelFiado({
     createdAt,
@@ -105,6 +110,7 @@ export function CuotasTable({
     // Only the total decides each cuota's state (paid when the running total passes its
     // threshold), so it travels as one amount and not as a list of payments.
     abonoInicial: pagado,
+    currency,
   });
 
   return (

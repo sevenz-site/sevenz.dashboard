@@ -11,6 +11,7 @@ import type { BolivarRates, PriceCurrency } from "@/lib/products/price";
 import type { LedgerCurrency } from "@/lib/types";
 import { claveDeLibro } from "@/lib/sale-lines";
 import { requirePageContext } from "@/lib/auth/session-context";
+import { ultimoAbonoEnBolivares } from "@/lib/moneda-habitual";
 
 export const metadata = { title: "Registrar abono — Sevenz" };
 
@@ -145,9 +146,10 @@ export default async function NuevoAbonoPage({
   // sale. Una consulta propia aquí serían dos definiciones de «acepta», y la
   // que decide si se manda un mensaje no puede discrepar de la que decide si
   // se pregunta.
-  const { data: acepta } = await supabase.rpc("client_accepts_whatsapp", {
-    p_client_id: cliente.id,
-  });
+  const [{ data: acepta }, enBolivares] = await Promise.all([
+    supabase.rpc("client_accepts_whatsapp", { p_client_id: cliente.id }),
+    ultimoAbonoEnBolivares(supabase, ctx.ownerId),
+  ]);
 
   // LOS LIBROS EN LOS QUE ESTE CLIENTE DEBE ALGO. Casi siempre uno; una bodega
   // venezolana puede tener un cliente con un fiado en dólares y otro en euros,
@@ -169,6 +171,7 @@ export default async function NuevoAbonoPage({
       // valor que no sea `cliente` es «buscar», que es el camino por defecto
       // y el que tenía la pantalla antes de existir este parámetro.
       desde={paymentOriginFrom(desde)}
+      abrirEnBolivares={enBolivares}
     />
   );
 }

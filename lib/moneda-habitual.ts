@@ -85,6 +85,26 @@ export async function getMonedaHabitual(
 // Y si no debe nada, se queda en la preferida. Ese caso no llega a verse —el
 // formulario no deja abrir un abono sin deuda— pero devolver algo coherente es
 // más barato que razonar sobre si puede llegar.
+/**
+ * Whether the owner's last abono was typed in bolívares: the abono screens then open their
+ * amount in Bolívares. The owner's answer of 2026-12-17: the debt still decides the ledger, and
+ * only the currency the amount is typed in is remembered. Reads abonos only, not fiados: a sale
+ * typed in dollars says nothing about how this shop usually receives payments.
+ */
+export async function ultimoAbonoEnBolivares(supabase: SupabaseClient, ownerId: string): Promise<boolean> {
+  // Owner filter explicit, as above: movements hang from the client.
+  const { data } = await supabase
+    .from("movements")
+    .select("entry_currency, clients!inner(owner_id)")
+    .eq("clients.owner_id", ownerId)
+    .eq("type", "payment")
+    .is("deleted_at", null)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  return data?.entry_currency === "VES";
+}
+
 export function libroParaAbono(
   preferida: LedgerCurrency,
   deudaUsd: number,

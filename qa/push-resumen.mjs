@@ -49,7 +49,7 @@ const why = (d) => ("skip" in d ? d.skip : "envía");
 
 {
   const d = morningDecision(base(), TUE_VE_0730, ctx);
-  check("1. el texto del frame 5, tal cual", d.body === "Por cobrar: $340,00 y €55,00. Vencidos: 2 clientes por $120,00 y 1 cliente por €30,00. 1 pedido por atender.", d.body);
+  check("1. el texto del frame 5, tal cual", d.body === "Por cobrar: $340,000 y €55,000. Vencidos: 2 clientes por $120,000 y 1 cliente por €30,000. 1 pedido por atender.", d.body);
   check("1b. el título lleva el negocio", d.title === "Bodega QA · Resumen de la mañana", d.title);
 }
 check("2a. 6:59 en Venezuela: todavía no", why(morningDecision(base(), at("2026-12-15T10:59:00Z"), ctx)) === "fuera_de_hora");
@@ -78,7 +78,7 @@ check("6b. jueves con su WhatsApp hoy: cede", why(morningDecision(base(), THU, {
 check("6c. lunes sin WhatsApp hoy: sale", why(morningDecision(base(), MON, ctx)) === "envía");
 check("6d. lunes sin los WhatsApp activos: sale", why(morningDecision(base({ whatsapp_active: false }), MON, { ...ctx, whatsappToday: true })) === "envía");
 check("7a. todo en cero: no sale", why(morningDecision(base({ ledgers: {}, open_orders: 0 }), TUE_VE_0730, ctx)) === "sin_cifras");
-check("7b. solo un libro, sin vencidos ni pedidos", morningBody(base({ ledgers: { USD: libro(50) }, open_orders: 0 })) === "Por cobrar: $50,00.",
+check("7b. solo un libro, sin vencidos ni pedidos", morningBody(base({ ledgers: { USD: libro(50) }, open_orders: 0 })) === "Por cobrar: $50,000.",
   morningBody(base({ ledgers: { USD: libro(50) }, open_orders: 0 })));
 check("7c. solo pedidos, en plural", morningBody(base({ ledgers: {}, open_orders: 3 })) === "3 pedidos por atender.");
 // formatCurrency writes a no-break space after «$»; compared with a plain one here.
@@ -168,7 +168,7 @@ try {
   const res1 = await sendMorningSummaries(siete, [A]);
   const { data: s1 } = await admin.from("push_sends").select("kind, push_group, title, body, url, status").eq("owner_id", A);
   check("14a. el lote lo intenta: una fila en push_sends", s1?.length === 1, JSON.stringify(res1));
-  check("14b. con el texto del frame", s1?.[0]?.body === "Por cobrar: $150,00 y €30,00. Vencidos: 1 cliente por $100,00 y 1 cliente por €30,00. 1 pedido por atender.", s1?.[0]?.body);
+  check("14b. con el texto del frame", s1?.[0]?.body === "Por cobrar: $150,000 y €30,000. Vencidos: 1 cliente por $100,000 y 1 cliente por €30,000. 1 pedido por atender.", s1?.[0]?.body);
   check("14c. título, tipo y destino", s1?.[0]?.title === `ZZ QA push ${tag} · Resumen de la mañana` && s1?.[0]?.kind === "morning_summary"
     && s1?.[0]?.push_group === "summaries" && s1?.[0]?.url === "/dashboard", JSON.stringify(s1?.[0]));
   check("14d. el aparato falso no recibe nada (status failed)", s1?.[0]?.status === "failed", s1?.[0]?.status);

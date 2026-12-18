@@ -28,6 +28,8 @@
 // and the discount holds. It is refused (`creditLeavesNothing`): a discount for fiado has to
 // leave something owed. The frames never drew it: the rule and its wording are ours, confirmed by the owner on 2026-11-28 («Sí, las 4»).
 
+import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
+
 export type PromotionChannels = {
   catalogCash: boolean;
   catalogCredit: boolean;
@@ -160,7 +162,11 @@ export function onlyModeNote(mode: "cash" | "credit", percents: readonly number[
   return mode === "cash" ? `${what} aplica solo para pago de contado.` : `${what} aplica solo para ventas a fiado.`;
 }
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
+// At the currency's precision when the caller passes it (USD/EUR 3, COP 2, VES 4: owner's
+// decision of 2026-12-17). `currency` is optional only so a caller not yet threading it keeps
+// the old two-decimal behaviour instead of failing to compile; every caller that knows the
+// currency should pass it.
+const roundIn = (n: number, currency?: string | null) => roundMoney(n, currency);
 
 /** A line as the channel decision sees it: its discounted price, its list price, where it holds. */
 export type ChannelLine = {
@@ -179,24 +185,37 @@ export function lineUnitPrice(l: ChannelLine, mode: PaymentMode): number {
 }
 
 /** One currency's total if it is paid de contado, and if it is left a fiado. */
-export function totalsByMode(lines: readonly ChannelLine[]): { cash: number; credit: number } {
+export function totalsByMode(
+  lines: readonly ChannelLine[],
+  currency?: string | null,
+): { cash: number; credit: number } {
   let cash = 0;
   let credit = 0;
   for (const l of lines) {
     cash += l.quantity * lineUnitPrice(l, "cash");
     credit += l.quantity * lineUnitPrice(l, "credit");
   }
-  return { cash: round2(cash), credit: round2(credit) };
+  return { cash: roundIn(cash, currency), credit: roundIn(credit, currency) };
 }
 
-const SLACK = 0.005;
+// Half a unit of the currency (was a flat 0.005, half a cent). With dollars at three decimals
+// a flat half cent would call $0,004 short «paid in full». Same optional `currency` as above.
+const slack = (currency?: string | null) => moneyTolerance(currency);
 
 /** De contado when today's payment covers the de-contado total; a fiado otherwise. */
-export function modeOf(paidToday: number, cashTotal: number): PaymentMode {
-  return paidToday >= cashTotal - SLACK ? "cash" : "credit";
+export function modeOf(paidToday: number, cashTotal: number, currency?: string | null): PaymentMode {
+  return paidToday >= cashTotal - slack(currency) ? "cash" : "credit";
 }
 
 /** A fiado whose discounted total is fully paid today: see the header. */
-export function creditLeavesNothing(paidToday: number, totals: { cash: number; credit: number }): boolean {
-  return modeOf(paidToday, totals.cash) === "credit" && totals.credit < totals.cash && paidToday >= totals.credit - SLACK;
+export function creditLeavesNothing(
+  paidToday: number,
+  totals: { cash: number; credit: number },
+  currency?: string | null,
+): boolean {
+  return (
+    modeOf(paidToday, totals.cash, currency) === "credit" &&
+    totals.credit < totals.cash &&
+    paidToday >= totals.credit - slack(currency)
+  );
 }

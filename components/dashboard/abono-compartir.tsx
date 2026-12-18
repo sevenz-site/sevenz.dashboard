@@ -1,5 +1,6 @@
 "use client";
 
+import { moneyTolerance } from "@/lib/money/decimals";
 import { track } from "@/lib/mixpanel";
 import { Share2 } from "lucide-react";
 import { toast } from "sonner";
@@ -136,7 +137,7 @@ function textoDelAbono(nombre: string, a: AbonoDelResumen, fecha: string | null)
     );
     if (a.entregadoBs != null) lineas.push(`Entregó: ${formatBs(a.entregadoBs)}`);
     lineas.push(
-      l.deuda > 0.005
+      l.deuda > moneyTolerance(l.currency)
         ? `Deuda total en ${moneda}: ${formatPriceAmount(l.deuda, l.currency)}`
         : `Sin deuda en ${moneda}`,
     );

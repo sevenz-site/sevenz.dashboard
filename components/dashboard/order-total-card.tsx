@@ -1,5 +1,6 @@
 "use client";
 
+import { moneyTolerance } from "@/lib/money/decimals";
 import { useBorrador } from "@/components/dashboard/order-registration-summary";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { formatBsHoy } from "@/lib/exchange-rate/format";
@@ -77,7 +78,7 @@ export function OrderTotalCard({
   const totales = totalesDelBloque(lineas, moneda, borrador, useOrderPromo());
   const total = totales.cash;
   const soloDe =
-    totales.aviso && Math.abs(totales.credit - totales.cash) > 0.005
+    totales.aviso && Math.abs(totales.credit - totales.cash) > moneyTolerance(moneda)
       ? totales.credit > totales.cash
         ? "de contado"
         : "a fiado"
@@ -94,7 +95,7 @@ export function OrderTotalCard({
         <p className="text-sm text-muted-foreground">Total a pagar</p>
         <div className="flex flex-col items-end gap-0.5">
           <span className="flex items-center gap-1">
-            <PromoPrice before={totales.list > total + 0.005 ? formatPriceAmount(totales.list, moneda) : null}>
+            <PromoPrice before={totales.list > total + moneyTolerance(moneda) ? formatPriceAmount(totales.list, moneda) : null}>
               <span className="text-base font-semibold tabular-nums">
                 {formatPriceAmount(total, moneda)}
               </span>

@@ -21,6 +21,7 @@ import { estaDescartado } from "@/lib/orders/catalog-orders";
 import { crearApartado, registrarVenta, type VentaEntrada } from "@/app/(app)/ventas/actions";
 import type { LayawayDraft } from "@/components/dashboard/layaway-payment-fields";
 import { readAllPages } from "@/lib/supabase/read-all";
+import { roundMoney } from "@/lib/money/decimals";
 
 // THE ONE WRITE IN D's READING HALF, and it is here for a reason worth
 // stating: without it the counter can only ever go up.
@@ -742,7 +743,8 @@ async function registrarAnalitica(
       const m = new Map<string, number>();
       for (const f of filas) {
         const k = String(f.currency ?? "COP");
-        m.set(k, Math.round(((m.get(k) ?? 0) + f.valor) * 100) / 100);
+        // At the currency's precision (USD/EUR 3, COP 2, VES 4): owner's decision of 2026-12-17.
+        m.set(k, roundMoney((m.get(k) ?? 0) + f.valor, k));
       }
       return m;
     };
@@ -789,7 +791,7 @@ async function registrarAnalitica(
     }
     const medio = (k: string) => {
       const a = precios.get(k);
-      return a && a.n > 0 ? Math.round((a.suma / a.n) * 100) / 100 : null;
+      return a && a.n > 0 ? roundMoney(a.suma / a.n, k) : null;
     };
 
     trackServer(

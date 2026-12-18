@@ -8,7 +8,7 @@
 //
 // Imports through `@/` only, which `analytics/alias-hooks.mjs` resolves, so `qa/` can load it.
 
-import { layawayBook, layawayStatus, type LayawayBookRow, type LayawayStatus } from "@/lib/layaways/book";
+import { layawayBook, layawayRound, layawayStatus, type LayawayBookRow, type LayawayStatus } from "@/lib/layaways/book";
 import { installmentStatuses, type InstallmentRowStatus } from "@/lib/layaways/installment-status";
 
 type Currency = "USD" | "EUR" | "COP";
@@ -164,26 +164,26 @@ export function parseSharedLayaways(data: unknown, today: string): SharedLayaway
  */
 export function totalDelApartado(l: SharedLayaway, c: string): number {
   const cancelado = l.status === "cancelled";
-  return (
-    Math.round(
-      l.lines
-        .filter((x) => x.currency === c && (cancelado || !x.releasedAt))
-        .reduce((s, x) => s + Math.round(x.quantity * x.unitPrice * 100) / 100, 0) * 100,
-    ) / 100
+  // Rounded at the currency's precision (3 decimals for dollars and euros, 2 for pesos: owner's
+  // decision of 2026-12-17), the same as `layawayBook`.
+  return layawayRound(
+    l.lines
+      .filter((x) => x.currency === c && (cancelado || !x.releasedAt))
+      .reduce((s, x) => s + layawayRound(x.quantity * x.unitPrice, c), 0),
+    c,
   );
 }
 
 /**
- * What was never delivered of a currency, to the cent: the part an agreed retention still applies
+ * What was never delivered of a currency, at its precision: the part an agreed retention still applies
  * to after a partial delivery (`agreedRetentionStillSetAside`). The owner's detail computes the
  * same in `apartado-detalle.tsx`.
  */
 export function sinEntregarDelApartado(l: SharedLayaway, c: string): number {
-  return (
-    Math.round(
-      l.lines
-        .filter((x) => x.currency === c && !x.deliveredAt)
-        .reduce((s, x) => s + Math.round(x.quantity * x.unitPrice * 100) / 100, 0) * 100,
-    ) / 100
+  return layawayRound(
+    l.lines
+      .filter((x) => x.currency === c && !x.deliveredAt)
+      .reduce((s, x) => s + layawayRound(x.quantity * x.unitPrice, c), 0),
+    c,
   );
 }

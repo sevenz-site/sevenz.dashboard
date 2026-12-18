@@ -285,7 +285,8 @@ export default async function ConfirmarFiadoPage({
             amount={Number(mov.amount)}
             // WHAT IS ALREADY PAID, so the cuotas this abono is about to pay are the ones still
             // open. Until 2026-11-22 nothing was passed and every cuota read unpaid.
-            pagado={pagadoDelFiado(Number(mov.amount), pendiente)}
+            pagado={pagadoDelFiado(Number(mov.amount), pendiente, mov.currency ?? null)}
+            currency={mov.currency ?? null}
             // EL FORMATEADOR VIENE DE FUERA, que es como esta tabla se
             // mantiene igual en las tres pantallas que ya la montan sin saber
             // de libros ni de monedas.

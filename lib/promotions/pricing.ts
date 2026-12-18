@@ -4,8 +4,10 @@
 // decides what is stored. If the two disagree by a cent, the customer sees one figure and
 // the order keeps another; `qa:promociones` compares them.
 //
-// The rounding is the price's own: two decimals, four in bolívares (BS_DECIMALS, owner's
-// decision of 2026-11-17), ordinary half-up like Postgres `round()` on positive numbers.
+// The rounding is the price's own: three decimals in dollars and euros (owner's decision of
+// 2026-12-17), two in pesos, four in bolívares (BS_DECIMALS, owner's decision of 2026-11-17),
+// ordinary half-up like Postgres `round()` on positive numbers. The same table as
+// `moneyDecimals` in lib/money/decimals.ts, written out here because of the rule below.
 //
 // NO IMPORTS, on purpose: `qa/promociones.mjs` loads this with Node's type stripping, which
 // cannot follow an extensionless import.
@@ -61,7 +63,8 @@ export function catalogModeNote(promo: SharedPromotion, layawayGerund = "apartan
 }
 
 function round(amount: number, currency: PromoCurrency): number {
-  const f = currency === "VES" ? 10_000 : 100;
+  // Must match `moneyDecimals` (lib/money/decimals.ts): USD/EUR 3, VES 4, COP 2.
+  const f = currency === "VES" ? 10_000 : currency === "USD" || currency === "EUR" ? 1_000 : 100;
   return Math.round(amount * f + Number.EPSILON * f) / f;
 }
 

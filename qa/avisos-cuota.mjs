@@ -127,25 +127,25 @@ const longDate = (d, tz) => new Intl.DateTimeFormat("es-CO", { day: "numeric", m
   let n = p.notices[0];
   check("A2. cuota 1 de 4 que vence en 2 días: aviso previo, con su cuota y su fecha",
     p.notices.length === 1 && n.template === "installment_due_soon" && n.params.installment === "cuota 1 de 4" &&
-      n.params.installment_due === "$25,00" && n.params.due_date === "3 de diciembre",
+      n.params.installment_due === "$25,000" && n.params.due_date === "3 de diciembre",
     JSON.stringify(n?.params));
 
   p = plan([fila({ plazo: 28, cuotas: 4, created_at: due(addDays(today, 2), 28, 4, 1), pendiente: 75 })]);
   check("A3. la misma cuota ya pagada (debe $75 de $100, dirigido o no): no sale nada", p.notices.length === 0, `${p.notices.length} avisos`);
 
   p = plan([fila({ plazo: 28, cuotas: 4, created_at: due(addDays(today, 2), 28, 4, 1), pendiente: 90 })]);
-  check("A4. la cuota pagada a medias: «Pendiente» es lo que falta, $15,00",
-    p.notices[0]?.params.installment_due === "$15,00", p.notices[0]?.params.installment_due);
+  check("A4. la cuota pagada a medias: «Pendiente» es lo que falta, $15,000",
+    p.notices[0]?.params.installment_due === "$15,000", p.notices[0]?.params.installment_due);
 
   // Owner's own example, 2026-11-22: buys 100, pays 25 at the sale, the other 75 split in 3. The
   // fiado is stored as 75 and owes 75: the 25 paid no cuota.
   p = plan([fila({ plazo: 21, cuotas: 3, amount: 75, pendiente: 75, usd: 75, created_at: due(addDays(today, 2), 21, 3, 1) })]);
   check("A5. compra 100 y paga 25: las cuotas son de los 75, y la cuota 1 de $25 SIGUE pendiente",
-    p.notices[0]?.params.installment === "cuota 1 de 3" && p.notices[0]?.params.installment_due === "$25,00", JSON.stringify(p.notices[0]?.params));
+    p.notices[0]?.params.installment === "cuota 1 de 3" && p.notices[0]?.params.installment_due === "$25,000", JSON.stringify(p.notices[0]?.params));
 
   p = plan([fila({ plazo: 8, created_at: due(addDays(today, 2), 8, 1, 1) })]);
   check("A6. un fiado sin cuotas dice «pago», no «cuota 1 de 1»",
-    p.notices[0]?.params.installment === "pago" && p.notices[0]?.params.installment_due === "$100,00", JSON.stringify(p.notices[0]?.params));
+    p.notices[0]?.params.installment === "pago" && p.notices[0]?.params.installment_due === "$100,000", JSON.stringify(p.notices[0]?.params));
 
   p = plan([fila({ plazo: 10, created_at: due(addDays(today, -7), 10, 1, 1) }), fila({ plazo: 10, created_at: due(addDays(today, -15), 10, 1, 1) }), fila({ plazo: 10, created_at: due(addDays(today, -8), 10, 1, 1) })]);
   const dias = p.notices.map((x) => x.params.days_overdue).sort();
@@ -166,10 +166,10 @@ const longDate = (d, tz) => new Intl.DateTimeFormat("es-CO", { day: "numeric", m
     p.notices.length === 0 && p.heldByWeeklyCap === 1 && q.notices.length === 1, `${p.notices.length}/${q.notices.length}`);
 
   p = plan([fila({ plazo: 8, usd: 100, eur: 30, created_at: due(addDays(today, 2), 8, 1, 1) })]);
-  check("A11. debe en las dos monedas: «Saldo total» las dice las dos", p.notices[0]?.params.amount_due === "$100,00 y €30,00", p.notices[0]?.params.amount_due);
+  check("A11. debe en las dos monedas: «Saldo total» las dice las dos", p.notices[0]?.params.amount_due === "$100,000 y €30,000", p.notices[0]?.params.amount_due);
 
   p = plan([fila({ plazo: 8, usd: 100, eur: -5, created_at: due(addDays(today, 2), 8, 1, 1) })]);
-  check("A12. un saldo a favor en la otra moneda no se escribe", p.notices[0]?.params.amount_due === "$100,00", p.notices[0]?.params.amount_due);
+  check("A12. un saldo a favor en la otra moneda no se escribe", p.notices[0]?.params.amount_due === "$100,000", p.notices[0]?.params.amount_due);
 
   p = plan([fila({ country: "CO", currency: null, amount: 16000, balance: 16000, usd: 0, plazo: 8, created_at: due(addDays(today, 2), 8, 1, 1, "CO") })]);
   check("A13. un negocio colombiano: libro único, sin símbolo de dólar ni euro",
@@ -338,8 +338,8 @@ try {
   const uno = (n) => mios(n)[0];
 
   const a = uno("pronto 1 de 4");
-  check("B2. cuota 1 de 4 que vence en 2 días: sale installment_due_soon con su cuota, su fecha y $25,00",
-    a?.template?.name === "installment_due_soon" && params(a).installment === "cuota 1 de 4" && params(a).installment_due === "$25,00" &&
+  check("B2. cuota 1 de 4 que vence en 2 días: sale installment_due_soon con su cuota, su fecha y $25,000",
+    a?.template?.name === "installment_due_soon" && params(a).installment === "cuota 1 de 4" && params(a).installment_due === "$25,000" &&
       params(a).due_date === longDate(casos[0].vence, TZ.VE) && params(a).business_name === ve.business_name && params(a).client_name === PREFIJO + "pronto 1 de 4",
     JSON.stringify(params(a)));
   check("B3. los seis parámetros del previo, con su nombre y en el orden aprobado",
@@ -351,7 +351,7 @@ try {
 
   check("B6. la cuota ya pagada con un abono dirigido: nada", mios("pronto pagada").length === 0, `${mios("pronto pagada").length}`);
   check("B6b. la cuota pagada con un abono SIN dirigir: tampoco sale (solución 1)", mios("pagada sin dirigir").length === 0, `${mios("pagada sin dirigir").length}`);
-  check("B7. la cuota pagada a medias: «Pendiente» $15,00", params(uno("pronto media")).installment_due === "$15,00", params(uno("pronto media")).installment_due);
+  check("B7. la cuota pagada a medias: «Pendiente» $15,000", params(uno("pronto media")).installment_due === "$15,000", params(uno("pronto media")).installment_due);
   check("B8. sin cuotas dice «pago»", params(uno("pago unico")).installment === "pago", params(uno("pago unico")).installment);
 
   const v7 = uno("vencida 7");
@@ -366,7 +366,7 @@ try {
   check("B12. firme de la cuota 1 y previo de la 2 el mismo día: sale solo el firme de la 1",
     fg.length === 1 && fg[0].template.name === "overdue_debt_warning" && params(fg[0]).installment === "cuota 1 de 2", JSON.stringify(fg.map((m) => [m.template.name, params(m).installment])));
   check("B13. con un aviso de cuota hace 3 días, el tope semanal lo retiene", mios("tope semanal").length === 0 && (resumen.omitidos.tope_semanal ?? 0) >= 1, JSON.stringify(resumen.omitidos));
-  check("B14. debe en dólares y en euros: «Saldo total» $100,00 y €30,00", params(uno("dos monedas")).amount_due === "$100,00 y €30,00", params(uno("dos monedas")).amount_due);
+  check("B14. debe en dólares y en euros: «Saldo total» $100,000 y €30,000", params(uno("dos monedas")).amount_due === "$100,000 y €30,000", params(uno("dos monedas")).amount_due);
   check("B15. sin permiso de WhatsApp no sale", mios("sin permiso").length === 0, `${mios("sin permiso").length}`);
   check("B16. un fiado venido de una FOTO sí recibe su aviso (MS-27)", mios("de foto").length === 1, `${mios("de foto").length}`);
   const coMsg = uno("colombia");

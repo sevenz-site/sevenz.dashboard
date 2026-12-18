@@ -1,5 +1,6 @@
-import { formatBs, formatBsHoy } from "@/lib/exchange-rate/format";
+import { formatBs, formatBsDeLaVenta, formatBsHoy } from "@/lib/exchange-rate/format";
 import { formatCantidad } from "@/lib/products/cantidad";
+import { moneyTolerance } from "@/lib/money/decimals";
 import { formatPriceAmount, priceIn, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
 
 // THE SALE SUMMARY, DRAWN AS A PICTURE -- frame `1389:8595`.
@@ -50,12 +51,16 @@ import { formatPriceAmount, priceIn, type BolivarRates, type PriceCurrency } fro
 
 export type BloqueDeResumen = {
   currency: PriceCurrency;
-  lineas: { name: string; quantity: number; total: number; listTotal?: number | null; promoPercent?: number | null }[];
+  // `entryBs`: the bolívares typed for a sale with no product (migration 271).
+  lineas: { name: string; quantity: number; total: number; listTotal?: number | null; promoPercent?: number | null; entryBs?: number | null }[];
   total: number;
   cobrado: number;
   debe: number;
   saldoUsado?: number;
   deudaAntigua: number | null;
+  // The bolívares of the total and of the payment, «al día de la venta» (2026-12-17).
+  totalBs?: { amount: number; typed: boolean } | null;
+  cobradoBs?: { amount: number; typed: boolean } | null;
 };
 
 // LO QUE SE ABONÓ, para la imagen de la pantalla de éxito del abono dirigido.
@@ -608,7 +613,8 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelResumen):
   // pantalla enseñaba, y es el recibo el que se queda en el chat del cliente.
   for (const a of datos.abono?.libros ?? []) {
     const nombre = NOMBRE_MONEDA[a.currency] ?? a.currency;
-    const hayDeuda = a.deuda > 0.005;
+    // Half a unit of the book's currency ($0,0005 since the owner's decision of 2026-12-17).
+    const hayDeuda = a.deuda > moneyTolerance(a.currency);
     const deudaEnBs =
       datos.rates && hayDeuda && a.currency !== "VES"
         ? priceIn("VES", { amount: a.deuda, currency: a.currency }, datos.rates)?.amount ?? null
@@ -750,7 +756,7 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelResumen):
 
   // ── Una tarjeta por moneda ────────────────────────────────────────────
   for (const b of datos.bloques) {
-    const hayDeuda = b.debe > 0.005;
+    const hayDeuda = b.debe > moneyTolerance(b.currency);
     const totalDeuda = b.debe + (b.deudaAntigua ?? 0);
     const enBs =
       datos.rates && hayDeuda && b.currency !== "VES"
@@ -832,6 +838,18 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelResumen):
           ctx.textAlign = "left";
         }
       }
+      // TYPED IN BOLÍVARES (migration 271): the figure as typed, under the amount, without «hoy».
+      if (l.entryBs != null) {
+        by += 15 * ESCALA;
+        if (ctx) {
+          ctx.font = fuente(11);
+          ctx.fillStyle = TENUE;
+          ctx.textAlign = "right";
+          ctx.fillText(formatBs(l.entryBs), xDer, by);
+          ctx.textAlign = "left";
+          ctx.fillStyle = TINTA;
+        }
+      }
       by += 18 * ESCALA;
     }
 
@@ -859,12 +877,27 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelResumen):
       ctx.textAlign = "left";
     };
 
+    // THE BOLÍVARES UNDER A TOTAL, in the muted 11 px the lines use (owner's request of
+    // 2026-12-17: the shared image shows them too, not only the screen).
+    const bolivaresDebajo = (v: { amount: number; typed: boolean } | null | undefined) => {
+      if (!v) return;
+      by += 15 * ESCALA;
+      if (!ctx) return;
+      ctx.font = fuente(11);
+      ctx.fillStyle = TENUE;
+      ctx.textAlign = "right";
+      ctx.fillText(formatBsDeLaVenta(v), xDer, by);
+      ctx.textAlign = "left";
+      ctx.fillStyle = TINTA;
+    };
+
     // Cuatro, no doce: al salir del bucle `by` ya está una línea entera por
     // debajo de la última base, así que el `pb-[12px]` del frame ya está
     // pagado y sumarlo otra vez abre un hueco del tamaño de una fila.
     by += 4 * ESCALA;
     separar();
     fila(`Total en ${nombre}`, formatPriceAmount(b.total, b.currency));
+    bolivaresDebajo(b.totalBs);
     by += 10 * ESCALA;
 
     if (b.cobrado > 0) {
@@ -877,10 +910,11 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelResumen):
         hayDeuda ? `Abonó en ${nombre}` : "Pago de contado",
         formatPriceAmount(b.cobrado, b.currency),
       );
+      bolivaresDebajo(b.cobradoBs);
       by += 10 * ESCALA;
     }
 
-    if ((b.saldoUsado ?? 0) > 0.005) {
+    if ((b.saldoUsado ?? 0) > moneyTolerance(b.currency)) {
       fila("Saldo a favor", formatPriceAmount(b.saldoUsado ?? 0, b.currency));
       by += 10 * ESCALA;
     }

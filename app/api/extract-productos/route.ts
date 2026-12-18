@@ -6,11 +6,13 @@ import {
   normalizeReading,
   similarProduct,
   productReadingPrompt,
+  supplierRecordOf,
   type AiReading,
   type CatalogProduct,
 } from "@/lib/products/ai-reading";
 import { createClient } from "@/lib/supabase/server";
 import { readAllPages } from "@/lib/supabase/read-all";
+import { getSessionContext } from "@/lib/auth/session-context";
 
 // «CREAR CON AI»: ONE PHOTO IN, WHAT IT SAYS OUT (owner's request of 2026-12-13).
 //
@@ -91,6 +93,32 @@ export async function POST(request: Request) {
       .maybeSingle();
     if (error) console.error("[extract-productos] no se pudo mirar si la factura ya se sumó:", error);
     alreadyAddedAt = data?.created_at ?? null;
+  }
+
+  // ── THE SUPPLIER, KEPT APART (migration 272, owner's request of 2026-12-17) ──
+  //
+  // Everything the receipt says about who sold it, one column per field plus the plain text, for
+  // the supplier card in Reportes and a future marketplace. Written here and not when a product
+  // is created, so a receipt whose lines are never created still feeds it. The owner_id is the
+  // session's business, never one from the browser (CLAUDE.md, «Explicit ownership checks»).
+  // `ignoreDuplicates` on the partial unique index keeps one row per supplier and invoice number.
+  // A failure is logged and swallowed: the owner waited for his reading, not for this.
+  const record = supplierRecordOf(reading);
+  if (record) {
+    try {
+      const ctx = await getSessionContext();
+      if (ctx) {
+        const { error } = await supabase
+          .from("supplier_records")
+          .upsert(
+            { ...record, owner_id: ctx.ownerId, created_by: ctx.userId },
+            { onConflict: "owner_id,supplier_key,document_key", ignoreDuplicates: true },
+          );
+        if (error) console.error("[extract-productos] no se pudo guardar el proveedor:", error);
+      }
+    } catch (error) {
+      console.error("[extract-productos] no se pudo guardar el proveedor:", error);
+    }
   }
 
   return NextResponse.json({ reading, matches, receiptKey, alreadyAddedAt } satisfies ReadingResponse);

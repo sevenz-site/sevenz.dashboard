@@ -28,6 +28,7 @@ import {
   type FiadoParaRepartirMulti,
 } from "@/lib/abonos/reparto";
 import { formatBs, roundBs } from "@/lib/exchange-rate/format";
+import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 
 // EL ABONO DIRIGIDO — paso 3/3 del flujo, frame `1389:9381`.
 //
@@ -92,6 +93,11 @@ export type AbonoDirigidoResultado =
 // Medio céntimo, el mismo que usa `registrarVenta` al comparar lo cobrado con
 // el total. Sin él, un abono convertido desde bolívares que da 5,8399 contra un
 // pendiente de 5,84 se rechazaría por una diezmilésima.
+//
+// SINCE 2026-12-17 ONLY FOR BOLÍVARES (the note and its parts). An amount in a ledger compares
+// against `moneyTolerance(currency)`, half a unit of its own currency: dollars and euros carry
+// three decimals since the owner's decision of 2026-12-17, so half a cent would let $0,004 over
+// a fiado through, and the screen (which uses the same helper) would disagree with this file.
 const HOLGURA = 0.005;
 
 export async function registrarAbonoDirigido(
@@ -147,7 +153,7 @@ export async function registrarAbonoDirigido(
 
   // REGLA DEL DUEÑO, 2026-10-19: *«se permite solo si ese fiado aún tiene saldo
   // pendiente por abonar, si no, no se permite»*.
-  if (!abierto || Number(abierto.pending) <= HOLGURA) {
+  if (!abierto || Number(abierto.pending) <= moneyTolerance(fiado.currency ?? null)) {
     return rechazar("fiado_settled", "Ese fiado ya está saldado.");
   }
   const pendiente = Number(abierto.pending);
@@ -176,6 +182,11 @@ export async function registrarAbonoDirigido(
     monto = convertido.monto;
     entryAmount = convertido.entryAmount;
     entryCurrency = "VES";
+  } else {
+    // A typed dollar or euro amount is kept at its ledger's precision (three decimals since the
+    // owner's decision of 2026-12-17): the field accepts four, because it also takes bolívares,
+    // and a fourth decimal stored here would show on no screen and break every sum by a fraction.
+    monto = roundMoney(monto, libro);
   }
 
   if (!(monto > 0)) return rechazar("invalid_amount", "Escribe cuánto te pagó.");
@@ -191,7 +202,7 @@ export async function registrarAbonoDirigido(
   // SE COMPRUEBA DESPUÉS DE CONVERTIR, que es el único orden correcto: el
   // tendero escribe bolívares y el fiado debe dólares, así que comparar antes
   // sería comparar dos monedas.
-  if (monto - pendiente > HOLGURA) {
+  if (monto - pendiente > moneyTolerance(libro)) {
     return rechazar(
       "exceeds_fiado",
       `Ese fiado solo debe ${formatPriceAmount(pendiente, (libro ?? "COP") as PriceCurrency)}. Escribe esa cantidad o menos.`,
@@ -568,7 +579,9 @@ async function armarRepartoCruzandoLibros(
   };
   const desdeBolivares = (bs: number, moneda: LedgerCurrency | null) => {
     const t = tasaDe(moneda);
-    return t == null ? null : Math.round((bs / t) * 100) / 100;
+    // At the ledger's precision: three decimals in dollars and euros since the owner's
+    // decision of 2026-12-17, the same rounding as `convertirDesdeBolivares`.
+    return t == null ? null : roundMoney(bs / t, moneda);
   };
 
   const montoBs = entrada.montoTecleado;
@@ -598,7 +611,7 @@ async function armarRepartoCruzandoLibros(
     aBolivares,
     desdeBolivares,
   });
-  const conImporte = reparto.lineas.filter((l) => l.asignado > HOLGURA);
+  const conImporte = reparto.lineas.filter((l) => l.asignado > moneyTolerance(l.currency));
   if (conImporte.length === 0) return { error: "Escribe cuánto te pagó." };
 
   // No debería pasar: el tope de arriba lo impide. Se comprueba igual porque
@@ -796,6 +809,8 @@ export async function registrarAbonoRepartido(
       cuotaDays: (c.cuota_days as number[] | null) ?? null,
       amount: Number(c.amount ?? 0),
       pendiente: Number(c.pending ?? 0),
+      // So the cuota split behind the order rounds at this ledger's precision (2026-12-17).
+      currency: entrada.libro,
     }));
 
   if (delLibro.length === 0) {
@@ -829,8 +844,8 @@ export async function registrarAbonoRepartido(
   // exceder el saldo total de lo que ese cliente debe»*. Se comprueba DESPUÉS
   // de convertir, que es el único orden correcto: el tendero escribe bolívares
   // y los fiados deben dólares.
-  const deuda = deudaDelLibro(delLibro);
-  if (total - deuda > HOLGURA) {
+  const deuda = deudaDelLibro(delLibro, entrada.libro);
+  if (total - deuda > moneyTolerance(entrada.libro)) {
     return rechazar(
       "exceeds_debt",
       `Te debe ${formatPriceAmount(deuda, (entrada.libro ?? "COP") as PriceCurrency)} en esta moneda. Escribe esa cantidad o menos.`,
@@ -863,15 +878,15 @@ export async function registrarAbonoRepartido(
       })
     : (entrada.aMano ?? {});
 
-  const reparto = repartir({ monto: total, fiados: delLibro, aMano: aManoAjustado });
-  const lineas = reparto.lineas.filter((l) => l.asignado > HOLGURA);
+  const reparto = repartir({ monto: total, fiados: delLibro, aMano: aManoAjustado, currency: entrada.libro });
+  const lineas = reparto.lineas.filter((l) => l.asignado > moneyTolerance(entrada.libro));
 
   if (lineas.length === 0) return rechazar("invalid_amount", "Escribe cuánto te pagó.");
 
   // No debería pasar: el tope de arriba lo impide. Se comprueba igual porque
   // si pasara, se guardaría MENOS de lo que el tendero escribió y la pantalla
   // le diría que todo bien.
-  if (reparto.sinAsignar > HOLGURA) {
+  if (reparto.sinAsignar > moneyTolerance(entrada.libro)) {
     return rechazar("split_incomplete", "No pudimos repartir todo el abono. Revisa las cantidades.");
   }
 
@@ -915,7 +930,7 @@ export async function registrarAbonoRepartido(
     // Su cifra solo vale mientras la línea abone exactamente lo que él fijó.
     const sigueEnteraLaSuya = (l: { movementId: string; asignado: number }) =>
       suyosPorFiado[l.movementId] != null &&
-      Math.abs((aManoAjustado[l.movementId] ?? 0) - l.asignado) <= HOLGURA;
+      Math.abs((aManoAjustado[l.movementId] ?? 0) - l.asignado) <= moneyTolerance(entrada.libro);
 
     lineasRpc = lineas.map((l, i) => ({
       fiado_id: l.movementId,

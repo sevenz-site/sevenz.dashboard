@@ -51,6 +51,7 @@ import { FeedbackBanner } from "@/components/public/feedback-banner";
 import { TusApartados } from "@/components/public/tus-apartados";
 import { parseSharedLayaways, type SharedLayaway } from "@/lib/layaways/shared";
 import { dayInZone, zonaDelNegocio } from "@/lib/format";
+import { roundUsdEur } from "@/lib/money/decimals";
 import { ShareDialogs } from "@/components/public/share-dialogs";
 import { ShareSettings } from "@/components/public/share-settings";
 import { PublicHeader } from "@/components/public/public-header";
@@ -793,9 +794,10 @@ export default async function SharedBalancePage({
                 rateDate={calculadora.rateDate}
                 rateStatus={calculadora.rateStatus}
                 rateFetchedAt={calculadora.rateFetchedAt}
+                // Three decimals, the dollar and euro books' own (owner's decision of 2026-12-17).
                 saldo={{
-                  ...(shared.balance_usd > 0 ? { USD: Math.round(shared.balance_usd * 100) / 100 } : {}),
-                  ...(shared.balance_eur > 0 ? { EUR: Math.round(shared.balance_eur * 100) / 100 } : {}),
+                  ...(shared.balance_usd > 0 ? { USD: roundUsdEur(shared.balance_usd) } : {}),
+                  ...(shared.balance_eur > 0 ? { EUR: roundUsdEur(shared.balance_eur) } : {}),
                 }}
               />
             ) : null}

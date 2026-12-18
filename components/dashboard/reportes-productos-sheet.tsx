@@ -145,6 +145,7 @@ export function ReportesProductosSheet({
   vacio,
   tasas,
   claveDeUrl,
+  arriba,
   children,
 }: {
   /** `?abrir=` value that opens this sheet on arrival (the assistant's links). */
@@ -177,6 +178,8 @@ export function ReportesProductosSheet({
   tasas: { usd: number; eur: number } | null;
   /** La tarjeta que abre la hoja. */
   children: React.ReactNode;
+  /** A block above the search: a supplier's «Datos del proveedor» (2026-12-17). */
+  arriba?: React.ReactNode;
 }) {
   const [query, setQuery] = useState("");
   const [abierta, setAbierta] = useHojaDesdeLaUrl(claveDeUrl ?? "");
@@ -214,6 +217,7 @@ export function ReportesProductosSheet({
         </SheetHeader>
 
         <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-6">
+          {arriba}
           {/* EL BUSCADOR SOLO SI HAY A QUIÉN BUSCAR, con el mismo corte que
               `reportes-plazos-sheet.tsx`: *«con tres filas ocupa más de lo que
               ahorra, y con cero deja una hoja que pide filtrar una lista

@@ -1,5 +1,6 @@
 "use client";
 
+import { moneyTolerance, moneyDecimals } from "@/lib/money/decimals";
 import { track } from "@/lib/mixpanel";
 import { conHoy } from "@/lib/exchange-rate/format";
 import { newFlowId } from "@/lib/analytics/flow-client";
@@ -27,6 +28,7 @@ import {
   formatPriceAmount,
   marginFromPrice,
   parseAmount,
+  parseMoneyInput,
   parseTypedAmount,
   priceFromCost,
   priceIn,
@@ -219,6 +221,9 @@ export function ProductoFlujo({
   const router = useRouter();
   const [saving, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  // THE TIER WHOSE PRICE WAS MISSING when «Continuar» was tapped: its price fields go red with
+  // the notice, and both clear as soon as a price is typed (owner's request of 2026-12-17).
+  const [faltaPrecio, setFaltaPrecio] = useState<PriceTier | null>(null);
 
   // BARCODES (CT-182), only when the business works with them (frame 13 of the scanner
   // flow, approved 2026-11-23). Editing, the product's codes are read first; until they
@@ -410,12 +415,17 @@ export function ProductoFlujo({
     if (paso === 2) {
       if (ventaRetail && !tienePrecio("retail")) {
         setError("Debes fijar al menos un precio al detal");
+        setFaltaPrecio("retail");
+        document.getElementById("precio_retail")?.focus();
         return;
       }
       if (ventaWholesale && !tienePrecio("wholesale")) {
         setError("Debes fijar al menos un precio al mayor");
+        setFaltaPrecio("wholesale");
+        document.getElementById("precio_wholesale")?.focus();
         return;
       }
+      setFaltaPrecio(null);
     }
     // THE NOTICE CLEARS ON THE WAY FORWARD. Without this, one screen's notice
     // hangs at the foot of the next one — half of what the owner reported.
@@ -703,7 +713,9 @@ export function ProductoFlujo({
   // costo recalcula los dos precios: el formateo tiene que ocurrir ANTES de
   // que `recalcularDesdeCosto` lea el texto, o leería lo que el navegador puso
   // y no lo que queda en pantalla.
-  const { ref: refCosto, onChange: alTeclearCosto } = useGroupedAmount(cost, handleCost);
+  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
+  // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
+  const { ref: refCosto, onChange: alTeclearCosto } = useGroupedAmount(cost, handleCost, moneyDecimals(costCurrency));
 
   function handleCost(next: string) {
     setCost(next);
@@ -1343,6 +1355,7 @@ export function ProductoFlujo({
               }
               ultimaTecleada={ultimaTecleada.retail}
               onTyped={(c) => setUltimaTecleada((u) => (u.retail === c ? u : { ...u, retail: c }))}
+              sinPrecio={faltaPrecio === "retail" && ventaRetail && !tienePrecio("retail")}
             />
 
             <TierSection
@@ -1369,6 +1382,7 @@ export function ProductoFlujo({
               onTyped={(c) =>
                 setUltimaTecleada((u) => (u.wholesale === c ? u : { ...u, wholesale: c }))
               }
+              sinPrecio={faltaPrecio === "wholesale" && ventaWholesale && !tienePrecio("wholesale")}
               extra={
                 <Stepper
                   id="producto_min_mayor"
@@ -1504,7 +1518,11 @@ export function ProductoFlujo({
         />
       ) : null}
 
-      {error ? <p className="text-sm text-destructive">{error}</p> : null}
+      {/* The missing-price notice goes with its red fields: once that tier has a price, neither
+          shows (2026-12-17). Every other notice stays until the next step, as before. */}
+      {error && !(faltaPrecio && tienePrecio(faltaPrecio)) ? (
+        <p role="alert" className="text-sm text-destructive">{error}</p>
+      ) : null}
 
       {/* ── LOS BOTONES ──────────────────────────────────────────────────
           `StickyActions` y no un pie suelto: es la barra del flujo de
@@ -1732,7 +1750,9 @@ function PublishCheck({
 // mismos números y por la razón de siempre -- la restricción de la base es la
 // garantía, y esto y aquello son la cortesía.
 function excedeTecho(valor: string, techo: number): boolean {
-  const n = parseAmount(valor);
+  // The grouped field's own reader (a comma is the decimal): `parseAmount` read a price of
+  // «1,125» as 1125 and warned about a ceiling nobody was near.
+  const n = parseMoneyInput(valor);
   return n != null && n >= techo;
 }
 
@@ -1900,6 +1920,7 @@ function TierSection({
   onTyped,
   disabled,
   extra,
+  sinPrecio = false,
 }: {
   tier: PriceTier;
   label: string;
@@ -1930,6 +1951,8 @@ function TierSection({
   onTyped: (c: PriceCurrency) => void;
   disabled: boolean;
   extra?: React.ReactNode;
+  // «Continuar» found no price in this tier: its fields are drawn red.
+  sinPrecio?: boolean;
 }) {
   const base = currencies[0];
   const priceNumber = (() => {
@@ -2015,7 +2038,7 @@ function TierSection({
     precioDeLaUltima != null && costUsable && cost != null && rates != null
       ? (MARGIN_PRESETS as readonly number[]).find((m) => {
           const p = priceFromCost(cost, costCurrency, m, deLaUltima, rates);
-          return p != null && Math.abs(p - precioDeLaUltima) < 0.005;
+          return p != null && Math.abs(p - precioDeLaUltima) < moneyTolerance(deLaUltima);
         })
       : undefined;
 
@@ -2117,6 +2140,7 @@ function TierSection({
         onEspejo={onEspejo}
         onTyped={onTyped}
         disabled={disabled}
+        sinPrecio={sinPrecio}
       />
 
       {extra}
@@ -2236,6 +2260,7 @@ function PriceRows({
   onEspejo,
   onTyped,
   disabled,
+  sinPrecio = false,
 }: {
   tier: PriceTier;
   price: string;
@@ -2252,6 +2277,7 @@ function PriceRows({
   // Which currency was typed last, so the margin above can read its price.
   onTyped: (c: PriceCurrency) => void;
   disabled: boolean;
+  sinPrecio?: boolean;
 }) {
   const base = currencies[0];
 
@@ -2266,6 +2292,7 @@ function PriceRows({
         onChange={onPriceChange}
         disabled={disabled}
         inputId={`precio_${tier}`}
+        invalido={sinPrecio}
       />
     );
   }
@@ -2348,6 +2375,7 @@ function PriceRows({
                     : formatAmountForInput(calculado, { miles: true })
             }
             disabled={disabled}
+            invalido={sinPrecio}
             inputId={esBase ? `precio_${tier}` : `precio_${tier}_${currency}`}
             onChange={(next) => {
               onTyped(currency);
@@ -2440,6 +2468,7 @@ function PriceRow({
   onBlur,
   onRemove,
   bolivares,
+  invalido = false,
 }: {
   currency: PriceCurrency;
   label: string;
@@ -2451,6 +2480,8 @@ function PriceRow({
   onBlur?: () => void;
   onRemove?: (() => void) | null;
   bolivares?: string | null;
+  // Red like any required field left empty (DESIGN-SYSTEM.md, required inputs).
+  invalido?: boolean;
 }) {
   // LOS MILES, MIENTRAS SE TECLEA. Una fila, un componente, un hook: este
   // componente se pinta dentro de un `.map` sobre las monedas del escalón, y
@@ -2461,7 +2492,9 @@ function PriceRow({
   // En una fila CALCULADA (`readOnly`) el `onChange` no se dispara nunca, así
   // que el hook no hace nada: lo que la deja agrupada es que quien calcula su
   // valor ya lo escribe con `formatAmountForInput(..., { miles: true })`.
-  const { ref: refPrecio, onChange: alTeclearPrecio } = useGroupedAmount(value, (t) => onChange?.(t));
+  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
+  // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
+  const { ref: refPrecio, onChange: alTeclearPrecio } = useGroupedAmount(value, (t) => onChange?.(t), moneyDecimals(currency));
 
   return (
     <div className="flex flex-col gap-1">
@@ -2486,6 +2519,7 @@ function PriceRow({
             ref={refPrecio}
             onChange={alTeclearPrecio}
             onBlur={onBlur}
+            aria-invalid={invalido || undefined}
             placeholder="00.00"
             className={`h-10 w-32 text-right tabular-nums ${readOnly ? "bg-muted/50" : ""}`}
           />

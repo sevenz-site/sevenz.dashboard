@@ -12,6 +12,8 @@ import {
   receiptKeyOf,
   similarProduct,
   looksAbbreviated,
+  supplierRecordOf,
+  supplierKey,
 } from "../lib/products/ai-reading.ts";
 
 const filas = [];
@@ -149,6 +151,43 @@ check("6e. «Harina» sola no reclama nada distinto", similarProduct("Harina Jua
 check("6f. «Café Fama de América» encuentra «Café» (sin tilde también)", similarProduct("Cafe Fama de America", catalogo)?.id === "p4");
 check("6g. un producto nuevo no encuentra nada", similarProduct("Caucho Pirelli 165/70 R14", catalogo) === null);
 check("6h. palabras de menos de 3 letras no bastan para emparejar", similarProduct("1 kg", catalogo) === null);
+
+// ── 7. El proveedor, guardado aparte (migración 272, pedido del dueño el 2026-12-17) ──
+const conTodo = normalizeReading(
+  {
+    tipo: "factura",
+    comprobante: { numero: "N° 000 123", fecha: "2026-12-10", moneda: "USD", total: 32 },
+    proveedor: {
+      nombre: "Distribuidora Lara, C.A.",
+      rif_o_identificacion: "J-12345678-9",
+      telefono: "0414-1234567, 0251-7654321",
+      correo: "ventas@distlara.com",
+      direccion: "Av. 20 con calle 30",
+      ciudad: "Barquisimeto",
+      estado: "Lara",
+      pais: "Venezuela",
+      sitio_web: "distlara.com",
+      redes_sociales: "@distlara",
+      vendedor: "Pedro",
+      datos_bancarios: "Pago móvil 0102 0414-1234567",
+      condiciones_de_pago: "Crédito a 15 días",
+      otros_datos: "Sucursal Cabudare",
+      texto_completo: "DISTRIBUIDORA LARA, C.A.\n  RIF J-12345678-9  \n\nAv. 20 con calle 30",
+    },
+    productos: [],
+  },
+  ids,
+);
+const fila = supplierRecordOf(conTodo);
+check("7a. cada dato del proveedor va a su columna", fila?.email === "ventas@distlara.com" && fila?.city === "Barquisimeto" && fila?.state_region === "Lara" && fila?.salesperson === "Pedro" && fila?.bank_details?.startsWith("Pago móvil") && fila?.payment_terms === "Crédito a 15 días" && fila?.other_details === "Sucursal Cabudare", JSON.stringify(fila));
+check("7b. el texto completo conserva sus saltos de línea y quita los vacíos", fila?.raw_text === "DISTRIBUIDORA LARA, C.A.\nRIF J-12345678-9\nAv. 20 con calle 30", JSON.stringify(fila?.raw_text));
+check("7c. la clave quita la forma jurídica: «Distribuidora Lara, C.A.» es «Distribuidora Lara»", fila?.supplier_key === "distribuidora lara" && supplierKey("Distribuidora Lara") === fila?.supplier_key, fila?.supplier_key);
+check("7c2. S.A., S.R.L. y F.P. también se quitan; el nombre solo nunca", supplierKey("Makro, S.A.") === "makro" && supplierKey("Inversiones X S.R.L.") === "inversiones x" && supplierKey("Juan Pérez F.P.") === "juan perez" && supplierKey("S.A.") === "s a" && supplierKey("Casa") === "casa");
+check("7d. el número de factura se normaliza para no guardar dos veces la misma", fila?.document_key === "n000123" && fila?.document_number === "N° 000 123", fila?.document_key);
+check("7e. la foto de un producto no guarda proveedor", supplierRecordOf(normalizeReading({ tipo: "producto", proveedor: { nombre: "Nike" }, productos: [] }, ids)) === null);
+check("7f. un comprobante sin ningún dato del proveedor no guarda fila", supplierRecordOf(normalizeReading({ tipo: "ticket", proveedor: {}, productos: [] }, ids)) === null);
+check("7g. un dato suelto sin nombre sí se guarda, sin clave", (() => { const f = supplierRecordOf(normalizeReading({ tipo: "ticket", proveedor: { telefono: "0414" }, productos: [] }, ids)); return f?.phone === "0414" && f?.supplier_key === null; })());
+check("7h. un campo larguísimo se corta al límite de su columna", supplierRecordOf(normalizeReading({ tipo: "factura", proveedor: { nombre: "x".repeat(900) }, productos: [] }, ids))?.supplier_name?.length === 300);
 
 const fallos = filas.filter((f) => !f.pasa).length;
 console.log(`\n${filas.length - fallos}/${filas.length} pasan.`);

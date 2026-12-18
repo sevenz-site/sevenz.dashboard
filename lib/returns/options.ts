@@ -120,6 +120,8 @@
 // by name: that client paid real money too, but still owes more than comes back,
 // and cash would leave the till for someone in debt.
 
+import { moneyDecimals, moneyTolerance, roundMoney } from "@/lib/money/decimals";
+
 export type OtherFiado = {
   id: string;
   pending: number;
@@ -128,14 +130,31 @@ export type OtherFiado = {
   title: string;
 };
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
+// EVERY AMOUNT HERE IS ROUNDED AT ITS BOOK'S PRECISION: three decimals in dollars and euros,
+// two in pesos (a Colombian book is `currency` null). Owner's decision of 2026-12-17. Until then
+// it was a flat two, and `registrar_devolucion` / `registrar_devolucion_contado` round the same
+// way, so they have to move with this file: their `round(x, 2)` becomes `round(x, 3)` for USD
+// and EUR and stays `round(x, 2)` for a null (peso) book, and their half-cent tolerance becomes
+// half a unit (0.0005 for USD/EUR, 0.005 for pesos). If one side moves without the other, the
+// screen offers one figure and the ledger stores another.
+//
+// `currency` is the ledger's own spelling (null for pesos), as `moneyDecimals` reads it.
+type Book = string | null | undefined;
 
-// Half a cent, the tolerance the abonos use.
-export const TOLERANCE = 0.005;
+const roundIn = (n: number, currency: Book) => roundMoney(n, currency);
 
-// Exact on halves, unlike `round2`: 3 x 3,335 is 10,004999… as a float and has to
-// land where Postgres puts it, or the screen and the ledger part by a cent.
-const roundHalfUp = (n: number) => Number(`${Math.round(Number(`${n.toFixed(6)}e2`))}e-2`);
+// Half a unit of the book's currency, the tolerance the abonos use (was a flat half cent).
+export function returnTolerance(currency: Book): number {
+  return moneyTolerance(currency);
+}
+
+// Exact on halves, unlike `roundIn`: 3 x 3,335 is 10,004999… as a float and has to
+// land where Postgres puts it, or the screen and the ledger part by a cent. Shifts by the
+// book's own number of decimals (e3 for USD/EUR, e2 for pesos), mirroring Postgres `round(x, d)`.
+const roundHalfUp = (n: number, currency: Book) => {
+  const d = moneyDecimals(currency);
+  return Number(`${Math.round(Number(`${n.toFixed(6)}e${d}`))}e-${d}`);
+};
 
 /**
  * WHAT THE UNITS BEING RETURNED ARE WORTH (migration 188). The same arithmetic as
@@ -149,42 +168,45 @@ export function returnValue(
   returnedQuantity: number,
   returnedValue: number,
   ceiling: number,
+  currency: Book,
 ) {
-  const value = round2(roundHalfUp((returnedQuantity + quantity) * unitPrice) - returnedValue);
-  return Math.max(0, Math.min(value, round2(ceiling)));
+  const value = roundIn(roundHalfUp((returnedQuantity + quantity) * unitPrice, currency) - returnedValue, currency);
+  return Math.max(0, Math.min(value, roundIn(ceiling, currency)));
 }
 
-export function splitOfReturn(value: number, pendingOfFiado: number) {
-  const own = round2(Math.min(value, pendingOfFiado));
-  const leftOver = round2(value - own);
-  return leftOver < TOLERANCE ? { own: round2(value), leftOver: 0 } : { own, leftOver };
+export function splitOfReturn(value: number, pendingOfFiado: number, currency: Book) {
+  const own = roundIn(Math.min(value, pendingOfFiado), currency);
+  const leftOver = roundIn(value - own, currency);
+  return leftOver < returnTolerance(currency) ? { own: roundIn(value, currency), leftOver: 0 } : { own, leftOver };
 }
 
 /** What is left after the fiados, oldest first, take what they can. */
 export function spreadOverFiados(
   leftOver: number,
   fiados: OtherFiado[],
+  currency: Book,
 ): { lines: { fiado_id: string; amount: number }[]; rest: number } {
   const lines: { fiado_id: string; amount: number }[] = [];
-  let rest = round2(leftOver);
+  const tolerance = returnTolerance(currency);
+  let rest = roundIn(leftOver, currency);
   for (const f of [...fiados].sort((a, b) => a.chargeAt.localeCompare(b.chargeAt))) {
-    if (rest < TOLERANCE) break;
-    const amount = round2(Math.min(f.pending, rest));
+    if (rest < tolerance) break;
+    const amount = roundIn(Math.min(f.pending, rest), currency);
     if (amount <= 0) continue;
     lines.push({ fiado_id: f.id, amount });
-    rest = round2(rest - amount);
+    rest = roundIn(rest - amount, currency);
   }
-  return { lines, rest: rest < TOLERANCE ? 0 : rest };
+  return { lines, rest: rest < tolerance ? 0 : rest };
 }
 
 /**
  * WHERE THE VALUE OF A RETURN GOES, in the order of the table above. `rest` is
  * «Por cobrar» less the value: the left-over the owner asked to see.
  */
-export function planOfReturn(value: number, pendingOfFiado: number, otherFiados: OtherFiado[]) {
-  const { own, leftOver } = splitOfReturn(value, pendingOfFiado);
-  const { lines, rest } = spreadOverFiados(leftOver, otherFiados);
-  return { own, lines, toFiados: round2(lines.reduce((sum, l) => sum + l.amount, 0)), rest };
+export function planOfReturn(value: number, pendingOfFiado: number, otherFiados: OtherFiado[], currency: Book) {
+  const { own, leftOver } = splitOfReturn(value, pendingOfFiado, currency);
+  const { lines, rest } = spreadOverFiados(leftOver, otherFiados, currency);
+  return { own, lines, toFiados: roundIn(lines.reduce((sum, l) => sum + l.amount, 0), currency), rest };
 }
 
 export type ReturnChoice = {
@@ -199,8 +221,8 @@ export type ReturnChoice = {
  * the money really was paid, so handing it back whole is always one of them, even
  * to a client who owes: owner's frames of 2026-11-04 (`1988:16384`, `1987:16273`).
  */
-export function choicesOfCashSale(value: number, otherFiados: OtherFiado[]): ReturnChoice[] {
-  const { lines, toFiados, rest } = planOfReturn(value, 0, otherFiados);
+export function choicesOfCashSale(value: number, otherFiados: OtherFiado[], currency: Book): ReturnChoice[] {
+  const { lines, toFiados, rest } = planOfReturn(value, 0, otherFiados, currency);
   const allInCash: ReturnChoice = { kind: "devolver", fiados: [], aFavor: 0, efectivo: value };
   if (toFiados <= 0) return [{ kind: "a_favor", fiados: [], aFavor: value, efectivo: 0 }, allInCash];
   if (rest <= 0) return [{ kind: "abonar", fiados: lines, aFavor: 0, efectivo: 0 }, allInCash];
@@ -216,8 +238,13 @@ export function choicesOfCashSale(value: number, otherFiados: OtherFiado[]): Ret
  * it, and with a left-over the saldo or that same left-over in cash. `efectivo` can
  * only ever be `rest`: see the rule at the top of this file.
  */
-export function choicesOfFiado(value: number, pendingOfFiado: number, otherFiados: OtherFiado[]): ReturnChoice[] {
-  const { lines, rest } = planOfReturn(value, pendingOfFiado, otherFiados);
+export function choicesOfFiado(
+  value: number,
+  pendingOfFiado: number,
+  otherFiados: OtherFiado[],
+  currency: Book,
+): ReturnChoice[] {
+  const { lines, rest } = planOfReturn(value, pendingOfFiado, otherFiados, currency);
   if (rest <= 0) return [{ kind: "descontar", fiados: lines, aFavor: 0, efectivo: 0 }];
   return [
     { kind: "a_favor", fiados: lines, aFavor: rest, efectivo: 0 },

@@ -7,7 +7,8 @@
 // y montos en bolívares debe tener 4 decimales en toda la app porque así lo exige la ley», and,
 // asked as a choice, «Todo, y se teclean 4»: rates, equivalents and typed amounts, in the
 // owner's and the client's view, and the fields accept four. It was two until that day.
-// Dollars, euros and pesos keep two: this is the bolivar's rule, not the app's.
+// Pesos keep two: this is the bolivar's rule, not the app's. (Dollars and euros kept two as well
+// until 2026-12-17; they now keep three, see `displayNumberFormatter`.)
 export const BS_DECIMALS = 4;
 
 const bsNumberFormatter = new Intl.NumberFormat("es-VE", {
@@ -46,6 +47,18 @@ export function alDiaDelPago(figura: string): string {
   return `${figura} al día del pago`;
 }
 
+// The same promise for a sale's totals: the bolívares at the rate that sale sealed (owner's
+// wording of 2026-12-17, for the success screen and the image shared from it).
+export function alDiaDeLaVenta(figura: string): string {
+  return `${figura} al día de la venta`;
+}
+
+// A sale total's bolívares: as typed when the shopkeeper wrote them (a typed figure takes no
+// qualifier), otherwise «al día de la venta». The screen, the image and the text share it.
+export function formatBsDeLaVenta(v: { amount: number; typed: boolean }): string {
+  return v.typed ? formatBs(v.amount) : alDiaDeLaVenta(formatBs(v.amount));
+}
+
 // Same "es-VE", 4-decimal formatting as formatBs, without the "Bs. " prefix —
 // for surfaces (like an amount input) that show the number on its own.
 export function formatBsAmount(amount: number): string {
@@ -73,7 +86,16 @@ export function formatBsAmount(amount: number): string {
 // respecto a lo que había son los separadores — el símbolo y su posición se
 // quedan donde estaban. Es la misma razón, y el mismo patrón, que `formatBs`
 // lleva documentados aquí arriba desde el primer día.
+// THREE DECIMALS for dollars and euros, always: owner's decision of 2026-12-17, «Todo, siempre
+// 3» ($13,120). The digit count lives in `lib/money/decimals.ts`; it is a literal here only
+// because that file imports this one. USDT and free-text currencies keep two (`plainNumberFormatter`):
+// the rule names dollars and euros, and those two shared this formatter only by accident.
 const displayNumberFormatter = new Intl.NumberFormat("es-VE", {
+  minimumFractionDigits: 3,
+  maximumFractionDigits: 3,
+});
+
+const plainNumberFormatter = new Intl.NumberFormat("es-VE", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
@@ -84,7 +106,7 @@ const DISPLAY_SYMBOL: Record<"USD" | "EUR", string> = { USD: "$", EUR: "€" };
 // and has no symbol here: USDT, or a free-text currency the shopkeeper typed. Until 2026-11-17
 // these borrowed `formatBsAmount`, which was harmless while both had two decimals.
 export function formatPlainAmount(amount: number): string {
-  return displayNumberFormatter.format(amount);
+  return plainNumberFormatter.format(amount);
 }
 
 export function formatDisplayCurrency(amount: number, currency: "USD" | "EUR"): string {

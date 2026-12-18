@@ -29,14 +29,16 @@ import { ChipConTono } from "@/components/dashboard/chip-de-estado";
 import type { DetalleDeApartado } from "@/components/dashboard/apartado-detalle";
 import { MontoDeCuota } from "@/components/layaways/layaway-blocks";
 import { cambiarFechaLimite } from "@/app/(app)/apartados/actions";
-import { LAYAWAY_STATUS_LABEL, LAYAWAY_STATUS_TONE, LAYAWAY_TOLERANCE } from "@/lib/layaways/book";
+import { LAYAWAY_STATUS_LABEL, LAYAWAY_STATUS_TONE } from "@/lib/layaways/book";
 import { layawayInstallments } from "@/lib/layaways/installments";
 import { layawayWords } from "@/lib/layaways/naming";
 import { joinWithY } from "@/lib/layaways/retention-phrase";
+import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { addDays, dayLabel } from "@/lib/promotions/rules";
 
-const r2 = (n: number) => Math.round(n * 100) / 100;
+// Every figure below is rounded and compared at its currency's precision: 3 decimals for dollars
+// and euros, 2 for pesos (owner's decision of 2026-12-17), as `cambiarFechaLimite` does.
 const MESES = [
   "enero", "febrero", "marzo", "abril", "mayo", "junio",
   "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
@@ -105,14 +107,14 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
   // them here would preview a calendar the server then does not save.
   const vista = useMemo(() => {
     const despues: Record<string, number> = {};
-    for (const p of detalle.payments) if (!p.isInitial) despues[p.currency] = r2((despues[p.currency] ?? 0) + p.amount);
+    for (const p of detalle.payments) if (!p.isInitial) despues[p.currency] = roundMoney((despues[p.currency] ?? 0) + p.amount, p.currency);
     const corrida: Record<string, number> = {};
     const conservado: Record<string, number> = {};
     const kept: { dueDate: string; parts: { currency: string; amount: number }[] }[] = [];
     for (const fila of detalle.installmentRows) {
       const partes = fila.parts.filter((p) => {
-        corrida[p.currency] = r2((corrida[p.currency] ?? 0) + p.amount);
-        if (corrida[p.currency] - (despues[p.currency] ?? 0) > LAYAWAY_TOLERANCE) return false;
+        corrida[p.currency] = roundMoney((corrida[p.currency] ?? 0) + p.amount, p.currency);
+        if (corrida[p.currency] - (despues[p.currency] ?? 0) > moneyTolerance(p.currency)) return false;
         conservado[p.currency] = corrida[p.currency];
         return true;
       });
@@ -121,7 +123,7 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
     const restante: Record<string, number> = {};
     for (const b of detalle.book) {
       const inicial = detalle.payments.filter((p) => p.currency === b.currency && p.isInitial).reduce((s, p) => s + p.amount, 0);
-      restante[b.currency] = r2(b.total - b.charged - inicial - (conservado[b.currency] ?? 0));
+      restante[b.currency] = roundMoney(b.total - b.charged - inicial - (conservado[b.currency] ?? 0), b.currency);
     }
     const nuevas = fechaValida ? layawayInstallments({ today, days: dias, count: cuotasEfectivas, remaining: restante }) : [];
     const fechas = [...new Set(nuevas.map((n) => n.due_date))].sort();
@@ -139,21 +141,21 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
     // above, so the server re-spreads it whole and the first new row starts partly paid:
     // «$0,60 de $0,92», not «$0,92» under «Falta $0,60» (seen at 375px on 2026-12-09).
     const cubierto: Record<string, number> = {};
-    for (const f of filas) for (const p of f.parts) cubierto[p.currency] = r2((cubierto[p.currency] ?? 0) + p.amount);
-    for (const b of detalle.book) cubierto[b.currency] = Math.max(0, r2((cubierto[b.currency] ?? 0) - b.remaining));
+    for (const f of filas) for (const p of f.parts) cubierto[p.currency] = roundMoney((cubierto[p.currency] ?? 0) + p.amount, p.currency);
+    for (const b of detalle.book) cubierto[b.currency] = Math.max(0, roundMoney((cubierto[b.currency] ?? 0) - b.remaining, b.currency));
     return filas.map((f) => {
       const parts = f.parts.map((p) => {
         const tomado = Math.min(Math.max(cubierto[p.currency] ?? 0, 0), p.amount);
-        cubierto[p.currency] = r2((cubierto[p.currency] ?? 0) - tomado);
-        return { ...p, missing: r2(p.amount - tomado) };
+        cubierto[p.currency] = roundMoney((cubierto[p.currency] ?? 0) - tomado, p.currency);
+        return { ...p, missing: roundMoney(p.amount - tomado, p.currency) };
       });
       // A new row the money already covers reads «Pagado», as it will once saved.
-      return { ...f, parts, pagada: f.pagada || parts.every((p) => p.missing <= LAYAWAY_TOLERANCE) };
+      return { ...f, parts, pagada: f.pagada || parts.every((p) => p.missing <= moneyTolerance(p.currency)) };
     });
   }, [detalle, today, dias, cuotasEfectivas, fechaValida]);
 
   const falta = joinWithY(
-    detalle.book.filter((b) => b.remaining > 0.005).map((b) => formatPriceAmount(b.remaining, b.currency as PriceCurrency)),
+    detalle.book.filter((b) => b.remaining > moneyTolerance(b.currency)).map((b) => formatPriceAmount(b.remaining, b.currency as PriceCurrency)),
   );
 
   function guardar() {

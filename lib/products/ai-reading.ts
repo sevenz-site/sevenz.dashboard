@@ -47,6 +47,19 @@ export type AiReading = {
     telefono: string | null;
     redes: string | null;
     direccion: string | null;
+    // EVERYTHING ELSE THE INVOICE SAYS ABOUT THE SUPPLIER, since 2026-12-17 (migration 272): the
+    // owner asked to keep all of it apart, for the supplier card and a future marketplace.
+    correo: string | null;
+    ciudad: string | null;
+    estado: string | null;
+    pais: string | null;
+    sitio_web: string | null;
+    vendedor: string | null;
+    datos_bancarios: string | null;
+    condiciones_de_pago: string | null;
+    otros_datos: string | null;
+    // Every supplier text on the document, verbatim, line breaks kept: the owner's «texto plano».
+    texto_completo: string | null;
   };
   productos: ReadLine[];
   // Every legible text on a label or packaging, verbatim (product photos mostly).
@@ -71,6 +84,18 @@ const n = (v: number) => noteNumber.format(v);
 function cleanText(v: unknown): string | null {
   if (typeof v !== "string") return null;
   const cleaned = v.replace(/\s+/g, " ").trim();
+  return cleaned === "" ? null : cleaned;
+}
+
+// Like cleanText, but keeps the line breaks: the supplier's full text is read as the document
+// lays it out. Spaces inside a line collapse; blank lines go.
+function cleanBlock(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const cleaned = v
+    .split(/\r?\n/)
+    .map((l) => l.replace(/[ \t]+/g, " ").trim())
+    .filter((l) => l !== "")
+    .join("\n");
   return cleaned === "" ? null : cleaned;
 }
 
@@ -187,6 +212,16 @@ export function normalizeReading(raw: unknown, ids: () => string = () => crypto.
       telefono: cleanText(p.telefono),
       redes: cleanText(p.redes_sociales ?? p.redes),
       direccion: cleanText(p.direccion),
+      correo: cleanText(p.correo ?? p.email),
+      ciudad: cleanText(p.ciudad),
+      estado: cleanText(p.estado),
+      pais: cleanText(p.pais),
+      sitio_web: cleanText(p.sitio_web ?? p.web),
+      vendedor: cleanText(p.vendedor),
+      datos_bancarios: cleanText(p.datos_bancarios),
+      condiciones_de_pago: cleanText(p.condiciones_de_pago),
+      otros_datos: cleanText(p.otros_datos),
+      texto_completo: cleanBlock(p.texto_completo),
     },
     productos: lines,
     textos_visibles: (Array.isArray(r.textos_visibles) ? r.textos_visibles : [])
@@ -266,7 +301,7 @@ Devuelve ÚNICAMENTE un objeto JSON válido, sin texto adicional, con esta forma
 {
   "tipo": "factura" | "nota_entrega" | "ticket" | "producto" | "otro",
   "comprobante": {"numero": null, "fecha": null, "hora": null, "moneda": null, "total": null},
-  "proveedor": {"nombre": null, "rif_o_identificacion": null, "telefono": null, "redes_sociales": null, "direccion": null},
+  "proveedor": {"nombre": null, "rif_o_identificacion": null, "telefono": null, "correo": null, "direccion": null, "ciudad": null, "estado": null, "pais": null, "sitio_web": null, "redes_sociales": null, "vendedor": null, "datos_bancarios": null, "condiciones_de_pago": null, "otros_datos": null, "texto_completo": null},
   "productos": [{"nombre": "...", "texto_crudo": "...", "cantidad": null, "costo_unitario": null, "costo_total": null, "confianza": "alta", "observacion": null}],
   "textos_visibles": [],
   "observaciones": []
@@ -281,6 +316,11 @@ Reglas por campo:
 - productos[].nombre: el nombre del producto como lo escribiría el dueño en su catálogo, con marca y presentación si se ven
   ("Harina PAN 1kg"). No completes words abreviadas que no puedas leer: deja la abreviatura y marca confianza "baja".
 - productos[].texto_crudo: la línea tal cual aparece en la foto.
+- proveedor: TODO lo que el comprobante diga de quien vende, cada dato en su campo y tal cual está escrito: nombre o razón social,
+  RIF o cédula, teléfonos (todos, separados por coma), correo, dirección, ciudad, estado, país, página web, redes sociales,
+  el vendedor que atendió, cuentas bancarias o pago móvil, condiciones de pago o crédito. Lo que no encaje en ninguno va en
+  "otros_datos". En "texto_completo" copia, tal cual y con sus saltos de línea, todo el texto del comprobante que hable del
+  proveedor (encabezado, pie, sellos), sin los productos. En la FOTO DE UN PRODUCTO, todo "proveedor" va en null.
 - productos[].cantidad: unidades compradas. Si dice bultos, cajas o docenas, pon la cantidad de bultos tal cual y explica en "observacion"
   ("2 bultos; no se ve cuántas unidades trae cada uno").
 - productos[].confianza: "alta" SOLO si nombre, cantidad y costo se leen sin ninguna duda. Si no, "baja".
@@ -290,4 +330,101 @@ Reglas por campo:
   "165/70 R14" se propone "Caucho Pirelli 165/70 R14". Pon TODOS los textos legibles en "textos_visibles", tal cual.
 - Si la foto no muestra nada legible, devuelve "productos": [] y explica en "observaciones".
 - Escribe "observaciones" en español y para el dueño de la tienda, con los números como se escriben en Venezuela: coma para los decimales (1,50), sin repetir lo que ya dice una línea.`;
+}
+
+
+// WHAT A READ INVOICE SAYS ABOUT ITS SUPPLIER, as a `supplier_records` row (migration 272).
+//
+// Owner's request of 2026-12-17: keep everything the invoice says about the supplier, apart,
+// in plain text and one column per field, «para irla nutriendo con el objetivo de crear nuestro
+// market place propio». The route writes this row; the owner's card in Reportes > Proveedores
+// reads the newest one for a supplier name.
+//
+// PURE, so `qa:ai-reading` checks it without a database or a model.
+
+export type SupplierRecordInsert = {
+  supplier_name: string | null;
+  supplier_key: string | null;
+  tax_id: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  city: string | null;
+  state_region: string | null;
+  country: string | null;
+  website: string | null;
+  social_media: string | null;
+  salesperson: string | null;
+  bank_details: string | null;
+  payment_terms: string | null;
+  other_details: string | null;
+  raw_text: string | null;
+  document_kind: "factura" | "nota_entrega" | "ticket";
+  document_number: string | null;
+  document_key: string | null;
+  document_date: string | null;
+  document_currency: string | null;
+  document_total: number | null;
+};
+
+// THE KEY THAT TIES AN INVOICE TO THE OWNER'S SUPPLIER NAME. `normalizeName`, and then the
+// company-type suffix goes: the invoice prints «DISTRIBUIDORA ANDINA, C.A.» and the owner types
+// «Distribuidora Andina» in the product. Found on 2026-12-17 with the first real reading: without
+// this the card in Reportes never showed for the supplier it was read from.
+const LEGAL_SUFFIX = /\s+(c\s?a|s\s?a|s\s?r\s?l|s\s?a\s?s|s\s?c|f\s?p|ltda|c\s?por\s?a|cia)$/;
+
+export function supplierKey(name: string): string {
+  let k = normalizeName(name);
+  // Twice, for «… C.A. F.P.»-style tails; never down to nothing («S.A.» alone stays).
+  for (let i = 0; i < 2; i++) {
+    const shorter = k.replace(LEGAL_SUFFIX, "");
+    if (shorter === "" || shorter === k) break;
+    k = shorter;
+  }
+  return k;
+}
+
+// The column limits of migration 272: a model that returns a page of text for one field must
+// not cost the whole row its insert.
+const cut = (v: string | null, max: number) => (v == null ? null : v.slice(0, max));
+
+/**
+ * The row to store, or null when there is nothing to store: a product photo (no supplier by
+ * definition), an unreadable photo, or a receipt where not one supplier datum was legible.
+ */
+export function supplierRecordOf(r: AiReading): SupplierRecordInsert | null {
+  if (r.tipo !== "factura" && r.tipo !== "nota_entrega" && r.tipo !== "ticket") return null;
+  const p = r.proveedor;
+  const anything = [
+    p.nombre, p.rif, p.telefono, p.correo, p.direccion, p.ciudad, p.estado, p.pais, p.sitio_web,
+    p.redes, p.vendedor, p.datos_bancarios, p.condiciones_de_pago, p.otros_datos, p.texto_completo,
+  ].some((v) => v != null);
+  if (!anything) return null;
+
+  const key = p.nombre ? supplierKey(p.nombre) : "";
+  const docKey = r.comprobante.numero ? normalizeName(r.comprobante.numero).replace(/ /g, "") : "";
+  return {
+    supplier_name: cut(p.nombre, 300),
+    supplier_key: key === "" ? null : key.slice(0, 300),
+    tax_id: cut(p.rif, 100),
+    phone: cut(p.telefono, 200),
+    email: cut(p.correo, 200),
+    address: cut(p.direccion, 500),
+    city: cut(p.ciudad, 120),
+    state_region: cut(p.estado, 120),
+    country: cut(p.pais, 120),
+    website: cut(p.sitio_web, 300),
+    social_media: cut(p.redes, 500),
+    salesperson: cut(p.vendedor, 200),
+    bank_details: cut(p.datos_bancarios, 1000),
+    payment_terms: cut(p.condiciones_de_pago, 500),
+    other_details: cut(p.otros_datos, 2000),
+    raw_text: cut(p.texto_completo, 8000),
+    document_kind: r.tipo,
+    document_number: cut(r.comprobante.numero, 100),
+    document_key: docKey === "" ? null : docKey.slice(0, 100),
+    document_date: r.comprobante.fecha,
+    document_currency: r.comprobante.moneda,
+    document_total: r.comprobante.total,
+  };
 }

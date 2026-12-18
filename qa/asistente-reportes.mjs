@@ -299,10 +299,15 @@ try {
   // Any money fact will do: the row is about the comma after a real figure, not about
   // which figure. Lent first, then what is owed and what came in. With every one at zero
   // the row fails saying so, instead of testing a zero.
-  const prestado = [hechosReales.lent, hechosReales.receivable, hechosReales.collectedOnDebt, hechosReales.collectedCash]
-    .flatMap((m) => [m?.EUR, m?.USD, m?.COP])
-    .find((n) => Number(n) > 0);
-  const conComa = `La cifra es ${Number(prestado ?? 0).toLocaleString("es-VE", { minimumFractionDigits: 2 })}, y eso pesa.`;
+  // Written as the facts write it: three decimals in dollars and euros since 2026-12-17 (the
+  // owner's decision that day), two in pesos. The validator compares the text, so «0,50» for a
+  // fact that reads «0,500» is a figure the model changed, and rightly rejected.
+  const conMoneda = [hechosReales.lent, hechosReales.receivable, hechosReales.collectedOnDebt, hechosReales.collectedCash]
+    .flatMap((m) => [["EUR", m?.EUR], ["USD", m?.USD], ["COP", m?.COP]])
+    .find(([, n]) => Number(n) > 0);
+  const prestado = conMoneda?.[1];
+  const decimales = conMoneda?.[0] === "COP" ? 2 : 3;
+  const conComa = `La cifra es ${Number(prestado ?? 0).toLocaleString("es-VE", { minimumFractionDigits: decimales, maximumFractionDigits: decimales })}, y eso pesa.`;
   const vComa = validarNota({ summary: conComa, recommendations: [] }, hechosReales);
   check(
     "8d. una cifra REAL seguida de coma NO se rechaza (mi fallo del 2026-10-30)",

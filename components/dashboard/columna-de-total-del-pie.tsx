@@ -1,5 +1,5 @@
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
-import { conHoy } from "@/lib/exchange-rate/format";
+import { conHoy, formatBs } from "@/lib/exchange-rate/format";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { cn } from "@/lib/utils";
 
@@ -15,10 +15,13 @@ import { cn } from "@/lib/utils";
 export function ColumnaDeTotalDelPie({
   totales,
   bolivares = null,
+  bolivaresTecleados = false,
   className,
 }: {
   totales: { currency: PriceCurrency; amount: number }[];
   bolivares?: number | null;
+  /** The bolívares were typed by the shopkeeper: shown as they are, without «hoy». */
+  bolivaresTecleados?: boolean;
   className?: string;
 }) {
   return (
@@ -34,7 +37,7 @@ export function ColumnaDeTotalDelPie({
         </span>
       ))}
       {bolivares != null ? (
-        <span className="text-xs text-muted-foreground tabular-nums">{conHoy(formatPriceAmount(bolivares, "VES"))}</span>
+        <span className="text-xs text-muted-foreground tabular-nums">{bolivaresTecleados ? formatBs(bolivares) : conHoy(formatPriceAmount(bolivares, "VES"))}</span>
       ) : null}
     </div>
   );

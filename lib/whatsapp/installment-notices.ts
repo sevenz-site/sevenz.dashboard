@@ -3,6 +3,7 @@ import { formatCurrency, zonaDelNegocio } from "@/lib/format";
 import { formatDisplayCurrency } from "@/lib/exchange-rate/format";
 import { formatBalanceSummaryOfBooks } from "@/lib/exchange-rate/movement-display";
 import { estadosDelFiado, pagadoDelFiado } from "@/lib/estado-del-plazo";
+import { moneyTolerance } from "@/lib/money/decimals";
 import { enviarPlantilla } from "@/lib/whatsapp/kapso";
 import { pushFailedClientNotice } from "@/lib/push/notices";
 import { buttonSuffix, stampClientNotice } from "@/lib/whatsapp/client-notice-marker";
@@ -178,8 +179,11 @@ export function planInstallmentNotices(rows: CandidateRow[], now: Date): PlanRes
       // Migration 257: a date set by hand is the date the notice counts from. A fiado with one
       // payment has no list (the CHECK ties it to `cuotas`), so `n === 1` never reads one.
       cuotaDays: n > 1 ? (r.cuota_days ?? null) : null,
-      abonoInicial: pagadoDelFiado(amount, Number(r.pendiente ?? 0)),
+      abonoInicial: pagadoDelFiado(amount, Number(r.pendiente ?? 0), r.currency),
       ahora: now,
+      // The split at the fiado's precision, three decimals in dollars and euros since the owner's
+      // decision of 2026-12-17, so the cuota in the message is the one the screen shows.
+      currency: r.currency,
     });
 
     const before = daysBefore(r.plazo_dias, n);
@@ -191,7 +195,7 @@ export function planInstallmentNotices(rows: CandidateRow[], now: Date): PlanRes
     );
 
     for (const c of cuotas) {
-      if (c.estado === "pagado" || c.pendiente <= 0.005) continue;
+      if (c.estado === "pagado" || c.pendiente <= moneyTolerance(r.currency)) continue;
       const dueDay = dayIn(c.fecha, tz);
 
       let kind: NoticeKind | null = null;

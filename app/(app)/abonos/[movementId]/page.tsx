@@ -1,3 +1,4 @@
+import { moneyTolerance } from "@/lib/money/decimals";
 import Link from "next/link";
 import { redirect, notFound } from "next/navigation";
 import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
@@ -192,7 +193,7 @@ export default async function AbonoRegistradoPage({
     }
     return [...suma.entries()]
       .map(([currency, pending]) => ({ currency: currency as LedgerCurrency | null, pending }))
-      .filter((x) => x.pending > 0.005);
+      .filter((x) => x.pending > moneyTolerance(x.currency));
   })();
 
   const resultado = await getOwnerRateContextResult(supabase, ctx.ownerId);
@@ -351,7 +352,7 @@ export default async function AbonoRegistradoPage({
         const pendienteDeEste =
           pendientePorMoneda.find((p) => (p.currency ?? null) === (a.currency ?? null))?.pending ??
           0;
-        const debe = pendienteDeEste > 0.005;
+        const debe = pendienteDeEste > moneyTolerance(a.currency ?? null);
         const enBs =
           rates && debe
             ? priceIn("VES", { amount: pendienteDeEste, currency: cur }, rates)?.amount

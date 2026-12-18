@@ -1,5 +1,6 @@
-import { formatBs, formatDisplayCurrency, formatPlainAmount, roundBs } from "@/lib/exchange-rate/format";
+import { formatBs, formatDisplayCurrency, formatPlainAmount } from "@/lib/exchange-rate/format";
 import { formatCurrency } from "@/lib/format";
+import { roundMoney } from "@/lib/money/decimals";
 
 // EL PRECIO DE UN PRODUCTO EN CADA MONEDA.
 //
@@ -87,6 +88,9 @@ function bolivaresPorUnidad(currency: PriceCurrency, rates: BolivarRates): numbe
 // redondear "a favor del dueño" daría resultados distintos según el sentido de
 // la conversión, y eso no hay forma de explicárselo a un cliente que rehace la
 // cuenta.
+//
+// Two decimals is now only for percentages and pesos: a money amount goes through `roundMoney`
+// with its currency (three for dollars and euros since 2026-12-17, four for bolívares).
 function redondear(n: number): number {
   return Math.round(n * 100) / 100;
 }
@@ -107,9 +111,9 @@ export function priceIn(
   // cerrado; su ausencia es un candado abierto.
   overrides: Partial<Record<PriceCurrency, number>> = {},
 ): PriceInCurrency {
-  // A price in bolivars keeps four decimals (owner's decision of 2026-11-17, see `BS_DECIMALS`);
-  // every other currency keeps two.
-  const round = currency === "VES" ? roundBs : redondear;
+  // Each currency keeps its own decimals (`lib/money/decimals.ts`): four in bolívares
+  // (2026-11-17), three in dollars and euros (2026-12-17), two in pesos and USDT.
+  const round = (n: number) => roundMoney(n, currency);
   const manual = overrides[currency];
   if (manual != null && manual > 0) {
     return { currency, amount: round(manual), origin: "manual" };
@@ -146,7 +150,7 @@ export function allPrices(
   overrides: Partial<Record<PriceCurrency, number>> = {},
 ): PriceInCurrency[] {
   if (base.currency === "COP") {
-    return [{ currency: "COP", amount: redondear(base.amount), origin: "base" }];
+    return [{ currency: "COP", amount: roundMoney(base.amount, "COP"), origin: "base" }];
   }
   return VE_PRICE_CURRENCIES.map((c) => priceIn(c, base, rates, overrides));
 }
@@ -163,9 +167,14 @@ export function allPrices(
  * monto que me costó le aplico un 30 %». No es margen sobre el precio de venta,
  * que daría otro número y es la confusión clásica de esta cuenta.
  */
-export function suggestedPrice(cost: number, marginPct: number): number | null {
+export function suggestedPrice(
+  cost: number,
+  marginPct: number,
+  // The cost's currency, for its decimals. Without one it rounds like dollars and euros.
+  currency: string | null = "USD",
+): number | null {
   if (!(cost > 0) || !(marginPct >= 0)) return null;
-  return redondear(cost * (1 + marginPct / 100));
+  return roundMoney(cost * (1 + marginPct / 100), currency);
 }
 
 /**
@@ -445,7 +454,14 @@ export function formatAmountForInput(
   if (!/^-?\d+(\.\d+)?$/.test(texto)) return texto.replace(".", ",");
 
   const punto = texto.indexOf(".");
-  const conDecimales = punto !== -1 && texto.length - punto - 1 === 3 ? `${texto}0` : texto;
+  // THE PADDING IS ONLY FOR PLAIN FIELDS since 2026-12-17. Dollars and euros now carry three
+  // decimals by design (owner's decision that day), so a grouped field padding $1,125 to «1,1250»
+  // showed a digit the amount does not have, and in a field capped at three it fought the cap
+  // («1,1257» pasted came back «1,1260»). Every grouped field is read with `parseMoneyInput` /
+  // `parseTypedAmount`, where the comma is always the decimal, so «1,125» is safe there. A plain
+  // field (stock, minimum quantity) may still be read with `parseAmount`, and keeps the zero.
+  const conDecimales =
+    !miles && punto !== -1 && texto.length - punto - 1 === 3 ? `${texto}0` : texto;
 
   if (!miles) return conDecimales.replace(".", ",");
 
@@ -758,5 +774,5 @@ export function priceFromCost(
     ? cost
     : priceIn(target, { amount: cost, currency: costCurrency }, rates).amount;
   if (enDestino == null) return null;
-  return redondear(enDestino * (1 + marginPct / 100));
+  return roundMoney(enDestino * (1 + marginPct / 100), target);
 }
