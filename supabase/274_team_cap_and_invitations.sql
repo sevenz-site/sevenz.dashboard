@@ -1,4 +1,4 @@
--- 270 · PL-52 phase 1: the team's cap per plan, what a plan change does to the
+-- 274 · PL-52 phase 1: the team's cap per plan, what a plan change does to the
 -- team, and the employee's own invitation link.
 --
 -- Plan: ../docs/EMPLEADOS-PLAN.md (D1, D2, D7, D9, D29, D31). Frames approved by
@@ -33,7 +33,7 @@ begin;
 do $$
 begin
   if to_regclass('public.business_members') is null then
-    raise exception '270 necesita la 262. Si estás en PRODUCCIÓN, este archivo todavía no va ahí: es de DEV.';
+    raise exception '274 necesita la 262: córrela primero.';
   end if;
 end;
 $$;
@@ -366,7 +366,7 @@ grant execute on function public.auth_user_id_by_email(text) to service_role;
 
 insert into public.schema_migrations (key, description)
 values (
-  '270_team_cap_and_invitations',
+  '274_team_cap_and_invitations',
   'PL-52 fase 1: tope del equipo por plan (gratis 0, prueba 2, Pro 2, Max 10; prueba vencida 0), disparador que no deja pasar del tope, cambio de plan que suspende a todos si no caben y los devuelve solos si caben (D2, D29), elegir quién sigue, funciones de sesión que respetan el tope, my_membership() para las pantallas del empleado quitado o sin acceso, enlace de invitación propio de 48 h (en una tabla que solo lee el servidor) y cierre de sesiones del empleado.'
 )
 on conflict (key) do update set description = excluded.description;

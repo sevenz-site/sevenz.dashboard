@@ -3,7 +3,7 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
 
-// WHAT A SIGNED-IN PERSON WHO IS NOT AN OWNER IS (migration 270's
+// WHAT A SIGNED-IN PERSON WHO IS NOT AN OWNER IS (migration 274's
 // my_membership). The employee screens of phase 1 branch on `access`:
 //   active   welcome and «Mi perfil» (frames 8c, 12)
 //   no_plan  «Tu acceso está en pausa» (frame 9c)

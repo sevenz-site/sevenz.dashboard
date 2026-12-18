@@ -2,7 +2,7 @@ import "server-only";
 import { createServiceClient } from "@/lib/supabase/service";
 import { teamCap } from "@/lib/team/server";
 
-// Which plan the team screens speak of, and how many fit (migration 270's
+// Which plan the team screens speak of, and how many fit (migration 274's
 // team_cap is the number; this is only the words around it).
 //
 //   free         «Plan gratis: sin equipo.» (frames 1b and 9d)

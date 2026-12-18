@@ -134,8 +134,8 @@ const cap = async (id) => (await svc.rpc("team_cap", { p_owner: id })).data;
 try {
   try { await fetch(BASE + "/login", { redirect: "manual" }); }
   catch { console.error(`No hay servidor en ${BASE}. Arráncalo desde esta copia y pon QA_BASE_URL.`); process.exit(1); }
-  const { data: ledger } = await svc.from("schema_migrations").select("key").eq("key", "270_team_cap_and_invitations");
-  if (!ledger?.length) { console.error("La 270 no está en DEV: córrela primero."); process.exit(1); }
+  const { data: ledger } = await svc.from("schema_migrations").select("key").eq("key", "274_team_cap_and_invitations");
+  if (!ledger?.length) { console.error("La 274 no está en DEV: córrela primero."); process.exit(1); }
 
   // ── 1. The cap per plan ──────────────────────────────────────────────────
   const a = await newOwner("a");
