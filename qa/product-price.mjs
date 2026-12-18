@@ -412,6 +412,14 @@ check(
 );
 
 // ── PEGAR ──────────────────────────────────────────────────────────────
+// A lone comma pasted whole is the field's decimal mark (2026-12-17): «10,125» is $10,125 now that
+// dollars carry three decimals, not ten thousand. With both marks the order still decides.
+const pega = (t) => formatAmountWhileTyping(t, "", t.length, 3).texto;
+check("8p1. pegar «10,125» deja 10,125 y no 10.125", pega("10,125") === "10,125", pega("10,125"));
+check("8p2. pegar «1234,567» deja 1.234,567", pega("1234,567") === "1.234,567", pega("1234,567"));
+check("8p3. pegar «1.234,56» y «1,234.56» sigue leyendo el orden", pega("1.234,56") === "1.234,56" && pega("1,234.56") === "1.234,56", `${pega("1.234,56")} | ${pega("1,234.56")}`);
+check("8p4. pegar «1250.50» sigue siendo 1.250,5", pega("1250.50") === "1.250,5", pega("1250.50"));
+
 const pegado = formatAmountWhileTyping("5760.4761499999", "", 15);
 check(
   `8f. pegar 5760.4761499999 → "${pegado.texto}"`,

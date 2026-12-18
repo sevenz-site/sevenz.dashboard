@@ -584,7 +584,14 @@ export function formatAmountWhileTyping(
   } else {
     // Un pegado, o un reemplazo entero. Aquí no hay pulsación que interpretar,
     // así que decide quien ya sabe leer las dos convenciones.
-    const n = parseAmount(digitos);
+    //
+    // A LONE COMMA IS THIS FIELD'S DECIMAL MARK (2026-12-17). Since dollars and euros carry three
+    // decimals, «10,125» pasted whole is $10,125, the way the field itself writes it. `parseAmount`
+    // reads a lone comma before exactly three digits as English thousands, so the paste became
+    // 10.125 (ten thousand) with nothing on screen to say so. Typing key by key never went through
+    // here, which is why it passed every typed check. With both marks, or none, the order still
+    // decides, as before.
+    const n = /^\d*,\d+$/.test(digitos) ? parseTypedAmount(digitos) : parseAmount(digitos);
     const sinSigno = n == null ? "" : formatAmountForInput(n, { miles: true, maxDecimales });
     const texto = negativo && sinSigno !== "" ? `-${sinSigno}` : sinSigno;
     return { texto, cursor: texto.length };
