@@ -355,6 +355,7 @@ export async function buscarProductosParaVenta(
       .map((p) => p.id);
     let filas: FilaDeProducto[] = [];
     if (ids.length > 0) {
+      // bounded: the ids of ONE page of results (PRODUCTS_PER_PAGE at most).
       const { data, error } = await supabase
         .from("products")
         .select(COLUMNAS_PRODUCTO)
@@ -2854,6 +2855,7 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
   // THE BOLÍVARES TYPED FOR A SALE WITH NO PRODUCT (migration 271), read apart from the lines:
   // before 271 runs this query fails on its own and the summary keeps every line. Such a sale has
   // exactly one line per currency, so the figure belongs to the line of its currency.
+  // bounded: the lines of ONE purchase.
   const { data: tecleados } = await supabase
     .from("sale_lines")
     .select("currency, entry_amount")
@@ -2909,6 +2911,7 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
     const c = p.currency as PriceCurrency;
     if (!tasaSellada.has(c) && p.rate_used != null && Number(p.rate_used) > 0) tasaSellada.set(c, Number(p.rate_used));
   }
+  // bounded: the charges of ONE purchase.
   const { data: cargosDeLaVenta } = await supabase
     .from("movements")
     .select("currency, exchange_rate_used")
