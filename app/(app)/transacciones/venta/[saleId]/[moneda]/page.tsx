@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { CatalogOrderTrace } from "@/components/dashboard/catalog-order-trace";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { FilaDeTotal } from "@/components/dashboard/fila-de-total";
+import { FilasDeGanancia } from "@/components/dashboard/filas-de-ganancia";
 import { Fila, Grupo, NOMBRE_DE_MONEDA, TARJETA } from "@/components/dashboard/detail-rows";
 import { ProductosDelMovimiento } from "@/components/dashboard/productos-del-movimiento";
 import { VentaAcciones } from "@/components/dashboard/venta-acciones";
@@ -200,10 +201,14 @@ export default async function VentaDeContadoPage({
           c.costoUnitario == null
             ? null
             : formatLedgerAmount(c.costoUnitario, libroDeVenta(c.currency), ledger).primary,
+        // THE FIGURE GOES IN ABSOLUTE VALUE AND THE WORD CARRIES THE SIGN
+        // (`ProductosDelMovimiento` turns `esPerdida` into «Pérdida» in red).
+        // Owner's decision of 2026-12-17: *«deja la pérdida en rojo»*.
         ganancia:
           c.ganancia == null
             ? null
-            : formatLedgerAmount(c.ganancia, libroDeVenta(c.currency), ledger).primary,
+            : formatLedgerAmount(Math.abs(c.ganancia), libroDeVenta(c.currency), ledger).primary,
+        esPerdida: c.ganancia != null && c.ganancia < 0,
         costoDeHoy: c.costoDeHoy,
       },
     ]),
@@ -416,6 +421,18 @@ export default async function VentaDeContadoPage({
               </span>
             </Fila>
           </div>
+
+          {/* THE SALE'S PROFIT SITS RIGHT ABOVE «Total», the owner's choice of
+              2026-12-17 between the two placements he was shown: *«B Ganancia
+              abajo»*. It is the order the fiado frame (`2627:33490`) already
+              draws, so the two transaction screens read the same way.
+
+              The drawing lives in `FilasDeGanancia`, not here: it is a value
+              that shows on more than one screen (`CLAUDE.md`, «Un valor visual
+              que sale en más de una pantalla NACE en un componente»), and
+              writing it inline inside `DetalleDeTransaccion` is exactly what
+              left this screen without it. */}
+          <FilasDeGanancia totales={ganancia.totales} ledger={ledger} />
 
           {/* «Total» Y NO «Total por cobrar»: aquí no queda nada por cobrar.
               Es la diferencia que el frame `1487:9972` marca contra el del

@@ -22,6 +22,14 @@ export type NumerosDeLinea = {
   /** Lo que dejó esta línea, formateado. `null` si no se pudo valorar. */
   ganancia: string | null;
   /**
+   * The line was sold BELOW its cost, so `ganancia` is the size of the loss,
+   * already in absolute value. The word carries the sign, never a minus --
+   * the same shape `CLAUDE.md` fixed for a credit balance («Un saldo A FAVOR
+   * no se escribe con un menos»): «−$0,20» under a label that says
+   * «Ganancia» reads as a bug in the app, not as money lost.
+   */
+  esPerdida: boolean;
+  /**
    * El costo salió de la ficha de HOY, no del día de la venta.
    *
    * Pasa en todo lo vendido antes de las migraciones `194`/`195`, que son las
@@ -130,18 +138,68 @@ export function ProductosDelMovimiento({
                   // SIN COSTO NO SE INVENTA UN CERO. Un cero diría que el
                   // producto fue gratis y haría la ganancia igual al precio
                   // entero -- enorme y falsa. Se dice que falta el dato.
+                  //
+                  // ONE SENTENCE, NOT TWO. It used to say «Sin costo registrado»
+                  // on the cost line and this on the profit line below; the two
+                  // said the same thing and took four wrapped lines on a phone.
+                  // Owner's decision of 2026-12-17, shown both: *«Solo la frase
+                  // de la ganancia»*. This one wins because it also says the
+                  // consequence, which is what the shopkeeper acts on.
+                  //
+                  // GREY, NOT GREEN AND NOT RED: it is not a figure, and the two
+                  // money tokens say which way money went -- neither is true of a
+                  // number nobody can work out.
                   return (
                     <span className="text-xs leading-4 text-muted-foreground">
-                      Sin costo registrado
+                      Producto registrado sin costo, no se puede calcular ganancia
                     </span>
                   );
                 }
                 return (
-                  <span className="text-xs leading-4 text-muted-foreground tabular-nums">
-                    Costo {n.costo}
-                    {n.ganancia ? ` · Ganancia ${n.ganancia}` : ""}
-                    {n.costoDeHoy ? " · costo de hoy" : ""}
-                  </span>
+                  <>
+                    {/* COST AND PROFIT ON TWO LINES, not one. Owner's decision of
+                        2026-12-17: *«en el producto también debe ir abajo en una
+                        tercera línea debajo de costo "Ganancia $0.40"»*. The
+                        parent column is a `flex-col`, so two sibling spans stack
+                        on their own -- no wrapping, and the figures line up under
+                        each other whatever the product name's length.
+
+                        «costo de hoy» STAYS ON THE COST LINE: it qualifies the
+                        cost, not the profit. On the profit line it would read as
+                        if the profit itself were today's. */}
+                    <span className="text-xs leading-4 text-muted-foreground tabular-nums">
+                      Costo {n.costo}
+                      {n.costoDeHoy ? " · costo de hoy" : ""}
+                    </span>
+                    {/* GREEN IS `--money-in`, THE SAME TOKEN A CASH SALE'S FIGURE
+                        CARRIES IN THE HISTORY (`history-card.tsx`). Owner's decision
+                        of 2026-12-17: *«la ganancia por producto debe estar en verde
+                        (verde del design system que se usa para el monto del tipo de
+                        venta de contado en el historial + el texto "Ganancia" también
+                        en ese verde)»*.
+
+                        LABEL AND FIGURE IN THE SAME SPAN, not just the number: a grey
+                        «Ganancia» beside a green amount reads as two separate data
+                        points instead of one.
+
+                        «Costo» STAYS GREY ON PURPOSE. The token does not decorate, it
+                        says which money is being talked about, and the cost is money
+                        that went out -- painting it green too would empty the colour
+                        of its meaning on the very pair that contrasts the two.
+
+                        5,0:1 on white (`globals.css`), above the 4,5:1 AA asks of
+                        12px text, so it holds at this size; the token turns with the
+                        theme on its own. */}
+                    {n.ganancia ? (
+                      <span
+                        className={`text-xs leading-4 tabular-nums ${
+                          n.esPerdida ? "text-destructive" : "text-money-in"
+                        }`}
+                      >
+                        {n.esPerdida ? "Pérdida" : "Ganancia"} {n.ganancia}
+                      </span>
+                    ) : null}
+                  </>
                 );
               })()}
             </span>
