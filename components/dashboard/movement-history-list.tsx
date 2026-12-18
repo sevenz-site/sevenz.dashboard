@@ -534,7 +534,7 @@ export function MovementHistoryList({
             hay que cambiarla con él, o manda a buscar algo que no existe. */}
         <EmptyState
           title="Todavía no hay transacciones registradas"
-          subtitle="Para registrar una transacción selecciona “Agregar abono” o “Venta o fiado”"
+          subtitle="Para registrar una transacción selecciona “Agregar abono” o “Venta”"
         />
       </div>
     );

@@ -85,7 +85,10 @@ export const OPCIONES: Opcion[] = [
   // de arriba; lo único que cambia es cuál se lee primero, y en una hoja a la
   // que se llega con una deuda delante, «fiado» es la palabra que el tendero
   // está buscando.
-  { href: "/ventas/nueva", etiqueta: "Fiado o venta", Icono: ArrowUpRight, marcador: false, opcion: "sale_or_fiado" as const },
+  // «VENTA» A SECAS desde el 2026-12-17 (owner: «el label de la opción "Fiado o venta" cambiar
+  // por "Venta"»). It displaces the order above, and the reason for two words: the flow still
+  // records a fiado the same way, as a sale whose payment says «Fiado o crédito».
+  { href: "/ventas/nueva", etiqueta: "Venta", Icono: ArrowUpRight, marcador: false, opcion: "sale_or_fiado" as const },
   // UN ABONO NECESITA SABER DE QUIÉN, así que pasa por el buscador de
   // clientes y el marcador viaja con él: al elegir a alguien se aterriza en su
   // ficha con el diálogo de abono ya abierto.

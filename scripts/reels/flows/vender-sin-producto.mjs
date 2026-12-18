@@ -1,4 +1,4 @@
-// «Vender sin elegir producto» (Ayuda #2): Registrar › Fiado o venta › Omitir, $5 with a
+// «Vender sin elegir producto» (Ayuda #2): Registrar › Venta › Omitir, $5 with a
 // description, Continuar, and the Pago step. Stops there, as the guide does («y sigue como en
 // cualquier venta»): nothing is saved.
 export default async function venderSinProducto(r) {
@@ -13,7 +13,7 @@ export default async function venderSinProducto(r) {
   await r.tap(r.FIND("Registrar"));
   await r.sleep(1300);
   r.mark("fiado_o_venta");
-  await r.tap(r.FIND("Fiado o venta", r.DIALOG));
+  await r.tap(r.FIND("Venta", r.DIALOG));
   await r.server(() => r.waitFor("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Omitir')"));
   await r.sleep(1300);
 

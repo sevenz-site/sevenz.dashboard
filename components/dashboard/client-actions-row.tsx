@@ -71,7 +71,10 @@ export function ClientActionsRow({
       <Button size="sm" className="flex-1" asChild>
         <Link href={hrefVentaOFiado}>
           <Plus className="size-4" />
-          Venta o fiado
+          {/* «Venta» since 2026-12-17 (owner: «"Venta o fiado" cambiar por "Venta"»), the same
+              word as the «Registrar» sheet. A fiado is still made here: it is a sale whose
+              payment says «Fiado o crédito». */}
+          Venta
         </Link>
       </Button>
     </div>
