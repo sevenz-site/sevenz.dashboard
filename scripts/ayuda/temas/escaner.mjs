@@ -78,7 +78,9 @@ try {
   await gun(CONOCIDO);
   await waitFor("document.body.innerText.includes('2/4 Carrito')||document.body.innerText.includes('Carrito')");
   await sleep(2500);
-  await shot(S, 7, "js:[...document.querySelectorAll('input')].find(i=>i.getBoundingClientRect().height>0)", { pad: 8 });
+  // The line's stepper. Until v0.20.0 the first visible input was the quantity; now it is the
+  // header's «Buscar producto», and the ring landed there (contact sheet of 2026-12-18).
+  await shot(S, 7, "js:document.querySelector('[aria-label=\"Agregar uno\"]').parentElement", { pad: 8 });
 
   // ── «Registrar un abono», step 5: the method opens on «Pago móvil». ──────
   await go(`/clients/${M.clientes.julia}`, 5000);

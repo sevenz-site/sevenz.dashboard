@@ -151,12 +151,23 @@ try {
   check("3b. apartado con 2: total $0,38, en la app y en la base", ap2.ok && ap2.totales?.[0]?.amount === 0.38 && (await libro(ap2.layawayId)) === 0.38, ap2.ok ? `${ap2.totales?.[0]?.amount} · base ${await libro(ap2.layawayId)}` : ap2.error);
   check("3c. el de 3 sigue en $0,375 después de volver a 2", ap3.ok && (await libro(ap3.layawayId)) === 0.375);
 
+  // Two cash sales paid whole, one at each option, for «Venta registrada» further down.
+  const importes = (t) => [...new Set(t.match(/\$[\d.]+,\d+/g) ?? [])].join(" ");
+  const importesBs = (t) => [...new Set(t.match(/Bs\.\s?[\d.]+,\d+ al día de la venta/g) ?? [])].join(" ");
+  const contar = (qty, amount) => call("registrarVenta", "/ventas/nueva", { clientId: cliente, lineas: [{ productId: caramelo, quantity: qty, currency: "USD" }], pagos: [{ currency: "USD", amount }], credito: [] });
+  await set(3);
+  const pagada3 = await contar(3, 0.375);
+  await set(2);
+  const pagada2 = await contar(3, 0.38);
+  check("4.0 dos ventas de contado pagadas enteras, una con 3 y otra con 2", pagada3.ok && pagada2.ok && pagada3.fiado.length === 0 && pagada2.fiado.length === 0, pagada3.error ?? pagada2.error ?? "");
+
   // ── 4. The past, on the screens ──────────────────────────────────────
   const texto = async (path, cookie) => {
     const r = await fetch(`${BASE}${path}`, { headers: cookie ? { Cookie: cookie } : {} });
     if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
     return (await r.text()).replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   };
+  const resumen2en2 = await texto(`/ventas/${pagada2.saleId}`, A.cookie);
   const c2 = await cargo(en2.saleId);
   const c3 = await cargo(en3.saleId);
   const ficha2 = await texto(`/transacciones/${c2.id}`, A.cookie);
@@ -169,7 +180,26 @@ try {
   await set(3);
   check("4e. negocio en 3: la ficha de la venta hecha con 2 suma $0,38", (await texto(`/transacciones/${c2.id}`, A.cookie)).includes("$0,38"));
   check("4f. el enlace público pasa a 3 con el negocio", must(await anon.rpc("link_usd_eur_decimals", { p_token: token }), "link") === 3);
+  // «Venta registrada», «Apartado registrado» and Reportes' sales of the day, reopened after the
+  // option changed. Found by the v0.20.1 checklist: a cash sale made at three and reopened at two
+  // read «Debe $0,005» with no debt in the database.
+  const resumen2en3 = await texto(`/ventas/${pagada2.saleId}`, A.cookie);
+  check("4g. negocio en 3: «Venta registrada» de una hecha con 2 sigue en $0,38, cobrada y sin $0,375", resumen2en3.includes("$0,38") && !resumen2en3.includes("$0,375") && !resumen2en3.includes("$0,380"), importes(resumen2en3));
+  check("4h. y sus bolívares «al día de la venta» son los mismos que con 2", importesBs(resumen2en3) === importesBs(resumen2en2), `${importesBs(resumen2en2)} → ${importesBs(resumen2en3)}`);
+  const ap2en3 = await texto(`/ventas/apartado/${ap2.layawayId}`, A.cookie);
+  check("4i. «Apartado registrado» de uno hecho con 2 sigue en $0,38", ap2en3.includes("$0,38") && !ap2en3.includes("$0,375"), importes(ap2en3));
   await set(2);
+  const resumen3en2 = await texto(`/ventas/${pagada3.saleId}`, A.cookie);
+  check("4j. negocio en 2: «Venta registrada» de una hecha con 3 y pagada no dice que debe", resumen3en2.includes("$0,375") && resumen3en2.includes("Pago de contado") && !resumen3en2.includes("Debe (esta venta)") && !resumen3en2.includes("$0,005"), importes(resumen3en2));
+  const ap3en2 = await texto(`/ventas/apartado/${ap3.layawayId}`, A.cookie);
+  check("4k. «Apartado registrado» de uno hecho con 3 sigue en $0,375", ap3en2.includes("$0,375") && !ap3en2.includes("$0,38 "), importes(ap3en2));
+
+  // Reportes, the day's sales: each row says what its own page says, whatever the option is now.
+  Object.assign(ids, await actionIds(["cargarDiaDelCierre"], A.cookie, "/reportes"));
+  const hoy = new Date().toLocaleDateString("en-CA", { timeZone: "America/Caracas" });
+  const delDia = await call("cargarDiaDelCierre", "/reportes", hoy);
+  const fila = (id) => delDia.filas?.find((f) => f.clave === `sale:${id}:USD`)?.total;
+  check("4l. Reportes, ventas del día: $0,375 la hecha con 3 y $0,38 la hecha con 2", fila(pagada3.saleId) === 0.375 && fila(pagada2.saleId) === 0.38, `${fila(pagada3.saleId)} · ${fila(pagada2.saleId)}`);
 
   // ── 5. Paying it whole, in bolívares, at two decimals ────────────────
   const tasa = must(await admin.rpc("get_current_bcv_rate").maybeSingle(), "tasa");

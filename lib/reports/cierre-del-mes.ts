@@ -1,4 +1,4 @@
-import { roundMoney, tidyMoney, type UsdEurDecimals } from "@/lib/money/decimals";
+import { asUsdEurDecimals, roundMoney, tidyMoney, type UsdEurDecimals } from "@/lib/money/decimals";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readAllByIds, readAllPages } from "@/lib/supabase/read-all";
 import { methodLabel } from "@/lib/payments/methods";
@@ -458,7 +458,7 @@ export async function cargarVentasDelDia(
   const ventas = await readAllPages<Record<string, unknown>>((from, to) =>
     supabase
       .from("sales")
-      .select("id, created_at, layaway_id, clients(name, is_walk_in)", { count: "exact" })
+      .select("id, created_at, layaway_id, usd_eur_decimals, clients(name, is_walk_in)", { count: "exact" })
       .eq("owner_id", ownerId)
       .is("deleted_at", null)
       .gte("created_at", dia.desdeUtc)
@@ -516,9 +516,11 @@ export async function cargarVentasDelDia(
         tipo: layaway ? "Apartado" : cargo ? "Fiado" : "De contado",
         detalle: delLibro.map((l) => `${l.name} ×${cantidad(Number(l.quantity))}`).join(", "),
         libro,
+        // With the decimals THAT sale was made with (migration 278), so the row says what its own
+        // page says after the business changes the option.
         total: roundBook(
           delLibro.reduce((s, l) => s + Number(l.quantity) * Number(l.unit_price), 0),
-          libro, usdEur,
+          libro, v.usd_eur_decimals == null ? usdEur : asUsdEurDecimals(v.usd_eur_decimals as number),
         ),
         href: layaway
           ? `/apartados/${layaway}`

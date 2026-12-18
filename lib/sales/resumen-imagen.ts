@@ -1,4 +1,4 @@
-import { moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
+import { DEFAULT_USD_EUR_DECIMALS, moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
 import { formatBs, formatBsDeLaVenta, formatBsHoy } from "@/lib/exchange-rate/format";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { formatPriceAmount, priceIn, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
@@ -50,6 +50,8 @@ import { formatPriceAmount, priceIn, type BolivarRates, type PriceCurrency } fro
 // figures cannot disagree, only the layout can.
 
 export type BloqueDeResumen = {
+  /** The decimals the sale was made with: see `BloqueDelResumen.usdEur`. */
+  usdEur: UsdEurDecimals;
   currency: PriceCurrency;
   // `entryBs`: the bolívares typed for a sale with no product (migration 271).
   lineas: { name: string; quantity: number; total: number; listTotal?: number | null; promoPercent?: number | null; entryBs?: number | null }[];
@@ -331,9 +333,12 @@ function tarjeta(ctx: CanvasRenderingContext2D, y: number, alto: number) {
  * guessing: a canvas sized by guesswork either clips the last total or leaves
  * a white strip under it, and which one happens depends on how many products
  * were sold.
+ *
+ * No decimals asked for: a sale's blocks bring the ones it was made with (`BloqueDelResumen.usdEur`).
+ * The number passed on is only read by the abono's cards, absent here.
  */
-export function dibujarResumenDeVenta(datos: DatosDelResumen, usdEur: UsdEurDecimals): Blob | null {
-  return dibujar(datos, usdEur);
+export function dibujarResumenDeVenta(datos: DatosDelResumen): Blob | null {
+  return dibujar(datos, DEFAULT_USD_EUR_DECIMALS);
 }
 
 /**
@@ -756,6 +761,8 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelResumen, 
 
   // ── Una tarjeta por moneda ────────────────────────────────────────────
   for (const b of datos.bloques) {
+    // The sale's own decimals, never today's: the parameter of the same name is the abono's.
+    const { usdEur } = b;
     const hayDeuda = b.debe > moneyTolerance(b.currency);
     const totalDeuda = b.debe + (b.deudaAntigua ?? 0);
     const enBs =

@@ -14,6 +14,12 @@ const BOX = "[...document.querySelectorAll('label')].find(l=>l.textContent.inclu
 await js(`(()=>{${BOX}.scrollIntoView({block:'center',behavior:'instant'}); return 1})()`);
 await sleep(400);
 await shot(S, 4, `js:${BOX}.parentElement`, { pad: 4 });
+// v0.20.1, 2026-12-18: «Decimales en dólares y euros». Shown as the demo has it and never pressed,
+// for the same reason as the box above.
+const DECIMALS = "[...document.querySelectorAll('h2')].find(h=>h.textContent.trim()==='Decimales en dólares y euros'&&h.getBoundingClientRect().height>0).closest('section')";
+await js(`(()=>{${DECIMALS}.scrollIntoView({block:'center',behavior:'instant'}); return 1})()`);
+await sleep(400);
+await shot(S, 14, `js:${DECIMALS}`, { pad: 6 });
 const CARD = "[...document.querySelectorAll('h2')].find(h=>h.textContent.trim()==='Personalizar catálogo').closest('section')";
 await js(`(()=>{${CARD}.scrollIntoView({block:'center',behavior:'instant'}); return 1})()`);
 await sleep(300);

@@ -2,7 +2,7 @@
 // her with TWO open fiados, so the split and «Repartir manualmente» show: run
 // `venta.mjs --finalizar` first, which leaves her a second one. With --finalizar it WRITES the
 // payment in dev. The amount was $20 until v0.10.0, more than she owed by then.
-import { go, click, type, shot, openMenu, escape, MENU, js, sleep , waitFor } from "../lib.mjs";
+import { go, click, type, shot, openMenu, pick, escape, MENU, js, sleep , waitFor } from "../lib.mjs";
 import { readFileSync } from "node:fs";
 const M = JSON.parse(readFileSync(new URL("../demo-manifest.json", import.meta.url), "utf8"));
 const S = "registrar-un-abono";
@@ -36,6 +36,11 @@ await escape(); await sleep(800);
 await shot(S, 7, "acepta recibir avisos");
 await shot(S, 8, "Pagar y finalizar", { crop: 0 });
 if (process.argv.includes("--finalizar")) {
+  // The method is required since v0.14.0 and opens empty: without one «Pagar y finalizar» only
+  // shows «Selecciona el método de pago.» and nothing is saved (this script stopped there on
+  // 2026-12-18). Chosen after picture 8, so pictures 5 and 8 still show the field as it opens.
+  await openMenu("js:document.getElementById([...document.querySelectorAll('label')].find(l=>l.textContent.trim()==='Método de pago').htmlFor)");
+  await pick("Pago móvil");
   await click("Pagar y finalizar", { wait: 1000 });
   await waitFor("document.body.innerText.includes('registrada con éxito')"); await sleep(1500);
   // The bottom bar sits on top of «Compartir» at rest: bring the button to the middle.

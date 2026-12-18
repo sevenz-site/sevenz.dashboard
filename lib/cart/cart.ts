@@ -1,4 +1,4 @@
-import type { UsdEurDecimals } from "@/lib/money/decimals";
+import { roundMoney, type UsdEurDecimals } from "@/lib/money/decimals";
 import type { BolivarRates, PriceCurrency } from "@/lib/products/price";
 import { applyPromotion } from "@/lib/promotions/pricing";
 import {
@@ -228,6 +228,11 @@ export function precioUnitario(
  *
  * El orden lo fija el de aparición, no el alfabético: el pedido se lee en el
  * mismo orden en que se armó.
+ *
+ * ROUNDED THE WAY THE ORDER IS on the shopkeeper's side (`totalsByCurrency` and its detail): each
+ * line on its own, and the total once, over the exact sum. Until 2026-12-18 neither was rounded, so
+ * three sweets at $0,125 read «Total $0,375» to the customer of a business at two decimals and
+ * $0,38 to the shopkeeper, for the same order.
  */
 export function resumenPorMoneda(
   lineas: LineaCarrito[],
@@ -246,6 +251,7 @@ export function resumenPorMoneda(
     PriceCurrency,
     { name: string; quantity: number; unitPrice: number; total: number; listTotal?: number; percent?: number }[]
   >();
+  const exactas = new Map<PriceCurrency, { total: number; list: number }>();
 
   for (const l of lineas) {
     const p = productos.get(l.productId);
@@ -257,22 +263,27 @@ export function resumenPorMoneda(
       name: p.name,
       quantity: l.quantity,
       unitPrice: precio.amount,
-      total: precio.amount * l.quantity,
+      total: roundMoney(precio.amount * l.quantity, precio.currency, usdEur),
       ...(precio.percent && precio.listAmount != null
-        ? { listTotal: precio.listAmount * l.quantity, percent: precio.percent }
+        ? { listTotal: roundMoney(precio.listAmount * l.quantity, precio.currency, usdEur), percent: precio.percent }
         : {}),
     });
+    const suma = exactas.get(precio.currency) ?? { total: 0, list: 0 };
+    suma.total += precio.amount * l.quantity;
+    suma.list += (precio.percent && precio.listAmount != null ? precio.listAmount : precio.amount) * l.quantity;
+    exactas.set(precio.currency, suma);
     porMoneda.set(precio.currency, lista);
   }
 
   return [...porMoneda.entries()].map(([currency, items]) => ({
     currency,
     items,
-    total: items.reduce((n, i) => n + i.total, 0),
-    listTotal: items.reduce((n, i) => n + (i.listTotal ?? i.total), 0),
+    total: roundMoney(exactas.get(currency)!.total, currency, usdEur),
+    listTotal: roundMoney(exactas.get(currency)!.list, currency, usdEur),
   }));
 }
 
+// Rounded once, at the end: see `resumenPorMoneda`.
 export function subtotales(
   lineas: LineaCarrito[],
   productos: Map<string, ProductoDelCarrito>,
@@ -286,5 +297,5 @@ export function subtotales(
     if (precio == null) continue;
     porMoneda.set(precio.currency, (porMoneda.get(precio.currency) ?? 0) + precio.amount * l.quantity);
   }
-  return [...porMoneda.entries()].map(([currency, amount]) => ({ currency, amount }));
+  return [...porMoneda.entries()].map(([currency, amount]) => ({ currency, amount: roundMoney(amount, currency, usdEur) }));
 }

@@ -1,6 +1,6 @@
 "use server";
 
-import { roundMoney, tidyMoney, moneyTolerance, floorMoney, type UsdEurDecimals } from "@/lib/money/decimals";
+import { roundMoney, tidyMoney, moneyTolerance, floorMoney, asUsdEurDecimals, recordDecimals, type UsdEurDecimals } from "@/lib/money/decimals";
 import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { trackServer } from "@/lib/mixpanel-server";
 import { flowContext, moneyProps, paymentForm, type FlowInput } from "@/lib/analytics/amounts";
@@ -2649,6 +2649,11 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
 
 export type BloqueDelResumen = {
   currency: PriceCurrency;
+  // THE DECIMALS THIS CURRENCY OF THE SALE IS WRITTEN WITH: the sale's own, never the business's of
+  // today (`recordDecimals`). Per currency because an order in two currencies is two sales, and the
+  // business can change the option between registering one and the other. The screen, the shared
+  // picture and the text all read it from here.
+  usdEur: UsdEurDecimals;
   // CT-184: `listTotal` and `promoPercent` when the line carried the promotion (migration 231).
   // `entryBs`: the bolívares typed for a sale with no product (migration 271).
   lineas: { name: string; quantity: number; total: number; listTotal?: number | null; promoPercent?: number | null; entryBs?: number | null }[];
@@ -2738,7 +2743,7 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
-  const usdEur = await ownerUsdEurDecimals(supabase, user.id);
+  const ajuste = await ownerUsdEurDecimals(supabase, user.id);
 
   // LA VENTA SE COMPRUEBA CONTRA EL DUEÑO DE LA SESIÓN, explícitamente y no
   // solo por RLS -- la regla de `CLAUDE.md` para toda fila leída por un id que
@@ -2751,12 +2756,20 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
     // escribe ni un movimiento (migracion `124`), asi que su codigo solo vive
     // en esta fila. Es la razon por la que la migracion `147` puso la columna
     // en `sales` ademas de en `movements`.
-    .select("id, client_id, created_at, transaction_code, catalog_order_id")
+    .select("id, client_id, created_at, transaction_code, catalog_order_id, usd_eur_decimals")
     .eq("id", saleId)
     .eq("owner_id", user.id)
     .is("deleted_at", null)
     .maybeSingle();
   if (!venta) return { ok: false, error: "No encontramos esa venta." };
+
+  // THE DECIMALS EACH SALE WAS MADE WITH (`sales.usd_eur_decimals`, migration 278). Until
+  // 2026-12-18 this worked the past out with today's option: three sweets at $0,125 sold at two
+  // decimals read «Total $0,38» that day and «Total $0,375 · Pago $0,380» once the business moved
+  // to three, and its bolívares «al día de la venta» moved with it.
+  const hechaCon = new Map<string, UsdEurDecimals>();
+  const sellar = (id: string, sealed: number | null) => hechaCon.set(id, sealed == null ? ajuste : asUsdEurDecimals(sealed));
+  sellar(venta.id as string, venta.usd_eur_decimals as number | null);
 
   // ── UN PEDIDO DE DOS MONEDAS SON DOS VENTAS, Y UNA SOLA COMPRA ──────
   //
@@ -2782,11 +2795,12 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
   if (venta.catalog_order_id) {
     const { data: hermanas } = await supabase
       .from("sales")
-      .select("id, created_at")
+      .select("id, created_at, usd_eur_decimals")
       .eq("catalog_order_id", venta.catalog_order_id)
       .eq("owner_id", user.id)
       .is("deleted_at", null);
     for (const h of hermanas ?? []) {
+      sellar(h.id as string, h.usd_eur_decimals as number | null);
       if ((h.id as string) !== venta.id) idsDeLaCompra.push(h.id as string);
       if ((h.created_at as string) < fechaMasTemprana) {
         fechaMasTemprana = h.created_at as string;
@@ -2798,7 +2812,7 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
     // bounded: the lines of ONE purchase.
     supabase
       .from("sale_lines")
-      .select("name, quantity, unit_price, currency, list_price, promo_percent")
+      .select("sale_id, name, quantity, unit_price, currency, list_price, promo_percent")
       .in("sale_id", idsDeLaCompra),
     // bounded: the payments of ONE purchase.
     supabase
@@ -2856,6 +2870,7 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
   }
 
   const totales = new Map<PriceCurrency, number>();
+  const sumas = new Map<PriceCurrency, Map<string, number>>();
   // THE BOLÍVARES TYPED FOR A SALE WITH NO PRODUCT (migration 271), read apart from the lines:
   // before 271 runs this query fails on its own and the summary keeps every line. Such a sale has
   // exactly one line per currency, so the figure belongs to the line of its currency.
@@ -2882,6 +2897,8 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
   >();
   for (const l of lineas ?? []) {
     const moneda = l.currency as PriceCurrency;
+    const suya = l.sale_id as string;
+    const usdEur = hechaCon.get(suya) ?? ajuste;
     const total = redondear(Number(l.quantity) * Number(l.unit_price), moneda, usdEur);
     porMoneda.set(moneda, [
       ...(porMoneda.get(moneda) ?? []),
@@ -2897,9 +2914,16 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
     ]);
     // THE SUM IS ROUNDED ONCE, AT THE END, as `registrarVenta` charged it. Adding lines already
     // rounded, three sweets at $0,125 on three lines read $0,39 for a sale charged at $0,38.
-    totales.set(moneda, (totales.get(moneda) ?? 0) + Number(l.quantity) * Number(l.unit_price));
+    // Once PER SALE, because each one was charged on its own, with its own decimals.
+    const suma = sumas.get(moneda) ?? new Map<string, number>();
+    suma.set(suya, (suma.get(suya) ?? 0) + Number(l.quantity) * Number(l.unit_price));
+    sumas.set(moneda, suma);
   }
-  for (const [moneda, t] of totales) totales.set(moneda, redondear(t, moneda, usdEur));
+  for (const [moneda, suma] of sumas) {
+    let t = 0;
+    for (const [id, n] of suma) t = tidyMoney(t + redondear(n, moneda, hechaCon.get(id) ?? ajuste), moneda);
+    totales.set(moneda, t);
+  }
 
   const cobrados = new Map<PriceCurrency, number>();
   for (const p of pagos ?? []) {
@@ -2957,12 +2981,19 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
     const total = totales.get(currency) ?? 0;
     const cobrado = cobrados.get(currency) ?? 0;
     const sinCobrar = tidyMoney(Math.max(0, total - cobrado), currency);
+    const ventasDeEsta = [...(sumas.get(currency)?.keys() ?? [])].map((id) => hechaCon.get(id) ?? ajuste);
+    const hecha: UsdEurDecimals = ventasDeEsta.length === 0 ? hechaCon.get(venta.id as string)! : ventasDeEsta.includes(3) ? 3 : 2;
     const saldoUsado = esMostrador
       ? 0
-      : floorMoney(Math.min(Math.max(0, -(deudaPrevia.get(currency) ?? 0)), sinCobrar), currency, usdEur);
+      : floorMoney(Math.min(Math.max(0, -(deudaPrevia.get(currency) ?? 0)), sinCobrar), currency, hecha);
     const debe = tidyMoney(sinCobrar - saldoUsado, currency);
     return {
       currency,
+      usdEur: recordDecimals(
+        hecha,
+        ajuste,
+        (lineas ?? []).filter((l) => l.currency === currency).map((l) => ({ quantity: Number(l.quantity), unitPrice: Number(l.unit_price) })),
+      ),
       lineas: porMoneda.get(currency) ?? [],
       total,
       cobrado,
