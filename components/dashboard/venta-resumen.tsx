@@ -154,6 +154,16 @@ export function VentaResumen({
           ))}
         </div>
 
+        {/* «COMPARTIR» SITS HALF UNDER THE BOTTOM BAR ON A CONTADO SALE WITH A BUYER, AND THAT
+            IS DECIDED. Measured at 375x812 on 2026-12-17 (v0.20.0 checklist): the button is at
+            y 703-744 and the bar starts at 723, so only its top half takes the tap; the lower
+            half opens whatever section of the bar is under the finger. Until v0.19.0 it was
+            at 667-707, clear: the two bolívares lines added on 2026-12-17 («al día de la
+            venta» and the one under the payment) push it down 36 px. A fiado sale puts it
+            below the fold (reachable by scrolling) and a mostrador sale leaves it clear.
+            Owner's decision of 2026-12-18, asked with that case: «Sale así». Same family as
+            «Ver ‹nombre›» below (CT-148, «se queda como está», 2026-10-25) and as the bar
+            itself staying on success screens (2026-10-24). Do not «fix» it without asking. */}
         <Button
           type="button"
           variant="outline"
