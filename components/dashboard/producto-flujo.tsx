@@ -76,6 +76,7 @@ import { DescriptionField } from "@/components/dashboard/description-field";
 import { DescriptionText } from "@/components/description-text";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { StickyActions } from "@/components/dashboard/sticky-actions";
+import { useCreateWithAi } from "@/components/ai-products/create-with-ai-provider";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -157,6 +158,11 @@ export type ProductPrefill = {
   costCurrency: CostCurrency | null;
   supplier: string | null;
   photoPath: string | null;
+  // «Importar excel» (2026-12-18): a file brings these too. Absent from a photo's reading.
+  price?: number | null;
+  wholesale?: number | null;
+  description?: string | null;
+  categoryId?: string | null;
 };
 
 export function ProductoFlujo({
@@ -296,6 +302,7 @@ export function ProductoFlujo({
 
   // ADÓNDE SE VA AL SALIR. Al catálogo, que es de donde se entra por las dos
   // puertas --el botón flotante y el del estado vacío--.
+  const { setBackHref: setAiBackHref } = useCreateWithAi();
   const salir = () => router.push(exitHref);
 
   // ── THE PHONE'S BACK BUTTON GOES BACK ONE STEP, AND STAYS IN THE FLOW ───────────────────────
@@ -478,7 +485,7 @@ export function ProductoFlujo({
 
   // DÓNDE LO COMPRÓ. Migración 103, frame 1192:4185.
   const [supplier, setSupplier] = useState(product?.supplier ?? prefill?.supplier ?? "");
-  const [categoryId, setCategoryId] = useState<string | null>(product?.category_id ?? null);
+  const [categoryId, setCategoryId] = useState<string | null>(product?.category_id ?? prefill?.categoryId ?? null);
   const [categorias, setCategorias] = useState<CategoriaConConteo[]>(categoriasIniciales);
 
   // LA MONEDA DEL COSTO DEL ÚLTIMO PRODUCTO QUE CREÓ ESTE NEGOCIO.
@@ -538,10 +545,10 @@ export function ProductoFlujo({
   const baseDe = (tier: PriceTier) => currencies[tier][0] ?? defaultCurrency;
 
   const [priceRetail, setPriceRetail] = useState(
-    formatAmountForInput(product?.price_retail, { miles: true }),
+    formatAmountForInput(product?.price_retail ?? prefill?.price, { miles: true }),
   );
   const [priceWholesale, setPriceWholesale] = useState(
-    formatAmountForInput(product?.price_wholesale, { miles: true }),
+    formatAmountForInput(product?.price_wholesale ?? prefill?.wholesale, { miles: true }),
   );
   // EL MARGEN GUARDADO MANDA SOBRE EL VALOR POR DEFECTO al abrir una ficha que
   // ya existe. Si no, corregir el costo de un producto con 20 % de margen se
@@ -583,10 +590,10 @@ export function ProductoFlujo({
   // al mayor» con la columna en null, o al revés. Apagar el interruptor manda
   // `null` en ese precio; encenderlo deja escribirlo.
   const [ventaRetail, setVentaRetail] = useState(
-    product == null ? true : product.price_retail != null,
+    product == null ? !(prefill?.wholesale != null && prefill.price == null) : product.price_retail != null,
   );
   const [ventaWholesale, setVentaWholesale] = useState(
-    product == null ? false : product.price_wholesale != null,
+    product == null ? prefill?.wholesale != null : product.price_wholesale != null,
   );
 
   // The currency whose price was typed last, per tier: the margin is read from it. See
@@ -649,7 +656,7 @@ export function ProductoFlujo({
     product == null && prefill?.photoPath ? [prefill.photoPath] : photosInOrder(product?.photo_path, extraPhotos),
   );
   const photoPath = photos[0] ?? null;
-  const [description, setDescription] = useState(product?.description ?? "");
+  const [description, setDescription] = useState(product?.description ?? prefill?.description ?? "");
 
   // `parseTypedAmount` Y NO `parseAmount` en todo lo que lee un campo de
   // DINERO de esta pantalla, desde el 2026-10-24, que es cuando el costo y los
@@ -1081,7 +1088,11 @@ export function ProductoFlujo({
               variant="outline"
               className="h-8 shrink-0 px-3 text-sm font-semibold"
               disabled={saving}
-              onClick={() => router.push("/productos/crear-con-ai")}
+              onClick={() => {
+                // Its back arrow returns here, not to the Catálogo's sheet, its other door.
+                setAiBackHref("/productos/nuevo");
+                router.push("/productos/crear-con-ai");
+              }}
             >
               <Sparkles className="size-4" />
               Crear con AI

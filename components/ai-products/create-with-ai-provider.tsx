@@ -41,6 +41,10 @@ type Value = {
   // unmounts it: coming back from saving a line has to land on the list, not on the photos.
   showResults: boolean;
   setShowResults: (v: boolean) => void;
+  // Where the upload's back arrow goes: the Catálogo, or «Crear producto» when it was entered from
+  // its button. Held here because coming back from a saved line would lose it.
+  backHref: string;
+  setBackHref: (href: string) => void;
   start: (files: File[]) => void;
   removeJob: (id: string) => void;
   clearJobs: () => void;
@@ -75,6 +79,7 @@ export function CreateWithAiProvider({ children }: { children: ReactNode }) {
   const [outcomes, setOutcomes] = useState<Record<string, LineOutcome>>({});
   const [pending, setPending] = useState<{ jobId: string; lineId: string } | null>(null);
   const [showResults, setShowResults] = useState(false);
+  const [backHref, setBackHref] = useState("/productos");
 
   const updateJob = useCallback((id: string, patch: Partial<AiJob>) => {
     setJobs((prev) => prev.map((j) => (j.id === id ? { ...j, ...patch } : j)));
@@ -149,7 +154,7 @@ export function CreateWithAiProvider({ children }: { children: ReactNode }) {
   const isProcessing = jobs.some((j) => j.status === "queued" || j.status === "processing");
 
   return (
-    <Context.Provider value={{ jobs, isProcessing, outcomes, pending, showResults, setShowResults, start, removeJob, clearJobs, setOutcome, setPending }}>
+    <Context.Provider value={{ jobs, isProcessing, outcomes, pending, showResults, setShowResults, backHref, setBackHref, start, removeJob, clearJobs, setOutcome, setPending }}>
       {children}
     </Context.Provider>
   );

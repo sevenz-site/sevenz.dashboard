@@ -4,6 +4,7 @@ import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
 import { ProductoFlujo } from "@/components/dashboard/producto-flujo";
 import { ProductFormFromAi } from "@/components/ai-products/product-form-from-ai";
+import { ProductFormFromSheet } from "@/components/spreadsheet-import/product-form-from-sheet";
 import { cargarDatosDelFlujo } from "@/lib/products/datos-del-flujo";
 import { normalizeBarcode } from "@/lib/barcodes/normalize";
 import { requirePageContext } from "@/lib/auth/session-context";
@@ -37,7 +38,8 @@ export default async function NuevoProductoPage({ searchParams }: { searchParams
 
   // «Crear con AI» (2026-12-13): the same form, filled from a line that was read. Same props,
   // so nothing the plain form does is lost on this door.
-  const Form = desde === "ai" ? ProductFormFromAi : ProductoFlujo;
+  // «Importar excel» (2026-12-18) does the same with a row of the file.
+  const Form = desde === "ai" ? ProductFormFromAi : desde === "excel" ? ProductFormFromSheet : ProductoFlujo;
   return (
     <Form
       product={null}

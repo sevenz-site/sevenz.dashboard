@@ -102,6 +102,17 @@ try {
   if (grBError) throw new Error(`promotion_groups: ${grBError.message}`);
   const { error: itBError } = await svc.from("promotion_group_items").insert({ owner_id: B.id, promotion_id: prB.id, group_id: grB.id, product_id: pB.id, kind: "exclude" });
   if (itBError) throw new Error(`promotion_group_items: ${itBError.message}`);
+  // «Crear con AI» (CT-195): a receipt of B's, the stock it added and its supplier. Migrations 268 and
+  // 272 may not have run yet in dev; then the row says SIN PROBAR instead of «0 rows», which would
+  // read as safe having looked at nothing.
+  for (const [tabla, fila] of [
+    ["stock_receipts", { owner_id: B.id, receipt_key: `zz-${stamp}`, supplier_name: "Proveedor de B" }],
+    ["stock_entries", { owner_id: B.id, product_id: pB.id, source: "invoice", quantity: 1 }],
+    ["supplier_records", { owner_id: B.id, supplier_name: "Proveedor de B", supplier_key: "proveedor de b" }],
+  ]) {
+    const { error } = await svc.from(tabla).insert(fila);
+    if (error) rec("preparación", `${tabla}: sin fila de B`, "SIN PROBAR", error.message);
+  }
   // CT-186 (v0.18.0): one layaway of B's with a row in each of its seven tables, so «A reads 0
   // rows of B» is read against tables that hold B's rows, and section 3b has something to attack.
   // Inserted with the service key on purpose: the owner has no write grant on any of them.
@@ -121,7 +132,7 @@ try {
   const { data: mA } = await svc.from("movements").insert({ client_id: cA.id, created_by: A.id, type: "charge", amount: 50, currency: "USD", source: "manual" }).select("id").single();
 
   // Anything that comes back holding one of these leaked the victim.
-  const SECRETOS = ["Cliente de B", "Producto de B", "Pedido de B", "Línea de B", "12345678", tokB, B.email, "ZZ Attack b", "Pago móvil de B", "Promoción de B", "Línea apartada de B"];
+  const SECRETOS = ["Cliente de B", "Producto de B", "Pedido de B", "Línea de B", "12345678", tokB, B.email, "ZZ Attack b", "Pago móvil de B", "Promoción de B", "Línea apartada de B", "Proveedor de B"];
   const filtra = (x) => { const t = JSON.stringify(x ?? ""); return SECRETOS.find((s) => t.includes(s)) ?? null; };
   const DE_B = { owner: ["owner_id", B.id], id: ["id", B.id], client: ["client_id", cB.id], sale: ["sale_id", sB.id], product: ["product_id", pB.id], order: ["order_id", oB.id], layaway: ["layaway_id", lyB.id] };
 

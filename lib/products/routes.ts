@@ -55,6 +55,12 @@ export function isPromotionsRoute(pathname: string): boolean {
 // «Registrar» like the product form does: the floating button would sit on the list's buttons.
 export const CREATE_WITH_AI_ROUTE = "/productos/crear-con-ai";
 
-export function isCreateWithAiRoute(pathname: string): boolean {
-  return pathname === CREATE_WITH_AI_ROUTE;
+// «IMPORTAR EXCEL» (2026-12-18): the third way to create products, from the same sheet. Its list
+// ends in a pinned «Crear N productos», so `app-main.tsx` also names it among the screens with a
+// button bar.
+export const IMPORT_SHEET_ROUTE = "/productos/importar-excel";
+
+// Both are full screens with their own back row: no app header, no bottom bar, no floating button.
+export function isProductIntakeRoute(pathname: string): boolean {
+  return pathname === CREATE_WITH_AI_ROUTE || pathname === IMPORT_SHEET_ROUTE;
 }
