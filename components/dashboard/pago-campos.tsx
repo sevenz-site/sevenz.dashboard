@@ -1004,6 +1004,7 @@ export function PagoCampos({
               <ColumnaDeTotalDelPie
                 className="min-w-fit"
                 etiqueta="Paga ahora"
+                dineroQueEntra
                 totales={[
                   {
                     currency: moneda,

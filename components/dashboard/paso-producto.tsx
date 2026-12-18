@@ -139,7 +139,7 @@ export function PasoProducto({
   /**
    * THE SEARCH, WHEN THE CALLER OWNS THE BOX. The sale draws it in its header, beside the back
    * arrow and «Crear», and the same box searches from the cart (frame `2703:23105`). Without
-   * `onQuery` this step draws its own box and «Agregar producto», as the order's sheet needs.
+   * `onQuery` this step draws its own box and «Crear», as the order's sheet needs.
    */
   query?: string;
   onQuery?: (q: string) => void;
@@ -305,23 +305,14 @@ export function PasoProducto({
   return (
     <div className="flex flex-1 flex-col gap-4">
       {conBarraPropia ? (
-        // THE ORDER'S SHEET: its own search box and «Agregar producto», 8px apart -- in the
-        // frame they read as one block, search or create, against the list below.
-        <div className="flex flex-col gap-2">
-          <SearchField value={query} onChange={buscar} placeholder="Buscar producto" />
-          {/* DISABLED UNTIL THE CATALOGUE HAS LOADED: the sheet takes the business's
-              currencies from it, and opened before that (a fast tap on a slow signal)
-              it offered an empty currency list and saved the product in dollars. */}
-          <Button
-            type="button"
-            variant="outline"
-            className="h-10 w-full"
-            disabled={!catalogo}
-            onClick={() => setCreando(true)}
-          >
-            <Plus className="size-5" aria-hidden="true" />
-            Agregar producto
-          </Button>
+        // THE ORDER'S SHEET: search and «Crear» in one row, as in the sale's header (owner's frame
+        // `2738:26722`, 2026-12-18). Until then «Agregar producto» was an outline button under the
+        // box, with the same name as the button that opens this sheet.
+        <div className="flex items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <SearchField value={query} onChange={buscar} placeholder="Buscar producto" />
+          </div>
+          <CreateProductButton disabled={!catalogo} onClick={() => setCreando(true)} />
         </div>
       ) : null}
 
@@ -411,9 +402,24 @@ export function PasoProducto({
   );
 }
 
-// «AGREGAR PRODUCTO» / «CREAR», THE QUICK SHEET THAT CREATES A PRODUCT AND PUTS IT IN. Its own
-// component since 2026-12-17 because two places open it: this step's button, for the order's
-// sheet, and the sale's header «Crear», which is there on the cart too. It opens here and not
+// «CREAR», BESIDE THE SEARCH BOX: the sale's header (frame `2703:22670`) and the order's sheet
+// (frame `2738:26722`).
+//
+// DISABLED UNTIL THE CURRENCIES ARE KNOWN: the sheet offers the business's currencies, and opened
+// before them (a fast tap on a slow signal) it offered an empty list and saved the product in
+// dollars.
+export function CreateProductButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
+  return (
+    <Button type="button" variant="ghost" className="h-10 shrink-0 px-2.5" disabled={disabled} onClick={onClick}>
+      Crear
+      <Plus className="size-6" aria-hidden="true" />
+    </Button>
+  );
+}
+
+// THE QUICK SHEET THAT CREATES A PRODUCT AND PUTS IT IN. Its own component since 2026-12-17
+// because two places open it: the order's sheet and the sale's header, which is there on the
+// cart too. It opens here and not
 // on the catalogue: leaving for `/productos?nuevo=1` would throw away the cart, which the
 // wizard keeps in memory.
 //

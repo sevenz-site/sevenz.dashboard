@@ -79,8 +79,7 @@ export function OrderAddProductButton({
   return (
     <>
       {/* OUTLINE, 40 TALL, FULL WIDTH — `Botón outline · Agregar producto` in
-          frame `2210:22299`. The same `Button` and the same `Plus` as «Agregar
-          producto» inside the sheet, which is the sale's. */}
+          frame `2210:22299`. */}
       <Button
         type="button"
         variant="outline"
