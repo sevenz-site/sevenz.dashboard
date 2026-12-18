@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useKeyboardOpen } from "@/hooks/use-keyboard-open";
 
 // ¿Está el dueño escribiendo en el buscador de clientes?
 //
@@ -112,6 +113,36 @@ export function SearchFocusProvider({ children }: { children: React.ReactNode })
     }, 500);
     return () => clearInterval(reloj);
   }, [focused]);
+
+  // ── CLOSING THE KEYBOARD CLOSES THE SEARCH (owner's report of 2026-12-17) ──
+  //
+  // «Cuando usuario selecciona buscar cliente en el search de la pantalla de
+  // inicio y luego cierra el search sin seleccionar cliente, el botón flotante
+  // "Registrar" queda oculto». On a phone the search is closed by putting the
+  // keyboard away (Android's back button, iOS's down arrow), and that does NOT
+  // blur the field: focus stays in it, so `onBlur` never runs, and the clock
+  // above keeps the switch on because the focused element is still a field.
+  // The bar and «Registrar» stayed hidden until the owner tapped somewhere.
+  //
+  // So when the keyboard goes from open to closed while a search holds the
+  // switch, the field is blurred: the same thing as tapping outside it, which
+  // already worked. Only on that transition, so the case the switch exists for
+  // (focus with no on-screen keyboard: a narrow desktop, a physical keyboard)
+  // never sees it. And only an input or textarea is blurred, never a result
+  // button the finger is on.
+  const keyboardOpen = useKeyboardOpen();
+  const keyboardWasOpen = useRef(false);
+  useEffect(() => {
+    if (keyboardOpen) {
+      keyboardWasOpen.current = true;
+      return;
+    }
+    if (!keyboardWasOpen.current) return;
+    keyboardWasOpen.current = false;
+    if (!focused) return;
+    const el = document.activeElement;
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.blur();
+  }, [keyboardOpen, focused]);
 
   const value = useMemo(() => ({ focused, setFocused }), [focused, setFocused]);
 
