@@ -396,6 +396,7 @@ export const MANIFEST = {
     admin_account_deletion_check: "service",
     admin_purge_account: "service",
     admin_account_leftovers: "service",
+    security_account: "service",
     second_factor_gate: "service",
     owner_security_facts: "service",
     log_security_audit: "service",

@@ -3,7 +3,7 @@ import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { cookies, headers } from "next/headers";
 import { createServiceClient } from "@/lib/supabase/service";
-import { trackServer } from "@/lib/mixpanel-server";
+import { securityAccount, trackAccount } from "@/lib/security/account";
 import { enviarAvisoAlDueno } from "@/lib/whatsapp/send";
 import { scheduleAccountReady } from "@/lib/whatsapp/account-ready";
 import {
@@ -103,7 +103,8 @@ export async function recordLoginDevice(user: { id: string; email: string | null
     if (!r?.ok) return SILENT;
     // The account's first sign-in is also the moment it is told it went live (`account_ready`,
     // 2026-11-12). Old accounts that only now record a device are filtered out inside it.
-    if (r.first_ever) await scheduleAccountReady(user.id);
+    const account = await securityAccount(user.id);
+    if (r.first_ever && !account.isMember) await scheduleAccountReady(user.id);
     if (r.known || r.first_ever) return { isNew: !r.known, alerted: false };
 
     if (!alertsEnabled() || !r.whatsapp) return { isNew: true, alerted: false };
@@ -126,7 +127,8 @@ export async function recordLoginDevice(user: { id: string; email: string | null
 
     const now = new Date().toISOString();
     const envio = await enviarAvisoAlDueno({
-      ownerId: user.id,
+      // Counted on the business, sent to the person's own phone (276).
+      ownerId: account.businessOwnerId,
       to: r.whatsapp,
       plantilla: "new_device_login_alert",
       // One alert per device and day: a flaky connection that signs in three times in a
@@ -141,7 +143,7 @@ export async function recordLoginDevice(user: { id: string; email: string | null
     });
     const alerted = envio.estado === "enviado";
     if (alerted) {
-      trackServer("New Device Alert Sent", user.id, { known_devices: r.known_devices ?? 0 }, user.email);
+      await trackAccount("New Device Alert Sent", user.id, { known_devices: r.known_devices ?? 0 }, user.email);
     }
     return { isNew: true, alerted };
   } catch (e) {

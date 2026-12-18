@@ -12,6 +12,9 @@ import { teamDayTime, teamLastSeen } from "@/lib/team/dates";
 // Owner only in phase 1 (requirePageContext lets no employee through).
 // /profile/* already hides the app header on a phone (app-header.tsx,
 // hasOwnBar), so this screen's own back row is the only bar there.
+// Read once per request, outside the component body (react-hooks/purity).
+const currentTime = () => Date.now();
+
 export default async function TeamPage({
   searchParams,
 }: {
@@ -27,7 +30,7 @@ export default async function TeamPage({
     teamPlan(ctx.ownerId),
   ]);
   const zona = zonaDelNegocio(owner?.country);
-  const now = Date.now();
+  const now = currentTime();
 
   const members: TeamListMember[] = team.map((m) => {
     const expired = m.status === "invited" && (!m.inviteExpiresAt || new Date(m.inviteExpiresAt).getTime() <= now);

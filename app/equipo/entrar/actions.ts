@@ -70,6 +70,10 @@ export async function acceptInvite(_prev: EntryState, formData: FormData): Promi
     return { error: "No pudimos crear tu contraseña. Inténtalo de nuevo.", expired: false };
   }
   await service.from("business_member_invite_links").delete().eq("member_id", invite.memberId);
+  // Someone who was on the team before may have left with «No fui yo» pending (192). The
+  // password just chosen is the new one it was waiting for.
+  const { error: clearError } = await service.rpc("clear_must_reset_password", { p_owner_id: userId });
+  if (clearError) console.error("acceptInvite: clear_must_reset_password", clearError.message);
 
   // Straight in, without typing the password again (frame 8).
   const session = await issueSession(invite.email);

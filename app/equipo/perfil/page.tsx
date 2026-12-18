@@ -1,4 +1,9 @@
 import { ChangePasswordDialog } from "@/components/dashboard/change-password-dialog";
+import { ChangeWhatsappDialog } from "@/components/dashboard/change-whatsapp-dialog";
+import { SecondFactorCard } from "@/components/dashboard/security-card";
+import { OWNER_COUNTRY_DIAL_CODE } from "@/lib/countries";
+import { maskPhone } from "@/lib/security/code-text";
+import { securityFacts } from "@/lib/security/second-factor";
 import { getCurrentUser } from "@/lib/supabase/current-user";
 import { requireMembership } from "@/lib/team/membership";
 import { ProfileForm } from "./profile-form";
@@ -8,10 +13,11 @@ import { SignOutButton } from "../sign-out-button";
 // «Mi perfil» of an employee (frame 12 of PL-52). Nothing of the business but
 // its name, the person's title and who the owner is (D8).
 //
+// The security cards are the owner's own, working on the employee's account
+// since migration 276 (D8): his number, his second factor, his devices.
+//
 // NOT BUILT YET, and said here so nobody reads the frame as done: «Avisos en
-// este teléfono» (push, phase 3), and «WhatsApp de la cuenta» with the
-// two-step verification (D8), which need the security tables of migrations
-// 192/193 to point at the person instead of at owners.
+// este teléfono» (push, phase 3).
 export default async function MemberProfilePage({
   searchParams,
 }: {
@@ -21,6 +27,10 @@ export default async function MemberProfilePage({
   const user = await getCurrentUser();
   const { bienvenida } = await searchParams;
   const ownerFirst = m.ownerName.split(" ")[0];
+  // Read for the person signed in, never for an id from the browser.
+  const facts = user ? await securityFacts(user.id) : null;
+  const whatsapp = facts?.whatsapp ?? null;
+  const country = facts?.ownerCountry === "CO" ? "CO" : "VE";
 
   return (
     <div className="flex flex-col gap-6">
@@ -50,13 +60,34 @@ export default async function MemberProfilePage({
           <section className="flex flex-col gap-2 rounded-[10px] border p-4">
             <div className="flex items-start gap-2">
               <p className="flex-1 text-sm">Contraseña</p>
-              <ChangePasswordDialog secondFactor={false} />
+              <ChangePasswordDialog secondFactor={facts?.secondFactor ?? false} />
             </div>
             <p className="text-xs text-muted-foreground">
               Si crees que alguien entró a tu cuenta, cámbiala: se cerrará la
               sesión en tus otros aparatos.
             </p>
           </section>
+          <section className="flex flex-col gap-2 rounded-[10px] border p-4">
+            <div className="flex items-start gap-2">
+              <div className="flex flex-1 flex-col">
+                <p className="text-sm">WhatsApp de la cuenta</p>
+                <p className="text-xs text-muted-foreground">
+                  {whatsapp ? `+${whatsapp}` : "Sin número"}
+                </p>
+              </div>
+              <ChangeWhatsappDialog
+                current={whatsapp}
+                preferredDialCode={OWNER_COUNTRY_DIAL_CODE[country]}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Aquí te llegan los códigos y los avisos de tu cuenta.
+            </p>
+          </section>
+          <SecondFactorCard
+            enabled={facts?.secondFactor ?? false}
+            maskedWhatsapp={whatsapp ? maskPhone(whatsapp) : null}
+          />
         </section>
 
         {/* Not in frame 12: in phase 1 this is the employee's only screen, with no menu,

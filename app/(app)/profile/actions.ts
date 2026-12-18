@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { LEAKED_PASSWORD_MESSAGE, validatePasswordComplexity } from "@/lib/password";
 import { mensajeDeError } from "@/lib/errores-legibles";
 import { storageFileExists } from "@/lib/storage-file-exists";
+import { trackAccount } from "@/lib/security/account";
 import { logSecurityAudit, securityFacts, verifyCode } from "@/lib/security/second-factor";
 import { normalizeCode, rejectionText } from "@/lib/security/code-text";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
@@ -359,9 +360,9 @@ export async function changePassword(
   const {
     data: { user },
   } = await supabase.auth.getUser();
-  const contar = (reason?: "complexity" | "mismatch" | "leaked" | "code" | "other") => {
+  const contar = async (reason?: "complexity" | "mismatch" | "leaked" | "code" | "other") => {
     if (user) {
-      trackServer(
+      await trackAccount(
         "Password Change Attempted",
         user.id,
         reason ? { result: "rejected", reason } : { result: "success" },
@@ -381,12 +382,12 @@ export async function changePassword(
     if (facts?.secondFactor) {
       const code = normalizeCode(String(formData.get("code") ?? ""));
       if (!code) {
-        contar("code");
+        await contar("code");
         return { error: "Escribe los 6 dígitos del código que te enviamos.", success: false };
       }
       const result = await verifyCode({ ownerId: user.id, email: user.email ?? null, purpose: "password", code, ticket: null });
       if (!result.ok) {
-        contar("code");
+        await contar("code");
         return { error: rejectionText(result.code === "expired" ? "none" : result.code, result.attemptsLeft), success: false };
       }
     }
@@ -394,23 +395,23 @@ export async function changePassword(
 
   const passwordError = validatePasswordComplexity(newPassword);
   if (passwordError) {
-    contar("complexity");
+    await contar("complexity");
     return { error: passwordError, success: false };
   }
   if (newPassword !== confirmPassword) {
-    contar("mismatch");
+    await contar("mismatch");
     return { error: "Las contraseñas no coinciden.", success: false };
   }
 
   const { error } = await supabase.auth.updateUser({ password: newPassword });
 
   if (error) {
-    contar(error.code === "weak_password" ? "leaked" : "other");
+    await contar(error.code === "weak_password" ? "leaked" : "other");
     if (error.code === "weak_password") return { error: LEAKED_PASSWORD_MESSAGE, success: false };
     return { error: "No pudimos actualizar tu contraseña. Intenta de nuevo.", success: false };
   }
 
-  contar();
+  await contar();
   await logSecurityAudit(user!.id, "password_changed", "owner", {});
   return { error: null, success: true };
 }

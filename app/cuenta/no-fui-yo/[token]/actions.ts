@@ -2,7 +2,7 @@
 
 import { headers } from "next/headers";
 import { createServiceClient } from "@/lib/supabase/service";
-import { trackServer } from "@/lib/mixpanel-server";
+import { trackAccount } from "@/lib/security/account";
 import { hashNotMeToken } from "@/lib/security/new-device";
 import { logSecurityAudit } from "@/lib/security/second-factor";
 import { sendRecoveryEmail } from "@/lib/auth/recovery-email";
@@ -53,7 +53,7 @@ export async function confirmNotMe(_prev: NotMeState, formData: FormData): Promi
   }
 
   if (r.owner_id) {
-    trackServer("Session Revoked By Owner", r.owner_id, { reason: "not_me" }, r.email ?? undefined);
+    await trackAccount("Session Revoked By Owner", r.owner_id, { reason: "not_me" }, r.email ?? undefined);
     // The first thing support wants to see when this owner calls (the owner's decision
     // of 2026-11-07). The sessions are closed by now: a failure here changes nothing.
     try {
