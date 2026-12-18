@@ -9,7 +9,9 @@ import { buscarDocumentoDuplicado, mensajeDeDuplicado } from "@/lib/clients/dupl
 import { isDocumentTypeFor } from "@/lib/document-id";
 import { guardarPermisoDeclarado } from "@/lib/whatsapp/declared-consent";
 import { CONSENT_FIELD, CONSENT_SHOWN_FIELD } from "@/lib/whatsapp-opt-in";
-import { trackServer } from "@/lib/mixpanel-server";
+import { actionContext, notAllowed, trackAs, type ActionContext } from "@/lib/auth/action-context";
+import { can } from "@/lib/auth/session-context";
+import { createServiceClient } from "@/lib/supabase/service";
 import { flowContext, moneyProps } from "@/lib/analytics/amounts";
 import type { NewClientRejectionReason } from "@/lib/analytics/events";
 import { mensajeDeError } from "@/lib/errores-legibles";
@@ -176,7 +178,7 @@ export async function validarCliente(formData: FormData): Promise<ResultadoAlta>
 export async function registrarCliente(formData: FormData): Promise<ResultadoAlta> {
   const comprobado = await comprobarCliente(formData);
   if (!comprobado.ok) return comprobado;
-  const { supabase, user, name, whatsapp, address, email, documentId, documentTypeRaw, documentCountry } =
+  const { a, supabase, name, whatsapp, address, email, documentId, documentTypeRaw, documentCountry } =
     comprobado;
 
   // ── LA DEUDA SE LEE ANTES DE CREAR NADA ──────────────────────────────
@@ -184,20 +186,23 @@ export async function registrarCliente(formData: FormData): Promise<ResultadoAlt
   // Una deuda mal escrita se rechaza con el cliente todavía sin crear: si se
   // validara después, el tendero se quedaría con un cliente guardado a medias y
   // al reintentar chocaría con su propia cédula.
-  const leida = await leerDeudaAntigua(supabase, user.id, formData);
+  const leida = await leerDeudaAntigua(supabase, a.ctx.ownerId, formData);
   if (!leida.ok) {
-    trackServer("New Client Rejected", user.id, { ...flowOfForm(formData), reason: "invalid_debt" }, user.email);
+    trackAs(a, "New Client Rejected", { ...flowOfForm(formData), reason: "invalid_debt" });
     return { ok: false, error: leida.error };
   }
   const deuda = leida.deuda;
+  // An old debt IS a fiado (PL-52, plan section 4): registering clients is not enough to
+  // write one. Refused here, before the client exists, so nothing is left half done.
+  if (deuda && !can(a.ctx, "sales.credit")) return { ok: false, error: notAllowed("sales.credit") };
 
-  return crearCliente({ supabase, user, name, whatsapp, address, email, documentId, documentTypeRaw, documentCountry, deuda, formData });
+  return crearCliente({ a, supabase, name, whatsapp, address, email, documentId, documentTypeRaw, documentCountry, deuda, formData });
 }
 
 type ClienteComprobado = {
   ok: true;
+  a: ActionContext;
   supabase: Awaited<ReturnType<typeof createClient>>;
-  user: { id: string; email?: string };
   name: string;
   whatsapp: string;
   address: string;
@@ -213,25 +218,23 @@ const flowOfForm = (formData: FormData) =>
 async function comprobarCliente(
   formData: FormData,
 ): Promise<ClienteComprobado | Extract<ResultadoAlta, { ok: false }>> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
+  const a = await actionContext("clients.create");
+  if (!a.ok) return { ok: false, error: a.error };
+  const { supabase, ctx } = a;
 
   // WHAT STOPS A NEW CLIENT. Same reasons to ask as `Sale Rejected`: a refusal left
   // no trace, so a funnel could not tell «se fue» from «no lo dejamos». Filed under
   // the owner.
   const flujo = flowOfForm(formData);
   const rechazar = (reason: NewClientRejectionReason, error: string) => {
-    trackServer("New Client Rejected", user.id, { ...flujo, reason }, user.email);
+    trackAs(a, "New Client Rejected", { ...flujo, reason });
     return { ok: false as const, error };
   };
 
   // La cuenta pausada se para AQUÍ, antes de tocar nada. La política de la 061
   // también lo pararía, pero un insert rechazado vuelve como «new row violates
   // row-level security policy» y eso no se le enseña a nadie.
-  if (!(await puedeEscribir(supabase, user.id))) {
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) {
     return rechazar("paused_account", MENSAJE_CUENTA_PAUSADA);
   }
 
@@ -259,7 +262,7 @@ async function comprobarCliente(
   const { data: ownerRow } = await supabase
     .from("owners")
     .select("country")
-    .eq("id", user.id)
+    .eq("id", ctx.ownerId)
     .maybeSingle();
   const documentCountry = (ownerRow?.country as string | undefined) ?? null;
 
@@ -290,12 +293,12 @@ async function comprobarCliente(
   // PL-34: the search now throws on a failed read instead of answering «no duplicate».
   let duplicado: Awaited<ReturnType<typeof buscarDocumentoDuplicado>>;
   try {
-    duplicado = await buscarDocumentoDuplicado(supabase, user.id, documentId, tipoDelDocumento);
+    duplicado = await buscarDocumentoDuplicado(supabase, ctx.ownerId, documentId, tipoDelDocumento);
   } catch (e) {
     return { ok: false, error: mensajeDeError("crear el cliente", e, "registrarCliente") };
   }
   if (duplicado && !confirmado) {
-    trackServer("New Client Rejected", user.id, { ...flujo, reason: "duplicate_document" }, user.email);
+    trackAs(a, "New Client Rejected", { ...flujo, reason: "duplicate_document" });
     return {
       ok: false as const,
       error: mensajeDeDuplicado(duplicado),
@@ -305,8 +308,8 @@ async function comprobarCliente(
 
   return {
     ok: true as const,
+    a,
     supabase,
-    user,
     name,
     whatsapp,
     address,
@@ -318,8 +321,8 @@ async function comprobarCliente(
 }
 
 async function crearCliente({
+  a,
   supabase,
-  user,
   name,
   whatsapp,
   address,
@@ -330,8 +333,8 @@ async function crearCliente({
   deuda,
   formData,
 }: {
+  a: ActionContext;
   supabase: Awaited<ReturnType<typeof createClient>>;
-  user: { id: string; email?: string };
   name: string;
   whatsapp: string;
   address: string;
@@ -345,7 +348,7 @@ async function crearCliente({
   const { data: nuevo, error } = await supabase
     .from("clients")
     .insert({
-      owner_id: user.id,
+      owner_id: a.ctx.ownerId,
       name,
       // `null`, nunca `""`: la cadena vacía se colaría como «sí hay número» en
       // el `.is("whatsapp", null)` con el que la importación decide si rellenar
@@ -368,7 +371,7 @@ async function crearCliente({
     .single();
 
   if (error || !nuevo) {
-    trackServer("New Client Rejected", user.id, { ...flowOfForm(formData), reason: "db_error" }, user.email);
+    trackAs(a, "New Client Rejected", { ...flowOfForm(formData), reason: "db_error" });
     return { ok: false, error: mensajeDeError("crear el cliente", error, "registrarCliente") };
   }
 
@@ -380,7 +383,7 @@ async function crearCliente({
   if (deuda) {
     const { error: errorDeuda } = await supabase.from("movements").insert({
       client_id: nuevo.id,
-      created_by: user.id,
+      created_by: a.ctx.userId,
       type: "charge",
       amount: deuda.amount,
       currency: deuda.sello.currency,
@@ -416,11 +419,13 @@ async function crearCliente({
       // `061`, and the `delete` grant to `authenticated` that `045`
       // aligned with production. Filtered by id AND owner, so it only reaches
       // the row this call just created, which has no movements yet.
-      const { data: deshecho, error: errorDeshacer } = await supabase
+      // An employee may create a client and never delete one (277), so undoing his own
+      // half-made one goes through the server: the row just inserted, and no other.
+      const { data: deshecho, error: errorDeshacer } = await (a.ctx.isOwner ? supabase : createServiceClient())
         .from("clients")
         .delete()
         .eq("id", nuevo.id)
-        .eq("owner_id", user.id)
+        .eq("owner_id", a.ctx.ownerId)
         .select("id");
       if (errorDeshacer || !deshecho?.length) {
         console.error(
@@ -443,17 +448,12 @@ async function crearCliente({
   // how much the old-debt step deserves. It sits after the rollback above, so a debt
   // that did not save is never counted. Filed under the owner.
   if (deuda) {
-    trackServer(
-      "Old Debt Recorded",
-      user.id,
-      {
+    trackAs(a, "Old Debt Recorded", {
         client_id: nuevo.id,
         ...moneyProps("amount", [[deuda.sello.currency, deuda.amount]]),
         has_term: deuda.plazoDias != null,
         installments: deuda.cuotas ?? 0,
-      },
-      user.email,
-    );
+      });
   }
 
   // HOW MANY CLIENTS EACH BUSINESS CREATES, AND BY WHICH DOOR. `entry_point` matters
@@ -461,10 +461,7 @@ async function crearCliente({
   // there can exist with no sale, which is why this event is not «a new customer who
   // bought». `has_document` and `has_phone` measure how complete the book is. Filed
   // under the owner.
-  trackServer(
-    "Client Created",
-    user.id,
-    {
+  trackAs(a, "Client Created", {
       client_id: nuevo.id,
       ...flowOfForm(formData),
       has_document: Boolean(documentId),
@@ -472,9 +469,7 @@ async function crearCliente({
       has_old_debt: deuda != null,
       next_step: formData.get("analytics_next_step") === "sale" ? "continue_to_sale" : "finish",
       consent_declared: formData.get(CONSENT_FIELD) != null,
-    },
-    user.email,
-  );
+    });
 
   // EL PERMISO DE WHATSAPP (MS-34). La casilla se enseña SIEMPRE en esta
   // pantalla, así que el cliente nace con `whatsapp_consent_asked_at` puesto y
@@ -485,12 +480,14 @@ async function crearCliente({
   // convertirían en una reconstrucción.
   await guardarPermisoDeclarado(supabase, {
     clientId: nuevo.id,
-    ownerId: user.id,
+    ownerId: a.ctx.ownerId,
     clientName: name,
     source: "owner_movement_form",
         flow: "new_client",
     seMostro: formData.get(CONSENT_SHOWN_FIELD) != null,
-    acepta: formData.get(CONSENT_FIELD) != null,
+    // Without «Activar avisos» the box is not drawn; a form that sends it anyway is ignored
+    // here, and refused by the database too (277).
+    acepta: formData.get(CONSENT_FIELD) != null && can(a.ctx, "clients.whatsapp_on"),
   });
 
   revalidatePath("/dashboard");
@@ -528,11 +525,9 @@ export async function permisoDelNumero(
   // vuelta por cada tecla.
   if (whatsapp.replace(/\D/g, "").length < 10) return vacio;
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return vacio;
+  const a = await actionContext("clients.view");
+  if (!a.ok) return vacio;
+  const { supabase } = a;
 
   const { data, error } = await supabase.rpc("whatsapp_consent_for_phone", {
     p_phone: whatsapp,

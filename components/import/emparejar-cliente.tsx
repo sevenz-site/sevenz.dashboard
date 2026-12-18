@@ -74,7 +74,8 @@ export function FichaDeCliente({
   nombre: string;
   documento: string | null;
   whatsapp: string | null;
-  debe: string;
+  // Null: whoever is looking may not see balances (PL-52), so the line is not drawn.
+  debe: string | null;
   conInicial?: boolean;
   oculto?: "papelera" | "definitivo" | null;
 }) {
@@ -105,7 +106,7 @@ export function FichaDeCliente({
           Cédula: {documento ? formatDocumentId(documento, null) : "—"}
         </span>
         <span className="text-xs text-muted-foreground">WhatsApp: {whatsapp?.trim() || "—"}</span>
-        <span className="pt-1 text-xs font-medium">Debe: {debe}</span>
+        {debe === null ? null : <span className="pt-1 text-xs font-medium">Debe: {debe}</span>}
       </div>
       {conInicial ? (
         <span className="flex size-9 shrink-0 items-center justify-center rounded-full border text-xs font-medium text-muted-foreground">

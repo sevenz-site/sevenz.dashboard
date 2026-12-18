@@ -294,7 +294,11 @@ export function EditClientDialog({
                       nombre={d.name}
                       documento={d.document_id}
                       whatsapp={d.whatsapp}
-                      debe={loQueDebe(d)}
+                      debe={
+                        d.balance === null
+                          ? null
+                          : loQueDebe({ balance: d.balance, balance_usd: d.balance_usd ?? 0, balance_eur: d.balance_eur ?? 0 })
+                      }
                       oculto={d.hidden}
                     />
                     {/* Misma salida que ofrece el alta: poder ir a mirar la otra

@@ -171,6 +171,7 @@
     "qa:barcodes-owner": "node qa/barcodes-owner.mjs",
     "qa:equipo-fase1": "node qa/equipo-fase1.mjs",
     "qa:seguridad-empleado": "node qa/seguridad-empleado.mjs",
+    "qa:permisos-clientes": "node qa/permisos-clientes.mjs",
     "qa:permisos-catalogo": "node --experimental-strip-types --import ./analytics/register-hooks.mjs qa/permisos-catalogo.mjs"
   },
   "dependencies": {
