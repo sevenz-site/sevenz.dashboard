@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { SearchField } from "@/components/dashboard/client-search-sheet";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { CartPillButton } from "@/components/cart-pill-button";
+import { BolivarEquivalent } from "@/components/dashboard/bolivar-equivalent";
 import { CurrencySheet } from "@/components/dashboard/currency-sheet";
 import { StockBadge } from "@/components/stock-badge";
 import { ProductThumbnail } from "@/components/product-thumbnail";
@@ -385,6 +386,7 @@ export function PasoProducto({
           open
           onOpenChange={(abierto: boolean) => !abierto && setEligiendo(null)}
           opciones={eligiendo.opciones}
+          rates={rates}
           seleccionada={eligiendo.linea.currency}
           onSeleccionar={(c) => setEligiendo((e) => (e ? { ...e, linea: { ...e.linea, currency: c } } : e))}
           onContinuar={() => {
@@ -617,6 +619,8 @@ function FilaDeProducto({
             </PromoPrice>
             {moneda ? <CurrencyFlagIcon currency={moneda} className="size-4 shrink-0" /> : null}
           </span>
+          {/* The bolívares of the price that is charged: the discounted one, when there is one. */}
+          <BolivarEquivalent amount={precio} currency={moneda} rates={rates} />
         </span>
       </button>
     </li>

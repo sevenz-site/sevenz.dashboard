@@ -576,11 +576,36 @@ export function PagoCampos({
     setTipoElegido(true);
     setFaltaTipo(false);
     if (siguiente === "contado") {
-      setMonto(enEntrega(total));
+      // IN THE CURRENCY AND AT THE RATE ON SCREEN NOW, not the ones the screen opened with. Until
+      // 2026-12-18 it used the opening ones: switched to dollars, «De contado» wrote the total's
+      // bolívares as dollars ($2.728,234 on a $2,900 sale), and with the prevista ticked it wrote
+      // today's bolívares, which at that rate fall short and turn a cash sale into a fiado.
+      setMonto(
+        monedaEntrega !== "VES"
+          ? formatAmountForInput(total, { miles: true, maxDecimales: moneyDecimals(moneda) })
+          : usarPrevista && tasaPrevista
+            ? formatAmountForInput(total * tasaPrevista, COMO_SE_ESCRIBE)
+            : formatAmountForInput(bsDelTotal ?? (tasa ? total * tasa : total), COMO_SE_ESCRIBE),
+      );
       return;
     }
     if (esContado) setMonto("");
   }
+
+  // THE BOLÍVARES OF THE FOOTER'S «TOTAL»: as typed, while they are the whole total; otherwise at
+  // the rate being charged. With the prevista ticked that is not today's, so no «hoy»: at today's
+  // rate a sale paid in full read «Total Bs. 1.223» beside «Paga ahora Bs. 1.240».
+  const conPrevista = usarPrevista && tasaPrevista != null && entregaEnOtraMoneda;
+  const totalTecleado = !conPrevista && bsDelTotal != null && Math.abs(totalVigente - total) <= moneyTolerance(moneda);
+  const tasaDelPie = conPrevista ? tasaPrevista : tasa;
+  const bsDelTotalDelPie = totalTecleado ? bsDelTotal : tasaDelPie ? totalVigente * tasaDelPie : null;
+  const totalSinHoy = totalTecleado || conPrevista;
+  // «PAGA AHORA» IS THE TOTAL'S OWN FIGURE when it is the whole total: the app wrote those
+  // bolívares, nobody typed them, so they say «hoy» as the total does. Anything else typed in
+  // bolívares is shown as typed.
+  const pagaElTotal = entregaEnOtraMoneda
+    ? bsDelTotalDelPie != null && Math.abs(entregado - bsDelTotalDelPie) < 0.0001
+    : enElLibro === totalVigente;
 
   // THE WARNING OF FRAMES 28 AND 29 (approved 2026-11-28): the total changed because the
   // discount does not hold for this way of paying, and it names what lost it.
@@ -962,23 +987,43 @@ export function PagoCampos({
             arriba, lejos del dedo y del momento en que se decide; y en una
             pantalla que se desplaza, directamente fuera de la vista. */}
         {conCredito && avisoSiFiado ? avisoSiFiado : null}
-        {/* «TOTAL» BESIDE THE BUTTON, with the banknote, as the cart's footer (frame `2711:27100`,
-            2026-12-17). The figure is the one this payment adds up to (`totalVigente`: a fiado
-            with a promotion for cash only shows its own). The order's pay step has its total in
-            the page and in its button's label, and keeps the button alone. */}
-        <div className="flex items-center gap-4">
+        {/* «TOTAL» AND «PAGA AHORA» OVER THE BUTTON. Owner's request of 2026-12-18: «debe mostrar
+            el total de la venta y el monto que se va a abonar en el momento, sea pago total,
+            abono o fiado también en ambas monedas». Two figures do not fit beside a button at
+            375px, so it went under them, full width; from frame `2711:27100` (2026-12-17) until
+            then the total alone sat beside it. The total is the one this payment adds up to
+            (`totalVigente`: a fiado with a promotion for cash only shows its own). The order's pay
+            step has its total in the page and in its button's label, and keeps the button alone. */}
+        <div className="flex flex-col gap-3">
           {mostrarTotal ? (
-            <ColumnaDeTotalDelPie
-              totales={[{ currency: moneda, amount: totalVigente }]}
-              bolivares={
-                bsDelTotal != null && Math.abs(totalVigente - total) <= moneyTolerance(moneda) ? bsDelTotal : tasa ? totalVigente * tasa : null
-              }
-              bolivaresTecleados={bsDelTotal != null && Math.abs(totalVigente - total) <= moneyTolerance(moneda)}
-            />
+            <div className="flex flex-wrap gap-x-4 gap-y-2">
+              <ColumnaDeTotalDelPie
+                className="min-w-fit"
+                totales={[{ currency: moneda, amount: totalVigente, bolivares: bsDelTotalDelPie, bsSinHoy: totalSinHoy }]}
+              />
+              <ColumnaDeTotalDelPie
+                className="min-w-fit"
+                etiqueta="Paga ahora"
+                totales={[
+                  {
+                    currency: moneda,
+                    amount: enElLibro,
+                    bolivares: pagaElTotal
+                      ? bsDelTotalDelPie
+                      : entregaEnOtraMoneda
+                        ? entregado
+                        : tasa
+                          ? enElLibro * tasa
+                          : null,
+                    bsSinHoy: pagaElTotal ? totalSinHoy : entregaEnOtraMoneda,
+                  },
+                ]}
+              />
+            </div>
           ) : null}
           <Button
             type="button"
-            className="h-10 min-w-0 flex-1"
+            className="h-10 w-full"
             variant={destructivoSiFiado && conCredito ? "destructive" : undefined}
             disabled={!listo || ocupado}
             onClick={() => {
