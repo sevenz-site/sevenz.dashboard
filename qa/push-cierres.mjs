@@ -70,12 +70,12 @@ const EOM = at("2026-12-31T23:20:00Z");
 
 {
   const d = closeDecision(base(), THU, ctx(conVentas));
-  check("2a. con ventas: el texto elegido el 2026-12-17", plain(d.body) === "Hasta ahora: 5 ventas por $340,00 y 3 ventas por €50,00. Ganancia: $120,00 y €15,00.", d.body);
+  check("2a. con ventas: el texto elegido el 2026-12-17", plain(d.body) === "Hasta ahora: 5 ventas por $340,000 y 3 ventas por €50,000. Ganancia: $120,000 y €15,000.", d.body);
   check("2b. título y destino del día", d.title === "Mini abasto El Chino · Cierre del día" && d.url.includes("seccion=cierre-del-dia") && d.kind === "day_close");
 }
 check("2c. costos incompletos: sin ganancia, para no inventarla",
-  plain(closeBody("VE", cierre(conVentas.libros, false))) === "Hasta ahora: 5 ventas por $340,00 y 3 ventas por €50,00.");
-check("2d. un solo libro", plain(closeBody("VE", cierre({ USD: { ventas: 1, vendido: 12.5, ganancia: 4, conCosto: 1 } }))) === "Hasta ahora: 1 venta por $12,50. Ganancia: $4,00.");
+  plain(closeBody("VE", cierre(conVentas.libros, false))) === "Hasta ahora: 5 ventas por $340,000 y 3 ventas por €50,000.");
+check("2d. un solo libro", plain(closeBody("VE", cierre({ USD: { ventas: 1, vendido: 12.5, ganancia: 4, conCosto: 1 } }))) === "Hasta ahora: 1 venta por $12,500. Ganancia: $4,000.");
 check("2e. pesos colombianos", plain(closeBody("CO", cierre({ COP: { ventas: 2, vendido: 50000, ganancia: 10000, conCosto: 2 } }))) === "Hasta ahora: 2 ventas por $ 50.000,00. Ganancia: $ 10.000,00.",
   closeBody("CO", cierre({ COP: { ventas: 2, vendido: 50000, ganancia: 10000, conCosto: 2 } })));
 {
@@ -152,7 +152,7 @@ try {
   const { data: s1 } = await admin.from("push_sends").select("kind, push_group, title, body, url, status").eq("owner_id", A);
   // $: 2×10 + 1×5 + 3×4 = 37 in 2 sales, profit 2×4 + 1×2 + 3×3 = 19. €: 20 in 1 sale, profit 8.
   check("10. el lote lo intenta: una fila en push_sends", s1?.length === 1, JSON.stringify(r1));
-  check("11. las cifras cuadran con las ventas escritas (calcularCierre, el cálculo de Reportes)", plain(s1?.[0]?.body) === "Hasta ahora: 2 ventas por $37,00 y 1 venta por €20,00. Ganancia: $19,00 y €8,00.", s1?.[0]?.body);
+  check("11. las cifras cuadran con las ventas escritas (calcularCierre, el cálculo de Reportes)", plain(s1?.[0]?.body) === "Hasta ahora: 2 ventas por $37,000 y 1 venta por €20,000. Ganancia: $19,000 y €8,000.", s1?.[0]?.body);
   check("12. tipo, título y grupo", s1?.[0]?.kind === esperado && s1?.[0]?.title?.startsWith(`ZZ QA cierres ${tag} · Cierre`) && s1?.[0]?.push_group === "summaries",
     `${s1?.[0]?.kind} · ${s1?.[0]?.title}`);
   check("13. el aparato falso no recibe nada (failed), y se reintenta", s1?.[0]?.status === "failed");

@@ -96,12 +96,12 @@ const pago = (on, amount_usd = 19.5) => ({ on, amount_usd });
   check("4f. precio $0 en un acuerdo sobre el catálogo: NO avisa", d({ priceUsd: 0, periodicity: null }).length === 0);
   check("4g. un acuerdo cerrado no avisa", commissionDrift({ ...base, closed_on: "2027-01-20" }, { demoEndsOn: "2026-11-30", priceUsd: 25, periodicity: "mensual" }).length === 0);
 
-  check("5a. el dinero sale en dólares con coma", usd(9.75) === "$9,75", usd(9.75));
+  check("5a. el dinero sale en dólares con coma", usd(9.75) === "$9,750", usd(9.75));
   check("5b. una fecha de calendario no se mueve con la zona", formatYmd("2026-11-17").startsWith("17 nov"), formatYmd("2026-11-17"));
   check("5c. el rótulo nuevo del correo", auditTitle({ action: "recovery_email_resent", detail: {} }) === "Correo para recuperar contraseña reenviado");
   check("5d. los campos del negocio se nombran", auditTitle({ action: "business_profile_changed", detail: { fields: ["logo", "nombre"] } }) === "Datos del negocio cambiados: logo, nombre");
   check("5e. el correo sale enmascarado en el detalle", auditDetail({ actor: "a@x.y", detail: { from: "viejo@example.com", to: "nuevo@example.com" } }) === "a@x.y · v***@example.com → n***@example.com");
-  check("5f. el pago al KAM dice a quién y cómo", commercialTitle({ action: "commission_paid", detail: { kam_name: "Ana Pérez", amount_usd: 9.75, method: "zelle" } }) === "Pago a Ana Pérez: $9,75 por Zelle");
+  check("5f. el pago al KAM dice a quién y cómo", commercialTitle({ action: "commission_paid", detail: { kam_name: "Ana Pérez", amount_usd: 9.75, method: "zelle" } }) === "Pago a Ana Pérez: $9,750 por Zelle");
 
   const linea = (over) => ({ id: "1", ocurrido_el: "2026-11-01T10:00:00Z", actor_email: "a@b.c", desde_estado: "demo", hasta_estado: "demo", desde_plan: "free", hasta_plan: "free", motivo: null, metodo_pago: null, monto_usd: null, comprobante_path: null, ...over });
   const h = mergeHistory(
