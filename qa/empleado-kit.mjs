@@ -121,7 +121,11 @@ export async function addMember(ownerId, first, status = "invited") {
 
 // ── Calling an action exactly like the browser does (as qa/attack-actions.mjs) ──
 const { encodeReply } = require("next/dist/compiled/react-server-dom-webpack/client.edge");
-const MANIFEST = new URL("../.next/dev/server/server-reference-manifest.json", import.meta.url);
+// `QA_MANIFIESTO=build` when the server is a `next start`, as in attack-actions: its action ids are other.
+const MANIFEST = new URL(
+  process.env.QA_MANIFIESTO === "build" ? "../.next/server/server-reference-manifest.json" : "../.next/dev/server/server-reference-manifest.json",
+  import.meta.url,
+);
 export function actionId(key) {
   if (!existsSync(MANIFEST)) return null;
   const m = JSON.parse(readFileSync(MANIFEST, "utf8")).node;
