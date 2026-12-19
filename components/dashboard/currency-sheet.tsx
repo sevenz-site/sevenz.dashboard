@@ -6,6 +6,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { BolivarEquivalent } from "@/components/dashboard/bolivar-equivalent";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ETIQUETA_MONEDA } from "@/components/public/product-detail";
+import { roundMoney } from "@/lib/money/decimals";
 import { formatComputedAmount, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
 
 // EN QUÉ MONEDA SE COBRA ESTA LÍNEA — frame `1389:8910`.
@@ -91,7 +92,9 @@ export function CurrencySheet({
                   </span>
                   <span className="flex shrink-0 flex-col items-end text-xs tabular-nums">
                     {formatComputedAmount(subtotal, currency, usdEur)}
-                    <BolivarEquivalent amount={subtotal} currency={currency} rates={rates} />
+                    {/* Priced from the figure shown above it: rounded like it, or «$0,38» would sit over the
+                        bolívares of $0,375 and the cart would then say another amount. */}
+                    <BolivarEquivalent amount={roundMoney(subtotal, currency, usdEur)} currency={currency} rates={rates} />
                   </span>
                 </button>
               );
