@@ -541,6 +541,8 @@ export const MANIFEST = {
     // the first one in a session, a cashier would erase his sale without a notice.
     undo_half_saved_sale: "service",
     seal_catalog_order: "service",
+    // 282: undoes a client an employee created a moment ago for something that failed.
+    undo_new_client: "service",
     team_business_facts: "service",
     // 228/230: helpers called only from inside the functions above and create_catalog_order_core.
     // Revoked from public, anon and authenticated, with no grant.

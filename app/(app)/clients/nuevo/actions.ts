@@ -12,7 +12,7 @@ import { guardarPermisoDeclarado } from "@/lib/whatsapp/declared-consent";
 import { CONSENT_FIELD, CONSENT_SHOWN_FIELD } from "@/lib/whatsapp-opt-in";
 import { actionContext, notAllowed, trackAs, type ActionContext } from "@/lib/auth/action-context";
 import { can } from "@/lib/auth/session-context";
-import { createServiceClient } from "@/lib/supabase/service";
+import { undoNewClient } from "@/lib/clients/undo-new";
 import { flowContext, moneyProps } from "@/lib/analytics/amounts";
 import type { NewClientRejectionReason } from "@/lib/analytics/events";
 import { mensajeDeError } from "@/lib/errores-legibles";
@@ -413,25 +413,10 @@ async function crearCliente({
       // DELETE with a WHERE needs SELECT on the columns it filters by — so the
       // service-key version worked in dev and would have failed every time in
       // production, leaving exactly the half-created client this exists to
-      // prevent (caught by `qa:service-role` on 2026-10-30). The owner can
-      // delete their own clients: policy "owners delete own clients" in
-      // `061`, and the `delete` grant to `authenticated` that `045`
-      // aligned with production. Filtered by id AND owner, so it only reaches
-      // the row this call just created, which has no movements yet.
-      // An employee may create a client and never delete one (277), so undoing his own
-      // half-made one goes through the server: the row just inserted, and no other.
-      const { data: deshecho, error: errorDeshacer } = await (a.ctx.isOwner ? supabase : createServiceClient())
-        .from("clients")
-        .delete()
-        .eq("id", nuevo.id)
-        .eq("owner_id", a.ctx.ownerId)
-        .select("id");
-      if (errorDeshacer || !deshecho?.length) {
-        console.error(
-          "[registrarCliente] no se pudo deshacer el cliente:",
-          errorDeshacer?.message ?? "0 filas borradas",
-        );
-      }
+      // prevent (caught by `qa:service-role` on 2026-10-30). The employee's
+      // half of it is in `undoNewClient`.
+      const { error: errorDeshacer } = await undoNewClient(a, nuevo.id);
+      if (errorDeshacer) console.error("[registrarCliente] no se pudo deshacer el cliente:", errorDeshacer);
       return {
         ok: false,
         error: mensajeDeError("guardar la deuda antigua", errorDeuda, "registrarCliente"),

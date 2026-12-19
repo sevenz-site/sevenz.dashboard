@@ -36,6 +36,16 @@ export function notAllowed(key: PermissionKey | null): string {
     : "Solo el dueño del negocio puede hacer esto.";
 }
 
+// When the database is the one that says no (its functions answer `sin_permiso`): the box was
+// unticked between the question above and the write.
+export const NOT_ALLOWED_BY_DB = "No tienes permiso para hacer esto. Pídeselo al dueño del negocio.";
+
+// Whether a message is one of the above. The «… Rejected» events ask which RULE of the app stops
+// something, and a box the owner left unticked is not one, so those answers are not counted.
+export function isPermissionDenial(error: string | null | undefined): boolean {
+  return !!error && (/^No tienes (el )?permiso/.test(error) || error === notAllowed(null));
+}
+
 // Besides one key or the owner alone, two more doors:
 //
 // · A LIST means «any of these»: a sale may be de contado or a fiado, and which one it is comes
@@ -67,11 +77,14 @@ export function trackAs<E extends EventName>(
   a: { ctx: SessionContext; user: { email?: string } },
   event: E,
   props: EventProps[E],
+  // Figures of the business's own profile (the size of its catalogue), whoever triggered them.
+  profile?: Parameters<typeof trackServer>[4],
 ): void {
   trackServer(
     event,
     a.ctx.ownerId,
     a.ctx.isOwner ? props : ({ ...props, actor: "employee", member_user_id: a.ctx.userId } as EventProps[E]),
     a.ctx.isOwner ? a.user.email : undefined,
+    profile,
   );
 }

@@ -18,7 +18,9 @@ import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
 import { readOwnerCountry } from "@/lib/owner-country";
 import { isDocumentTypeFor } from "@/lib/document-id";
 import { DOCUMENT_SOURCE } from "@/lib/types";
-import { trackServer } from "@/lib/mixpanel-server";
+import { actionContext, isPermissionDenial, notAllowed, trackAs, type ActionContext } from "@/lib/auth/action-context";
+import { can } from "@/lib/auth/session-context";
+import { undoNewClient } from "@/lib/clients/undo-new";
 import { estaDescartado } from "@/lib/orders/catalog-orders";
 import { crearApartado, registrarVenta, type VentaEntrada } from "@/app/(app)/ventas/actions";
 import type { LayawayDraft } from "@/components/dashboard/layaway-payment-fields";
@@ -170,43 +172,32 @@ export type ResultadoRegistroDePedido =
 export async function registrarPedidoComoVenta(
   entrada: RegistroDePedidoEntrada,
 ): Promise<ResultadoRegistroDePedido> {
-  const resultado = await registrarElPedido(entrada);
-  if (!resultado.ok) {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (user) {
-      trackServer(
-        "Order Registration Rejected",
-        user.id,
-        { ...flowContext(entrada.analitica), order_id: entrada.pedidoId, currency: String(entrada.moneda ?? "") },
-        user.email,
-      );
-    }
+  const a = await actionContext("orders.register");
+  if (!a.ok) return { ok: false, error: a.error };
+  const resultado = await registrarElPedido(a, entrada);
+  // A box the owner left unticked is not a rule of the order: it is not counted as a refusal.
+  if (!resultado.ok && !isPermissionDenial(resultado.error)) {
+    trackAs(a, "Order Registration Rejected", {
+      ...flowContext(entrada.analitica),
+      order_id: entrada.pedidoId,
+      currency: String(entrada.moneda ?? ""),
+    });
   }
   return resultado;
 }
 
 async function registrarElPedido(
+  a: ActionContext,
   entrada: RegistroDePedidoEntrada,
 ): Promise<ResultadoRegistroDePedido> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user)
-    return {
-      ok: false,
-      error: "Tu sesión se cerró. Vuelve a entrar y repite el registro.",
-    };
-  const usdEur = await ownerUsdEurDecimals(supabase, user.id);
+  const { supabase, ctx } = a;
+  const usdEur = await ownerUsdEurDecimals(supabase, ctx.ownerId);
 
   // THE PAUSED ACCOUNT DOES NOT WRITE, asked here as well as inside
   // `registrarVenta`: this one can create a CLIENT before ever reaching it,
   // and a paused account that cannot sell should not be able to leave a new
   // person in its list either.
-  if (!(await puedeEscribir(supabase, user.id))) {
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) {
     return { ok: false, error: MENSAJE_CUENTA_PAUSADA };
   }
 
@@ -220,7 +211,7 @@ async function registrarElPedido(
     // descartado, y hasta ese día esta consulta no lo pedía.
     .select("id, created_at, status, customer_email")
     .eq("id", entrada.pedidoId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .maybeSingle();
   if (errorPedido) {
     console.error("registrarPedidoComoVenta pedido:", errorPedido.message);
@@ -393,7 +384,10 @@ async function registrarElPedido(
   let fichaReciencreada: string | null = null;
   let clientId = entrada.cliente.fichaId;
   if (clientId == null) {
-    const country = await readOwnerCountry(supabase, user.id);
+    // Writing down a new client is its own box: without it an order is still charged to someone
+    // who is already in the list.
+    if (!can(ctx, "clients.create")) return { ok: false, error: notAllowed("clients.create") };
+    const country = await readOwnerCountry(supabase, ctx.ownerId);
     const nombre = entrada.cliente.name.trim();
     if (nombre === "")
       return { ok: false, error: "Escribe el nombre del cliente." };
@@ -405,7 +399,7 @@ async function registrarElPedido(
     const { data: nuevo, error: errorCliente } = await supabase
       .from("clients")
       .insert({
-        owner_id: user.id,
+        owner_id: ctx.ownerId,
         name: nombre,
         // `null`, never `""`: an empty string would pass as «has a number» in
         // the `.is("whatsapp", null)` the import uses to fill the gap, and
@@ -441,7 +435,9 @@ async function registrarElPedido(
     }
     clientId = nuevo.id;
     fichaReciencreada = nuevo.id;
-  } else if (pedido.customer_email) {
+  } else if (pedido.customer_email && can(ctx, "clients.edit")) {
+    // An employee without «Editar clientes» registers the order all the same; the ficha simply
+    // keeps its empty email.
     // THE ORDER'S EMAIL FILLS AN EMPTY FICHA, AND NEVER OVERWRITES ONE. Owner's decision of
     // 2026-12-11 («El correo del pedido pasa a su ficha al registrarlo»). An email the
     // shopkeeper already keeps on the ficha is his and wins over whatever the customer typed
@@ -450,7 +446,7 @@ async function registrarElPedido(
       .from("clients")
       .update({ email: pedido.customer_email })
       .eq("id", clientId)
-      .eq("owner_id", user.id)
+      .eq("owner_id", ctx.ownerId)
       .is("email", null);
     if (errorCorreo) console.error("registrarPedidoComoVenta correo:", errorCorreo.message);
   }
@@ -513,18 +509,12 @@ async function registrarElPedido(
 
   if (!resultado.ok) {
     if (fichaReciencreada != null) {
-      // `.eq("owner_id")` aunque el id salga de esta misma función: si algún
-      // día este borrado se mueve de sitio, el candado viaja con él.
-      const { error: errorDeshacer } = await supabase
-        .from("clients")
-        .delete()
-        .eq("id", fichaReciencreada)
-        .eq("owner_id", user.id);
+      const { error: errorDeshacer } = await undoNewClient(a, fichaReciencreada);
       // UN FALLO AL DESHACER NO CAMBIA LO QUE SE LE DICE AL TENDERO: lo que
       // le importa es que la venta no se guardó. Queda en el log una ficha
       // de más, que es molesta y no es dinero.
       if (errorDeshacer) {
-        console.error("registrarPedidoComoVenta deshacer ficha:", errorDeshacer.message, {
+        console.error("registrarPedidoComoVenta deshacer ficha:", errorDeshacer, {
           clientId: fichaReciencreada,
         });
       }
@@ -581,33 +571,28 @@ async function registrarElPedido(
   // «registered» y no por «new».
   // HOW MANY ORDERS STAY HALF DONE. `Catalog Order Registered` only sees the whole
   // order closing, so a two-currency order with one registered was invisible.
-  trackServer(
-    "Order Currency Registered",
-    user.id,
-    {
-      ...flowContext(entrada.analitica),
-      order_id: pedido.id,
-      sale_id: resultado.saleId,
-      // Frame 14: a currency set aside instead of sold. See the event's workbook entry.
-      layaway_id: resultado.layawayId,
-      operation: resultado.layawayId ? "layaway" : "sale",
-      currency: moneda,
-      currencies_left: pendientes.length,
-      // HOW OFTEN AN ORDER GROWS AT THE COUNTER. Business question, owner's
-      // request of 2026-11-19: «¿con qué frecuencia el tendero agrega productos
-      // que el cliente no pidió al registrar su pedido?». Many → the customer's
-      // catalogue is missing what people end up buying, and the products added
-      // are the ones worth publishing or pricing better; almost none → the
-      // button is a safety net and the catalogue order is complete as sent.
-      // A property and not a new event: it is counted where the sale is
-      // WRITTEN, on the server, so a phone that never reports a gesture still
-      // counts. Filed under the owner. A product that only added units to a
-      // card the customer ordered is an edit, not an added line, and is not
-      // counted here.
-      added_lines: lineas.filter((l) => l.orderItemId == null).length,
-    },
-    user.email,
-  );
+  trackAs(a, "Order Currency Registered", {
+    ...flowContext(entrada.analitica),
+    order_id: pedido.id,
+    sale_id: resultado.saleId,
+    // Frame 14: a currency set aside instead of sold. See the event's workbook entry.
+    layaway_id: resultado.layawayId,
+    operation: resultado.layawayId ? "layaway" : "sale",
+    currency: moneda,
+    currencies_left: pendientes.length,
+    // HOW OFTEN AN ORDER GROWS AT THE COUNTER. Business question, owner's
+    // request of 2026-11-19: «¿con qué frecuencia el tendero agrega productos
+    // que el cliente no pidió al registrar su pedido?». Many → the customer's
+    // catalogue is missing what people end up buying, and the products added
+    // are the ones worth publishing or pricing better; almost none → the
+    // button is a safety net and the catalogue order is complete as sent.
+    // A property and not a new event: it is counted where the sale is
+    // WRITTEN, on the server, so a phone that never reports a gesture still
+    // counts. Filed under the owner. A product that only added units to a
+    // card the customer ordered is an edit, not an added line, and is not
+    // counted here.
+    added_lines: lineas.filter((l) => l.orderItemId == null).length,
+  });
 
   if (pendientes.length === 0) {
     const registradoEl = new Date().toISOString();
@@ -615,7 +600,7 @@ async function registrarElPedido(
       .from("catalog_orders")
       .update({ registered_at: registradoEl, status: "registered" })
       .eq("id", pedido.id)
-      .eq("owner_id", user.id);
+      .eq("owner_id", ctx.ownerId);
     if (errorSello) {
       console.error("registrarPedidoComoVenta sello:", errorSello.message, {
         pedidoId: pedido.id,
@@ -623,7 +608,7 @@ async function registrarElPedido(
       });
     }
 
-    await registrarAnalitica(supabase, user.id, user.email ?? null, {
+    await registrarAnalitica(a, {
       pedidoId: pedido.id,
       recibidoEl: String(pedido.created_at),
       registradoEl,
@@ -682,9 +667,7 @@ async function registrarElPedido(
 // SE PUEDE PERDER: todo esto va dentro de un `try` y después de que la venta
 // esté escrita. Un fallo aquí cuesta una fila en Mixpanel, nunca un registro.
 async function registrarAnalitica(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  ownerId: string,
-  ownerEmail: string | null,
+  a: ActionContext,
   datos: {
     pedidoId: string;
     recibidoEl: string;
@@ -692,6 +675,7 @@ async function registrarAnalitica(
     excluidas: number;
   }, usdEur: UsdEurDecimals,
 ): Promise<void> {
+  const { supabase } = a;
   try {
     const { data: ventas } = await supabase
       .from("sales")
@@ -732,7 +716,7 @@ async function registrarAnalitica(
             supabase
               .from("products")
               .select("base_currency, price_retail, published_retail", { count: "exact" })
-              .eq("owner_id", ownerId)
+              .eq("owner_id", a.ctx.ownerId)
               .is("trashed_at", null)
               .order("id")
               .range(from, to),
@@ -786,19 +770,19 @@ async function registrarAnalitica(
     for (const p of vivos) {
       if (p.price_retail == null) continue;
       const k = String(p.base_currency ?? "COP");
-      const a = precios.get(k) ?? { suma: 0, n: 0 };
-      a.suma += Number(p.price_retail);
-      a.n += 1;
-      precios.set(k, a);
+      const acc = precios.get(k) ?? { suma: 0, n: 0 };
+      acc.suma += Number(p.price_retail);
+      acc.n += 1;
+      precios.set(k, acc);
     }
     const medio = (k: string) => {
-      const a = precios.get(k);
-      return a && a.n > 0 ? roundMoney(a.suma / a.n, k, usdEur) : null;
+      const acc = precios.get(k);
+      return acc && acc.n > 0 ? roundMoney(acc.suma / acc.n, k, usdEur) : null;
     };
 
-    trackServer(
+    trackAs(
+      a,
       "Catalog Order Registered",
-      ownerId,
       {
         order_id: datos.pedidoId,
         closed_by: "registered",
@@ -819,7 +803,6 @@ async function registrarAnalitica(
         minutos_hasta_registro: minutos,
         horas_hasta_registro: Math.round((minutos / 60) * 10) / 10,
       },
-      ownerEmail,
       {
         catalogo_productos: vivos.length,
         catalogo_publicados: vivos.filter((p) => p.published_retail).length,
@@ -940,19 +923,17 @@ export async function quitarLineaDelPedido(
   pedidoId: string,
   lineaId: string,
 ): Promise<ResultadoDeQuitarMoneda> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
-  if (!(await puedeEscribir(supabase, user.id))) {
+  const a = await actionContext("orders.register");
+  if (!a.ok) return { ok: false, error: a.error };
+  const { supabase, ctx } = a;
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) {
     return { ok: false, error: MENSAJE_CUENTA_PAUSADA };
   }
 
   // LA PROPIEDAD, EN CODIGO. El id del pedido y el de la linea llegan del
   // navegador, asi que `CLAUDE.md` pide comprobarlo explicitamente y no
   // fiarlo a RLS.
-  const { pedido, error } = await pedidoDelDueno(supabase, pedidoId, user.id);
+  const { pedido, error } = await pedidoDelDueno(supabase, pedidoId, ctx.ownerId);
   if (!pedido) return { ok: false, error: error! };
 
   const { data: vivas, error: errorVivas } = await supabase
@@ -1015,7 +996,7 @@ export async function quitarLineaDelPedido(
       .from("catalog_orders")
       .update({ registered_at: new Date().toISOString(), status: "registered" })
       .eq("id", pedido.id)
-      .eq("owner_id", user.id);
+      .eq("owner_id", ctx.ownerId);
     if (errorSello) {
       console.error("[pedido] sello al quitar linea:", errorSello.message, { pedidoId: pedido.id });
     } else {
@@ -1023,12 +1004,7 @@ export async function quitarLineaDelPedido(
       // AN ORDER CAN ALSO CLOSE BY REMOVING ITS LAST PENDING PART, and until now
       // that closure counted nowhere. Same event, with a smaller shape: no totals are
       // computed for a closure that registered nothing new.
-      trackServer(
-        "Catalog Order Registered",
-        user.id,
-        { order_id: pedido.id, closed_by: "last_part_removed" },
-        user.email,
-      );
+      trackAs(a, "Catalog Order Registered", { order_id: pedido.id, closed_by: "last_part_removed" });
     }
   }
 
@@ -1040,16 +1016,14 @@ export async function quitarMonedaDelPedido(
   pedidoId: string,
   moneda: string,
 ): Promise<ResultadoDeQuitarMoneda> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
-  if (!(await puedeEscribir(supabase, user.id))) {
+  const a = await actionContext("orders.register");
+  if (!a.ok) return { ok: false, error: a.error };
+  const { supabase, ctx } = a;
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) {
     return { ok: false, error: MENSAJE_CUENTA_PAUSADA };
   }
 
-  const { pedido, error } = await pedidoDelDueno(supabase, pedidoId, user.id);
+  const { pedido, error } = await pedidoDelDueno(supabase, pedidoId, ctx.ownerId);
   if (!pedido) return { ok: false, error: error! };
 
   const { data: vivas, error: errorVivas } = await supabase
@@ -1146,7 +1120,7 @@ export async function quitarMonedaDelPedido(
       .from("catalog_orders")
       .update({ registered_at: new Date().toISOString(), status: "registered" })
       .eq("id", pedido.id)
-      .eq("owner_id", user.id);
+      .eq("owner_id", ctx.ownerId);
     if (errorSello) {
       console.error("[pedido] sello al quitar moneda:", errorSello.message, {
         pedidoId: pedido.id,
@@ -1156,12 +1130,7 @@ export async function quitarMonedaDelPedido(
       // AN ORDER CAN ALSO CLOSE BY REMOVING ITS LAST PENDING PART, and until now
       // that closure counted nowhere. Same event, with a smaller shape: no totals are
       // computed for a closure that registered nothing new.
-      trackServer(
-        "Catalog Order Registered",
-        user.id,
-        { order_id: pedido.id, closed_by: "last_part_removed" },
-        user.email,
-      );
+      trackAs(a, "Catalog Order Registered", { order_id: pedido.id, closed_by: "last_part_removed" });
     }
   }
 
@@ -1176,16 +1145,14 @@ export async function restaurarMonedaDelPedido(
   pedidoId: string,
   moneda: string,
 ): Promise<ResultadoDeQuitarMoneda> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
-  if (!(await puedeEscribir(supabase, user.id))) {
+  const a = await actionContext("orders.register");
+  if (!a.ok) return { ok: false, error: a.error };
+  const { supabase, ctx } = a;
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) {
     return { ok: false, error: MENSAJE_CUENTA_PAUSADA };
   }
 
-  const { pedido, error } = await pedidoDelDueno(supabase, pedidoId, user.id);
+  const { pedido, error } = await pedidoDelDueno(supabase, pedidoId, ctx.ownerId);
   if (!pedido) return { ok: false, error: error! };
 
   // LAS BORRADAS, que es la única consulta del repo que las pide. Va con su
@@ -1259,16 +1226,14 @@ export type ResultadoDeDescartar = { ok: true } | { ok: false; error: string };
 export async function descartarPedido(
   pedidoId: string,
 ): Promise<ResultadoDeDescartar> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
-  if (!(await puedeEscribir(supabase, user.id))) {
+  const a = await actionContext("orders.discard");
+  if (!a.ok) return { ok: false, error: a.error };
+  const { supabase, ctx } = a;
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) {
     return { ok: false, error: MENSAJE_CUENTA_PAUSADA };
   }
 
-  const { pedido, error } = await pedidoDelDueno(supabase, pedidoId, user.id);
+  const { pedido, error } = await pedidoDelDueno(supabase, pedidoId, ctx.ownerId);
   if (!pedido) return { ok: false, error: error! };
 
   const { error: errorDescartar } = await supabase
@@ -1283,7 +1248,7 @@ export async function descartarPedido(
       restored_at: null,
     })
     .eq("id", pedido.id)
-    .eq("owner_id", user.id);
+    .eq("owner_id", ctx.ownerId);
   if (errorDescartar) {
     console.error("[pedido] descartar:", errorDescartar.message);
     return { ok: false, error: "No pudimos descartarlo. Vuelve a intentarlo." };
@@ -1294,19 +1259,17 @@ export async function descartarPedido(
   revalidatePath("/", "layout");
   // HOW MANY ORDERS ARE THROWN AWAY. Many point at prices or stock that were out of
   // date when the customer asked. Filed under the owner.
-  trackServer("Order Status Changed", user.id, { order_id: pedidoId, action: "discard" }, user.email);
+  trackAs(a, "Order Status Changed", { order_id: pedidoId, action: "discard" });
   return { ok: true };
 }
 
 export async function restaurarPedido(
   pedidoId: string,
 ): Promise<ResultadoDeDescartar> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
-  if (!(await puedeEscribir(supabase, user.id))) {
+  const a = await actionContext("orders.discard");
+  if (!a.ok) return { ok: false, error: a.error };
+  const { supabase, ctx } = a;
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) {
     return { ok: false, error: MENSAJE_CUENTA_PAUSADA };
   }
 
@@ -1318,7 +1281,7 @@ export async function restaurarPedido(
     .from("catalog_orders")
     .select("id, status, registered_at")
     .eq("id", pedidoId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .maybeSingle();
   if (errorLeer) {
     console.error("[pedido] leer para restaurar:", errorLeer.message);
@@ -1337,13 +1300,13 @@ export async function restaurarPedido(
     .from("catalog_orders")
     .update({ status: "new", restored_at: new Date().toISOString() })
     .eq("id", pedido.id)
-    .eq("owner_id", user.id);
+    .eq("owner_id", ctx.ownerId);
   if (errorRestaurar) {
     console.error("[pedido] restaurar:", errorRestaurar.message);
     return { ok: false, error: "No pudimos restaurarlo. Vuelve a intentarlo." };
   }
 
   revalidatePath("/", "layout");
-  trackServer("Order Status Changed", user.id, { order_id: pedidoId, action: "restore" }, user.email);
+  trackAs(a, "Order Status Changed", { order_id: pedidoId, action: "restore" });
   return { ok: true };
 }

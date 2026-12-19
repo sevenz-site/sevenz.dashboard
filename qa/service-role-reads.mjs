@@ -120,7 +120,8 @@ for (const root of ROOTS) {
     // llamada escrita en una línea-- cuenta; si no, es otro cliente.
     const nombres = [];
     // `const x = isOwner ? supabase : createServiceClient()` counts too: that form hid three
-    // writes from this check on 2026-12-19.
+    // writes from this check on 2026-12-19. The same ternary written inline, `(isOwner ? supabase :
+    // createServiceClient()).from(…)`, hid a fourth one that same day: hence the optional paren below.
     for (const a of src.matchAll(/(?:const|let|var)\s+(\w+)\s*=[^;\n]*\bcreateServiceClient\s*\(/g)) {
       nombres.push(a[1]);
     }
@@ -131,7 +132,7 @@ for (const root of ROOTS) {
       if (ALLOWED_TABLES.has(table)) continue;
       const antes = src.slice(0, m.index).trimEnd();
       const raiz = /([\w$]+)$/.exec(antes)?.[1] ?? "";
-      if (!nombres.includes(raiz) && !antes.endsWith("createServiceClient()")) continue;
+      if (!nombres.includes(raiz) && !/createServiceClient\(\)\s*\)?$/.test(antes)) continue;
       const line = src.slice(0, m.index).split("\n").length;
       offenders.push({ file: path.relative(projectRoot, file), line, table });
     }

@@ -7,7 +7,7 @@
 // a fiado left by an early delivery, and the business's own «today».
 //
 // Explicit ownership check in every action (CLAUDE.md, «Explicit ownership checks in server
-// actions»): the layaway id comes from the browser, so it is read back with `owner_id = user.id`
+// actions»): the layaway id comes from the browser, so it is read back with the business's `owner_id`
 // before anything is sent. The functions check it again; RLS is the third line.
 
 import { asUsdEurDecimals, roundMoney, tidyMoney, moneyTolerance, moneyUnit, convertedMoney, type UsdEurDecimals } from "@/lib/money/decimals";
@@ -28,7 +28,9 @@ import { layawayInstallments } from "@/lib/layaways/installments";
 import { layawayBook, type LayawayBookRow } from "@/lib/layaways/book";
 import type { LedgerCurrency } from "@/lib/types";
 import { recalcularSelloDelPedido } from "@/lib/orders/monedas-pendientes";
-import { trackServer } from "@/lib/mixpanel-server";
+import { actionContext, isPermissionDenial, notAllowed, NOT_ALLOWED_BY_DB, trackAs, type ActionContext } from "@/lib/auth/action-context";
+import { can } from "@/lib/auth/session-context";
+import type { PermissionKey } from "@/lib/permissions/catalog";
 import { moneyProps } from "@/lib/analytics/amounts";
 import { cuotaDaysError } from "@/lib/cuotas-dates";
 import type { EventProps, LayawayRejectionReason } from "@/lib/analytics/events";
@@ -84,6 +86,7 @@ const ERRORES = {
 } satisfies Record<string, string>;
 
 function traducir(error: { message: string }, donde: string, porDefecto: string): string {
+  if (error.message.includes("sin_permiso")) return NOT_ALLOWED_BY_DB;
   const codigo = (Object.keys(ERRORES) as (keyof typeof ERRORES)[]).find((k) => error.message.includes(k));
   if (!codigo) console.error(`${donde}:`, error.message);
   return codigo ? ERRORES[codigo] : porDefecto;
@@ -153,14 +156,12 @@ async function contarRechazo(
   action: EventProps["Layaway Action Rejected"]["action"],
   resultado: { ok: boolean; error?: string },
 ): Promise<void> {
-  if (resultado.ok || !resultado.error) return;
+  // Nor is a box the owner left unticked: it is not a rule of the layaway.
+  if (resultado.ok || !resultado.error || isPermissionDenial(resultado.error)) return;
   try {
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) return;
-    trackServer("Layaway Action Rejected", user.id, { action, reason: motivoDelRechazo(resultado.error) }, user.email);
+    const a = await actionContext("member");
+    if (!a.ok) return;
+    trackAs(a, "Layaway Action Rejected", { action, reason: motivoDelRechazo(resultado.error) });
   } catch {
     // Analytics never changes what the shopkeeper reads.
   }
@@ -168,8 +169,9 @@ async function contarRechazo(
 
 
 type Contexto = {
-  userId: string;
-  email: string | null;
+  // Who is doing it and whose business it is: the events and the employee's own limits.
+  a: ActionContext;
+  ownerId: string;
   country: string | null;
   clientId: string;
   status: string;
@@ -178,16 +180,16 @@ type Contexto = {
   usdEur: UsdEurDecimals;
 };
 
-// THE SESSION, THE PAUSE AND THE OWNERSHIP, once for every action.
+// THE SESSION, THE PERMISSION, THE PAUSE AND THE OWNERSHIP, once for every action. The functions
+// of the database ask for the permission again (282).
 async function abrir(
-  supabase: Supabase,
+  key: PermissionKey,
   layawayId: string,
-): Promise<{ ok: true; c: Contexto } | { ok: false; error: string }> {
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: ERRORES.sin_sesion };
-  if (!(await puedeEscribir(supabase, user.id))) return { ok: false, error: MENSAJE_CUENTA_PAUSADA };
+): Promise<{ ok: true; supabase: Supabase; c: Contexto } | { ok: false; error: string }> {
+  const a = await actionContext(key);
+  if (!a.ok) return { ok: false, error: a.error };
+  const { supabase, ctx } = a;
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) return { ok: false, error: MENSAJE_CUENTA_PAUSADA };
   if (typeof layawayId !== "string" || !/^[0-9a-f-]{36}$/i.test(layawayId)) {
     return { ok: false, error: ERRORES.apartado_no_encontrado };
   }
@@ -196,17 +198,18 @@ async function abrir(
       .from("layaways")
       .select("id, client_id, status, usd_eur_decimals")
       .eq("id", layawayId)
-      .eq("owner_id", user.id)
+      .eq("owner_id", ctx.ownerId)
       .is("deleted_at", null)
       .maybeSingle(),
-    supabase.from("owners").select("country").eq("id", user.id).maybeSingle(),
+    supabase.from("owners").select("country").eq("id", ctx.ownerId).maybeSingle(),
   ]);
   if (!apartado) return { ok: false, error: ERRORES.apartado_no_encontrado };
   return {
     ok: true,
+    supabase,
     c: {
-      userId: user.id,
-      email: user.email ?? null,
+      a,
+      ownerId: ctx.ownerId,
       country: (owner?.country as string | null) ?? null,
       clientId: apartado.client_id as string,
       status: apartado.status as string,
@@ -268,10 +271,9 @@ export async function abonarApartado(entrada: AbonoAlApartado): Promise<Resultad
 }
 
 async function abonar(entrada: AbonoAlApartado): Promise<ResultadoDeApartado> {
-  const supabase = await createClient();
-  const abierto = await abrir(supabase, entrada.layawayId);
+  const abierto = await abrir("layaways.create", entrada.layawayId);
   if (!abierto.ok) return abierto;
-  const { c } = abierto;
+  const { supabase, c } = abierto;
   const { usdEur } = c;
   if (c.status !== "open") return { ok: false, error: ERRORES.apartado_cerrado };
 
@@ -285,6 +287,10 @@ async function abonar(entrada: AbonoAlApartado): Promise<ResultadoDeApartado> {
     return { ok: false, error: "Elige el método de pago." };
   }
 
+  // ONLY A PHOTO OF THIS BUSINESS, as the abono and the sale ask: the path comes from the browser.
+  const foto = entrada.photoPath?.trim() || null;
+  if (foto && !foto.startsWith(`${c.ownerId}/`)) return { ok: false, error: "No pudimos guardar la foto." };
+
   let amount: number;
   let rateUsed: number | null = null;
   if (entrada.entryCurrency === "VES") {
@@ -293,11 +299,11 @@ async function abonar(entrada: AbonoAlApartado): Promise<ResultadoDeApartado> {
     if (entrada.currency === "COP") return { ok: false, error: "Revisa el monto." };
     // THE RATE IS THE SERVER'S, like a sale's payment: «Aplicar tasa BCV prevista» is a flag,
     // never a figure from the browser.
-    const resultado = await getOwnerRateContextResult(supabase, c.userId);
+    const resultado = await getOwnerRateContextResult(supabase, c.ownerId);
     if (resultado.kind !== "ve") return { ok: false, error: "Ahora mismo no tenemos la tasa del BCV para convertir los bolívares." };
     let tasa = entrada.currency === "USD" ? resultado.context.effectiveRate.usd : resultado.context.effectiveRate.eur;
     if (entrada.usarPrevista) {
-      const sello = await resolveMovementRateSnapshot(supabase, c.userId, entrada.currency, true);
+      const sello = await resolveMovementRateSnapshot(supabase, c.ownerId, entrada.currency, true);
       if (sello.ok && sello.snapshot.rateModeUsed === "BCV_PREVISTA" && sello.snapshot.exchangeRateUsed) {
         tasa = sello.snapshot.exchangeRateUsed;
       }
@@ -305,7 +311,7 @@ async function abonar(entrada: AbonoAlApartado): Promise<ResultadoDeApartado> {
     if (!tasa || !(tasa > 0)) return { ok: false, error: "Ahora mismo no tenemos la tasa del BCV para convertir los bolívares." };
     rateUsed = tasa;
     // At the decimals the business chose, landing on what is left when that has a third one.
-    const decimals = await ownerUsdEurDecimals(supabase, c.userId);
+    const decimals = await ownerUsdEurDecimals(supabase, c.ownerId);
     amount = convertedMoney(bs / tasa, fila.remaining, entrada.currency, decimals);
     // WITHIN ONE CENT OF WHAT IS LEFT, IT IS WHAT IS LEFT. The screen proposes the bolívares of
     // the exact remainder («Falta $30,00 en dólares: Bs. 26.586,90 hoy»), and converting them back
@@ -334,7 +340,7 @@ async function abonar(entrada: AbonoAlApartado): Promise<ResultadoDeApartado> {
     p_entry_amount: entrada.entryCurrency === "VES" ? Number(entrada.entryAmount) : amount,
     p_rate_used: rateUsed,
     p_payment_method: entrada.paymentMethod ?? null,
-    p_photo_path: entrada.photoPath ?? null,
+    p_photo_path: foto,
     p_description: entrada.description?.trim() ? entrada.description.trim().slice(0, 500) : null,
   });
   if (error) return { ok: false, error: traducir(error, "abonarApartado", "No pudimos guardar el abono. Vuelve a intentarlo.") };
@@ -343,19 +349,14 @@ async function abonar(entrada: AbonoAlApartado): Promise<ResultadoDeApartado> {
   // how many reach the end. What it decides, with «Layaway Created»: if most layaways stall
   // after the initial payment, the reminder of the next installment (stage 7) is what to build
   // first. After the write, on the server; filed under the owner.
-  trackServer(
-    "Layaway Payment Recorded",
-    c.userId,
-    {
-      layaway_id: entrada.layawayId,
-      client_id: c.clientId,
-      currency: entrada.currency,
-      entry_currency: entrada.entryCurrency === "VES" ? "VES" : entrada.currency,
-      completes_currency: fila.remaining - amount <= moneyTolerance(fila.currency),
-      ...moneyProps("amount", [[entrada.currency, amount]]),
-    },
-    c.email,
-  );
+  trackAs(c.a, "Layaway Payment Recorded", {
+    layaway_id: entrada.layawayId,
+    client_id: c.clientId,
+    currency: entrada.currency,
+    entry_currency: entrada.entryCurrency === "VES" ? "VES" : entrada.currency,
+    completes_currency: fila.remaining - amount <= moneyTolerance(fila.currency),
+    ...moneyProps("amount", [[entrada.currency, amount]]),
+  });
 
   // T3, «completaste el pago» (CT-186, stage 7): only when THIS payment left every currency
   // covered -- `fully_paid` is the database's answer from the same book. After the response, so
@@ -401,10 +402,9 @@ export async function entregarApartado(entrada: EntregaDelApartado): Promise<Res
 }
 
 async function entregar(entrada: EntregaDelApartado): Promise<ResultadoDeEntrega> {
-  const supabase = await createClient();
-  const abierto = await abrir(supabase, entrada.layawayId);
+  const abierto = await abrir("layaways.manage", entrada.layawayId);
   if (!abierto.ok) return abierto;
-  const { c } = abierto;
+  const { supabase, c } = abierto;
   const { usdEur } = c;
   if (c.status !== "open") return { ok: false, error: ERRORES.apartado_cerrado };
 
@@ -435,6 +435,9 @@ async function entregar(entrada: EntregaDelApartado): Promise<ResultadoDeEntrega
     const held = Math.max(libro.find((b) => b.currency === currency)?.held ?? 0, 0);
     const owed = tidyMoney(valor - Math.min(valor, held), currency);
     if (owed <= moneyTolerance(currency)) continue;
+    // WHAT IS NOT COVERED IS CREDIT, and giving credit is its own box: without it this would be
+    // the back door to a fiado.
+    if (!can(c.a.ctx, "sales.credit")) return { ok: false, error: notAllowed("sales.credit") };
     const f = (entrada.fiados ?? []).find((x) => x.currency === currency);
     if (!f) return { ok: false, error: ERRORES.falta_fiado };
     const plazo = Number(f.plazoDias);
@@ -453,7 +456,7 @@ async function entregar(entrada: EntregaDelApartado): Promise<ResultadoDeEntrega
       if (mal) return { ok: false, error: mal };
     }
     // The fiado's rate snapshot, by the abono's own door (as `registrarVenta` does for its fiado).
-    const sello = await resolveMovementRateSnapshot(supabase, c.userId, bookOf(currency), f.usarPrevista === true);
+    const sello = await resolveMovementRateSnapshot(supabase, c.ownerId, bookOf(currency), f.usarPrevista === true);
     if (!sello.ok) return { ok: false, error: sello.error };
     const s = sello.snapshot;
     cargos.push({
@@ -491,19 +494,14 @@ async function entregar(entrada: EntregaDelApartado): Promise<ResultadoDeEntrega
   // layaway as credit, and the fiado's own reminders matter more than the layaway's. The sale it
   // writes does NOT send «Sale Completed» (it is born in `deliver_layaway`, not in
   // `registrarVenta`), so this is the only count of it. Filed under the owner.
-  trackServer(
-    "Layaway Delivered",
-    c.userId,
-    {
-      layaway_id: entrada.layawayId,
-      client_id: c.clientId,
-      sale_id: fila?.sale_id ?? null,
-      lines_delivered: ids.length,
-      fully_delivered: fila?.fully_delivered === true,
-      fiados_created: cargos.length,
-    },
-    c.email,
-  );
+  trackAs(c.a, "Layaway Delivered", {
+    layaway_id: entrada.layawayId,
+    client_id: c.clientId,
+    sale_id: fila?.sale_id ?? null,
+    lines_delivered: ids.length,
+    fully_delivered: fila?.fully_delivered === true,
+    fiados_created: cargos.length,
+  });
 
   revalidar(entrada.layawayId, c.clientId);
   return { ok: true, saleId: fila?.sale_id ?? null, entregadoCompleto: fila?.fully_delivered === true };
@@ -536,10 +534,9 @@ export async function cancelarApartado(entrada: CancelacionDelApartado): Promise
 }
 
 async function cancelar(entrada: CancelacionDelApartado): Promise<ResultadoDeApartado> {
-  const supabase = await createClient();
-  const abierto = await abrir(supabase, entrada.layawayId);
+  const abierto = await abrir("layaways.manage", entrada.layawayId);
   if (!abierto.ok) return abierto;
-  const { c } = abierto;
+  const { supabase, c } = abierto;
   if (c.status !== "open") return { ok: false, error: ERRORES.apartado_cerrado };
   if (entrada.cancelledBy !== "client" && entrada.cancelledBy !== "business") return { ok: false, error: ERRORES.quien_cancela };
 
@@ -579,28 +576,23 @@ async function cancelar(entrada: CancelacionDelApartado): Promise<ResultadoDeApa
   // currency, never summed. Filed under the owner.
   const suma = (k: "refunded" | "retained" | "to_credit") =>
     reparto.map((x) => [String(x.currency), Number(x[k])] as const);
-  trackServer(
-    "Layaway Cancelled",
-    c.userId,
-    {
-      layaway_id: entrada.layawayId,
-      client_id: c.clientId,
-      cancelled_by: entrada.cancelledBy,
-      moved_to_other_product: entrada.movedToOtherProduct === true,
-      stock_discarded_lines: entrada.discardAdded?.length ?? 0,
-      ...moneyProps("refunded", suma("refunded")),
-      ...moneyProps("retained", suma("retained")),
-      ...moneyProps("to_credit", suma("to_credit")),
-      ...moneyProps(
-        "to_fiados",
-        reparto.map((x) => [
-          String(x.currency),
-          (x.fiados as { amount: number }[]).reduce((t, f) => t + f.amount, 0),
-        ] as const),
-      ),
-    },
-    c.email,
-  );
+  trackAs(c.a, "Layaway Cancelled", {
+    layaway_id: entrada.layawayId,
+    client_id: c.clientId,
+    cancelled_by: entrada.cancelledBy,
+    moved_to_other_product: entrada.movedToOtherProduct === true,
+    stock_discarded_lines: entrada.discardAdded?.length ?? 0,
+    ...moneyProps("refunded", suma("refunded")),
+    ...moneyProps("retained", suma("retained")),
+    ...moneyProps("to_credit", suma("to_credit")),
+    ...moneyProps(
+      "to_fiados",
+      reparto.map((x) => [
+        String(x.currency),
+        (x.fiados as { amount: number }[]).reduce((t, f) => t + f.amount, 0),
+      ] as const),
+    ),
+  });
 
   revalidar(entrada.layawayId, c.clientId);
   return { ok: true };
@@ -626,10 +618,9 @@ export async function cambiarFechaLimite(entrada: CambioDeFecha): Promise<Result
 }
 
 async function cambiarFecha(entrada: CambioDeFecha): Promise<ResultadoDeApartado> {
-  const supabase = await createClient();
-  const abierto = await abrir(supabase, entrada.layawayId);
+  const abierto = await abrir("layaways.manage", entrada.layawayId);
   if (!abierto.ok) return abierto;
-  const { c } = abierto;
+  const { supabase, c } = abierto;
   const { usdEur } = c;
   if (c.status !== "open") return { ok: false, error: ERRORES.apartado_cerrado };
 
@@ -700,12 +691,7 @@ async function cambiarFecha(entrada: CambioDeFecha): Promise<ResultadoDeApartado
   // HOW OFTEN A DEADLINE MOVES. What it decides: if most layaways get more time, the default term
   // on the form is too short. The reason is never sent, only whether there was one (it is free
   // text). Filed under the owner.
-  trackServer(
-    "Layaway Deadline Changed",
-    c.userId,
-    { layaway_id: entrada.layawayId, days_to_deadline: dias, installments: cuotas, has_reason: motivo != null },
-    c.email,
-  );
+  trackAs(c.a, "Layaway Deadline Changed", { layaway_id: entrada.layawayId, days_to_deadline: dias, installments: cuotas, has_reason: motivo != null });
 
   revalidar(entrada.layawayId, c.clientId);
   return { ok: true };
@@ -720,10 +706,9 @@ export async function eliminarApartado(entrada: { layawayId: string; discardAdde
 }
 
 async function eliminar(entrada: { layawayId: string; discardAdded?: string[] }): Promise<ResultadoDeApartado> {
-  const supabase = await createClient();
-  const abierto = await abrir(supabase, entrada.layawayId);
+  const abierto = await abrir("layaways.manage", entrada.layawayId);
   if (!abierto.ok) return abierto;
-  const { c } = abierto;
+  const { supabase, c } = abierto;
 
   const { error } = await supabase.rpc("trash_layaway", {
     p_layaway_id: entrada.layawayId,
@@ -733,17 +718,12 @@ async function eliminar(entrada: { layawayId: string; discardAdded?: string[] })
 
   revalidar(entrada.layawayId, c.clientId);
   revalidatePath("/papelera");
-  const pedidoId = await reselloDelPedido(supabase, entrada.layawayId);
+  const pedidoId = await reselloDelPedido(c.a, entrada.layawayId);
 
   // HOW MANY LAYAWAYS ARE UNDONE, and how many of those came from a catalogue order. What it
   // decides, with «Layaway Restored»: a delete followed by a restore is a mistake the screen
   // let happen. Filed under the owner.
-  trackServer(
-    "Layaway Deleted",
-    c.userId,
-    { layaway_id: entrada.layawayId, client_id: c.clientId, from_order: pedidoId != null },
-    c.email,
-  );
+  trackAs(c.a, "Layaway Deleted", { layaway_id: entrada.layawayId, client_id: c.clientId, from_order: pedidoId != null });
   return { ok: true };
 }
 
@@ -755,11 +735,12 @@ async function eliminar(entrada: { layawayId: string; discardAdded?: string[] })
 // that a sale's delete and restore call (`recalcularSelloDelPedido`): it asks the data again
 // instead of undoing a stamp by hand. A failure there is logged and does not undo the trash.
 // Returns the order's id, or null when the layaway did not come from one.
-async function reselloDelPedido(supabase: Supabase, layawayId: string): Promise<string | null> {
+async function reselloDelPedido({ supabase, ctx }: ActionContext, layawayId: string): Promise<string | null> {
   const { data } = await supabase.from("layaways").select("catalog_order_id").eq("id", layawayId).maybeSingle();
   const pedidoId = (data?.catalog_order_id as string | null) ?? null;
   if (!pedidoId) return null;
-  await recalcularSelloDelPedido(supabase, pedidoId);
+  // An employee who handles layaways does not write orders: the server writes the seal for him.
+  await recalcularSelloDelPedido(supabase, pedidoId, ctx.isOwner ? undefined : { ownerId: ctx.ownerId, server: createServiceClient() });
   revalidatePath("/", "layout");
   revalidatePath(`/productos/ordenes/${pedidoId}`, "layout");
   return pedidoId;
@@ -811,12 +792,10 @@ export async function restaurarApartado(entrada: { layawayId: string }): Promise
 }
 
 async function restaurar(entrada: { layawayId: string }): Promise<ResultadoDeRestaurar> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: ERRORES.sin_sesion };
-  if (!(await puedeEscribir(supabase, user.id))) return { ok: false, error: MENSAJE_CUENTA_PAUSADA };
+  const a = await actionContext("layaways.manage");
+  if (!a.ok) return { ok: false, error: a.error };
+  const { supabase, ctx } = a;
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) return { ok: false, error: MENSAJE_CUENTA_PAUSADA };
   if (typeof entrada.layawayId !== "string" || !/^[0-9a-f-]{36}$/i.test(entrada.layawayId)) {
     return { ok: false, error: ERRORES.apartado_no_encontrado };
   }
@@ -825,11 +804,11 @@ async function restaurar(entrada: { layawayId: string }): Promise<ResultadoDeRes
     .from("layaways")
     .select("id, client_id")
     .eq("id", entrada.layawayId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .not("deleted_at", "is", null)
     .maybeSingle();
   if (!apartado) return { ok: false, error: "Este apartado ya no está en la papelera." };
-  if (await chocaConElPedido(supabase, entrada.layawayId, user.id)) {
+  if (await chocaConElPedido(supabase, entrada.layawayId, ctx.ownerId)) {
     return {
       ok: false,
       error: "Esa parte del pedido ya se volvió a registrar. Para restaurar este apartado, elimina primero lo que se registró después.",
@@ -842,20 +821,15 @@ async function restaurar(entrada: { layawayId: string }): Promise<ResultadoDeRes
 
   revalidar(entrada.layawayId, apartado.client_id as string);
   revalidatePath("/papelera");
-  await reselloDelPedido(supabase, entrada.layawayId);
+  await reselloDelPedido(a, entrada.layawayId);
 
   // See «Layaway Deleted». `stock_added_lines`: products the inventory had to grow for, the case
   // the restore warns about (owner's decision of 2026-12-04). Filed under the owner.
-  trackServer(
-    "Layaway Restored",
-    user.id,
-    {
-      layaway_id: entrada.layawayId,
-      client_id: apartado.client_id as string,
-      stock_added_lines: (fila?.added ?? []).length,
-    },
-    user.email,
-  );
+  trackAs(a, "Layaway Restored", {
+    layaway_id: entrada.layawayId,
+    client_id: apartado.client_id as string,
+    stock_added_lines: (fila?.added ?? []).length,
+  });
   return {
     ok: true,
     sumados: (fila?.added ?? []).map((x) => ({ name: String(x.name), added: Number(x.added) })),
@@ -874,17 +848,17 @@ async function restaurar(entrada: { layawayId: string }): Promise<ResultadoDeRes
 // (`qa:service-role`, v0.18.0 checklist, 2026-12-09). `mi_fin_de_prueba` (175) returns the end
 // date only while the trial runs, which is the only case that draws it.
 export async function leerAvisosDeApartado(): Promise<LayawayNoticesSetting | null> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return null;
+  // Whoever works here reads it: the payment form needs to know whether the client is told. The
+  // trial's end is the plan's business and stays with the owner.
+  const a = await actionContext("member");
+  if (!a.ok) return null;
+  const { supabase, ctx } = a;
   const service = createServiceClient();
   const [{ data: plan, error: planError }, { data: owner }, { data: trialEndsAt }, escribe] = await Promise.all([
-    service.rpc("layaway_notices_plan", { p_owner: user.id }),
-    supabase.from("owners").select("layaway_whatsapp_notices, country").eq("id", user.id).maybeSingle(),
+    service.rpc("layaway_notices_plan", { p_owner: ctx.ownerId }),
+    supabase.from("owners").select("layaway_whatsapp_notices, country").eq("id", ctx.ownerId).maybeSingle(),
     supabase.rpc("mi_fin_de_prueba"),
-    puedeEscribir(supabase, user.id),
+    puedeEscribir(supabase, ctx.ownerId),
   ]);
   // Fails toward drawing nothing: before 244 runs the function does not exist.
   if (planError || !owner || (plan !== "max" && plan !== "trial" && plan !== "none")) {
@@ -895,7 +869,7 @@ export async function leerAvisosDeApartado(): Promise<LayawayNoticesSetting | nu
     plan,
     switchedOn: owner.layaway_whatsapp_notices !== false,
     trialEndsLabel:
-      plan === "trial" ? trialEndsLabel(trialEndsAt as string | null, owner.country as string | null) : null,
+      plan === "trial" && ctx.isOwner ? trialEndsLabel(trialEndsAt as string | null, owner.country as string | null) : null,
     paused: !escribe,
   };
 }
@@ -904,19 +878,19 @@ export async function cambiarAvisosDeApartado(
   activar: boolean,
   source: "settings" | "payment_box",
 ): Promise<{ error: string | null }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Sesión expirada, vuelve a entrar." };
+  // Only the owner for now: the box «Notificaciones» (`business.layaway_notices`) opens it when
+  // Mi negocio gets its permissions (PL-52, block G), with the policy that lets him write it.
+  const a = await actionContext(null);
+  if (!a.ok) return { error: a.error };
+  const { supabase, ctx } = a;
   // PAUSED: off yes, on no -- the rule of every switch in Notificaciones (owner, 2026-12-03).
-  if (activar && !(await puedeEscribir(supabase, user.id))) return { error: MENSAJE_CUENTA_PAUSADA };
+  if (activar && !(await puedeEscribir(supabase, ctx.ownerId))) return { error: MENSAJE_CUENTA_PAUSADA };
 
   const { error } = await supabase
     .from("owners")
     .update({ layaway_whatsapp_notices: activar })
     // Explicit, as CLAUDE.md asks, though RLS already limits it to his own row.
-    .eq("id", user.id);
+    .eq("id", ctx.ownerId);
   if (error) {
     console.error("cambiarAvisosDeApartado:", error);
     return { error: "No pudimos guardar tu preferencia. Intenta de nuevo." };
@@ -927,7 +901,7 @@ export async function cambiarAvisosDeApartado(
   // get. If owners switch them off soon after their first layaways, the three messages or their
   // timing are wrong and get reopened. `source` says whether it was the Mi negocio switch or the
   // box in the payment (1g). Filed under the owner; sent after the write, so it is a count.
-  trackServer("Layaway Notices Changed", user.id, { enabled: activar, source }, user.email);
+  trackAs(a, "Layaway Notices Changed", { enabled: activar, source });
   revalidatePath("/profile");
   return { error: null };
 }
