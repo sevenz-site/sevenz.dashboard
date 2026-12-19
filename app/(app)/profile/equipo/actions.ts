@@ -111,7 +111,11 @@ async function checkEmail(
   }
   const existingUserId = await findAuthUserIdByEmail(email);
   if (!existingUserId) return { existingUserId: null, reuseRowId: null };
-  const { data: isOwner } = await service.from("owners").select("id").eq("id", existingUserId).maybeSingle();
+  const { data: isOwner, error: ownerError } = await service.rpc("team_business_facts", { p_owner: existingUserId }).maybeSingle();
+  if (ownerError) {
+    console.error("team_business_facts:", ownerError.message);
+    return { error: "No pudimos comprobar ese correo. Inténtalo otra vez." };
+  }
   if (isOwner) return { error: "Ese correo ya tiene un negocio en Sevenz. Pídele otro correo." };
   const { data: rows } = await service
     .from("business_members")

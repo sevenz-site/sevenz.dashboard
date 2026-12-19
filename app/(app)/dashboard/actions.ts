@@ -462,7 +462,7 @@ export async function restoreMovement(movementId: string): Promise<{ error: stri
       .maybeSingle();
     if (ventaRestaurada?.catalog_order_id) {
       // The order's seal is not a table an employee writes; the sale was just checked as this business's.
-      await recalcularSelloDelPedido(ctx.isOwner ? supabase : createServiceClient(), ventaRestaurada.catalog_order_id as string);
+      await recalcularSelloDelPedido(supabase, ventaRestaurada.catalog_order_id as string, ctx.isOwner ? undefined : { ownerId: ctx.ownerId, server: createServiceClient() });
       revalidatePath(`/productos/ordenes/${ventaRestaurada.catalog_order_id}`);
       revalidatePath("/productos/ordenes");
     }

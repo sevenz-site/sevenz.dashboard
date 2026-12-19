@@ -314,6 +314,28 @@ try {
   check("Luis fía $6 a Pedro, a su nombre", r.value?.ok === true && (await mov(luisFiado)).created_by === luisId && (await balance(pedro.id)) === start + 6, says(r));
   r = await act(D + "getOrCreateShareLink", [pedro.id], luisC, "/clients");
   check("El enlace de Pedro con «Ver saldo»: lo crea", Boolean(r.value?.token), says(r));
+  // Halfway through, as migration 181 provokes it in DEV: nothing may be left, and he cannot erase.
+  const beforeFault = [await sales(), await balance(pedro.id), await stock()].join();
+  r = await sell({ pagos: [pay(4)], credito: [{ ...credit, description: "QA PROVOCAR FALLO" }] });
+  check("Si su venta falla a medias, no queda nada: ni venta, ni deuda, ni inventario", r.value?.ok === false && [await sales(), await balance(pedro.id), await stock()].join() === beforeFault, says(r));
+  // An order he registers, sealed by the server; and the two ways in that only the server has.
+  const order = await one(svc.from("catalog_orders").insert({ owner_id: marta.id, customer_name: "ZZ Pedido", customer_document: "1234567", customer_whatsapp: "584140000999", customer_whatsapp_raw: "04140000999" }).select("id").single());
+  await one(svc.from("catalog_order_items").insert({ order_id: order.id, product_id: rice.id, product_name: "ZZ Arroz", quantity: 1, unit_price: 10, currency: "USD", tier: "retail" }).select("id"));
+  await grant(...CASH, "clients.view");
+  r = await sell({ pedidoId: order.id });
+  check("La venta de un pedido sin «Registrar pedidos»: rechazada", denied(r), says(r));
+  await grant(...CASH, "clients.view", "orders.view", "orders.register");
+  r = await sell({ pedidoId: order.id });
+  const orderSale = r.value?.saleId;
+  check("Con él, el pedido queda apuntando a su venta", r.value?.ok === true && (await one(svc.from("catalog_orders").select("sale_id").eq("id", order.id).single())).sale_id === orderSale, says(r));
+  const undo = await asLuis.rpc("undo_half_saved_sale", { p_sale: orderSale, p_by: luisId });
+  check("Directo: no puede deshacer su venta con la función del servidor", Boolean(undo.error) && (await sale(orderSale)) !== null, undo.error?.code);
+  const seal = await asLuis.rpc("seal_catalog_order", { p_owner: marta.id, p_order: order.id, p_sale: null, p_status: "new" });
+  check("Directo: ni cambiar el sello de un pedido", Boolean(seal.error), seal.error?.code);
+  await grant(...SEES, "transactions.delete");
+  r = await act(V + "eliminarVenta", [orderSale], luisC, "/clients");
+  const unsealed = await one(svc.from("catalog_orders").select("sale_id, status").eq("id", order.id).single());
+  check("Elimina esa venta y el pedido vuelve a quedar por registrar", r.value?.ok === true && unsealed.sale_id === null && unsealed.status === "new", JSON.stringify(unsealed));
   await grant(...CREDIT, "sales.payment");
   r = await directed(luisFiado, 2);
   const luisAbono = r.value?.movementId;
@@ -428,7 +450,7 @@ try {
     const { data: cs } = await svc.from("clients").select("id").eq("owner_id", id);
     for (const t of ["sale_returns", "sale_deletions", "movement_deletions"]) await svc.from(t).delete().eq("owner_id", id);
     if (cs?.length) await svc.from("movements").delete().in("client_id", cs.map((c) => c.id));
-    for (const t of ["sales", "promotions", "stock_alerts", "products", "clients"]) await svc.from(t).delete().eq("owner_id", id);
+    for (const t of ["sales", "catalog_orders", "promotions", "stock_alerts", "products", "clients"]) await svc.from(t).delete().eq("owner_id", id);
     await svc.from("product_categories").delete().eq("owner_id", id);
     for (const t of ["subscription_events", "subscriptions"]) await svc.from(t).delete().eq("owner_id", id);
     await svc.from("owners").delete().eq("id", id);

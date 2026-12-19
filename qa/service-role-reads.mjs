@@ -51,6 +51,12 @@ const ALLOWED_TABLES = new Set([
   "storage_cleanup_log",
   "push_subscriptions",
   "push_sends",
+  // The team's own tables (PL-52): only the server writes them, and 262 and 275 grant them to
+  // service_role explicitly, so the grant travels to production with the table. What the team
+  // screens need from `owners` and `subscriptions` goes through `team_business_facts` (280).
+  "business_members",
+  "business_job_titles",
+  "business_member_invite_links",
 ]);
 
 function* walk(dir) {
@@ -113,7 +119,9 @@ for (const root of ROOTS) {
     // uno de los nombres a los que se asignó el cliente de servicio --o la
     // llamada escrita en una línea-- cuenta; si no, es otro cliente.
     const nombres = [];
-    for (const a of src.matchAll(/(?:const|let|var)\s+(\w+)\s*=\s*(?:await\s+)?createServiceClient\s*\(/g)) {
+    // `const x = isOwner ? supabase : createServiceClient()` counts too: that form hid three
+    // writes from this check on 2026-12-19.
+    for (const a of src.matchAll(/(?:const|let|var)\s+(\w+)\s*=[^;\n]*\bcreateServiceClient\s*\(/g)) {
       nombres.push(a[1]);
     }
 

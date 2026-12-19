@@ -537,6 +537,11 @@ export const MANIFEST = {
     // 280 (PL-52): opens or brings back the caller's own «Mostrador». No argument: the business
     // comes from the session, and it answers nothing without a selling permission.
     ensure_walk_in_client: "owner",
+    // 280: the server's own ways in, for what production refuses to its key on the tables. With
+    // the first one in a session, a cashier would erase his sale without a notice.
+    undo_half_saved_sale: "service",
+    seal_catalog_order: "service",
+    team_business_facts: "service",
     // 228/230: helpers called only from inside the functions above and create_catalog_order_core.
     // Revoked from public, anon and authenticated, with no grant.
     business_today: "service",

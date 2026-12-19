@@ -36,10 +36,8 @@ export async function findOpenInvite(token: string): Promise<OpenInvite | null> 
   if (!m || m.status !== "invited" || !m.invite_expires_at) return null;
   if (new Date(m.invite_expires_at as string).getTime() <= Date.now()) return null;
   const { data: owner } = await service
-    .from("owners")
-    .select("business_name")
-    .eq("id", m.owner_id)
-    .maybeSingle();
+    .rpc("team_business_facts", { p_owner: m.owner_id })
+    .maybeSingle<{ business_name: string | null }>();
   return {
     memberId: m.id as string,
     ownerId: m.owner_id as string,

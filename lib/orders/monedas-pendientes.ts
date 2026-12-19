@@ -176,6 +176,10 @@ export async function ventaChocaConElPedido(
 export async function recalcularSelloDelPedido(
   supabase: SupabaseClient,
   pedidoId: string,
+  // FOR AN EMPLOYEE: he reads the order with his own session and may not write its seal, so the
+  // server writes it (`seal_catalog_order`, 280). Not the server's key on the table itself:
+  // production refuses it the reads this needs.
+  asServer?: { ownerId: string; server: SupabaseClient },
 ): Promise<void> {
   // Las líneas vivas, que son las que deciden qué monedas tiene el pedido.
   // `deleted_at` es la migración `161`: una moneda que el tendero quitó no
@@ -247,6 +251,17 @@ export async function recalcularSelloDelPedido(
   // QUÉ FECHA SE PONE: la de la ÚLTIMA venta viva del pedido, que es cuando se
   // terminó de cobrar. La original se perdió al dessellar, y `now()` diría que
   // el pedido se registró en el momento de pulsar «Restaurar», que es falso.
+  if (asServer) {
+    const { error: sealError } = await asServer.server.rpc("seal_catalog_order", {
+      p_owner: asServer.ownerId,
+      p_order: pedidoId,
+      p_sale: primeraViva,
+      p_status: sellado ? "registered" : "new",
+      p_registered_at: sellado ? ultimaVenta : null,
+    });
+    if (sealError) console.error("[pedido] sello (server):", sealError.message);
+    return;
+  }
   const { error } = await supabase
     .from("catalog_orders")
     .update(

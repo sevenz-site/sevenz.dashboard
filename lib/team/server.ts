@@ -254,7 +254,9 @@ export async function sendInviteEmail(
     .eq("id", member.id)
     .maybeSingle();
   const { data: owner } = row
-    ? await service.from("owners").select("first_name, last_name, business_name").eq("id", row.owner_id).maybeSingle()
+    ? await service
+        .rpc("team_business_facts", { p_owner: row.owner_id })
+        .maybeSingle<{ first_name: string | null; last_name: string | null; business_name: string | null }>()
     : { data: null };
   // Once an account is linked, handle_new_user clears the key: re-inviting an
   // existing account fires no trigger, so it needs none. Without an account,

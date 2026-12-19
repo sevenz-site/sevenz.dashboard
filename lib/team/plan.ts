@@ -25,13 +25,13 @@ const NAMES: Record<TeamPlanKind, string> = {
 export async function teamPlan(ownerId: string): Promise<TeamPlan> {
   const service = createServiceClient();
   const [{ data: sub }, cap, { data: motivo }] = await Promise.all([
-    service.from("subscriptions").select("plan_code, estado").eq("owner_id", ownerId).maybeSingle(),
+    service.rpc("team_business_facts", { p_owner: ownerId }).maybeSingle<{ plan_code: string | null; plan_status: string | null }>(),
     teamCap(ownerId),
     service.rpc("motivo_de_bloqueo_de", { p_owner: ownerId }),
   ]);
   let kind: TeamPlanKind;
   if (motivo === "prueba_vencida") kind = "trial_ended";
-  else if (sub?.estado === "demo") kind = "trial";
+  else if (sub?.plan_status === "demo") kind = "trial";
   else if (sub?.plan_code === "max") kind = "max";
   else if (sub?.plan_code === "pro") kind = "pro";
   else kind = "free";

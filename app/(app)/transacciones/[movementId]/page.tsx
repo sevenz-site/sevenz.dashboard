@@ -151,7 +151,7 @@ export default async function TransaccionPage({
   const [productos, { data: ventaSellada }, ajuste] = await Promise.all([
     lineasDe(supabase, m.sale_id, m.currency, { conCosto: true }),
     m.sale_id
-      ? supabase.from("sales").select("usd_eur_decimals").eq("id", m.sale_id).eq("owner_id", user.id).maybeSingle()
+      ? supabase.from("sales").select("usd_eur_decimals").eq("id", m.sale_id).eq("owner_id", ctx.ownerId).maybeSingle()
       : Promise.resolve({ data: null }),
     ownerUsdEurDecimals(supabase, ctx.ownerId),
   ]);

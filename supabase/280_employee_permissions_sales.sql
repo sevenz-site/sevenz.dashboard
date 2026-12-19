@@ -1654,6 +1654,84 @@ $fn$;
 
 -- Every one keeps the grants it had: `create or replace` does not touch them.
 
+-- ── 5. What only the server may do ──────────────────────────────────────────
+
+-- PRODUCTION REVOKES SELECT FROM service_role ON THE CUSTOMER TABLES and DEV does not, so a
+-- direct read or a filtered delete with the server's key works here and fails there
+-- (qa/service-role-reads.mjs). These are the ways in. None is for a session: a cashier who could
+-- call the first one would erase his own sale with no notice.
+
+-- A sale that failed halfway leaves nothing. Only the one this person has just written, and only
+-- within the ten minutes the ledger rules allow.
+create or replace function public.undo_half_saved_sale(p_sale uuid, p_by uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $fn$
+begin
+  if not exists (select 1 from public.sales s
+                  where s.id = p_sale and s.created_by = p_by
+                    and s.created_at > now() - interval '10 minutes') then
+    return false;
+  end if;
+  delete from public.movements where sale_id = p_sale;
+  delete from public.sales where id = p_sale;
+  return true;
+end;
+$fn$;
+revoke execute on function public.undo_half_saved_sale(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.undo_half_saved_sale(uuid, uuid) to service_role;
+
+-- The seal of an order. Without a status it only writes down its first sale, and only if it has
+-- none, which is what registering does; with one, it writes the whole seal again.
+create or replace function public.seal_catalog_order(
+  p_owner uuid,
+  p_order uuid,
+  p_sale uuid,
+  p_status text default null,
+  p_registered_at timestamptz default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $fn$
+begin
+  if p_sale is not null and not exists (
+    select 1 from public.sales s where s.id = p_sale and s.owner_id = p_owner and s.catalog_order_id = p_order
+  ) then
+    raise exception 'seal_catalog_order: the sale is not of this order';
+  end if;
+  if p_status is null then
+    update public.catalog_orders set sale_id = p_sale
+     where id = p_order and owner_id = p_owner and sale_id is null;
+  else
+    update public.catalog_orders set status = p_status, sale_id = p_sale, registered_at = p_registered_at
+     where id = p_order and owner_id = p_owner;
+  end if;
+end;
+$fn$;
+revoke execute on function public.seal_catalog_order(uuid, uuid, uuid, text, timestamptz) from public, anon, authenticated;
+grant execute on function public.seal_catalog_order(uuid, uuid, uuid, text, timestamptz) to service_role;
+
+-- What the team screens say about the business: its name, who runs it and its plan. No row means
+-- that the id is not an owner.
+create or replace function public.team_business_facts(p_owner uuid)
+returns table (business_name text, first_name text, last_name text, plan_code text, plan_status text)
+language sql
+stable
+security definer
+set search_path = public
+as $fn$
+  select o.business_name::text, o.first_name::text, o.last_name::text, s.plan_code::text, s.estado::text
+    from public.owners o
+    left join public.subscriptions s on s.owner_id = o.id
+   where o.id = p_owner;
+$fn$;
+revoke execute on function public.team_business_facts(uuid) from public, anon, authenticated;
+grant execute on function public.team_business_facts(uuid) to service_role;
+
 insert into public.schema_migrations (key, description)
 values (
   '280_employee_permissions_sales',

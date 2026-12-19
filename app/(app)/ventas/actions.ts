@@ -1711,9 +1711,12 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
   if (entrada.pedidoId && !can(ctx, "orders.register")) return sinPermiso("orders.register");
   // Undoing a half-written sale erases rows, and no employee holds that right in the database:
   // with it, whoever charged $30 could erase the sale without leaving the notice. The order's
-  // seal is another table he does not write. Both are this action's own housekeeping, on rows
-  // whose business was already checked, so they go with the server's key.
-  const interno = ctx.isOwner ? supabase : createServiceClient();
+  // seal is another table he does not write. Both are this action's own housekeeping, so for him
+  // they go through two functions that only the server may call (migration 280).
+  const undoAsServer = async (saleId: string) => {
+    const { data, error } = await createServiceClient().rpc("undo_half_saved_sale", { p_sale: saleId, p_by: ctx.userId });
+    return { error: error ?? (data === true ? null : { message: "undo_half_saved_sale: nothing was undone" }) };
+  };
   // ONLY A PHOTO OF THIS BUSINESS, as the abono already asks (`abonos/actions.ts`): the path comes
   // from the browser, and the client opens it from his link. Only a hand-made request gets here.
   const fotos = [...entrada.pagos, ...entrada.credito].map((p) => p.photoPath?.trim()).filter(Boolean) as string[];
@@ -2038,7 +2041,9 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
 
   const deshacer = async (motivo: string, detalle: string | undefined) => {
     console.error(`registrarVenta ${motivo}:`, detalle);
-    const { error } = await interno.from("sales").delete().eq("id", venta.id).eq("owner_id", ctx.ownerId);
+    const { error } = ctx.isOwner
+      ? await supabase.from("sales").delete().eq("id", venta.id).eq("owner_id", ctx.ownerId)
+      : await undoAsServer(venta.id as string);
     // Si la compensación falla, queda una venta a medias. Se deja constancia con
     // su id, que es lo único que permite encontrarla después.
     if (error) console.error(`registrarVenta no pudo deshacer la venta ${venta.id}:`, error.message);
@@ -2189,7 +2194,8 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       // Se borran también los cargos que ya entraron en esta misma venta: un
       // fiado en dólares sin su hermano en euros es una deuda a medias, y el
       // tendero volvería a guardar la venta entera.
-      for (const hecho of fiado) await interno.from("movements").delete().eq("id", hecho.movementId);
+      // An employee's go with the sale: `undo_half_saved_sale` takes them too.
+      if (ctx.isOwner) for (const hecho of fiado) await supabase.from("movements").delete().eq("id", hecho.movementId);
       await deshacer("movements", errorMovimiento?.message);
       return rechazar("db_error", "No pudimos guardar lo que queda fiado. Vuelve a intentarlo.");
     }
@@ -2217,12 +2223,18 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
   // dinero. Se escribe en el log para que se pueda arreglar a mano, que es lo
   // único peor que esto: que no se sepa.
   if (entrada.pedidoId) {
-    const { error: errorSello } = await interno
-      .from("catalog_orders")
-      .update({ sale_id: venta.id })
-      .eq("id", entrada.pedidoId)
-      .eq("owner_id", ctx.ownerId)
-      .is("sale_id", null);
+    const { error: errorSello } = ctx.isOwner
+      ? await supabase
+          .from("catalog_orders")
+          .update({ sale_id: venta.id })
+          .eq("id", entrada.pedidoId)
+          .eq("owner_id", ctx.ownerId)
+          .is("sale_id", null)
+      : await createServiceClient().rpc("seal_catalog_order", {
+          p_owner: ctx.ownerId,
+          p_order: entrada.pedidoId,
+          p_sale: venta.id,
+        });
     if (errorSello) {
       console.error("registrarVenta sello del pedido:", errorSello.message, {
         pedidoId: entrada.pedidoId,
@@ -3186,8 +3198,8 @@ export async function restaurarVenta(
   }
 
   if (venta.catalog_order_id) {
-    // The order's seal is not a table an employee writes; see `interno` in `registrarVenta`.
-    await recalcularSelloDelPedido(ctx.isOwner ? supabase : createServiceClient(), venta.catalog_order_id as string);
+    // The order's seal is not a table an employee writes; see `undoAsServer` in `registrarVenta`.
+    await recalcularSelloDelPedido(supabase, venta.catalog_order_id as string, ctx.isOwner ? undefined : { ownerId: ctx.ownerId, server: createServiceClient() });
     revalidatePath(`/productos/ordenes/${venta.catalog_order_id}`);
     revalidatePath("/productos/ordenes");
   }
@@ -3445,7 +3457,7 @@ export async function eliminarVenta(
   // registra en el log para poder encontrarlo, no se convierte en un error que
   // le haga creer que la venta sigue ahí.
   if (venta.catalog_order_id) {
-    await recalcularSelloDelPedido(ctx.isOwner ? supabase : createServiceClient(), venta.catalog_order_id as string);
+    await recalcularSelloDelPedido(supabase, venta.catalog_order_id as string, ctx.isOwner ? undefined : { ownerId: ctx.ownerId, server: createServiceClient() });
     revalidatePath(`/productos/ordenes/${venta.catalog_order_id}`);
     revalidatePath("/productos/ordenes");
   }
