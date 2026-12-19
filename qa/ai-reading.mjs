@@ -11,6 +11,7 @@ import {
   normalizeReading,
   receiptKeyOf,
   similarProduct,
+  currentMatch,
   looksAbbreviated,
   supplierRecordOf,
   supplierKey,
@@ -151,6 +152,17 @@ check("6e. «Harina» sola no reclama nada distinto", similarProduct("Harina Jua
 check("6f. «Café Fama de América» encuentra «Café» (sin tilde también)", similarProduct("Cafe Fama de America", catalogo)?.id === "p4");
 check("6g. un producto nuevo no encuentra nada", similarProduct("Caucho Pirelli 165/70 R14", catalogo) === null);
 check("6h. palabras de menos de 3 letras no bastan para emparejar", similarProduct("1 kg", catalogo) === null);
+
+// ── 6i. Lo que coincide HOY, no cuando se leyó la foto (reporte del dueño, 2026-12-19) ──
+const azucar = { id: "n1", name: "Azúcar refinada 1 kg", stock_opening: 1 };
+const creados = [{ name: "Azúcar Refinada 1 kg", productId: "n1" }];
+check("6i. el mismo producto en otra foto deja de salir «Por crear»", currentMatch({ nombre: "AZUCAR REFINADA 1 KG" }, null, [...catalogo, azucar], creados)?.id === "n1");
+check("6j. también si al crearlo se le cambió el nombre", currentMatch({ nombre: "Azúcar refinada 1 kg" }, null, [{ ...azucar, name: "Azúcar Montalbán" }], creados)?.id === "n1");
+check("6k. crear el de 1 kg no reclama el de 5 kg", currentMatch({ nombre: "Azúcar refinada 5 kg" }, null, [...catalogo, azucar], creados) === null);
+check("6l. lo que coincidía al leer trae la cantidad de hoy", currentMatch({ nombre: "Café" }, { id: "p4", name: "Café", stock_opening: 99 }, catalogo, [])?.stock_opening === 3);
+check("6m. si ese producto se borró, ya no coincide", currentMatch({ nombre: "Café" }, { id: "borrado", name: "Café", stock_opening: 3 }, [], []) === null);
+check("6o. un producto con el mismo nombre cuenta aunque la lista no sepa que se creó", currentMatch({ nombre: "azucar refinada 1 kg" }, null, [...catalogo, azucar], [])?.id === "n1");
+check("6n. sin poder leer el catálogo, vale lo que se vio al leer", currentMatch({ nombre: "Café" }, { id: "p4", name: "Café", stock_opening: 3 }, null, [])?.id === "p4");
 
 // ── 7. El proveedor, guardado aparte (migración 272, pedido del dueño el 2026-12-17) ──
 const conTodo = normalizeReading(

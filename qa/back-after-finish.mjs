@@ -17,7 +17,7 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import FLOWS, { edges } from "./back-after-finish-flows.mjs";
+import FLOWS, { edges, steps } from "./back-after-finish-flows.mjs";
 
 const env = Object.fromEntries(
   readFileSync(".env.local", "utf8").split(/\r?\n/).filter((l) => l.includes("=") && !l.startsWith("#")).map((l) => {
@@ -277,11 +277,12 @@ try {
         check(`${width}px · ${f.name}: se pudo recorrer`, false, e.message);
       }
     }
-    if (!ONLY || ONLY.split(",").includes("bordes")) {
+    for (const [key, walk, name] of [["bordes", edges, "los bordes"], ["pasos", steps, "los pasos"]]) {
+      if (ONLY && !ONLY.split(",").includes(key)) continue;
       try {
-        for (const [what, pass, detail] of await edges({ ...ctx, width, phone })) check(`${width}px · ${what}`, pass, detail);
+        for (const [what, pass, detail] of await walk({ ...ctx, width, phone })) check(`${width}px · ${what}`, pass, detail);
       } catch (e) {
-        check(`${width}px · los bordes se pudieron recorrer`, false, e.message);
+        check(`${width}px · ${name} se pudieron recorrer`, false, e.message);
       }
     }
   }

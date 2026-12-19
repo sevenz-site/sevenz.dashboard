@@ -289,3 +289,79 @@ export async function edges(c) {
   out.push(["abierta la venta desde un enlace, «<» sale a lo que había antes", (await c.where()) === "/dashboard", await c.where()]);
   return out;
 }
+
+// «<» HALF WAY THROUGH A FLOW WHOSE STEPS LIVE IN MEMORY («Nuevo cliente», «Crear promoción»): one
+// step back with everything typed still there, never out of the flow. The sale is in `edges`.
+export async function steps(c) {
+  const out = [];
+  const back = async () => { await c.evaluate("history.back()", 0).catch(() => {}); await c.sleep(1800); };
+  const has = (t) => c.evaluate(TEXT(t));
+  const value = (selector) => c.evaluate(`document.querySelector(${JSON.stringify(selector)})?.value ?? null`);
+  const open = "!!document.querySelector('[role=dialog]')";
+  const say = async (what, pass) => out.push([what, pass, await c.where()]);
+  const doc = String(10000000 + Math.floor(Math.random() * 9e7));
+
+  // ── New client ──
+  await c.open("/dashboard");
+  await c.visit("/clients/nuevo");
+  await c.type("#name", "ZZ María");
+  await c.type("#document_id", doc);
+  await c.click("Continuar");
+  await c.until("paso 2", TEXT("Información de deuda"));
+  await c.type("#deuda_monto", "25");
+  await back();
+  await say("cliente nuevo: «<» del paso 2 vuelve al 1 con el nombre escrito", (await c.where()) === "/clients/nuevo" && !(await has("Información de deuda")) && (await value("#name")) === "ZZ María");
+  if ((await c.where()) === "/clients/nuevo") {
+    await c.click("Continuar");
+    await c.until("paso 2 otra vez", TEXT("Información de deuda"));
+    await say("cliente nuevo: al seguir, la deuda escrita sigue ahí", (await value("#deuda_monto")) === "25");
+    await c.click("Volver al paso anterior");
+    await c.sleep(800);
+    await back();
+    await say("cliente nuevo: tras la flecha de la pantalla, un solo «<» sale a Inicio", (await c.where()) === "/dashboard");
+
+    // Somebody else took that document between the two steps: the form returns to step 1 by itself,
+    // and the reason has to survive the rewind of the history.
+    const other = String(10000000 + Math.floor(Math.random() * 9e7));
+    await c.visit("/clients/nuevo");
+    await c.type("#name", "ZZ José");
+    await c.type("#document_id", other);
+    await c.click("Continuar");
+    await c.until("paso 2", TEXT("Información de deuda"));
+    c.must(await c.admin.from("clients").insert({ owner_id: c.owner, name: "ZZ Gemelo", document_id: other, document_type: "V" }), "cliente gemelo");
+    await c.click("Registrar y finalizar");
+    await c.until("aviso de cédula repetida", TEXT("Ver cuenta de ZZ Gemelo"));
+    await c.sleep(1200);
+    await say("cliente nuevo: si vuelve solo al paso 1 por una cédula repetida, el aviso se queda", (await has("Ver cuenta de ZZ Gemelo")) && (await c.evaluate("!!document.querySelector('form p.text-destructive')")));
+    await back();
+    await say("cliente nuevo: y de ahí «<» sale a Inicio", (await c.where()) === "/dashboard");
+  }
+
+  // ── Promotion ──
+  const form = "/productos/promociones/nueva";
+  await c.open("/dashboard");
+  await c.visit("/productos/promociones");
+  await c.visit(form);
+  await c.type("#promo-name", "ZZ pasos");
+  await c.click("Siguiente");
+  const pct = "input[aria-label='Porcentaje de descuento']";
+  await c.type(pct, "15");
+  await c.click("Excluir productos");
+  await c.until("hoja de productos", open);
+  await back();
+  await say("promoción: con la lista de productos abierta, «<» solo la cierra", (await c.where()) === form && !(await c.evaluate(open)) && (await value(pct)) === "15");
+  if ((await c.where()) !== form) return out;
+  await c.click("Excluir productos");
+  await c.until("hoja de productos", open);
+  await c.click("Listo");
+  await c.sleep(800);
+  await c.click("Siguiente");
+  await c.until("resumen", TEXT("Activar promoción"));
+  await back();
+  await say("promoción: «<» del resumen vuelve a los descuentos, con el 15 %", (await c.where()) === form && (await value(pct)) === "15");
+  await back();
+  await say("promoción: y de los descuentos a los datos, con el nombre", (await c.where()) === form && (await value("#promo-name")) === "ZZ pasos");
+  await back();
+  await say("promoción: y de los datos a Promociones", (await c.where()) === "/productos/promociones");
+  return out;
+}

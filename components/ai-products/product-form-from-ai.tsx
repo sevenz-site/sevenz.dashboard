@@ -30,7 +30,7 @@ type FormProps = Omit<ComponentProps<typeof ProductoFlujo>, "prefill" | "exitHre
 // is left; the reading lives in memory only.
 export function ProductFormFromAi(props: FormProps) {
   const router = useRouter();
-  const { jobs, pending, setOutcome, setPending } = useCreateWithAi();
+  const { jobs, pending, outcomes, setOutcome, setPending } = useCreateWithAi();
   const job = pending ? jobs.find((j) => j.id === pending.jobId) : undefined;
   const line = job?.response?.reading.productos.find((l) => l.id === pending?.lineId);
   const isProductPhoto = job?.response?.reading.tipo === "producto";
@@ -39,7 +39,9 @@ export function ProductFormFromAi(props: FormProps) {
   const [photoReady, setPhotoReady] = useState(!isProductPhoto);
 
   useEffect(() => {
-    if (!job || !line) {
+    // Already created: the phone's back or forward button reached the form again, and saving would
+    // duplicate it (same guard as `ProductFormFromSheet`).
+    if (!job || !line || outcomes[line.id]) {
       router.replace(CREATE_WITH_AI_ROUTE);
       return;
     }
@@ -63,7 +65,7 @@ export function ProductFormFromAi(props: FormProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job?.id, line?.id]);
 
-  if (!job || !line || !photoReady) {
+  if (!job || !line || outcomes[line.id] || !photoReady) {
     return (
       <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
         <Loader2 className="size-4 animate-spin" />

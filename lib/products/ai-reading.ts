@@ -287,6 +287,40 @@ export function similarProduct(readName: string, catalogue: readonly CatalogProd
   return best;
 }
 
+/**
+ * What a read line matches NOW. `similarProduct` runs once, when the photo is read, so a product
+ * created afterwards was invisible: the same article in two photos kept offering «Crear este
+ * producto» on the second card after the first one had been created (owner's report, 2026-12-19).
+ *
+ * After the reading, only the SAME name matches, never `similarProduct`'s loose rule: an invoice
+ * brings «Arroz 1 kg» and «Arroz 5 kg» together, and creating one must not offer to add the other
+ * to its stock. `created` are the lines of this list already turned into products, for when the
+ * name was changed on saving. A product in the catalogue with the read name counts even if this
+ * list never knew it was created: the answer to «Crear producto» can be lost on weak data with the
+ * product already saved.
+ *
+ * `catalogue` is today's, or null when it could not be read; then the reading's own match stands.
+ */
+export function currentMatch(
+  line: Pick<ReadLine, "nombre">,
+  matchAtReading: CatalogProduct | null,
+  catalogue: readonly CatalogProduct[] | null,
+  created: readonly { name: string; productId: string }[],
+): CatalogProduct | null {
+  if (catalogue === null) return matchAtReading;
+  // Found again in today's catalogue: its stock may have moved, and it may be in the trash.
+  const before = matchAtReading && catalogue.find((p) => p.id === matchAtReading.id);
+  if (before) return before;
+  const key = line.nombre ? normalizeName(line.nombre) : "";
+  if (key === "") return null;
+  for (const c of created) {
+    if (normalizeName(c.name) !== key) continue;
+    const product = catalogue.find((p) => p.id === c.productId);
+    if (product) return product;
+  }
+  return catalogue.find((p) => normalizeName(p.name) === key) ?? null;
+}
+
 // The instructions sent with every photo. Spanish, because the owner's products are named
 // in Spanish and the model answers in the language it is asked in.
 export function productReadingPrompt(): string {

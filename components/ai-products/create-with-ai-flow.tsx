@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Camera, ChevronRight, CircleAlert, Loader2, RotateCw, Sparkles, TriangleAlert, Upload, X } from "lucide-react";
+import { Camera, ChevronRight, CircleAlert, Loader2, Pencil, RotateCw, Sparkles, TriangleAlert, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -19,12 +19,12 @@ import {
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { MAX_AI_PHOTOS, useCreateWithAi, type AiJob, type AiJobStatus, type LineOutcome } from "@/components/ai-products/create-with-ai-provider";
-import { addStockFromReading } from "@/app/(app)/productos/crear-con-ai/actions";
+import { addStockFromReading, catalogueForReadings } from "@/app/(app)/productos/crear-con-ai/actions";
 import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
-import { CREATE_WITH_AI_LABEL } from "@/lib/products/routes";
+import { CREATE_WITH_AI_LABEL, editFromAiHref } from "@/lib/products/routes";
 import { formatBs, formatDisplayCurrency, formatPlainAmount } from "@/lib/exchange-rate/format";
 import { formatCalendarDate, formatCurrency } from "@/lib/format";
-import type { AiReading, CatalogProduct, ReadCurrency, ReadLine } from "@/lib/products/ai-reading";
+import { currentMatch, type AiReading, type CatalogProduct, type ReadCurrency, type ReadLine } from "@/lib/products/ai-reading";
 import { widenDecimals, type UsdEurDecimals } from "@/lib/money/decimals";
 import { useUsdEurDecimals } from "@/components/money-decimals";
 import { cn } from "@/lib/utils";
@@ -88,11 +88,39 @@ function jobLines(job: AiJob): ReadLine[] {
   return job.response?.reading.productos ?? [];
 }
 
+function singleProduct(job: AiJob): ReadLine | null {
+  const lines = jobLines(job);
+  return job.response?.reading.tipo === "producto" && lines.length === 1 ? lines[0] : null;
+}
+
+const photoKey = (f: File) => `${f.name}|${f.size}|${f.lastModified}`;
+
 export function CreateWithAiFlow() {
   const router = useRouter();
   const { jobs, isProcessing, outcomes, showResults, setShowResults, backHref, start, removeJob, clearJobs, setOutcome, setPending } = useCreateWithAi();
   const [adding, startAdding] = useTransition();
   const [addingLine, setAddingLine] = useState<string | null>(null);
+
+  // THE CATALOGUE IS ASKED FOR ON EVERY ENTRY AND AFTER EVERY CHANGE, from here and not from the
+  // page. The phone's back restores the page with the catalogue of before, so a product saved whose
+  // answer was lost still said «Crear este producto» (reproduced 2026-12-19 with one photo).
+  // NOT `router.refresh()`: with no connection Next answers it by loading the page again, and the
+  // photos and all that was read live in memory. Measured that day: the list came back empty.
+  const [catalogue, setCatalogue] = useState<CatalogProduct[] | null>(null);
+  const readCount = jobs.filter((j) => j.status === "done").length;
+  const doneCount = Object.keys(outcomes).length;
+  useEffect(() => {
+    if (readCount === 0) return;
+    let current = true;
+    catalogueForReadings()
+      .then((products) => {
+        if (current && products) setCatalogue(products);
+      })
+      .catch((e) => console.error("[CreateWithAiFlow] catalogue:", e));
+    return () => {
+      current = false;
+    };
+  }, [readCount, doneCount]);
 
   const doneJobs = jobs.filter((j) => j.status === "done");
   const errorJobs = jobs.filter((j) => j.status === "error");
@@ -104,7 +132,39 @@ export function CreateWithAiFlow() {
     start(Array.from(list));
   }
 
+  // The lines of this list already turned into products, so the same article read twice is not
+  // offered as new (`currentMatch`).
+  const created = doneJobs.flatMap((j) =>
+    jobLines(j).flatMap((l) => {
+      const o = outcomes[l.id];
+      return o?.status === "created" && o.productId && l.nombre ? [{ name: l.nombre, productId: o.productId }] : [];
+    }),
+  );
+
+  // THE SAME PHOTO READ AGAIN is the same product, whatever it is called this time: the AI describes
+  // an article with no label in its own words, and they change on every reading (the same shoe came
+  // back as «Sandalias tipo Crocs azul marino…» and as «Zuecos Crocs azul…»). Measured 2026-12-19.
+  // Only a photo of ONE product: an invoice, or a photo with several, says nothing about which.
+  const createdFor = (job: AiJob) => {
+    const line = singleProduct(job);
+    if (!line?.nombre) return created;
+    const same = doneJobs.flatMap((j) => {
+      const l = j.id !== job.id && photoKey(j.file) === photoKey(job.file) ? singleProduct(j) : null;
+      const o = l ? outcomes[l.id] : undefined;
+      return o?.status === "created" && o.productId ? [{ name: line.nombre!, productId: o.productId }] : [];
+    });
+    return [...same, ...created];
+  };
+
+  // A LINE ALREADY DONE OPENS ITS PRODUCT, NOT A NEW ONE. Owner's report of 2026-12-19: «ese botón
+  // no debería existir porque ya lo creé, en caso tal debería poder abrir el producto creado y
+  // editarlo». Until then the card still opened «Crear producto» and saving duplicated it.
   function openLine(jobId: string, lineId: string) {
+    const done = outcomes[lineId];
+    if (done) {
+      if (done.productId) router.push(editFromAiHref(done.productId));
+      return;
+    }
     setPending({ jobId, lineId });
     router.push("/productos/nuevo?desde=ai");
   }
@@ -147,6 +207,8 @@ export function CreateWithAiFlow() {
           <ReceiptBlock
             key={job.id}
             job={job}
+            catalogue={catalogue}
+            created={createdFor(job)}
             outcomes={outcomes}
             busyLine={adding ? addingLine : null}
             onOpen={(lineId) => openLine(job.id, lineId)}
@@ -277,12 +339,16 @@ export function CreateWithAiFlow() {
 
 function ReceiptBlock({
   job,
+  catalogue,
+  created,
   outcomes,
   busyLine,
   onOpen,
   onAdd,
 }: {
   job: AiJob;
+  catalogue: CatalogProduct[] | null;
+  created: { name: string; productId: string }[];
   outcomes: Record<string, LineOutcome>;
   busyLine: string | null;
   onOpen: (lineId: string) => void;
@@ -334,8 +400,9 @@ function ReceiptBlock({
           key={line.id}
           line={line}
           currency={reading.comprobante.moneda}
-          match={r.matches[line.id] ?? null}
+          match={currentMatch(line, r.matches[line.id] ?? null, catalogue, created)}
           outcome={outcomes[line.id] ?? null}
+          inCatalogue={isInCatalogue(outcomes[line.id], catalogue)}
           repeatedReceipt={r.alreadyAddedAt != null}
           busy={busyLine === line.id}
           disabled={busyLine != null}
@@ -345,6 +412,13 @@ function ReceiptBlock({
       ))}
     </section>
   );
+}
+
+// Whether the product of a finished line can still be opened. One sent to the trash cannot: its
+// edit screen does not exist. With the catalogue unread, it is assumed to be there.
+function isInCatalogue(outcome: LineOutcome | undefined, catalogue: CatalogProduct[] | null): boolean {
+  if (!outcome?.productId) return false;
+  return catalogue === null || catalogue.some((p) => p.id === outcome.productId);
 }
 
 const CHIP = {
@@ -368,6 +442,7 @@ function LineCard({
   currency,
   match,
   outcome,
+  inCatalogue,
   repeatedReceipt,
   busy,
   disabled,
@@ -378,6 +453,7 @@ function LineCard({
   currency: ReadCurrency | null;
   match: CatalogProduct | null;
   outcome: LineOutcome | null;
+  inCatalogue: boolean;
   repeatedReceipt: boolean;
   busy: boolean;
   disabled: boolean;
@@ -392,12 +468,13 @@ function LineCard({
     line.costo_unitario != null ? `${money(line.costo_unitario, currency, usdEur)} c/u` : "Costo sin leer",
   ].join(" · ");
   const canAdd = line.cantidad != null && line.cantidad > 0;
+  const canOpen = outcome === null || inCatalogue;
 
   return (
     <div className={cn("flex flex-col gap-2 rounded-lg border p-3", BACKGROUND[state])}>
-      {/* The whole header opens «Crear producto», as the libreta's client card opens its
+      {/* The whole header opens «Crear producto», or the product itself once it exists, as the libreta's client card opens its
           detail: a 44 px target is hit on a phone, a 16 px arrow is not. */}
-      <button type="button" onClick={onOpen} disabled={disabled} className="-m-1 flex items-center gap-3 rounded-md p-1 text-left">
+      <button type="button" onClick={onOpen} disabled={disabled || !canOpen} className="-m-1 flex items-center gap-3 rounded-md p-1 text-left">
         <span className="flex size-11 shrink-0 items-center justify-center rounded-md bg-background/70 text-base font-semibold text-muted-foreground">
           {line.nombre?.trim().charAt(0).toUpperCase() || "?"}
         </span>
@@ -406,7 +483,7 @@ function LineCard({
           <span className="text-sm text-muted-foreground">{detail}</span>
         </span>
         <span className={cn("shrink-0 rounded-full border px-2 py-0.5 text-xs font-medium", chip.cls)}>{chip.text}</span>
-        <ChevronRight className="size-5 shrink-0 text-muted-foreground" />
+        {canOpen ? <ChevronRight className="size-5 shrink-0 text-muted-foreground" /> : null}
       </button>
 
       {line.texto_crudo && line.texto_crudo !== line.nombre ? (
@@ -424,7 +501,9 @@ function LineCard({
           Sumado a «{outcome.productName}». Ahora tienes {qty(outcome.stock)} en inventario.
         </p>
       ) : outcome?.status === "created" ? (
-        <p className="text-sm text-muted-foreground">Producto creado en tu catálogo.</p>
+        <p className="text-sm text-muted-foreground">
+          {inCatalogue || !outcome.productId ? "Producto creado en tu catálogo." : "Lo creaste, y ya no está en tu catálogo."}
+        </p>
       ) : match ? (
         <div className="flex flex-col gap-2 border-t border-amber-300/60 pt-2 dark:border-amber-500/20">
           <p className="text-sm">
@@ -449,6 +528,13 @@ function LineCard({
           Crear este producto
         </Button>
       )}
+
+      {outcome && inCatalogue ? (
+        <Button type="button" variant="outline" size="sm" className="w-full bg-background" disabled={disabled} onClick={onOpen}>
+          <Pencil className="size-4" />
+          Editar producto
+        </Button>
+      ) : null}
     </div>
   );
 }

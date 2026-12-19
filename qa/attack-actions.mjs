@@ -546,7 +546,9 @@ try {
         // v0.13.0: three reads of the caller's own business, with no argument.
         ["reportes/actions.ts#getAssistantNoteUnread"], ["ventas/actions.ts#contextoParaMonto"], ["ventas/actions.ts#monedasDelNegocio"],
         // CT-186 (v0.18.0): the layaway notices' setting of the caller's own business.
-        ["apartados/actions.ts#leerAvisosDeApartado"]].map(([k]) => ({
+        ["apartados/actions.ts#leerAvisosDeApartado"],
+        // 2026-12-19: the caller's own catalogue, for «Crear desde foto (AI)».
+        ["productos/crear-con-ai/actions.ts#catalogueForReadings"]].map(([k]) => ({
       clave: P(k), fase: 2, ataques: [["un anónimo la llama", null, () => []]], control: [A.cookie, () => []],
     })),
     { clave: P("actions.ts#recordImportNotification"), fase: 2, ataques: [["un anónimo la llama", null, () => [{ fileName: "zz", status: "done", movementsCount: 1 }]]], control: [A.cookie, () => [{ fileName: "zz", status: "done", movementsCount: 1 }]] },

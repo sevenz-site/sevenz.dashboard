@@ -1424,6 +1424,11 @@ escríbelo como regla»*.
 con `history.back()` paso a paso hasta salir. Una pantalla nueva con pasos en `useState` nace con
 el fallo, porque para el navegador es una sola página.
 
+**Un flujo nuevo con pasos en `useState` monta `useStepHistory`** (`hooks/use-step-history.ts`), y
+una hoja abierta cuenta como un paso: atrás la cierra. El fallo salió pantalla por pantalla: la
+venta el 2026-12-11, el producto el 2026-12-13, «Nuevo cliente» y «Crear promoción» el 2026-12-19.
+Su recorrido va en `steps`, dentro de `qa/back-after-finish-flows.mjs`.
+
 ### Un registro terminado NUNCA se reabre con «<»
 
 **Regla del dueño, 2026-12-19**: *«cuando el usuario termina un registro (Venta, cliente, abono o
