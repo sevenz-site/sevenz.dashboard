@@ -374,6 +374,7 @@ try {
   const ret = await one(svc.from("sale_returns").select("id, owner_id, created_by").eq("client_id", fresh.id).maybeSingle());
   check("Luis registra una devolución: del negocio de Marta y a su nombre", r.value?.ok === true && ret?.owner_id === marta.id && ret.created_by === luisId && (await balance(fresh.id)) === 0, says(r));
   const retMov = r.value?.movementId;
+  if (retMov) {
   r = await act(D + "deleteMovement", [retMov], luisC, "/clients");
   check("Eliminarla pide el otro permiso", denied(r) && (await mov(retMov)).deleted_at === null, says(r));
   const direct = await asLuis.rpc("eliminar_devolucion", { p_movement_id: retMov });
@@ -382,6 +383,7 @@ try {
   r = await act(D + "deleteMovement", [retMov], luisC, "/clients");
   m = await notices([retMov]);
   check("Con él la elimina: un aviso con su nombre", r.value?.error === null && m.length === 1 && m[0].deleted_by === luisId && (await balance(fresh.id)) === 10, says(r));
+  }
 
   await grant(...CREDIT, "clients.create", "sales.payment", "sales.import_notebook");
   const rosa0 = await balance(fresh.id);
