@@ -3263,8 +3263,20 @@ export async function restaurarVenta(
 // POR ESO SE LLAMA DISTINTO QUE EL DEL FIADO. «Eliminar transacción», en la
 // ficha de un fiado, sigue borrando SOLO ese movimiento. Dos alcances, dos
 // nombres; no es una inconsistencia, es la distinción dicha en voz alta.
+//
+// THAT LAST PARAGRAPH STOPPED BEING TRUE ON 2026-12-19, by the owner's decision
+// («Arréglalo»): a fiado born in a sale now goes with its sale, from its own
+// detail too. Deleting only the debt left the client at zero while the day's
+// close still counted the sale and the units never came back to the shelf, with
+// no row anywhere to undo it from. «Eliminar transacción» is now what a fiado
+// WITHOUT a sale says (an old debt, a notebook import), and a layaway's delivery.
+//
+// `withPayments`: the abonos that point at its fiados, asked with the same words
+// and the same default (they stay) as the owner's decision of 2026-10-23, written
+// in `deleteMovement`. Each keeps its own notice, and comes back on its own.
 export async function eliminarVenta(
   saleId: string,
+  options?: { withPayments?: boolean },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const a = await actionContext("transactions.delete");
   if (!a.ok) return { ok: false, error: a.error };
@@ -3365,6 +3377,41 @@ export async function eliminarVenta(
   // months doing this for a single transaction, and it returns an error both
   // when the delete fails and when the recalc does. This now matches it.
   // ═══════════════════════════════════════════════════════════════════════
+
+  // THE ABONOS BEFORE ANYTHING, for the reason `deleteMovement` gives: if they
+  // fail, the sale is still whole and «Eliminar venta» can be tapped again.
+  // `client_id` explicit because the pointer is a loose key to `movements`.
+  let paymentsDeleted: { id: string; transaction_code: string | null }[] = [];
+  if (options?.withPayments && (susCargos ?? []).length > 0) {
+    const { data: directed, error } = await supabase
+      .from("movements")
+      .update({ deleted_at: ahora })
+      .in("applies_to_movement_id", (susCargos ?? []).map((c) => c.id as string))
+      .eq("client_id", venta.client_id)
+      .eq("type", "payment")
+      .is("deleted_at", null)
+      .select("id, transaction_code");
+    if (error) {
+      return rechazar("db_error", mensajeDeError("eliminar los abonos", error, "eliminarVenta"));
+    }
+    // ONE NOTICE PER ABONO, not per line: one abono split over the two fiados of
+    // this sale went in one act, and `restoreMovement` brings its lines back
+    // together by code and instant.
+    const seen = new Set<string>();
+    paymentsDeleted = ((directed ?? []) as typeof paymentsDeleted).filter((d) => {
+      const key = d.transaction_code ?? d.id;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    if (paymentsDeleted.length > 0 && !avisaLaBase) {
+      const { error: noticeError } = await supabase.from("movement_deletions").insert(
+        paymentsDeleted.map((d) => ({ movement_id: d.id, owner_id: ctx.ownerId, client_id: venta.client_id })),
+      );
+      if (noticeError) console.error("[venta] aviso de los abonos eliminados:", noticeError.message);
+    }
+  }
+
   for (const m of movimientos ?? []) {
     const { error } = await supabase
       .from("movements")
@@ -3476,6 +3523,7 @@ export async function eliminarVenta(
       sale_id: saleId,
       client_id: venta.client_id as string,
       charges_deleted: cuantos,
+      payments_deleted: paymentsDeleted.length,
       from_order: Boolean(venta.catalog_order_id),
       restorable: cuantos > 0 || avisoGuardado,
     },

@@ -24,7 +24,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Checkbox } from "@/components/ui/checkbox";
+import { DirectedPaymentsQuestion } from "@/components/dashboard/directed-payments-question";
 import { deleteMovement, getOrCreateShareLink } from "@/app/(app)/dashboard/actions";
 import { mensajeDeTransaccion, type DatosParaCompartir } from "@/lib/share-balance";
 import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
@@ -279,28 +279,13 @@ export function DetalleAcciones({
               marca: lo segundo es obvio —se borra— y lo primero es justo lo
               que sorprende, porque un abono sin su fiado sigue descontando del
               saldo y no se ve en ninguna parte hasta que alguien suma. */}
-          {abonosDirigidos > 0 ? (
-            <div className="flex flex-col gap-2 rounded-[10px] border p-3">
-              <label className="flex items-start gap-2.5 text-sm leading-5">
-                <Checkbox
-                  checked={tambienAbonos}
-                  onCheckedChange={(v) => setTambienAbonos(v === true)}
-                  disabled={borrando}
-                  className="mt-0.5"
-                />
-                <span>
-                  Eliminar también {abonosDirigidos === 1 ? "su abono" : `sus ${abonosDirigidos} abonos`}
-                </span>
-              </label>
-              <p className="text-xs leading-4 text-muted-foreground">
-                {tambienAbonos
-                  ? "Se eliminarán con el fiado. Podrás restaurar cada uno por separado desde Notificaciones."
-                  : abonosDirigidos === 1
-                    ? "Si no lo eliminas, ese abono se queda y se seguirá descontando del saldo del cliente."
-                    : "Si no los eliminas, esos abonos se quedan y se seguirán descontando del saldo del cliente."}
-              </p>
-            </div>
-          ) : null}
+          <DirectedPaymentsQuestion
+            count={abonosDirigidos}
+            withWhat="el fiado"
+            checked={tambienAbonos}
+            onChange={setTambienAbonos}
+            disabled={borrando}
+          />
 
           <AlertDialogFooter>
             <AlertDialogCancel>Cancelar</AlertDialogCancel>

@@ -8,6 +8,7 @@ import type {
 } from "@/lib/analytics/events";
 import { revalidatePath } from "next/cache";
 import { createServiceClient } from "@/lib/supabase/service";
+import { eliminarVenta } from "@/app/(app)/ventas/actions";
 import { recalcularSelloDelPedido, ventaChocaConElPedido } from "@/lib/orders/monedas-pendientes";
 import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
@@ -157,7 +158,7 @@ export async function deleteMovement(
   // `confirmImport` and fixed both; this one was missed.
   const { data: movement, error: fetchError } = await supabase
     .from("movements")
-    .select("id, client_id, type, transaction_code, is_old_debt, clients!inner(owner_id)")
+    .select("id, client_id, type, transaction_code, is_old_debt, sale_id, paid_with_credit, clients!inner(owner_id)")
     .eq("id", movementId)
     .eq("clients.owner_id", ctx.ownerId)
     .is("deleted_at", null)
@@ -198,6 +199,25 @@ export async function deleteMovement(
     revalidatePath(`/clients/${movement.client_id}`);
     registrarBorrado(0);
     return { error: null };
+  }
+
+  // A FIADO BORN IN A SALE GOES WITH ITS SALE (owner's decision of 2026-12-19, written in
+  // `eliminarVenta`). The screen already calls that action; this is for the tab that was open
+  // before the deploy, which would go on leaving a sale nobody owes and nobody can undo.
+  //
+  // NOT A LAYAWAY'S DELIVERY, nor a sale already deleted: those keep the old path.
+  if (movement.type === "charge" && movement.sale_id) {
+    const { data: sale } = await supabase
+      .from("sales")
+      .select("layaway_id")
+      .eq("id", movement.sale_id)
+      .eq("owner_id", ctx.ownerId)
+      .is("deleted_at", null)
+      .maybeSingle();
+    if (sale && (!sale.layaway_id || movement.paid_with_credit === true)) {
+      const result = await eliminarVenta(movement.sale_id as string, { withPayments: opciones?.conAbonos });
+      return { error: result.ok ? null : result.error };
+    }
   }
 
   // A FIADO WITH A LIVE RETURN STAYS until the return goes. Deleting the sale
@@ -468,6 +488,28 @@ export async function restoreMovement(movementId: string): Promise<{ error: stri
     }
   }
 
+  // A SALE COMES BACK WHOLE: the other fiados of the same sale that went in the same act
+  // (2026-12-19). A sale in dollars and euros has one per book, and bringing back only the one of
+  // this notice would revive the sale with the other debt missing: goods handed over, nothing owed.
+  // Same instant and same sale is how `eliminarVenta` leaves them. A fiado that was deleted at some
+  // other moment keeps its own notice.
+  let siblings: string[] = [];
+  if (movement.type === "charge" && movement.sale_id) {
+    const { data: back, error: siblingsError } = await supabase
+      .from("movements")
+      .update({ deleted_at: null })
+      .eq("sale_id", movement.sale_id)
+      .eq("client_id", movement.client_id)
+      .eq("type", "charge")
+      .eq("deleted_at", movement.deleted_at as string)
+      .neq("id", movementId)
+      .select("id");
+    if (siblingsError) {
+      return rechazar("db_error", mensajeDeError("restaurar la venta", siblingsError, "restoreMovement"));
+    }
+    siblings = (back ?? []).map((b) => b.id as string);
+  }
+
   // UN REPARTO VUELVE ENTERO: las líneas de su código que se borraron en el
   // MISMO acto, reconocidas por compartir `deleted_at` (ver `deleteMovement`).
   // Una línea que se borró en otro momento —con su fiado, por ejemplo— no
@@ -505,7 +547,7 @@ export async function restoreMovement(movementId: string): Promise<{ error: stri
   await supabase
     .from("movement_deletions")
     .update({ restored_at: new Date().toISOString() })
-    .eq("movement_id", movementId)
+    .in("movement_id", [movementId, ...siblings])
     .is("restored_at", null);
 
   revalidatePath("/dashboard");
