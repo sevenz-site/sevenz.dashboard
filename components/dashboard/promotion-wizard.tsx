@@ -5,6 +5,7 @@ import { useMemo, useRef, useState, useTransition } from "react";
 import { forgivingFilter } from "@/lib/search/forgiving";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import { finishFlow } from "@/lib/navigation/finished-flows";
 import { toast } from "sonner";
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -262,6 +263,7 @@ export function PromotionWizard({ ownerId, today, country, initial, products, ca
         return;
       }
       toast.success(initial ? "Promoción guardada." : startsOn > today ? "Promoción programada." : "Promoción activada.");
+      finishFlow("promotion", `/productos/promociones/${r.id}`);
       router.push(`/productos/promociones/${r.id}`);
     });
   }

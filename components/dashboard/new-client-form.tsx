@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { track } from "@/lib/mixpanel";
 import { newFlowId } from "@/lib/analytics/flow-client";
 import { useRouter } from "next/navigation";
+import { finishFlow } from "@/lib/navigation/finished-flows";
 import Link from "next/link";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { StickyActions } from "@/components/dashboard/sticky-actions";
@@ -203,6 +204,7 @@ export function NewClientForm({
         }
         return;
       }
+      finishFlow("client");
       router.push(destino === "venta" ? `/ventas/nueva?cliente=${r.clientId}&desde=nuevo_cliente` : `/clients/${r.clientId}`);
     });
   }
