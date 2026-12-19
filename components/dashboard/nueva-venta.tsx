@@ -1789,7 +1789,7 @@ function PasoCarrito({
       <StickyActions>
         <div className="flex items-center gap-4">
           <ColumnaDeTotalDelPie
-            totales={totales.map((t) => ({ ...t, bolivares: bolivarsToday(t.amount, t.currency, rates) }))}
+            totales={totales.map((t) => ({ ...t, bolivares: bolivarsToday(t.amount, t.currency, rates, usdEur) }))}
           />
           <Button type="button" className="h-10 flex-1" onClick={onIrAPago}>
             <Banknote className="size-6" aria-hidden="true" />

@@ -1,5 +1,6 @@
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { conHoy, formatBs } from "@/lib/exchange-rate/format";
-import { DEFAULT_USD_EUR_DECIMALS } from "@/lib/money/decimals";
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { priceIn, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
 import { cn } from "@/lib/utils";
 
@@ -10,13 +11,15 @@ import { cn } from "@/lib/utils";
 
 /** What an amount is worth in bolívares at today's rate. Null where there is nothing to say: no
  *  rate (a Colombian business) or a figure that is not in dollars or euros. */
-export function bolivarsToday(amount: number, currency: PriceCurrency, rates: BolivarRates | null): number | null {
+export function bolivarsToday(
+  amount: number,
+  currency: PriceCurrency,
+  rates: BolivarRates | null,
+  usdEur: UsdEurDecimals,
+): number | null {
   if (!rates || (currency !== "USD" && currency !== "EUR")) return null;
   if (!((currency === "EUR" ? rates.eur : rates.usd) > 0)) return null;
-  // The decimals argument only rounds a figure in dollars or euros; this one is in bolívares, so
-  // its value changes nothing. The caller passes the amount AS SHOWN: a subtotal already rounded
-  // at the business's decimals, or «$0,38 · Bs. 352,79» would price two different sums.
-  return priceIn("VES", { amount, currency }, rates, DEFAULT_USD_EUR_DECIMALS).amount;
+  return priceIn("VES", { amount, currency }, rates, usdEur).amount;
 }
 
 export function BolivarEquivalent({
@@ -30,7 +33,8 @@ export function BolivarEquivalent({
   rates: BolivarRates | null;
   className?: string;
 }) {
-  const bs = amount != null && currency ? bolivarsToday(amount, currency, rates) : null;
+  const usdEur = useUsdEurDecimals();
+  const bs = amount != null && currency ? bolivarsToday(amount, currency, rates, usdEur) : null;
   return bs == null ? null : (
     <span className={cn("text-xs whitespace-nowrap text-muted-foreground tabular-nums", className)}>
       {conHoy(formatBs(bs))}

@@ -92,6 +92,8 @@ export function CurrencySheet({
                   </span>
                   <span className="flex shrink-0 flex-col items-end text-xs tabular-nums">
                     {formatComputedAmount(subtotal, currency, usdEur)}
+                    {/* Priced from the figure shown above it: rounded like it, or «$0,38» would sit over the
+                        bolívares of $0,375 and the cart would then say another amount. */}
                     <BolivarEquivalent amount={roundMoney(subtotal, currency, usdEur)} currency={currency} rates={rates} />
                   </span>
                 </button>

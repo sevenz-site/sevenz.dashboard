@@ -32,8 +32,8 @@ export function ColumnaDeTotalDelPie({
   dineroQueEntra?: boolean;
   className?: string;
 }) {
-  const variasMonedas = totales.length > 1;
   const usdEur = useUsdEurDecimals();
+  const variasMonedas = totales.length > 1;
   return (
     <div className={cn("flex min-w-0 flex-1 flex-col", className)}>
       <span className="text-sm font-medium text-muted-foreground">
