@@ -99,7 +99,9 @@ console.log(`\ndueño de prueba: ${EMAIL} (${ownerId.slice(0, 8)})\n`);
 // Fotografía de antes, para poder devolver dev como estaba.
 const antes = async () => {
   const c = await admin.from("clients").select("id").eq("owner_id", ownerId);
-  const m = await admin.from("movements").select("id, client_id");
+  // Only this owner's rows: the cleanup below deletes whatever is new here, and unscoped it
+  // deleted the movements another suite was writing at the same time (2026-12-19).
+  const m = await admin.from("movements").select("id, client_id, clients!inner(owner_id)").eq("clients.owner_id", ownerId);
   return {
     clientes: new Set((c.data ?? []).map((x) => x.id)),
     movimientos: new Set((m.data ?? []).map((x) => x.id)),
