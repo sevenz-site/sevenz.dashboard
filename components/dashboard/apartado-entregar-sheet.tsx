@@ -22,6 +22,8 @@
 //   · Frame 9's notice says «Las medias se entregan sin estar pagadas», agreeing with the noun;
 //     here it is «Esto se entrega sin estar pagado: Medias (3)», for the same reason.
 
+import { tidyMoney, moneyTolerance } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Check } from "lucide-react";
@@ -41,7 +43,6 @@ import {
 } from "@/components/dashboard/apartado-detalle";
 import { entregarApartado, type FiadoDeEntrega } from "@/app/(app)/apartados/actions";
 import { formatCantidad } from "@/lib/products/cantidad";
-import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { PLAZO_PAGO_OPTIONS } from "@/lib/types";
 
@@ -90,13 +91,14 @@ function Contenido({
   setPaso: (p: "elegir" | "fiado") => void;
   onListo: () => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   const [trabajando, startTransition] = useTransition();
   const abiertas = detalle.lines.filter((l) => !l.deliveredAt && !l.releasedAt);
   const heldDe = (c: PriceCurrency) => Math.max(detalle.book.find((b) => b.currency === c)?.held ?? 0, 0);
   // Half of the currency's smallest unit (owner's decision of 2026-12-17: 0.0005 for dollars and
   // euros, 0.005 for pesos), the tolerance of `deliver_layaway`.
-  const cubierta = (l: LineaDelApartado) => valorDeLinea(l) - heldDe(l.currency) <= moneyTolerance(l.currency);
+  const cubierta = (l: LineaDelApartado) => valorDeLinea(l, usdEur) - heldDe(l.currency) <= moneyTolerance(l.currency);
 
   const [marcadas, setMarcadas] = useState<string[]>(() => abiertas.filter(cubierta).map((l) => l.id));
   // The lines going in the fiado step: the ticked ones, or the one product of a secondary button.
@@ -111,10 +113,10 @@ function Contenido({
   // What the selected lines owe per currency, as `deliver_layaway` will compute it.
   function deudaPorMoneda(ids: string[]) {
     const valor = new Map<PriceCurrency, number>();
-    for (const l of abiertas.filter((x) => ids.includes(x.id))) valor.set(l.currency, roundMoney((valor.get(l.currency) ?? 0) + valorDeLinea(l), l.currency));
+    for (const l of abiertas.filter((x) => ids.includes(x.id))) valor.set(l.currency, tidyMoney((valor.get(l.currency) ?? 0) + valorDeLinea(l, usdEur), l.currency));
     return [...valor].map(([currency, v]) => {
       const cubre = Math.min(v, heldDe(currency));
-      return { currency, valor: v, cubre: roundMoney(cubre, currency), debe: roundMoney(v - cubre, currency) };
+      return { currency, valor: v, cubre: tidyMoney(cubre, currency), debe: tidyMoney(v - cubre, currency) };
     });
   }
 
@@ -160,15 +162,15 @@ function Contenido({
             return (
               <div key={d.currency} className="flex flex-col gap-5">
                 <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-700 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-400">
-                  Esto se entrega sin estar pagado: {etiqueta}. Lo que falta, {formatPriceAmount(d.debe, d.currency)}, pasa a ser un
+                  Esto se entrega sin estar pagado: {etiqueta}. Lo que falta, {formatPriceAmount(d.debe, d.currency, usdEur)}, pasa a ser un
                   fiado de {primerNombre(detalle.clientName)}: desde hoy te lo debe.
                 </div>
                 <div className="flex flex-col gap-3 rounded-[14px] border p-4">
                   <Fila rotulo="Entregas" valor={etiqueta} />
-                  <Fila rotulo="Abonado" valor={formatPriceAmount(d.cubre, d.currency)} verde />
+                  <Fila rotulo="Abonado" valor={formatPriceAmount(d.cubre, d.currency, usdEur)} verde />
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sm font-medium">Queda como fiado</span>
-                    <span className="text-base font-semibold tabular-nums">{formatPriceAmount(d.debe, d.currency)}</span>
+                    <span className="text-base font-semibold tabular-nums">{formatPriceAmount(d.debe, d.currency, usdEur)}</span>
                   </div>
                 </div>
                 <div className="flex flex-col gap-2">
@@ -253,7 +255,7 @@ function Contenido({
         const habilitada = ok && !detalle.paused;
         const marcada = elegidas.includes(l.id);
         const held = heldDe(l.currency);
-        const v = valorDeLinea(l);
+        const v = valorDeLinea(l, usdEur);
         return (
           <button
             key={l.id}
@@ -275,14 +277,14 @@ function Contenido({
               <span className="text-sm font-medium">{nombreDe(l)}</span>
               <span className="text-xs text-muted-foreground tabular-nums">
                 {ok
-                  ? `Cubierto: abonado ${formatPriceAmount(v, l.currency)} de ${formatPriceAmount(v, l.currency)}`
-                  : `Abonado ${formatPriceAmount(held, l.currency)} de ${formatPriceAmount(v, l.currency)}. Falta ${formatPriceAmount(
-                      roundMoney(v - held, l.currency),
-                      l.currency,
+                  ? `Cubierto: abonado ${formatPriceAmount(v, l.currency, usdEur)} de ${formatPriceAmount(v, l.currency, usdEur)}`
+                  : `Abonado ${formatPriceAmount(held, l.currency, usdEur)} de ${formatPriceAmount(v, l.currency, usdEur)}. Falta ${formatPriceAmount(
+                      tidyMoney(v - held, l.currency),
+                      l.currency, usdEur,
                     )}.`}
               </span>
             </span>
-            <span className="shrink-0 text-sm font-semibold tabular-nums">{formatPriceAmount(v, l.currency)}</span>
+            <span className="shrink-0 text-sm font-semibold tabular-nums">{formatPriceAmount(v, l.currency, usdEur)}</span>
           </button>
         );
       })}

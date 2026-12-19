@@ -1,3 +1,6 @@
+import { MoneyDecimalsProvider } from "@/components/money-decimals";
+import { asUsdEurDecimals, roundMoney, recordDecimals } from "@/lib/money/decimals";
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import Link from "next/link";
 import { CodigoDeTransaccion } from "@/components/dashboard/codigo-de-transaccion";
 import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
@@ -14,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { CatalogOrderTrace } from "@/components/dashboard/catalog-order-trace";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { FilaDeTotal } from "@/components/dashboard/fila-de-total";
+import { FilasDeGanancia } from "@/components/dashboard/filas-de-ganancia";
 import { Fila, Grupo, NOMBRE_DE_MONEDA, TARJETA } from "@/components/dashboard/detail-rows";
 import { ProductosDelMovimiento } from "@/components/dashboard/productos-del-movimiento";
 import { VentaAcciones } from "@/components/dashboard/venta-acciones";
@@ -88,7 +92,7 @@ export default async function VentaDeContadoPage({
   const { data: venta } = await supabase
     .from("sales")
     .select(
-      "id, owner_id, created_at, client_id, transaction_code, catalog_order_id, layaway_id, clients!inner(id, name, is_walk_in, document_id, document_type, whatsapp)",
+      "id, owner_id, created_at, client_id, transaction_code, catalog_order_id, layaway_id, usd_eur_decimals, clients!inner(id, name, is_walk_in, document_id, document_type, whatsapp)",
     )
     .eq("id", saleId)
     .maybeSingle();
@@ -104,14 +108,19 @@ export default async function VentaDeContadoPage({
   if (!venta || !cliente || venta.owner_id !== user.id) notFound();
   const volverA = backOf(transactionOriginFrom((await searchParams).volver), cliente);
 
-  const [lineas, { data: pagosCrudos }] = await Promise.all([
+  const [lineas, { data: pagosCrudos }, ajuste] = await Promise.all([
     // `conCosto` PORQUE ESTA ES LA CARA DEL DUEÑO. Ver `lineasDe`.
     lineasDe(supabase, saleId, moneda, { conCosto: true }),
     supabase
       .from("sale_payments")
       .select("amount, currency, entry_currency, entry_amount, rate_used, description, payment_method")
       .eq("sale_id", saleId),
+    ownerUsdEurDecimals(supabase, user.id),
   ]);
+  // THE DECIMALS THE SALE WAS MADE WITH, so its lines keep adding up to what was charged
+  // (`recordDecimals`). `hechoCon` goes to the returns, which the database works out with it.
+  const usdEur = recordDecimals(venta.usd_eur_decimals, ajuste, lineas);
+  const hechoCon = asUsdEurDecimals(venta.usd_eur_decimals);
 
   // NORMALISED: `sale_payments` spells the Colombian book 'COP' and `moneda` is
   // null for it. Compared raw, this screen answered 404 to every Colombian
@@ -167,7 +176,7 @@ export default async function VentaDeContadoPage({
   const resultado = await getOwnerRateContextResult(supabase, user.id, { refresh: "background" });
   const ledger: LedgerDisplay | null =
     resultado.kind === "ve" ? { rate: resultado.context.effectiveRate } : null;
-  const formatear = (n: number) => formatLedgerAmount(n, moneda, ledger).primary;
+  const formatear = (n: number) => formatLedgerAmount(n, moneda, ledger, usdEur).primary;
 
   // ── EL COSTO, LA GANANCIA Y LA FICHA DE CADA PRODUCTO ────────────────
   //
@@ -188,7 +197,7 @@ export default async function VentaDeContadoPage({
     saleId,
     moneda,
     ratesParaCosto,
-    umbralDeStock,
+    umbralDeStock, usdEur,
   );
   const numerosDeLinea = Object.fromEntries(
     Object.entries(ganancia.porLinea).map(([id, c]) => [
@@ -197,11 +206,15 @@ export default async function VentaDeContadoPage({
         costo:
           c.costoUnitario == null
             ? null
-            : formatLedgerAmount(c.costoUnitario, libroDeVenta(c.currency), ledger).primary,
+            : formatLedgerAmount(roundMoney(c.costoUnitario, libroDeVenta(c.currency), usdEur), libroDeVenta(c.currency), ledger, usdEur).primary,
+        // THE FIGURE GOES IN ABSOLUTE VALUE AND THE WORD CARRIES THE SIGN
+        // (`ProductosDelMovimiento` turns `esPerdida` into «Pérdida» in red).
+        // Owner's decision of 2026-12-17: *«deja la pérdida en rojo»*.
         ganancia:
           c.ganancia == null
             ? null
-            : formatLedgerAmount(c.ganancia, libroDeVenta(c.currency), ledger).primary,
+            : formatLedgerAmount(roundMoney(Math.abs(c.ganancia), libroDeVenta(c.currency), usdEur), libroDeVenta(c.currency), ledger, usdEur).primary,
+        esPerdida: c.ganancia != null && c.ganancia < 0,
         costoDeHoy: c.costoDeHoy,
       },
     ]),
@@ -278,11 +291,11 @@ export default async function VentaDeContadoPage({
   const loQueSeLleva = [
     ...[...porMoneda].map(
       ([c, total]) =>
-        `Cobro de contado de ${formatLedgerAmount(total, (c || null) as LedgerCurrency | null, ledger).primary}`,
+        `Cobro de contado de ${formatLedgerAmount(total, (c || null) as LedgerCurrency | null, ledger, usdEur).primary}`,
     ),
     ...(fiados ?? []).map(
       (f) =>
-        `Fiado de ${formatLedgerAmount(Number(f.amount), (f.currency ?? null) as LedgerCurrency | null, ledger).primary}`,
+        `Fiado de ${formatLedgerAmount(Number(f.amount), (f.currency ?? null) as LedgerCurrency | null, ledger, usdEur).primary}`,
     ),
   ];
 
@@ -372,6 +385,7 @@ export default async function VentaDeContadoPage({
           </Grupo>
 
           {lineas.length > 0 ? (
+            <MoneyDecimalsProvider value={usdEur} madeWith={hechoCon}>
             <ProductosDelMovimiento
               productos={lineas}
               formatearMonto={formatear}
@@ -379,6 +393,7 @@ export default async function VentaDeContadoPage({
               numeros={numerosDeLinea}
               fichas={ganancia.fichas}
             />
+            </MoneyDecimalsProvider>
           ) : null}
 
           {/* ── «PAGÓ», UNA SOLA FILA — frame `1580:11620` ──────────────
@@ -414,6 +429,18 @@ export default async function VentaDeContadoPage({
               </span>
             </Fila>
           </div>
+
+          {/* THE SALE'S PROFIT SITS RIGHT ABOVE «Total», the owner's choice of
+              2026-12-17 between the two placements he was shown: *«B Ganancia
+              abajo»*. It is the order the fiado frame (`2627:33490`) already
+              draws, so the two transaction screens read the same way.
+
+              The drawing lives in `FilasDeGanancia`, not here: it is a value
+              that shows on more than one screen (`CLAUDE.md`, «Un valor visual
+              que sale en más de una pantalla NACE en un componente»), and
+              writing it inline inside `DetalleDeTransaccion` is exactly what
+              left this screen without it. */}
+          <FilasDeGanancia totales={ganancia.totales} ledger={ledger} usdEur={usdEur} />
 
           {/* «Total» Y NO «Total por cobrar»: aquí no queda nada por cobrar.
               Es la diferencia que el frame `1487:9972` marca contra el del

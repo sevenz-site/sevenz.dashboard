@@ -28,7 +28,7 @@
 // and the discount holds. It is refused (`creditLeavesNothing`): a discount for fiado has to
 // leave something owed. The frames never drew it: the rule and its wording are ours, confirmed by the owner on 2026-11-28 («Sí, las 4»).
 
-import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
+import { roundMoney, moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
 
 export type PromotionChannels = {
   catalogCash: boolean;
@@ -166,7 +166,7 @@ export function onlyModeNote(mode: "cash" | "credit", percents: readonly number[
 // decision of 2026-12-17). `currency` is optional only so a caller not yet threading it keeps
 // the old two-decimal behaviour instead of failing to compile; every caller that knows the
 // currency should pass it.
-const roundIn = (n: number, currency?: string | null) => roundMoney(n, currency);
+const roundIn = (n: number, usdEur: UsdEurDecimals, currency?: string | null) => roundMoney(n, currency, usdEur);
 
 /** A line as the channel decision sees it: its discounted price, its list price, where it holds. */
 export type ChannelLine = {
@@ -187,6 +187,7 @@ export function lineUnitPrice(l: ChannelLine, mode: PaymentMode): number {
 /** One currency's total if it is paid de contado, and if it is left a fiado. */
 export function totalsByMode(
   lines: readonly ChannelLine[],
+  usdEur: UsdEurDecimals,
   currency?: string | null,
 ): { cash: number; credit: number } {
   let cash = 0;
@@ -195,7 +196,7 @@ export function totalsByMode(
     cash += l.quantity * lineUnitPrice(l, "cash");
     credit += l.quantity * lineUnitPrice(l, "credit");
   }
-  return { cash: roundIn(cash, currency), credit: roundIn(credit, currency) };
+  return { cash: roundIn(cash, usdEur, currency), credit: roundIn(credit, usdEur, currency) };
 }
 
 // Half a unit of the currency (was a flat 0.005, half a cent). With dollars at three decimals
@@ -210,8 +211,7 @@ export function modeOf(paidToday: number, cashTotal: number, currency?: string |
 /** A fiado whose discounted total is fully paid today: see the header. */
 export function creditLeavesNothing(
   paidToday: number,
-  totals: { cash: number; credit: number },
-  currency?: string | null,
+  totals: { cash: number; credit: number }, currency?: string | null,
 ): boolean {
   return (
     modeOf(paidToday, totals.cash, currency) === "credit" &&

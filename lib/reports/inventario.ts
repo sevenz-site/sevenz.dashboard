@@ -1,7 +1,7 @@
+import { roundMoney, type UsdEurDecimals } from "@/lib/money/decimals";
 import { cargarDevoluciones, lineasDevueltas, rankingDeDevueltos } from "@/lib/reports/devoluciones";
 import type { createClient } from "@/lib/supabase/server";
 import { readAllByIds, readAllPages } from "@/lib/supabase/read-all";
-import { roundMoney } from "@/lib/money/decimals";
 import type { Rango } from "@/lib/reports/rango";
 import type { BolivarRates, CostCurrency, PriceCurrency } from "@/lib/products/price";
 import { margenesPorMoneda, type MargenDeMoneda } from "@/lib/products/margin-price";
@@ -432,7 +432,7 @@ export async function cargarInventario({
    * ganancia de las líneas cruzadas queda en `null` y se dibuja «—».
    */
   rates: BolivarRates | null;
-}): Promise<Inventario> {
+}, usdEur: UsdEurDecimals): Promise<Inventario> {
   // EL FILTRO SE APLICA A LA CONSULTA, no al pintar: así todo lo que se
   // deriva de `productos` --los tres cubos, el capital, el margen, las
   // listas-- queda acotado sin un `if` repartido por la función.
@@ -587,7 +587,7 @@ export async function cargarInventario({
       // they did not match: three euro rows read €21,87 + €6,30 + €3,53 =
       // €31,70 under a card that said €31,69 (measured in dev that day). A
       // kilo-priced product (1,25 kg × $1,15) does the same to the capital.
-      const monto = costo != null ? { currency: clave, amount: centavos(costo * cantidad, clave) } : null;
+      const monto = costo != null ? { currency: clave, amount: centavos(costo * cantidad, clave, usdEur) } : null;
       if (monto) {
         capitalPorMoneda[clave] = (capitalPorMoneda[clave] ?? 0) + monto.amount;
         if (cantidad <= umbral) {
@@ -598,7 +598,7 @@ export async function cargarInventario({
       const margenPct = p.margin_retail_pct == null ? null : Number(p.margin_retail_pct);
       const ganancia =
         monto != null && margenPct != null
-          ? { currency: monto.currency, amount: centavos((monto.amount * margenPct) / 100, monto.currency) }
+          ? { currency: monto.currency, amount: centavos((monto.amount * margenPct) / 100, monto.currency, usdEur) }
           : null;
       if (ganancia) gananciaEstimada[ganancia.currency] = (gananciaEstimada[ganancia.currency] ?? 0) + ganancia.amount;
       if (monto && margenPct == null) sinMargenPorMoneda[clave] = (sinMargenPorMoneda[clave] ?? 0) + 1;
@@ -858,7 +858,7 @@ export async function cargarInventario({
       },
     ]),
   );
-  const cuentas = cuentasPorProducto(vendidas, costos, rates);
+  const cuentas = cuentasPorProducto(vendidas, costos, rates, usdEur);
 
   const comoFila = (p: Record<string, unknown>): ProductoDeHoja => {
     const c = cuentas.get(p.id as string);
@@ -974,8 +974,8 @@ function monedasConocidasPrimero(ds: Dinero[]): Dinero[] {
  * three decimals for USD and EUR, two for pesos and a free-text currency, four for bolívares
  * (owner's decision of 2026-12-17; it was a flat cent). The name is the old one.
  */
-function centavos(n: number, currency: string): number {
-  return roundMoney(n, currency);
+function centavos(n: number, currency: string, usdEur: UsdEurDecimals): number {
+  return roundMoney(n, currency, usdEur);
 }
 
 /**

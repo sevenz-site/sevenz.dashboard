@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useMemo, useState } from "react";
 import { useHojaDesdeLaUrl } from "@/components/dashboard/use-hoja-desde-la-url";
 import { track } from "@/lib/mixpanel";
@@ -315,7 +316,8 @@ function TarjetaDinero({
 // A FREE-TEXT CURRENCY («230,00 pesos argentinos») keeps 24px and wraps between
 // words instead: shrinking 25 characters into 117px would leave it unreadable.
 function Importe({ d, grande = false }: { d: Dinero; grande?: boolean }) {
-  const texto = formatDinero(d);
+  const usdEur = useUsdEurDecimals();
+  const texto = formatDinero(d, usdEur);
   const conocida = esMonedaConocida(d.currency);
   const ajusta = grande && conocida;
   return (
@@ -388,6 +390,7 @@ function LineaEnBs({
 // No cost -> it says so and that it does not add up, instead of «$0,00», which
 // would claim the stock is worth nothing (owner's choice of the same day).
 function LineasDeInventario({ d }: { d: DineroDeProducto }) {
+  const usdEur = useUsdEurDecimals();
   const unidades = `${formatCantidad(d.cantidad)}${d.unidad ? ` ${d.unidad}` : ""}`;
   if (!d.monto || !d.costoUnitario) {
     return (
@@ -403,12 +406,12 @@ function LineasDeInventario({ d }: { d: DineroDeProducto }) {
           <CurrencyFlagIcon currency={d.monto.currency} className="mt-px size-3.5 shrink-0" />
         ) : null}
         <span className="min-w-0">
-          {unidades} × {formatDinero(d.costoUnitario)} = {formatDinero(d.monto)}
+          {unidades} × {formatDinero(d.costoUnitario, usdEur)} = {formatDinero(d.monto, usdEur)}
         </span>
       </span>
       <span className="text-xs text-muted-foreground tabular-nums">
         {d.ganancia && d.margenPct != null
-          ? `Ganancia estimada: ${formatDinero(d.ganancia)} (${d.margenPct.toLocaleString("es-VE", { maximumFractionDigits: 1 })}%)`
+          ? `Ganancia estimada: ${formatDinero(d.ganancia, usdEur)} (${d.margenPct.toLocaleString("es-VE", { maximumFractionDigits: 1 })}%)`
           : "Ganancia estimada: — · sin margen anotado"}
       </span>
     </>
@@ -425,6 +428,7 @@ function FilaDeProducto({
   /** `owners.low_stock_threshold`: what «running low» means for this shop. */
   umbral: number;
 }) {
+  const usdEur = useUsdEurDecimals();
   const foto = p.fotoPath || null;
   // LOS ESTADOS SE DECIDEN EN `StockBadge` desde el 2026-10-29, y con ellos se
   // fue de aquí la razón que los separaba — que sigue siendo cierta y está
@@ -463,7 +467,7 @@ function FilaDeProducto({
             {esMonedaConocida(p.ganancia.currency) ? (
               <CurrencyFlagIcon currency={p.ganancia.currency} className="size-3.5 shrink-0" />
             ) : null}
-            <span className="truncate">{formatDinero(p.ganancia)} de ganancia</span>
+            <span className="truncate">{formatDinero(p.ganancia, usdEur)} de ganancia</span>
           </span>
         ) : (
           // SE DICE POR QUÉ NO HAY CIFRA, y no se deja la línea en blanco ni

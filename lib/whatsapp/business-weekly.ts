@@ -1,3 +1,5 @@
+import { usdEurDecimalsByOwner } from "@/lib/money/owner-decimals";
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import "server-only";
 import { createServiceClient } from "@/lib/supabase/service";
 import { ownersPendingDeletion } from "@/lib/account-deletion";
@@ -113,15 +115,17 @@ async function runBatch(
 
   // What THIS run sent to each number. The database count was read once, before the loop.
   const sentByPhone = new Map<string, number>();
+  const decimalsOf = await usdEurDecimalsByOwner(createServiceClient());
 
   for (const t of targets) {
+    const usdEur = decimalsOf(t.owner_id);
     const sentOnPhone = sentByPhone.get(t.whatsapp) ?? 0;
     const plan: Plan =
       day === "monday" && nudged.has(t.owner_id)
         ? { skip: "cita_usada" }
         : day === "monday"
-          ? mondayPlan(t, sentOnPhone)
-          : thursdayPlan(t, sentOnPhone);
+          ? mondayPlan(t, usdEur, sentOnPhone)
+          : thursdayPlan(t, usdEur, sentOnPhone);
     if ("skip" in plan) {
       // Only these two mean «this Monday has nothing to say». Every other skip is a slot
       // already used, a phone at its cap or a paused account, and none of those is free.
@@ -129,7 +133,7 @@ async function runBatch(
         quietMondays?.add(t.owner_id);
       }
       result.saltados[plan.skip] = (result.saltados[plan.skip] ?? 0) + 1;
-      if (day === "thursday") await sendMonthlyClose(t, plan, closesSent, periodo, now, sentByPhone, result);
+      if (day === "thursday") await sendMonthlyClose(t, plan, closesSent, periodo, now, sentByPhone, result, usdEur);
       continue;
     }
 
@@ -159,7 +163,7 @@ async function runBatch(
     } else {
       result.fallidos += 1;
     }
-    if (day === "thursday") await sendMonthlyClose(t, plan, closesSent, periodo, now, sentByPhone, result);
+    if (day === "thursday") await sendMonthlyClose(t, plan, closesSent, periodo, now, sentByPhone, result, usdEur);
   }
 
   return result;
@@ -206,14 +210,14 @@ async function sendMonthlyClose(
   periodo: string,
   now: Date,
   sentByPhone: Map<string, number>,
-  result: WeeklyBatchResult,
+  result: WeeklyBatchResult, usdEur: UsdEurDecimals,
 ): Promise<void> {
   const th = juevesDeLaSemana(now, t.country);
   const alreadySent = closesSent.has(t.owner_id);
   let cierre: CierreDelMes | null = null;
   if (!t.paused && !t.is_test && th.day <= 14 && !alreadySent) {
     try {
-      cierre = await cargarCierreDelMesServidor(createServiceClient(), t.owner_id, t.country, mesAnteriorA(th.year, th.month, t.country));
+      cierre = await cargarCierreDelMesServidor(createServiceClient(), t.owner_id, t.country, mesAnteriorA(th.year, th.month, t.country), usdEur);
     } catch (e) {
       console.error(`[cierre_mensual] ${t.owner_id}:`, e instanceof Error ? e.message : e);
       result.cierreSaltados.error_lectura = (result.cierreSaltados.error_lectura ?? 0) + 1;
@@ -222,7 +226,7 @@ async function sendMonthlyClose(
   }
 
   const sentOnPhone = sentByPhone.get(t.whatsapp) ?? 0;
-  const plan = monthlyClosePlan(t, thursday, { thursdayDay: th.day, alreadySent, cierre }, sentOnPhone);
+  const plan = monthlyClosePlan(t, thursday, { thursdayDay: th.day, alreadySent, cierre }, usdEur, sentOnPhone);
   if ("skip" in plan) {
     result.cierreSaltados[plan.skip] = (result.cierreSaltados[plan.skip] ?? 0) + 1;
     return;

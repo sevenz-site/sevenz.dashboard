@@ -15,6 +15,8 @@
 //   · The «Abonar» button is disabled while the amount is over (frame 7 draws it normal; the
 //     server would refuse it anyway, and a live button that only errors reads as broken).
 
+import { moneyDecimals, roundMoney, moneyTolerance, moneyUnit, widenDecimals, convertedMoney } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronDown, X } from "lucide-react";
@@ -45,7 +47,6 @@ import { layawayWords } from "@/lib/layaways/naming";
 import { percentLabel } from "@/lib/layaways/percent";
 import type { PaymentMethod } from "@/lib/payments/methods";
 import { FALTA_METODO, mostrarCampoDeMetodo } from "@/lib/payments/required-method";
-import { moneyTolerance, moneyUnit, roundMoney, moneyDecimals } from "@/lib/money/decimals";
 import { formatAmountForInput, formatPriceAmount, parseMoneyInput, type PriceCurrency } from "@/lib/products/price";
 
 const nombre = (c: PriceCurrency) => NOMBRE[c] ?? c;
@@ -72,6 +73,7 @@ export function AbonarApartadoSheet({
 }
 
 function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: () => void }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   const words = layawayWords(detalle.country);
   const [trabajando, startTransition] = useTransition();
@@ -90,12 +92,12 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
   // 2026-10-18, and what frame 6 draws.
   const [enBs, setEnBs] = useState(hayBolivares && tasaDe(monedas[0] ?? "USD") != null);
   const [monto, setMonto] = useState("");
-  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
-  // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
+  // The cap follows the currency being typed: the business's two or three decimals in dollars and
+  // euros (three if what is left has one), four in bolívares, two in pesos.
   const { ref, onChange } = useGroupedAmount(
     monto,
     setMonto,
-    moneyDecimals(enBs && tasaDe(destino) != null ? "VES" : destino),
+    moneyDecimals(enBs && tasaDe(destino) != null ? "VES" : destino, widenDecimals(usdEur, [faltaEn(destino)])),
   );
   const [usarPrevista, setUsarPrevista] = useState(false);
   const [metodo, setMetodo] = useState<PaymentMethod | null>(null);
@@ -116,10 +118,10 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
   const convertido = usaBs && tasa ? tecleado / tasa : tecleado;
   // Within one cent of what is left, it IS what is left: the same rule as the server action, so
   // the shopkeeper's exact bolívares are not refused for a cent of conversion. «One cent» is one
-  // unit of the book's currency since 2026-12-17: $0,001 for dollars and euros, 0,01 for pesos.
-  const abono = convertido - falta > 0 && convertido - falta <= moneyUnit(destino) ? falta : roundMoney(convertido, destino);
+  // unit of the decimals the business chose.
+  const abono = convertido - falta > 0 && convertido - falta <= moneyUnit(destino, usdEur) ? falta : convertedMoney(convertido, falta, destino, usdEur);
   const deMas = abono - falta > moneyTolerance(destino);
-  const faltaBsHoy = tasaDe(destino) ? formatBsHoy(roundMoney(falta * (tasaDe(destino) as number), "VES")) : null;
+  const faltaBsHoy = tasaDe(destino) ? formatBsHoy(roundMoney(falta * (tasaDe(destino) as number), "VES", usdEur)) : null;
 
   function cambiarMoneda(c: PriceCurrency) {
     setDestino(c);
@@ -170,7 +172,7 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
           <span key={b.currency} className="flex items-center gap-2">
             <CurrencyFlagIcon currency={b.currency as PriceCurrency} className="size-4 shrink-0" />
             <span className="text-base font-semibold tabular-nums">
-              {formatPriceAmount(Math.max(b.remaining, 0), b.currency as PriceCurrency)}
+              {formatPriceAmount(Math.max(b.remaining, 0), b.currency as PriceCurrency, usdEur)}
             </span>
           </span>
         ))}
@@ -236,9 +238,9 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
                         // Re-expressed, as in the sale's sheet: the figure keeps its value.
                         const n = parseMoneyInput(monto);
                         const t = tasaDe(destino);
-                        // Written with the target currency's decimals: three in dollars and euros since 2026-12-17.
+                        // Written with the target currency's decimals: the business's two or three in dollars and euros.
                         if (n != null && n > 0 && t)
-                          setMonto(formatAmountForInput(bs ? n * t : n / t, { miles: true, maxDecimales: moneyDecimals(bs ? "VES" : destino) }));
+                          setMonto(formatAmountForInput(bs ? n * t : n / t, { miles: true, maxDecimales: moneyDecimals(bs ? "VES" : destino, usdEur) }));
                         setEnBs(bs);
                       }}
                     >
@@ -252,12 +254,12 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
           </div>
           {deMas ? (
             <p className="text-xs text-destructive">
-              Al {words.lower} le faltan {formatPriceAmount(falta, destino)} en {nombre(destino).toLowerCase()}
+              Al {words.lower} le faltan {formatPriceAmount(falta, destino, usdEur)} en {nombre(destino).toLowerCase()}
               {faltaBsHoy ? ` (${faltaBsHoy})` : ""}. Escribe esa cantidad o menos.
             </p>
           ) : (
             <p className="text-xs text-muted-foreground">
-              Falta {formatPriceAmount(falta, destino)} en {nombre(destino).toLowerCase()}
+              Falta {formatPriceAmount(falta, destino, usdEur)} en {nombre(destino).toLowerCase()}
               {faltaBsHoy ? `: ${faltaBsHoy}` : ""}.
             </p>
           )}
@@ -275,7 +277,7 @@ function Contenido({ detalle, onListo }: { detalle: DetalleDeApartado; onListo: 
             <span className="flex flex-col gap-0.5">
               <span className="text-xs font-medium">Equivalencia</span>
               <span className={`text-xl font-semibold tabular-nums ${deMas ? "text-destructive" : "text-money-in"}`}>
-                {formatPriceAmount(abono, destino)}
+                {formatPriceAmount(abono, destino, usdEur)}
               </span>
             </span>
             <span className="flex shrink-0 items-center gap-1 text-xs">

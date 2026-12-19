@@ -22,7 +22,11 @@ await shot(S, 14, "Agregar producto", { crop: 0 });
 await shot(S, 6, "Confirmar y continuar", { crop: 0 });
 await click("Confirmar y continuar", { wait: 500 });
 await waitFor("location.pathname.includes('/pago')"); await sleep(3000);
+// v0.20.0: as in a sale, none of «De contado», «Fiado o crédito», «Apartado» starts chosen and
+// one is required. The picture shows them as the step opens; then «De contado» is chosen.
 await shot(S, 7, "De contado");
+await click("De contado", { wait: 1200 });
+await waitFor("!!document.getElementById('pago-metodo-USD')");
 // v0.10.0 (migration 214): «Método de pago», as in a sale.
 await shot(S, 8, "js:document.getElementById('pago-metodo-USD').parentElement", { pad: 6 });
 // v0.14.0: the method opens empty and is required, so one is chosen before «Pagar».

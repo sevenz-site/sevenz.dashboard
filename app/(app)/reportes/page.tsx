@@ -1,3 +1,4 @@
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { getCurrentUser, getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
 import { readAllPages } from "@/lib/supabase/read-all";
 import { OwnerUnavailableDialog } from "@/components/owner-unavailable-dialog";
@@ -130,6 +131,7 @@ export default async function ReportesPage({
   // mal, y un informe no vale una pantalla caída.
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
+  const usdEur = await ownerUsdEurDecimals(supabase, user!.id);
 
   // THE FIRST MOVEMENT OR SALE, read before the range: with no date chosen the
   // range runs from it (owner's decision of 2026-12-08, `lib/reports/rango.ts`).
@@ -257,7 +259,7 @@ export default async function ReportesPage({
           rango,
           rates,
           productId: producto ?? null,
-        })
+        }, usdEur)
       : null;
 
   // «Cierre del día» and «Cierre de …», at the top of Facturación since the owner's request of
@@ -307,9 +309,9 @@ export default async function ReportesPage({
     primerMovimiento,
   ] = conCierres
     ? await Promise.all([
-        cargarCierreDelMes(supabase, user!.id, ownerCountry, mesDelCierre).catch(fallaDelCierre("cierre del mes")),
-        cargarCierreDelDia(supabase, user!.id, ownerCountry, hoy).catch(fallaDelCierre("cierre del día")),
-        cargarVentasDelDia(supabase, user!.id, ownerCountry, hoy).catch(fallaDelCierre("ventas del día")),
+        cargarCierreDelMes(supabase, user!.id, ownerCountry, mesDelCierre, usdEur).catch(fallaDelCierre("cierre del mes")),
+        cargarCierreDelDia(supabase, user!.id, ownerCountry, hoy, usdEur).catch(fallaDelCierre("cierre del día")),
+        cargarVentasDelDia(supabase, user!.id, ownerCountry, hoy, usdEur).catch(fallaDelCierre("ventas del día")),
         desgloseDe(mesDelCierre.desdeUtc, mesDelCierre.hastaExclusivoUtc).catch(fallaDelCierre("desglose del mes")),
         desgloseDe(hoy.desdeUtc, hoy.hastaExclusivoUtc).catch(fallaDelCierre("desglose del día")),
         // The loader only reads the span's bounds; the month fields are filled so the type holds.
@@ -319,7 +321,7 @@ export default async function ReportesPage({
           monthName: "",
           desdeUtc: semana.desdeUtc,
           hastaExclusivoUtc: semana.hastaExclusivoUtc,
-        }).catch(fallaDelCierre("cierre de la semana")),
+        }, usdEur).catch(fallaDelCierre("cierre de la semana")),
         desgloseDe(semana.desdeUtc, semana.hastaExclusivoUtc).catch(fallaDelCierre("desglose de la semana")),
         // Read once at the top, for the range. A failure (null) only shortens the selector.
         Promise.resolve(primerInstante),
@@ -331,7 +333,7 @@ export default async function ReportesPage({
   // Facturación block but the two closes. A failed read costs the block, never the tab.
   const abonosAApartados =
     apartado === "facturacion"
-      ? await cargarAbonosAApartados({ supabase, ownerId: user!.id, rango, clientId: selected?.id ?? null })
+      ? await cargarAbonosAApartados({ usdEur, supabase, ownerId: user!.id, rango, clientId: selected?.id ?? null })
           .then((r) => (r.hayApartados ? r.porLibro : null))
           .catch((e: unknown) => {
             console.error("[reportes] abonos a apartados:", e instanceof Error ? e.message : e);
@@ -349,7 +351,7 @@ export default async function ReportesPage({
   // mismo rango, así que la segunda sale de la caché de `fetch` de Next.
   const proveedoresTodos =
     apartado === "proveedores"
-      ? await cargarProveedores({ supabase, ownerId: user!.id, rango, rates })
+      ? await cargarProveedores({ supabase, ownerId: user!.id, rango, rates }, usdEur)
       : null;
 
   // EL UMBRAL, SOLO PARA PROVEEDORES. Inventario ya trae el suyo dentro de

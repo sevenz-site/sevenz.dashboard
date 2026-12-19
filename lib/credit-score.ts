@@ -1,3 +1,4 @@
+import { tidyMoney } from "@/lib/money/decimals";
 import {
   getClientStatus,
   CLIENT_STATUS_LABEL,
@@ -5,7 +6,6 @@ import {
   type LedgerCurrency,
   type Movement,
 } from "@/lib/types";
-import { roundMoney } from "@/lib/money/decimals";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -76,7 +76,7 @@ export type ChargeLedgerEntry = {
 // At the ledger currency's precision, as the database stores it: three decimals in dollars and
 // euros since the owner's decision of 2026-12-17, two in pesos (`currency` null). Each walk below
 // stays inside one ledger, so the currency of the row at hand is the ledger's.
-const roundIn = (n: number, currency: string | null) => roundMoney(n, currency);
+const roundIn = (n: number, currency: string | null) => tidyMoney(n, currency);
 
 // One ledger per currency, with NULL as a ledger of its own.
 //

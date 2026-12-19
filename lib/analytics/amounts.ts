@@ -1,5 +1,5 @@
+import { tidyMoney, moneyTolerance } from "@/lib/money/decimals";
 import type { EntryPoint, FlowContext, Money, PaymentForm } from "./events";
-import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 
 // The pure half of the transaction events: no database, no request, so
 // `qa/eventos-montos.mjs` can run every case without a server.
@@ -29,8 +29,8 @@ export function moneyProps<P extends string>(
   };
   for (const [currency, amount] of amounts) {
     const key = `${prefix}_${currencyKey(currency)}`;
-    // At the currency's precision (three decimals in dollars and euros, 2026-12-17).
-    out[key] = roundMoney((out[key] ?? 0) + amount, currency ?? null);
+    // At the currency's precision (the business's two or three decimals in dollars and euros).
+    out[key] = tidyMoney((out[key] ?? 0) + amount, currency ?? null);
   }
   return out as Money<P>;
 }

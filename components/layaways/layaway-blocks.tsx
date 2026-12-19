@@ -12,6 +12,7 @@
 // WHERE THE TWO FACES DIFFER, it is a `voz` prop: the owner reads «A sus fiados», the customer
 // «A tus fiados». Nothing else changes between them.
 
+import { roundMoney, moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { ChipConTono } from "@/components/dashboard/chip-de-estado";
@@ -26,7 +27,6 @@ import type { InstallmentRowStatus } from "@/lib/layaways/installment-status";
 import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import { percentLabel, retainedPercentLabel } from "@/lib/layaways/percent";
 import { joinWithY } from "@/lib/layaways/retention-phrase";
-import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { dayLabel } from "@/lib/promotions/rules";
@@ -108,10 +108,13 @@ const TARJETA_DEL_APARTADO = "flex flex-col gap-2.5 rounded-[14px] border p-4";
 
 /** «Productos en Dólares» and its lines, with the chip of what happened to each one. */
 export function ProductosDeLaMoneda({
+  usdEur,
   currency,
   lines,
   country,
 }: {
+  /** Decimals for dollars and euros: the sale's, the layaway's or the business's own. */
+  usdEur: UsdEurDecimals;
   currency: PriceCurrency;
   lines: {
     id: string;
@@ -145,7 +148,7 @@ export function ProductosDeLaMoneda({
           <div className={`flex min-w-0 flex-1 flex-col gap-1 ${l.photoPath !== undefined ? "pl-1" : ""}`}>
             <span className="text-sm font-medium">{l.name}</span>
             <span className="text-xs text-muted-foreground tabular-nums">
-              {formatCantidad(l.quantity)} × {formatPriceAmount(l.unitPrice, c)}
+              {formatCantidad(l.quantity)} × {formatPriceAmount(l.unitPrice, c, usdEur)}
               {l.tier === "wholesale" ? " · al mayor" : l.tier === "retail" ? " · al detal" : ""}
             </span>
           </div>
@@ -154,8 +157,8 @@ export function ProductosDeLaMoneda({
                 sealed in the line, never today's. */}
             <span className="flex flex-wrap items-center justify-end gap-1">
               {l.promoPercent ? <PromoChip percent={l.promoPercent} /> : null}
-              <PromoPrice before={l.listPrice != null ? formatPriceAmount(roundMoney(l.quantity * l.listPrice, c), c) : null}>
-                <span className="text-sm font-semibold tabular-nums">{formatPriceAmount(roundMoney(l.quantity * l.unitPrice, c), c)}</span>
+              <PromoPrice before={l.listPrice != null ? formatPriceAmount(roundMoney(l.quantity * l.listPrice, c, usdEur), c, usdEur) : null}>
+                <span className="text-sm font-semibold tabular-nums">{formatPriceAmount(roundMoney(l.quantity * l.unitPrice, c, usdEur), c, usdEur)}</span>
               </PromoPrice>
             </span>
             {l.deliveredAt ? (
@@ -172,9 +175,9 @@ export function ProductosDeLaMoneda({
   );
 }
 
-export function TarjetaDePagos({ fila }: { fila: LayawayBookRow }) {
+export function TarjetaDePagos({ usdEur, fila }: { usdEur: UsdEurDecimals; fila: LayawayBookRow }) {
   const c = fila.currency as PriceCurrency;
-  const f = (n: number) => formatPriceAmount(n, c);
+  const f = (n: number) => formatPriceAmount(n, c, usdEur);
   return (
     <div className="flex flex-col gap-2.5 rounded-[14px] border p-4">
       <TituloDeTarjeta currency={c} />
@@ -196,12 +199,15 @@ export function TarjetaDePagos({ fila }: { fila: LayawayBookRow }) {
 
 // Frame 21: «Qué pasó con lo abonado», one card per currency that held money when cancelled.
 export function QuePasoConLoAbonado({
+  usdEur,
   cancellations,
   retentions,
   totalDe,
   sinEntregarDe,
   voz,
 }: {
+  /** Decimals for dollars and euros: the sale's, the layaway's or the business's own. */
+  usdEur: UsdEurDecimals;
   cancellations: {
     currency: PriceCurrency;
     held: number;
@@ -228,7 +234,7 @@ export function QuePasoConLoAbonado({
       <h2 className="text-base font-semibold">Qué pasó con lo abonado</h2>
       {filas.map((x) => {
         // «Devuelto» and «Retenido» are exact (owner's decision of 2026-12-10): $1,305 and $0,145.
-        const f = (n: number) => formatExactAmount(n, x.currency);
+        const f = (n: number) => formatExactAmount(n, x.currency, usdEur);
         const t = totalDe(x.currency);
         return (
           <div key={x.currency} className="flex flex-col gap-2.5 rounded-[14px] border p-4">
@@ -306,11 +312,11 @@ export function FilaMovimiento({
 // «Mostrar lo que queda de la cuota». A paid row keeps its whole amount next to «Pagado». The
 // «de …» line is not in frames 3, 18 or 19, which only draw untouched installments. Shared by
 // «Próximas cuotas» on both faces and by the deadline sheet's preview, so the three agree.
-export function MontoDeCuota({ parts }: { parts: { currency: string; amount: number; missing: number }[] }) {
-  const entero = joinWithY(parts.map((p) => formatPriceAmount(p.amount, p.currency as PriceCurrency)));
+export function MontoDeCuota({ usdEur, parts }: { usdEur: UsdEurDecimals; parts: { currency: string; amount: number; missing: number }[] }) {
+  const entero = joinWithY(parts.map((p) => formatPriceAmount(p.amount, p.currency as PriceCurrency, usdEur)));
   const pendientes = parts.filter((p) => p.missing > moneyTolerance(p.currency));
   if (pendientes.length === 0) return <>{entero}</>;
-  const queda = joinWithY(pendientes.map((p) => formatPriceAmount(p.missing, p.currency as PriceCurrency)));
+  const queda = joinWithY(pendientes.map((p) => formatPriceAmount(p.missing, p.currency as PriceCurrency, usdEur)));
   if (queda === entero) return <>{entero}</>;
   return (
     <span className="flex flex-col">
@@ -321,13 +327,13 @@ export function MontoDeCuota({ parts }: { parts: { currency: string; amount: num
 }
 
 // What is left of a row, for one-line places such as «Próxima cuota» on the customer's card.
-export function quedaDeCuota(parts: { currency: string; amount: number; missing: number }[]): string {
+export function quedaDeCuota(parts: { currency: string; amount: number; missing: number }[], usdEur: UsdEurDecimals): string {
   const pendientes = parts.filter((p) => p.missing > moneyTolerance(p.currency));
   const lista = pendientes.length > 0 ? pendientes.map((p) => [p.missing, p.currency] as const) : parts.map((p) => [p.amount, p.currency] as const);
-  return joinWithY(lista.map(([n, c]) => formatPriceAmount(n, c as PriceCurrency)));
+  return joinWithY(lista.map(([n, c]) => formatPriceAmount(n, c as PriceCurrency, usdEur)));
 }
 
-export function TablaDeCuotas({ filas }: { filas: InstallmentRowStatus[] }) {
+export function TablaDeCuotas({ usdEur, filas }: { usdEur: UsdEurDecimals; filas: InstallmentRowStatus[] }) {
   return (
     <section className={TARJETA_DEL_APARTADO}>
       <h2 className={`py-2 leading-6 ${TITULO_DE_SECCION}`}>Próximas cuotas</h2>
@@ -348,14 +354,14 @@ export function TablaDeCuotas({ filas }: { filas: InstallmentRowStatus[] }) {
         // «y» is glued to the amount after it, so when the pill has to break it breaks after
         // «Falta» or before «y €7,80», never inside an amount: «Falta $1,50» / «y €7,80».
         const falta = joinWithY(
-          f.parts.filter((p) => p.missing > moneyTolerance(p.currency)).map((p) => formatPriceAmount(p.missing, p.currency as PriceCurrency)),
+          f.parts.filter((p) => p.missing > moneyTolerance(p.currency)).map((p) => formatPriceAmount(p.missing, p.currency as PriceCurrency, usdEur)),
         ).replace(/ y /g, " y ");
         return (
           <div key={f.dueDate} className="flex items-center gap-2 text-xs">
             <span className="w-7 shrink-0 tabular-nums">{f.position}</span>
             <span className="w-12 shrink-0">{dayLabel(f.dueDate)}</span>
             <span className="min-w-0 flex-1 tabular-nums">
-              <MontoDeCuota parts={f.parts} />
+              <MontoDeCuota usdEur={usdEur} parts={f.parts} />
             </span>
             <span className="flex min-w-0 flex-1 justify-end">
               {/* Each pill may wrap: «Falta $1,50 y €7,80» covered «Monto» at 375px, and at 320px

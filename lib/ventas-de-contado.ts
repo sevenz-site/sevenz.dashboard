@@ -1,7 +1,7 @@
+import { tidyMoney } from "@/lib/money/decimals";
 import type { LedgerCurrency } from "@/lib/types";
 import type { SaleLineRow } from "@/lib/sale-lines";
 import { roundBs } from "@/lib/exchange-rate/format";
-import { roundMoney } from "@/lib/money/decimals";
 
 // UNA VENTA PAGADA ENTERA, para que aparezca en el historial del cliente.
 //
@@ -223,7 +223,7 @@ export function filasDeContado(
       // Dos decimales, el mismo redondeo que el resto del código de dinero.
       // Now per currency: three for dollars and euros (owner's decision of 2026-12-17), two for
       // pesos (an empty currency here, null in the ledger).
-      amount: roundMoney(amount, moneda || null),
+      amount: tidyMoney(amount, moneda || null),
       tasaSellada: tasas.get(clave) ?? null,
       tecleadoEnBs: mezclados.has(clave)
         ? null

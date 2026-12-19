@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
@@ -7,7 +8,7 @@ import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { SearchField } from "@/components/dashboard/client-search-sheet";
 import { foldForSearch } from "@/lib/search/fold";
-import { formatPriceAmount } from "@/lib/products/price";
+import { formatComputedAmount } from "@/lib/products/price";
 import { cn } from "@/lib/utils";
 import type { FilaDelDia } from "@/lib/reports/cierre-del-mes";
 import { withOrigin, type CierreDeVuelta } from "@/lib/transaction-origin";
@@ -50,6 +51,7 @@ export function ListaDeTransacciones({
   onElegir: () => void;
   vacio: { titulo: string; subtitulo: string };
 }) {
+  const usdEur = useUsdEurDecimals();
   const [query, setQuery] = useState("");
   const visibles = useMemo(() => {
     const q = foldForSearch(query.trim());
@@ -85,7 +87,7 @@ export function ListaDeTransacciones({
                       f.total < 0 ? "text-destructive" : "",
                     )}
                   >
-                    {oculto ? "•••••" : formatPriceAmount(f.total, f.libro)}
+                    {oculto ? "•••••" : formatComputedAmount(f.total, f.libro, usdEur)}
                   </span>
                 </span>
               </div>

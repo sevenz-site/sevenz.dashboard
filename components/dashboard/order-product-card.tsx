@@ -1,3 +1,4 @@
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import Link from "next/link";
 import { forwardRef } from "react";
 import { ChevronRight, ImageOff, PackageX } from "lucide-react";
@@ -70,11 +71,12 @@ export function OrderProductCard({
   // The sheet's trigger, cloned onto the top row by `SheetTrigger asChild`.
   children: React.ReactNode;
 }) {
+  const usdEur = useUsdEurDecimals();
   // At the line currency's precision (USD/EUR 3, COP 2, VES 4): owner's decision of 2026-12-17.
-  const total = roundMoney(cantidad * precioUnitario, moneda);
+  const total = roundMoney(cantidad * precioUnitario, moneda, usdEur);
   const enBs =
     rates && moneda !== "VES"
-      ? (priceIn("VES", { amount: total, currency: moneda }, rates)?.amount ?? null)
+      ? (priceIn("VES", { amount: total, currency: moneda }, rates, usdEur)?.amount ?? null)
       : null;
 
   return (
@@ -83,7 +85,7 @@ export function OrderProductCard({
 
       <div className="flex items-start justify-between gap-2.5 pt-2">
         <span className="min-w-0 flex-1 text-sm text-muted-foreground">
-          {cantidad} × {formatPriceAmount(precioUnitario, moneda)} ·{" "}
+          {cantidad} × {formatPriceAmount(precioUnitario, moneda, usdEur)} ·{" "}
           {escalon === "wholesale" ? "al mayor" : "al detal"}
         </span>
         <span className="flex shrink-0 flex-col items-end gap-0.5">
@@ -92,7 +94,7 @@ export function OrderProductCard({
               `DESIGN-SYSTEM.md`, the owner's rule of 2026-10-24. */}
           <span className="flex items-center gap-1 text-base font-semibold tabular-nums">
             <CurrencyFlagIcon currency={moneda} className="size-4 shrink-0" />
-            {formatPriceAmount(total, moneda)}
+            {formatPriceAmount(total, moneda, usdEur)}
           </span>
           {enBs != null ? (
             <span className="text-xs text-muted-foreground tabular-nums">

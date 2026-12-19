@@ -1,6 +1,7 @@
 "use client";
 
-import { moneyTolerance, moneyDecimals } from "@/lib/money/decimals";
+import { moneyDecimals, moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { track } from "@/lib/mixpanel";
 import { conHoy } from "@/lib/exchange-rate/format";
 import { newFlowId } from "@/lib/analytics/flow-client";
@@ -192,6 +193,7 @@ export function ProductoFlujo({
   lastCostCurrency?: CostCurrency | null;
   ownerId: string;
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   const [saving, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -679,9 +681,9 @@ export function ProductoFlujo({
   // costo recalcula los dos precios: el formateo tiene que ocurrir ANTES de
   // que `recalcularDesdeCosto` lea el texto, o leería lo que el navegador puso
   // y no lo que queda en pantalla.
-  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
+  // The cap follows the currency being typed: the business's two or three decimals in dollars and euros,
   // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
-  const { ref: refCosto, onChange: alTeclearCosto } = useGroupedAmount(cost, handleCost, moneyDecimals(costCurrency));
+  const { ref: refCosto, onChange: alTeclearCosto } = useGroupedAmount(cost, handleCost, moneyDecimals(costCurrency, usdEur));
 
   function handleCost(next: string) {
     setCost(next);
@@ -725,7 +727,7 @@ export function ProductoFlujo({
         (x) => x !== suBase && estaDesvinculada(fijos, x),
       );
       if (hayFijos) return;
-      const p = priceFromCost(c, moneda, Number(margen), suBase, rates);
+      const p = priceFromCost(c, moneda, Number(margen), suBase, rates, usdEur);
       if (p != null) set(formatAmountForInput(p, { miles: true }));
     };
     recalcular("retail", marginRetail, fixed.retail, setPriceRetail);
@@ -805,7 +807,7 @@ export function ProductoFlujo({
         const conv =
           n == null || !rates
             ? null
-            : priceIn(nuevaBase, { amount: n, currency: baseActual }, rates).amount;
+            : priceIn(nuevaBase, { amount: n, currency: baseActual }, rates, usdEur).amount;
         trasladado = conv == null ? "" : formatAmountForInput(conv, { miles: true });
       }
       if (tier === "retail") setPriceRetail(trasladado);
@@ -932,7 +934,7 @@ export function ProductoFlujo({
         return g ? [{ name: p.name, percent: g.percent, wholesalePercent: g.wholesalePercent, startsOn: p.startsOn }] : [];
       }),
       rates,
-    });
+    }, usdEur);
     if (losses.length > 0) {
       setPerdidas(losses);
       return;
@@ -1902,6 +1904,7 @@ function TierSection({
   // «Continuar» found no price in this tier: its fields are drawn red.
   sinPrecio?: boolean;
 }) {
+  const usdEur = useUsdEurDecimals();
   const base = currencies[0];
   const priceNumber = (() => {
     const n = parseTypedAmount(price);
@@ -1985,7 +1988,7 @@ function TierSection({
   const presetQueCuadra =
     precioDeLaUltima != null && costUsable && cost != null && rates != null
       ? (MARGIN_PRESETS as readonly number[]).find((m) => {
-          const p = priceFromCost(cost, costCurrency, m, deLaUltima, rates);
+          const p = priceFromCost(cost, costCurrency, m, deLaUltima, rates, usdEur);
           return p != null && Math.abs(p - precioDeLaUltima) < moneyTolerance(deLaUltima);
         })
       : undefined;
@@ -2052,7 +2055,7 @@ function TierSection({
             if (!rates) return;
             // A PRESET WRITES THE PRICE THE MARGIN IS READ FROM: the last one typed. Writing the
             // base instead would leave the margin on screen describing another figure.
-            const siguiente = priceFromCost(cost, costCurrency, Number(v), deLaUltima, rates);
+            const siguiente = priceFromCost(cost, costCurrency, Number(v), deLaUltima, rates, usdEur);
             if (siguiente == null) return;
             const texto = formatAmountForInput(siguiente, { miles: true });
             if (deLaUltima === base) onPriceChange(texto);
@@ -2174,11 +2177,11 @@ function calculadoDe(
   currency: PriceCurrency,
   base: PriceCurrency,
   precioBase: number | null,
-  rates: BolivarRates | null,
+  rates: BolivarRates | null, usdEur: UsdEurDecimals,
 ): number | null {
   if (currency === base) return precioBase;
   if (precioBase == null || !rates) return null;
-  return priceIn(currency, { amount: precioBase, currency: base }, rates).amount;
+  return priceIn(currency, { amount: precioBase, currency: base }, rates, usdEur).amount;
 }
 
 function mostradoDe(
@@ -2186,11 +2189,11 @@ function mostradoDe(
   base: PriceCurrency,
   precioBase: number | null,
   fijos: Partial<Record<PriceCurrency, string>>,
-  rates: BolivarRates | null,
+  rates: BolivarRates | null, usdEur: UsdEurDecimals,
 ): number | null {
   return estaDesvinculada(fijos, currency)
     ? parseTypedAmount(fijos[currency] ?? "")
-    : calculadoDe(currency, base, precioBase, rates);
+    : calculadoDe(currency, base, precioBase, rates, usdEur);
 }
 
 function PriceRows({
@@ -2227,6 +2230,7 @@ function PriceRows({
   disabled: boolean;
   sinPrecio?: boolean;
 }) {
+  const usdEur = useUsdEurDecimals();
   const base = currencies[0];
 
   // COLOMBIA: UNA SOLA FILA, y eso no es un hueco. Un negocio colombiano cobra
@@ -2248,7 +2252,7 @@ function PriceRows({
   // Lo que todavia se puede anadir.
   const inactivas = SELLABLE.filter((c) => !currencies.includes(c));
   const enBolivares = (amount: number | null, currency: PriceCurrency) =>
-    amount == null ? null : priceIn("VES", { amount, currency }, rates).amount;
+    amount == null ? null : priceIn("VES", { amount, currency }, rates, usdEur).amount;
 
   return (
     <div className="flex flex-col gap-3">
@@ -2275,7 +2279,7 @@ function PriceRows({
         // A MIRROR SHOWS THE BASE'S OWN TEXT, the same number and not the base converted.
         // Owner's request of 2026-12-10; see `espejo` in the editor.
         const enEspejo = !esBase && !manual && espejo.includes(currency);
-        const calculado = enEspejo ? basePrice : calculadoDe(currency, base, basePrice, rates);
+        const calculado = enEspejo ? basePrice : calculadoDe(currency, base, basePrice, rates, usdEur);
         const mostrado = manual ? parseTypedAmount(fixed[currency] ?? "") : calculado;
         const bs = enBolivares(mostrado, currency);
 
@@ -2347,7 +2351,7 @@ function PriceRows({
             // Antes era una fila suelta al final, que decía lo que vale el
             // precio base y nada de las demás. Así cada línea dice lo que de
             // verdad le van a pagar por ESA.
-            bolivares={bs == null ? null : conHoy(formatPriceAmount(bs, "VES"))}
+            bolivares={bs == null ? null : conHoy(formatPriceAmount(bs, "VES", usdEur))}
             onRemove={currencies.length <= 1 ? null : () => onRemoveCurrency(currency)}
           />
         );
@@ -2431,6 +2435,7 @@ function PriceRow({
   // Red like any required field left empty (DESIGN-SYSTEM.md, required inputs).
   invalido?: boolean;
 }) {
+  const usdEur = useUsdEurDecimals();
   // LOS MILES, MIENTRAS SE TECLEA. Una fila, un componente, un hook: este
   // componente se pinta dentro de un `.map` sobre las monedas del escalón, y
   // un hook no puede vivir dentro de ese `.map` —React exige el mismo orden de
@@ -2440,9 +2445,9 @@ function PriceRow({
   // En una fila CALCULADA (`readOnly`) el `onChange` no se dispara nunca, así
   // que el hook no hace nada: lo que la deja agrupada es que quien calcula su
   // valor ya lo escribe con `formatAmountForInput(..., { miles: true })`.
-  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
+  // The cap follows the currency being typed: the business's two or three decimals in dollars and euros,
   // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
-  const { ref: refPrecio, onChange: alTeclearPrecio } = useGroupedAmount(value, (t) => onChange?.(t), moneyDecimals(currency));
+  const { ref: refPrecio, onChange: alTeclearPrecio } = useGroupedAmount(value, (t) => onChange?.(t), moneyDecimals(currency, usdEur));
 
   return (
     <div className="flex flex-col gap-1">
@@ -2593,6 +2598,7 @@ function BloqueDeVenta({
   costo: number | null;
   monedaDelCosto: CostCurrency | null;
 }) {
+  const usdEur = useUsdEurDecimals();
   // ONE MARGIN PER TYPED PRICE when there are two or more: «400 % en $ · 450 % en €», owner's
   // request of 2026-12-10. With a single price the row is the stored margin, as before.
   const margenes = margenesPorMoneda(
@@ -2637,12 +2643,12 @@ function BloqueDeVenta({
             someone who had typed a price two screens earlier — and said it
             directly above the button that creates the product. */}
         {monedas.map((c) => {
-          const importe = mostradoDe(c, base, precioBase, fijos, rates);
+          const importe = mostradoDe(c, base, precioBase, fijos, rates, usdEur);
           return (
             <FilaDeRepaso
               key={c}
               nombre={`Precio ${CURRENCY_LABEL[c] ?? c}`}
-              valor={importe == null ? SIN_DATO : formatPriceAmount(importe, c)}
+              valor={importe == null ? SIN_DATO : formatPriceAmount(importe, c, usdEur)}
               moneda={c}
             />
           );
@@ -2666,12 +2672,12 @@ function BloqueDeVenta({
 // Split into four, the save button lands on a screen showing three fields out
 // of nine, so the last thing he saw before deciding was a third of what he was
 // deciding about. This screen gives that glance back.
-function valorDelCosto(cost: string, costCurrency: string): string {
+function valorDelCosto(cost: string, costCurrency: string, usdEur: UsdEurDecimals): string {
   const n = parseTypedAmount(cost);
   if (n == null) return SIN_DATO;
   return costCurrency === "OTHER"
     ? cost.trim()
-    : formatPriceAmount(n, costCurrency as PriceCurrency);
+    : formatPriceAmount(n, costCurrency as PriceCurrency, usdEur);
 }
 
 function Verifica({
@@ -2724,6 +2730,7 @@ function Verifica({
   // «No entra en Black Friday». Null: no row.
   promoLines?: string[] | null;
 }) {
+  const usdEur = useUsdEurDecimals();
   const publicando = pubRetail || pubWholesale;
 
   return (
@@ -2740,7 +2747,7 @@ function Verifica({
           //
           // «Otro» has no format to apply — that is the point of that option
           // — so its text is shown exactly as typed.
-          valor={valorDelCosto(cost, costCurrency)}
+          valor={valorDelCosto(cost, costCurrency, usdEur)}
           // THE FLAG ONLY WHERE THERE IS A FIGURE TO QUALIFY. A currency icon
           // beside «No registrado» states the currency of an amount that does
           // not exist.

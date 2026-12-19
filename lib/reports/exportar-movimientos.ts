@@ -1,6 +1,7 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import type { createClient } from "@/lib/supabase/server";
 import type { OwnerCountry } from "@/lib/types";
-import { documento, fila, importe } from "@/lib/reports/csv";
+import { documento, fila, importeGuardado } from "@/lib/reports/csv";
 import { ventanaDelNegocio } from "@/lib/reports/zona-del-negocio";
 import { claveDeFila, libroDeVenta } from "@/lib/ventas-de-contado";
 import { readAllByIds, readAllPages } from "@/lib/supabase/read-all";
@@ -236,7 +237,7 @@ export async function exportarMovimientos({
   desde: string | null;
   hasta: string | null;
   clientId?: string | null;
-}): Promise<Exportacion | { motivo: MotivoDeFallo }> {
+}, usdEur: UsdEurDecimals): Promise<Exportacion | { motivo: MotivoDeFallo }> {
   const ventana = ventanaDelNegocio(desde, hasta, country);
   if (!ventana) return { motivo: "rango" };
 
@@ -613,7 +614,7 @@ export async function exportarMovimientos({
         null,
         null,
         null,
-        importe(corriente, libro),
+        importeGuardado(corriente, libro, usdEur),
         null,
         // «CERO PORQUE NO PASÓ NADA» Y «CERO PORQUE NADIE MIRÓ» NO SE LEEN
         // IGUAL, así que la fila sale siempre y la nota dice cuál es.
@@ -651,7 +652,7 @@ export async function exportarMovimientos({
             venta.clients?.document_id ?? "",
             "De contado",
             libro,
-            importe(monto, libro),
+            importeGuardado(monto, libro, usdEur),
             null,
             null,
             null,
@@ -686,20 +687,20 @@ export async function exportarMovimientos({
           esFiado ? "Fiado" : esDevolucion ? "Devolución" : "Abono",
           libro,
           null,
-          esFiado ? importe(Number(f.amount), libro) : null,
-          esFiado || esDevolucion ? null : importe(Number(f.amount), libro),
+          esFiado ? importeGuardado(Number(f.amount), libro, usdEur) : null,
+          esFiado || esDevolucion ? null : importeGuardado(Number(f.amount), libro, usdEur),
           // A row that only handed cash back has 0 here, and an empty cell says
           // that better than a figure that looks like a return of nothing.
-          esDevolucion && Number(f.amount) > 0 ? importe(Number(f.amount), libro) : null,
-          esDevolucion && efectivo > 0 ? importe(efectivo, libro) : null,
+          esDevolucion && Number(f.amount) > 0 ? importeGuardado(Number(f.amount), libro, usdEur) : null,
+          esDevolucion && efectivo > 0 ? importeGuardado(efectivo, libro, usdEur) : null,
           // DOS COLUMNAS DE DINERO Y NO UNA CON SIGNO: es la forma de la
           // libreta de papel, y la autosuma de Excel sobre `fiado` contesta
           // «cuánto fié» sin escribir una fórmula.
-          f.running_balance == null ? null : importe(Number(f.running_balance), libro),
+          f.running_balance == null ? null : importeGuardado(Number(f.running_balance), libro, usdEur),
           // ESTE SALDO LO RECALCULA EL FICHERO, no la base: así la fila de
           // apertura, las de en medio y la de cierre cuadran entre sí y el
           // fichero es comprobable por dentro.
-          importe(corriente, libro),
+          importeGuardado(corriente, libro, usdEur),
           f.description ?? "",
           // Every return writes a row for its own fiado, even at 0 when the whole
           // value went elsewhere. The row stays, because the count above checks it.
@@ -731,7 +732,7 @@ export async function exportarMovimientos({
         null,
         null,
         null,
-        importe(corriente, libro),
+        importeGuardado(corriente, libro, usdEur),
         null,
         delLibro.length ? "saldo final" : "saldo final · sin movimientos en el rango",
         null,

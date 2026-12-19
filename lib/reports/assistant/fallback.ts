@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { formatDinero } from "@/lib/reports/ganancia";
 import type { FactsForTheModel, MoneyByLedger } from "@/lib/reports/assistant/facts";
 import type { Enlace } from "@/lib/reports/assistant/links";
@@ -117,10 +118,10 @@ function enumerar(partes: string[]): string {
 }
 
 /** Writes a per-ledger amount without ever summing two currencies. */
-function dinero(m: MoneyByLedger): string {
+function dinero(m: MoneyByLedger, usdEur: UsdEurDecimals): string {
   const partes = Object.entries(m)
     .filter(([, amount]) => typeof amount === "number" && amount !== 0)
-    .map(([currency, amount]) => formatDinero({ currency, amount: amount as number }));
+    .map(([currency, amount]) => formatDinero({ currency, amount: amount as number }, usdEur));
   return partes.join(" y ");
 }
 
@@ -147,7 +148,7 @@ function prestoMasDeLoQueCobro(f: FactsForTheModel): boolean {
   return f.ledgers.some((libro) => (f.lent[libro] ?? 0) > (cobrado[libro] ?? 0));
 }
 
-export function buildFallbackNote(f: FactsForTheModel): AssistantNote {
+export function buildFallbackNote(f: FactsForTheModel, usdEur: UsdEurDecimals): AssistantNote {
   if (f.empty) {
     return {
       summary:
@@ -217,7 +218,7 @@ export function buildFallbackNote(f: FactsForTheModel): AssistantNote {
   }
 
   return trimToBudget({
-    summary: buildSummary(f, recs.length === 0),
+    summary: buildSummary(f, recs.length === 0, usdEur),
     recommendations: recs.slice(0, 3),
     links: links.slice(0, 3),
   });
@@ -231,11 +232,11 @@ export function buildFallbackNote(f: FactsForTheModel): AssistantNote {
  * banner that only appears with bad news stops being read as information and
  * starts being read as an alarm.
  */
-function buildSummary(f: FactsForTheModel, todoEnOrden: boolean): string {
-  const porCobrar = dinero(f.receivable);
+function buildSummary(f: FactsForTheModel, todoEnOrden: boolean, usdEur: UsdEurDecimals): string {
+  const porCobrar = dinero(f.receivable, usdEur);
 
   if (todoEnOrden) {
-    const cobrado = dinero(suma(f.collectedCash, f.collectedOnDebt));
+    const cobrado = dinero(suma(f.collectedCash, f.collectedOnDebt), usdEur);
     return cobrado
       ? `Vas al día: en los últimos ${f.windowDays} días cobraste ${cobrado} y no tienes ` +
           `clientes en estado crítico${porCobrar ? `. Por cobrar te quedan ${porCobrar}` : ""}.`

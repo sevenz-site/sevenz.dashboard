@@ -108,6 +108,7 @@ try {
     .order("id")
     .limit(1)
     .single();
+  const usdEur = (await admin.from("owners").select("usd_eur_decimals").eq("id", ve.id).single()).data?.usd_eur_decimals ?? 2;
 
   const usuarios = await admin.auth.admin.listUsers({ perPage: 200 });
   const correo = usuarios.data.users.find((u) => u.id === ve.id)?.email;
@@ -608,7 +609,7 @@ try {
         const billete = bsA + bsB;
         // Y lo que esos bolívares valen en el libro, que es lo que la pantalla
         // pone en `aMano`: la cifra con la que el reparto topa cada línea.
-        const enLibro = (bs) => Math.round((bs / rate) * 1000) / 1000; // the screen converts in thousandths since 2026-12-17
+        const enLibro = (bs) => Math.round((bs / rate) * 10 ** usdEur) / 10 ** usdEur; // as the screen converts, at the decimals this business chose (278)
 
         // ── EL PAYLOAD, COMO LO ARMA LA PANTALLA ──────────────────────
         const unidades = resolveSplitUnits({
@@ -734,7 +735,7 @@ try {
         check("10. hay tasa con la que probar el reparto en euros", false, "no hay tasa en dev");
       } else {
         const rate = Number(tasa.eur);
-        const enLibro = (bs) => Math.round((bs / rate) * 1000) / 1000; // the screen converts in thousandths since 2026-12-17
+        const enLibro = (bs) => Math.round((bs / rate) * 10 ** usdEur) / 10 ** usdEur; // as the screen converts, at the decimals this business chose (278)
         const unidades = resolveSplitUnits({ enBolivares: true, numeroDeLibros: 1, porLinea: true });
         const aMano = { [fA]: enLibro(4000), [fB]: enLibro(6000) };
         const aManoBs = { [fA]: 4000, [fB]: 6000 };
@@ -831,7 +832,7 @@ try {
       // 11a-b. BOLIVAR CHIP, two dollar fiados: production's case.
       {
         const rate = Number(tasa.usd);
-        const enLibro = (bs) => Math.round((bs / rate) * 1000) / 1000; // the screen converts in thousandths since 2026-12-17
+        const enLibro = (bs) => Math.round((bs / rate) * 10 ** usdEur) / 10 ** usdEur; // as the screen converts, at the decimals this business chose (278)
         const c = await conDos("USD", 7.37, 19.5, "bolivares");
         const unidades = resolveSplitUnits({ enBolivares: true, numeroDeLibros: 1, porLinea: true });
         const aMano = { [c.fA]: enLibro(5000), [c.fB]: enLibro(5000) };
@@ -872,7 +873,7 @@ try {
       // adjusts the pins before summing, and sends the raw pins.
       {
         const rate = Number(tasa.eur);
-        const enLibro = (bs) => Math.round((bs / rate) * 1000) / 1000; // the screen converts in thousandths since 2026-12-17
+        const enLibro = (bs) => Math.round((bs / rate) * 10 ** usdEur) / 10 ** usdEur; // as the screen converts, at the decimals this business chose (278)
         const c = await conDos("EUR", 20, 20, "euros");
         const unidades = resolveSplitUnits({ enBolivares: false, numeroDeLibros: 1, porLinea: true });
         const fiados = [
@@ -881,7 +882,7 @@ try {
         ];
         const aMano = { [c.fA]: enLibro(5000), [c.fB]: enLibro(5000) };
         const aManoBs = { [c.fA]: 5000, [c.fB]: 5000 };
-        const ajustado = absorbPinnedCents({ fiados, aMano, aManoBs, fromBolivars: (bs) => bs / rate });
+        const ajustado = absorbPinnedCents({ fiados, aMano, aManoBs, fromBolivars: (bs) => bs / rate }, usdEur);
         const total = sumFixedLines({
           fiados,
           aMano: ajustado,

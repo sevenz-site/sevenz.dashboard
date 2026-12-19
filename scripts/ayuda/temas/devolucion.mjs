@@ -62,7 +62,10 @@ try {
   await shot(S, 5, DIALOG_BTN("Devolver"), { pad: 6, blur: false });
   await click(DIALOG_BTN("Devolver"), { wait: 1000 });
   await waitFor("location.search.includes('registrada=1')", 40000);
+  // The toast «Devolución registrada» covers the title for a few seconds; the picture waits for it.
+  await waitFor("!document.querySelector('[data-sonner-toast]')");
   await sleep(2500);
+  await waitFor("!document.querySelector('[data-sonner-toast]')");
   await shot(S, 6, null, { crop: 0 });
   await call({ op: "shot", file: `${RAW}/${S}.png`, target: null, crop: 0 });
   await go(`/transacciones/${f.id}`, 6000);

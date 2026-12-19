@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, XIcon } from "lucide-react";
 import { track } from "@/lib/mixpanel";
@@ -21,7 +22,7 @@ import {
   cargarDiasDeLaSemana,
   cargarSemanasDelMes,
 } from "@/app/(app)/reportes/actions";
-import { formatPriceAmount } from "@/lib/products/price";
+import { formatComputedAmount } from "@/lib/products/price";
 import { cn } from "@/lib/utils";
 import type { FilaDeTramo } from "@/lib/reports/cierres-por-tramo";
 import type { FilaDelDia } from "@/lib/reports/cierre-del-mes";
@@ -381,6 +382,7 @@ function FilaDeTramoUI({
   oculto: boolean;
   onAbrir: () => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   const titulo = <span className="text-sm font-medium">{fila.tramo.titulo}</span>;
   if (!fila.actividad) {
     return (
@@ -409,7 +411,7 @@ function FilaDeTramoUI({
             <span key={l.libro} className="flex items-center gap-1.5">
               <CurrencyFlagIcon currency={l.libro} className="size-4 shrink-0" />
               <span className={cn("text-sm font-medium tabular-nums")}>
-                {oculto ? "•••••" : formatPriceAmount(l.vendido, l.libro)}
+                {oculto ? "•••••" : formatComputedAmount(l.vendido, l.libro, usdEur)}
               </span>
               <span className="text-xs text-muted-foreground">
                 · {l.ventas} {l.ventas === 1 ? "venta" : "ventas"}

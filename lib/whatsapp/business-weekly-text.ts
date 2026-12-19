@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { formatCurrency } from "@/lib/format";
 import { formatDisplayCurrency } from "@/lib/exchange-rate/format";
 import { templateSafe } from "@/lib/security/device-text";
@@ -108,8 +109,8 @@ export function ledgersOf(country: string | null): Ledger[] {
   return country === "VE" ? ["USD", "EUR"] : ["COP"];
 }
 
-export function money(amount: number, ledger: Ledger): string {
-  return ledger === "COP" ? formatCurrency(amount) : formatDisplayCurrency(amount, ledger);
+export function money(amount: number, ledger: Ledger, usdEur: UsdEurDecimals): string {
+  return ledger === "COP" ? formatCurrency(amount) : formatDisplayCurrency(amount, ledger, usdEur);
 }
 
 /** «1 cliente», «3 clientes». */
@@ -123,31 +124,31 @@ function perLedger(
   t: WeeklyTarget,
   pick: (l: Ledger) => { count: number; amount: number } | null,
   singular: string,
-  plural: string,
+  plural: string, usdEur: UsdEurDecimals,
 ): string {
   const parts: string[] = [];
   for (const l of ledgersOf(t.country)) {
     const v = pick(l);
     if (!v || v.count <= 0) continue;
-    parts.push(`${countOf(v.count, singular, plural)} por ${money(v.amount, l)}`);
+    parts.push(`${countOf(v.count, singular, plural)} por ${money(v.amount, l, usdEur)}`);
   }
   return parts.length ? parts.join(" y ") : `0 ${plural}`;
 }
 
 /** «Por cobrar: …». Each book on its own, «$50,00 y €20,00»; adding them would invent a figure. */
-export function amountDue(t: WeeklyTarget): string {
+export function amountDue(t: WeeklyTarget, usdEur: UsdEurDecimals): string {
   const parts = ledgersOf(t.country)
     .filter((l) => Number(t.ledgers[l]?.due ?? 0) > 0)
-    .map((l) => money(Number(t.ledgers[l]!.due), l));
+    .map((l) => money(Number(t.ledgers[l]!.due), l, usdEur));
   // «$0,00» tells the truth and Meta does not take an empty parameter.
-  return parts.length ? parts.join(" y ") : money(0, ledgersOf(t.country)[0]);
+  return parts.length ? parts.join(" y ") : money(0, ledgersOf(t.country)[0], usdEur);
 }
 
 export function hasDebt(t: WeeklyTarget): boolean {
   return ledgersOf(t.country).some((l) => Number(t.ledgers[l]?.due ?? 0) > 0);
 }
 
-export function overdueSummary(t: WeeklyTarget, withNew: boolean): string {
+export function overdueSummary(t: WeeklyTarget, withNew: boolean, usdEur: UsdEurDecimals): string {
   const base = perLedger(
     t,
     (l) => {
@@ -155,7 +156,7 @@ export function overdueSummary(t: WeeklyTarget, withNew: boolean): string {
       return f ? { count: Number(f.overdue_count), amount: Number(f.overdue_amount) } : null;
     },
     "cliente",
-    "clientes",
+    "clientes", usdEur,
   );
   // THURSDAY ONLY, and only when last Thursday went out: «nuevo» needs something to be new
   // against. A client is new if they are overdue now and were not on last week's list.
@@ -164,7 +165,7 @@ export function overdueSummary(t: WeeklyTarget, withNew: boolean): string {
   return `${base} (${countOf(n, "cliente nuevo", "clientes nuevos")} esta semana)`;
 }
 
-export function dueSoonSummary(t: WeeklyTarget): string {
+export function dueSoonSummary(t: WeeklyTarget, usdEur: UsdEurDecimals): string {
   return perLedger(
     t,
     (l) => {
@@ -172,12 +173,12 @@ export function dueSoonSummary(t: WeeklyTarget): string {
       return f ? { count: Number(f.soon_count), amount: Number(f.soon_amount) } : null;
     },
     "cliente",
-    "clientes",
+    "clientes", usdEur,
   );
 }
 
 // A sale with lines in two currencies counts in both (CLAUDE.md): it is two books.
-export function salesSummary(t: WeeklyTarget): string {
+export function salesSummary(t: WeeklyTarget, usdEur: UsdEurDecimals): string {
   return perLedger(
     t,
     (l) => {
@@ -185,7 +186,7 @@ export function salesSummary(t: WeeklyTarget): string {
       return s ? { count: Number(s.count), amount: Number(s.amount) } : null;
     },
     "venta",
-    "ventas",
+    "ventas", usdEur,
   );
 }
 
@@ -197,7 +198,7 @@ export function ownerName(t: WeeklyTarget): string {
  * Monday. `sentOnPhone` is what this same run already sent to that number: the database
  * count is read once at the start and does not see the run's own sends.
  */
-export function mondayPlan(t: WeeklyTarget, sentOnPhone = 0): Plan {
+export function mondayPlan(t: WeeklyTarget, usdEur: UsdEurDecimals, sentOnPhone = 0): Plan {
   if (t.monday_used) return { skip: "cita_usada" };
   if (t.phone_slots_used + sentOnPhone >= PHONE_WEEKLY_CAP) return { skip: "tope_telefono" };
 
@@ -216,7 +217,7 @@ export function mondayPlan(t: WeeklyTarget, sentOnPhone = 0): Plan {
       template: TEMPLATES.paused,
       params: [
         { nombre: "owner_name", texto: name },
-        { nombre: "amount_due", texto: amountDue(t) },
+        { nombre: "amount_due", texto: amountDue(t, usdEur) },
         { nombre: "overdue_clients", texto: String(t.overdue_clients) },
       ],
     };
@@ -243,8 +244,8 @@ export function mondayPlan(t: WeeklyTarget, sentOnPhone = 0): Plan {
       template: TEMPLATES.firstWeek,
       params: [
         { nombre: "owner_name", texto: name },
-        { nombre: "sales_summary", texto: salesSummary(t) },
-        { nombre: "amount_due", texto: amountDue(t) },
+        { nombre: "sales_summary", texto: salesSummary(t, usdEur) },
+        { nombre: "amount_due", texto: amountDue(t, usdEur) },
       ],
     };
   }
@@ -256,9 +257,9 @@ export function mondayPlan(t: WeeklyTarget, sentOnPhone = 0): Plan {
       template: TEMPLATES.businessSummary,
       params: [
         { nombre: "owner_name", texto: name },
-        { nombre: "amount_due", texto: amountDue(t) },
-        { nombre: "overdue_summary", texto: overdueSummary(t, false) },
-        { nombre: "sales_summary", texto: salesSummary(t) },
+        { nombre: "amount_due", texto: amountDue(t, usdEur) },
+        { nombre: "overdue_summary", texto: overdueSummary(t, false, usdEur) },
+        { nombre: "sales_summary", texto: salesSummary(t, usdEur) },
       ],
     };
   }
@@ -271,7 +272,7 @@ export function mondayPlan(t: WeeklyTarget, sentOnPhone = 0): Plan {
         template: TEMPLATES.salesSummary,
         params: [
           { nombre: "owner_name", texto: name },
-          { nombre: "sales_summary", texto: salesSummary(t) },
+          { nombre: "sales_summary", texto: salesSummary(t, usdEur) },
         ],
       };
     }
@@ -306,14 +307,14 @@ export function mondayPlan(t: WeeklyTarget, sentOnPhone = 0): Plan {
     template: TEMPLATES.legacySummary,
     params: [
       { nombre: "customer_name", texto: name },
-      { nombre: "amount_due", texto: amountDue(t) },
+      { nombre: "amount_due", texto: amountDue(t, usdEur) },
       { nombre: "overdue_clients", texto: String(t.overdue_clients) },
     ],
   };
 }
 
 /** Thursday. Same `sentOnPhone` as Monday. */
-export function thursdayPlan(t: WeeklyTarget, sentOnPhone = 0): Plan {
+export function thursdayPlan(t: WeeklyTarget, usdEur: UsdEurDecimals, sentOnPhone = 0): Plan {
   // The paused owner already got `cartera_pausada`, which stands for both days.
   if (t.paused) return { skip: "pausado" };
   // `cartera_attention` used to reach test accounts too. The family is for real accounts
@@ -356,8 +357,8 @@ export function thursdayPlan(t: WeeklyTarget, sentOnPhone = 0): Plan {
 
   const common = [
     { nombre: "owner_name", texto: name },
-    { nombre: "overdue_summary", texto: overdueSummary(t, true) },
-    { nombre: "due_summary", texto: dueSoonSummary(t) },
+    { nombre: "overdue_summary", texto: overdueSummary(t, true, usdEur) },
+    { nombre: "due_summary", texto: dueSoonSummary(t, usdEur) },
   ];
 
   // With debts, the products and orders lines come back only when something is new (see
@@ -429,15 +430,15 @@ const QUIET: readonly SkipReason[] = ["sin_cobros", "sin_novedad"];
  * and neither is one with no line carrying a cost: its profit is unknown, and «€0,00» would
  * invent it (`LibroDelCierre.conCosto`). The 80 % rule guarantees at least one book is left.
  */
-export function profitSummary(t: WeeklyTarget, c: CierreDelMes): string {
+export function profitSummary(t: WeeklyTarget, c: CierreDelMes, usdEur: UsdEurDecimals): string {
   const parts = ledgersOf(t.country)
     .filter((l) => Number(c.libros[l]?.ventas ?? 0) > 0 && Number(c.libros[l]?.conCosto ?? 0) > 0)
-    .map((l) => money(c.libros[l]!.ganancia, l));
-  return parts.length ? parts.join(" y ") : money(0, ledgersOf(t.country)[0]);
+    .map((l) => money(c.libros[l]!.ganancia, l, usdEur));
+  return parts.length ? parts.join(" y ") : money(0, ledgersOf(t.country)[0], usdEur);
 }
 
 /** «5 ventas por $340,00 y 3 ventas por €50,00», net of the month's returns. */
-export function monthlySalesSummary(t: WeeklyTarget, c: CierreDelMes): string {
+export function monthlySalesSummary(t: WeeklyTarget, c: CierreDelMes, usdEur: UsdEurDecimals): string {
   return perLedger(
     t,
     (l) => {
@@ -445,7 +446,7 @@ export function monthlySalesSummary(t: WeeklyTarget, c: CierreDelMes): string {
       return b ? { count: b.ventas, amount: b.vendido } : null;
     },
     "venta",
-    "ventas",
+    "ventas", usdEur,
   );
 }
 
@@ -457,7 +458,7 @@ export function monthlyClosePlan(
   t: WeeklyTarget,
   thursday: Plan,
   ctx: MonthlyCloseContext,
-  sentOnPhone = 0,
+  usdEur: UsdEurDecimals, sentOnPhone = 0,
 ): MonthlyClosePlan {
   if (t.paused) return { skip: "pausado" };
   if (t.is_test) return { skip: "cuenta_de_prueba" };
@@ -481,8 +482,8 @@ export function monthlyClosePlan(
     params: [
       { nombre: "owner_name", texto: ownerName(t) || "hola" },
       { nombre: "month_name", texto: c.mes.monthName },
-      { nombre: "sales_summary", texto: monthlySalesSummary(t, c) },
-      { nombre: "profit_summary", texto: profitSummary(t, c) },
+      { nombre: "sales_summary", texto: monthlySalesSummary(t, c, usdEur) },
+      { nombre: "profit_summary", texto: profitSummary(t, c, usdEur) },
       { nombre: "lines_without_cost", texto: String(c.lineasSinCosto) },
     ],
   };

@@ -1,4 +1,6 @@
-import { moneyTolerance } from "@/lib/money/decimals";
+import { MoneyDecimalsProvider } from "@/components/money-decimals";
+import { asUsdEurDecimals, roundMoney, moneyTolerance, recordDecimals } from "@/lib/money/decimals";
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { CatalogOrderTrace } from "@/components/dashboard/catalog-order-trace";
 import { redirect, notFound } from "next/navigation";
 import { CodigoDeTransaccion } from "@/components/dashboard/codigo-de-transaccion";
@@ -144,7 +146,17 @@ export default async function TransaccionPage({
   // `conCosto` PORQUE ESTA ES LA CARA DEL DUEÑO. La del cliente monta el mismo
   // componente y no lo pide, así que de su lado el costo no existe ni en la
   // carga RSC. Ver `lineasDe` y `SaleLineRow`.
-  const productos = await lineasDe(supabase, m.sale_id, m.currency, { conCosto: true });
+  const [productos, { data: ventaSellada }, ajuste] = await Promise.all([
+    lineasDe(supabase, m.sale_id, m.currency, { conCosto: true }),
+    m.sale_id
+      ? supabase.from("sales").select("usd_eur_decimals").eq("id", m.sale_id).eq("owner_id", user.id).maybeSingle()
+      : Promise.resolve({ data: null }),
+    ownerUsdEurDecimals(supabase, user.id),
+  ]);
+  // THE DECIMALS THE SALE WAS MADE WITH, so its lines keep adding up to what was charged
+  // (`recordDecimals`). `hechoCon` goes to the returns, which the database works out with it.
+  const usdEur = recordDecimals(ventaSellada?.usd_eur_decimals, ajuste, productos);
+  const hechoCon = ventaSellada ? asUsdEurDecimals(ventaSellada.usd_eur_decimals) : ajuste;
 
   // ── EL COSTO, LA GANANCIA Y LA FICHA DE CADA PRODUCTO ────────────────
   //
@@ -169,7 +181,7 @@ export default async function TransaccionPage({
     m.sale_id,
     m.currency,
     ratesParaCosto,
-    umbralDeStock,
+    umbralDeStock, usdEur,
   );
   const numerosDeLinea = Object.fromEntries(
     Object.entries(ganancia.porLinea).map(([id, c]) => [
@@ -178,11 +190,15 @@ export default async function TransaccionPage({
         costo:
           c.costoUnitario == null
             ? null
-            : formatLedgerAmount(c.costoUnitario, libroDeVenta(c.currency), ledger).primary,
+            : formatLedgerAmount(roundMoney(c.costoUnitario, libroDeVenta(c.currency), usdEur), libroDeVenta(c.currency), ledger, usdEur).primary,
+        // THE FIGURE GOES IN ABSOLUTE VALUE AND THE WORD CARRIES THE SIGN
+        // (`ProductosDelMovimiento` turns `esPerdida` into «Pérdida» in red).
+        // Owner's decision of 2026-12-17: *«deja la pérdida en rojo»*.
         ganancia:
           c.ganancia == null
             ? null
-            : formatLedgerAmount(c.ganancia, libroDeVenta(c.currency), ledger).primary,
+            : formatLedgerAmount(roundMoney(Math.abs(c.ganancia), libroDeVenta(c.currency), usdEur), libroDeVenta(c.currency), ledger, usdEur).primary,
+        esPerdida: c.ganancia != null && c.ganancia < 0,
         costoDeHoy: c.costoDeHoy,
       },
     ]),
@@ -627,7 +643,7 @@ export default async function TransaccionPage({
         <CodigoDeTransaccion codigo={(m.transaction_code as string | null) ?? null} />
         {comprador}
 
-        <DetalleDeDevolucion
+        <DetalleDeDevolucion usdEur={usdEur}
           createdAt={m.created_at}
           devolucion={devolucion}
           currency={m.currency}
@@ -670,7 +686,7 @@ export default async function TransaccionPage({
         .is("deleted_at", null),
     ]);
     const cifra = (n: unknown, c: unknown) =>
-      formatLedgerAmount(Number(n), libroDeVenta(c as string), ledger).primary;
+      formatLedgerAmount(Number(n), libroDeVenta(c as string), ledger, usdEur).primary;
     ventaPagadaConSaldo = [
       ...(pagos ?? []).map((p) => `Cobro de contado de ${cifra(p.amount, p.currency)}`),
       ...(cargos ?? []).map((c) =>
@@ -722,7 +738,8 @@ export default async function TransaccionPage({
       <CodigoDeTransaccion codigo={(m.transaction_code as string | null) ?? null} />
       {comprador}
 
-      <DetalleDeTransaccion
+      <MoneyDecimalsProvider value={usdEur} madeWith={hechoCon}>
+      <DetalleDeTransaccion usdEur={usdEur}
         // Cada tarjeta de «Abonos relacionados» abre la ficha de ese abono.
         hrefDeUnAbono={(id) => withOrigin(`/transacciones/${id}`, origen)}
         type={m.type}
@@ -741,11 +758,10 @@ export default async function TransaccionPage({
         devolucion={contextoDeDevolucion}
         numerosDeLinea={numerosDeLinea}
         fichasDeProducto={ganancia.fichas}
-        gananciaTotal={ganancia.totales.map((t) => ({
-          moneda: libroDeVenta(t.currency),
-          cifra: formatLedgerAmount(t.ganancia, libroDeVenta(t.currency), ledger).primary,
-          incompleta: t.lineasSinCosto > 0,
-        }))}
+        // NOT MAPPED HERE: `FilasDeGanancia` does it, the same component the
+        // cash-sale screen mounts. The mapping used to live in this page, which
+        // is precisely why the other screen never had it.
+        gananciaTotal={ganancia.totales}
         pagadoConSaldo={m.paid_with_credit === true}
         createdAt={m.created_at}
         runningBalance={saldoTrasElAbono ?? Number(m.running_balance)}
@@ -768,6 +784,7 @@ export default async function TransaccionPage({
         // ESTA PANTALLA ES DEL DUEÑO: sus tarjetas de abono llevan el «⋮» con
         // «Editar abono» y «Eliminar abono». La del cliente pasa `false`.
       />
+      </MoneyDecimalsProvider>
 
       {/* LOS BOTONES DEL FRAME, FUERA DEL «⋮» Y REPETIDOS A PROPÓSITO.
           Instrucción del dueño el 2026-10-20: *«te dije que se redundaban, en

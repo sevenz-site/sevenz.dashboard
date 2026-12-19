@@ -11,6 +11,7 @@
 // «Apartar») and the screen that summed up the first payment is gone. The topic went from 13
 // pictures to 12.
 import { go, click, type, shot, sleep, DIALOG, js, waitFor, openMenu, escape, pick } from "../lib.mjs";
+import { addToCart, searchProduct } from "./_venta.mjs";
 const S = "apartar-un-producto";
 const FIELD = (id) => `js:document.getElementById(${JSON.stringify(id)})?.parentElement`;
 const CENTER = (id) => js(`document.getElementById(${JSON.stringify(id)}).scrollIntoView({block:'center',behavior:'instant'})`);
@@ -19,12 +20,11 @@ const LAST_BTN = (starts) => `js:[...document.querySelectorAll('button')].filter
 await go("/dashboard", 4000);
 await click("Registrar", { wait: 1200 });
 await click("Venta", { wait: 3000 });
-await waitFor("[...document.querySelectorAll('button')].some(b=>b.getAttribute('aria-label')==='Ver Harina de maíz 1 kg'||b.textContent.trim()==='Ver Harina de maíz 1 kg')");
-await click("Ver Harina de maíz 1 kg", { wait: 1500 });
-await click("Agregar $", { scope: DIALOG, wait: 1200 });
-await click("Ver Arroz blanco 1 kg", { wait: 1500 });
-await click("Agregar $", { scope: DIALOG, wait: 1200 });
-await click("Ver carrito", { wait: 1500 });
+// v0.20.0, 2026-12-17: tapping a product's row adds it and lands on the cart. The second product
+// comes from the header's search, which works from the cart («Agregar más productos» is gone).
+await addToCart("Harina de maíz 1 kg");
+await searchProduct("arroz");
+await addToCart("Arroz blanco 1 kg");
 await shot(S, 1, "Ir a pago", { crop: 0 });
 await click("Ir a pago", { wait: 1000 });
 await waitFor("!!document.getElementById('pago-monto')");

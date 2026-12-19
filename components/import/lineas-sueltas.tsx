@@ -1,5 +1,7 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { useState } from "react";
 import { HelpCircle, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -46,8 +48,8 @@ function sinLaClave(mapa: Record<string, string>, clave: string): Record<string,
   return copia;
 }
 
-function importeDe(n: number, currency: LedgerCurrency | null): string {
-  return currency ? formatDisplayCurrency(n, currency) : formatCurrency(n);
+function importeDe(n: number, currency: LedgerCurrency | null, usdEur: UsdEurDecimals): string {
+  return currency ? formatDisplayCurrency(n, currency, usdEur) : formatCurrency(n);
 }
 
 export function LineasSueltas({
@@ -71,6 +73,7 @@ export function LineasSueltas({
   onQuitar: (uid: string) => void;
   onRecuperar: (uid: string) => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   // El nombre que se está escribiendo a mano, por fila. Vive aquí y no en el
   // movimiento porque hasta que no se confirma no es el nombre de nadie:
   // escribirlo tecla a tecla en `client_name` haría aparecer y desaparecer
@@ -194,7 +197,7 @@ export function LineasSueltas({
                 <div className="flex shrink-0 items-center gap-2">
                   <span className="text-sm font-semibold tabular-nums">
                     {m.type === "payment" ? "−" : "+"}
-                    {importeDe(m.amount, m.currency)}
+                    {importeDe(m.amount, m.currency, usdEur)}
                   </span>
                   <Button
                     type="button"
@@ -300,7 +303,7 @@ export function LineasSueltas({
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <span className="text-sm tabular-nums line-through">
-                  {importeDe(m.amount, m.currency)}
+                  {importeDe(m.amount, m.currency, usdEur)}
                 </span>
                 <Button type="button" variant="outline" size="sm" onClick={() => onRecuperar(m.uid!)}>
                   Recuperar

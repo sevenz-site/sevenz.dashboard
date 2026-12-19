@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useActionState, useId, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -277,6 +278,7 @@ function CambiarKam({
   payments: AccountPayment[];
   today: string;
 }) {
+  const usdEur = useUsdEurDecimals();
   const formId = useId();
   const [state, action, pending] = useActionState(accionAsignarKam, inicial);
   const [kamId, setKamId] = useState("");
@@ -289,7 +291,7 @@ function CambiarKam({
   if (running) {
     const before = commissionFigures(running, payments).totalUsd;
     const after = commissionFigures({ ...running, closed_on: today }, payments).totalUsd;
-    const total = before === after ? `Su total se queda en ${usd(after)}.` : `Su total baja de ${usd(before)} a ${usd(after)}, lo alcanzado hasta hoy.`;
+    const total = before === after ? `Su total se queda en ${usd(after, usdEur)}.` : `Su total baja de ${usd(before, usdEur)} a ${usd(after, usdEur)}, lo alcanzado hasta hoy.`;
     const nextText = next ? `${next.first_name} empieza sin acuerdo: regístralo después.` : "El KAM nuevo empieza sin acuerdo: regístralo después.";
     aviso = `La comisión de ${running.kam_name} termina hoy. ${total} Lo pendiente de pagarle no se pierde. ${nextText}`;
   }

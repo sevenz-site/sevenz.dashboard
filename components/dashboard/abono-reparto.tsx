@@ -1,5 +1,7 @@
 "use client";
 
+import { bolivaresCrudos, bolivaresEnLibro } from "@/lib/exchange-rate/monto-en-bolivares";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { paymentBack, paymentOriginSuffix, type PaymentOrigin } from "@/lib/payment-origin";
 import { track } from "@/lib/mixpanel";
 import { claimPaymentFlow, finishPaymentFlow } from "@/lib/analytics/flow-client";
@@ -117,6 +119,7 @@ export function AbonoReparto({
   // The owner's last abono was typed in bolívares (2026-12-17): the amount opens in them.
   abrirEnBolivares?: boolean;
 }) {
+  const usdEur = useUsdEurDecimals();
   // THE PAYMENT FUNNEL. Owner's request of 2026-11-04: *«entender dónde ocurren los
   // drop-off de cada flujo»*. Started in the client search or here, on a profile.
   // Comes back here from the amount screen with the same flow, and sends nothing.
@@ -215,7 +218,7 @@ export function AbonoReparto({
   const enBolivares = enBolivaresEditado ?? borrador?.enBolivares ?? (abrirEnBolivares && paisVE);
   // The cap follows the currency being typed: three decimals in dollars and euros (owner,
   // 2026-12-17), four in bolívares. Called after `enBolivares` for that reason.
-  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(monto, setMonto, moneyDecimals(enBolivares ? "VES" : libro));
+  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(monto, setMonto, moneyDecimals(enBolivares ? "VES" : libro, usdEur));
   // `SIN_AJUSTES` y no `{}`: un objeto nuevo en cada render haría que el
   // `useMemo` del reparto y el efecto que guarda el borrador se dispararan
   // siempre, o sea escribir en `sessionStorage` en cada pintado.
@@ -356,12 +359,12 @@ export function AbonoReparto({
   // petición.
   const aBolivares = useMemo(
     () => (monto: number, moneda: LedgerCurrency | null) =>
-      rates && moneda ? (priceIn("VES", { amount: monto, currency: moneda }, rates).amount ?? null) : null,
-    [rates],
+      rates && moneda ? (priceIn("VES", { amount: monto, currency: moneda }, rates, usdEur).amount ?? null) : null,
+    [rates, usdEur],
   );
   const desdeBolivares = useMemo(
     () => (bs: number, moneda: LedgerCurrency | null) =>
-      rates && moneda ? (priceIn(moneda, { amount: bs, currency: "VES" }, rates).amount ?? null) : null,
+      rates && moneda ? bolivaresCrudos(bs, moneda, rates) : null,
     [rates],
   );
 
@@ -403,8 +406,8 @@ export function AbonoReparto({
     () =>
       cruzaLibros || !libro
         ? aMano
-        : absorbPinnedCents({ fiados: paraRepartir, aMano, aManoBs, ahora, fromBolivars: desdeBolivares }),
-    [cruzaLibros, libro, aMano, aManoBs, paraRepartir, ahora, desdeBolivares],
+        : absorbPinnedCents({ fiados: paraRepartir, aMano, aManoBs, ahora, fromBolivars: desdeBolivares }, usdEur),
+    [cruzaLibros, libro, aMano, aManoBs, paraRepartir, ahora, desdeBolivares, usdEur],
   );
 
   // LA DEUDA, EN LA UNIDAD EN QUE SE ESTÁ REPARTIENDO: bolívares si se cruza,
@@ -474,8 +477,8 @@ export function AbonoReparto({
     if (!libro || !rates) return 0;
     // `amount` es `number | null`: null cuando falta la tasa. Cae a 0, que
     // deja el botón apagado — mejor que convertir con una tasa inventada.
-    return priceIn(libro, { amount: montoNum, currency: "VES" }, rates).amount ?? 0;
-  }, [modoSeleccion, delLibro, aManoAjustado, aManoBs, aBolivares, cruzaLibros, enBolivares, montoNum, libro, rates]);
+    return bolivaresEnLibro(montoNum, libro, rates, usdEur, deuda) ?? 0;
+  }, [modoSeleccion, delLibro, aManoAjustado, aManoBs, aBolivares, cruzaLibros, enBolivares, montoNum, libro, rates, usdEur, deuda]);
 
   const excede = enElLibro - deuda > holguraDelReparto;
 
@@ -499,7 +502,7 @@ export function AbonoReparto({
         ahora,
         aBolivares,
         desdeBolivares,
-      });
+      }, usdEur);
       return {
         lineas: r.lineas as { movementId: string; asignado: number }[],
         // EN BOLÍVARES, que es la unidad de este camino. El rótulo del botón
@@ -515,7 +518,7 @@ export function AbonoReparto({
       ahora,
       currency: libro,
     });
-  }, [cruzaLibros, excede, enElLibro, paraRepartir, aMano, aManoAjustado, aManoBs, ahora, aBolivares, desdeBolivares, libro]);
+  }, [cruzaLibros, excede, enElLibro, paraRepartir, aMano, aManoAjustado, aManoBs, ahora, aBolivares, desdeBolivares, libro, usdEur]);
 
   // EL BORRADOR SE GUARDA EN CUANTO CAMBIA ALGO, no al salir: salir puede ser
   // un gesto de «atrás» del sistema, y entonces no hay dónde enganchar el
@@ -693,7 +696,7 @@ export function AbonoReparto({
 
   const equivalencia = (n: number, moneda: PriceCurrency | null) => {
     if (!rates || !moneda || n <= 0) return null;
-    return priceIn("VES", { amount: n, currency: moneda }, rates)?.amount ?? null;
+    return priceIn("VES", { amount: n, currency: moneda }, rates, usdEur)?.amount ?? null;
   };
 
   const bsDelTotal = enBolivares ? montoNum : equivalencia(enElLibro, libro);
@@ -778,9 +781,9 @@ export function AbonoReparto({
           // Sin tasa no se puede convertir, y entonces se dice en el libro:
           // una cifra en la moneda equivocada es peor que una en otra moneda
           // nombrada con claridad.
-          return bs == null ? formatPriceAmount(deuda, libro) : formatBs(bs);
+          return bs == null ? formatPriceAmount(deuda, libro, usdEur) : formatBs(bs);
         })()
-      : formatPriceAmount(deuda, (libro ?? "COP") as PriceCurrency);
+      : formatPriceAmount(deuda, (libro ?? "COP") as PriceCurrency, usdEur);
 
   const guardar = () => {
     setError(null);
@@ -887,7 +890,7 @@ export function AbonoReparto({
     const titulo = detalle ? `Fiado · ${detalle}` : "Fiado";
     const enBs =
       rates && f.currency
-        ? priceIn("VES", { amount: f.pending, currency: f.currency }, rates)?.amount
+        ? priceIn("VES", { amount: f.pending, currency: f.currency }, rates, usdEur)?.amount
         : null;
 
     return (
@@ -940,7 +943,7 @@ export function AbonoReparto({
               {f.currency ? (
                 <CurrencyFlagIcon currency={f.currency} className="size-4 shrink-0" />
               ) : null}
-              -{formatPriceAmount(f.pending, f.currency ?? "COP")}
+              -{formatPriceAmount(f.pending, f.currency ?? "COP", usdEur)}
             </span>
             {enBs != null ? (
               <span className="text-xs text-muted-foreground tabular-nums">{formatBsHoy(enBs)}</span>
@@ -1066,7 +1069,7 @@ export function AbonoReparto({
                 {/* LA BANDERA AL BORDE DERECHO: esta columna es `items-end`.
                     Ver `DESIGN-SYSTEM.md`, regla del dueño del 2026-10-24. */}
                 <span className="flex items-center gap-1 text-base font-semibold tabular-nums">
-                  {formatPriceAmount(toca, (f.currency ?? "COP") as PriceCurrency)}
+                  {formatPriceAmount(toca, (f.currency ?? "COP") as PriceCurrency, usdEur)}
                   {f.currency ? (
                     <CurrencyFlagIcon currency={f.currency} className="size-3.5 shrink-0" />
                   ) : null}
@@ -1388,7 +1391,7 @@ export function AbonoReparto({
                   />
                 ) : null}
                 {enBolivares
-                  ? `${conHoy(formatPriceAmount(enElLibro, (libro ?? "COP") as PriceCurrency))}`
+                  ? `${conHoy(formatPriceAmount(enElLibro, (libro ?? "COP") as PriceCurrency, usdEur))}`
                   : `${formatBsHoy(bsDelTotal)}`}
               </p>
             ) : null}
@@ -1670,7 +1673,7 @@ export function AbonoReparto({
                   `Pagar y finalizar ${
                     cruzaLibros
                       ? formatBs(reparto.repartido)
-                      : formatPriceAmount(reparto.repartido, (libro ?? "COP") as PriceCurrency)
+                      : formatPriceAmount(reparto.repartido, (libro ?? "COP") as PriceCurrency, usdEur)
                   }`
                 : "Pagar y finalizar"}
           </Button>

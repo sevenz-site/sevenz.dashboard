@@ -1,5 +1,7 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { ArrowUpRight, Eye, Loader2, PackagePlus, Pencil, RotateCcw, ScanBarcode, X } from "lucide-react";
@@ -79,19 +81,19 @@ type Panel =
 // The card from the same function the sale prices with, so the sheet and the cart can
 // never quote two prices for one product. Null when it cannot be read: the sheet then
 // shows the name alone rather than nothing.
-async function loadCard(productId: string, fallbackName: string, incluirPapelera = false): Promise<Card | null> {
+async function loadCard(productId: string, fallbackName: string, usdEur: UsdEurDecimals, incluirPapelera = false): Promise<Card | null> {
   const p = await productoParaVentaPorId(productId, { incluirPapelera }).catch(() => null);
   const producto = p?.productos[0];
   if (!producto) return null;
   const retail = producto.producto.retail ?? producto.producto.wholesale ?? null;
   const bs =
     retail && p?.rates && retail.base !== "VES"
-      ? priceIn("VES", { amount: retail.price, currency: retail.base }, p.rates).amount
+      ? priceIn("VES", { amount: retail.price, currency: retail.base }, p.rates, usdEur).amount
       : null;
   return {
     name: producto.name ?? fallbackName,
     photoPath: producto.photoPath ?? null,
-    price: retail ? formatPriceAmount(retail.price, retail.base) : null,
+    price: retail ? formatPriceAmount(retail.price, retail.base, usdEur) : null,
     bs: bs != null ? formatBsHoy(bs) : null,
     stock: producto.stock,
   };
@@ -109,6 +111,7 @@ export function BarcodeScannerProvider({
   lowStockThreshold: number;
   children: ReactNode;
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   const pathname = usePathname();
   const isMobile = useIsMobile();
@@ -146,21 +149,21 @@ export function BarcodeScannerProvider({
     // a floor. Filed under the owner.
     track("Barcode Scanned", { source, surface: "home", result: r.status });
     if (r.status === "found") {
-      const card = await loadCard(r.productId, r.name);
+      const card = await loadCard(r.productId, r.name, usdEur);
       setPanel({
         kind: "found",
         data: { code: r.code, productId: r.productId, ...(card ?? { name: r.name, photoPath: null, price: null, bs: null, stock: null }) },
       });
     } else if (r.status === "not_found") setPanel({ kind: "new", code: r.code, fromCatalog: pathRef.current === "/productos" });
     else if (r.status === "trashed") {
-      const card = await loadCard(r.productId, r.name, true);
+      const card = await loadCard(r.productId, r.name, usdEur, true);
       setPanel({ kind: "trashed", code: r.code, productId: r.productId, name: r.name, card });
     }
     else {
       setPanel(null);
       toast.error(r.status === "invalid" ? "Ese código no es válido." : "No pudimos buscar el código. Intenta de nuevo.");
     }
-  }, []);
+  }, [usdEur]);
 
   useGunGuard((code) => {
     const sale = saleHandlers.current.at(-1);

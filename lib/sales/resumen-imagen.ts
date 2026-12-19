@@ -1,6 +1,6 @@
+import { DEFAULT_USD_EUR_DECIMALS, moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
 import { formatBs, formatBsDeLaVenta, formatBsHoy } from "@/lib/exchange-rate/format";
 import { formatCantidad } from "@/lib/products/cantidad";
-import { moneyTolerance } from "@/lib/money/decimals";
 import { formatPriceAmount, priceIn, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
 
 // THE SALE SUMMARY, DRAWN AS A PICTURE -- frame `1389:8595`.
@@ -50,6 +50,8 @@ import { formatPriceAmount, priceIn, type BolivarRates, type PriceCurrency } fro
 // figures cannot disagree, only the layout can.
 
 export type BloqueDeResumen = {
+  /** The decimals the sale was made with: see `BloqueDelResumen.usdEur`. */
+  usdEur: UsdEurDecimals;
   currency: PriceCurrency;
   // `entryBs`: the bolívares typed for a sale with no product (migration 271).
   lineas: { name: string; quantity: number; total: number; listTotal?: number | null; promoPercent?: number | null; entryBs?: number | null }[];
@@ -331,9 +333,12 @@ function tarjeta(ctx: CanvasRenderingContext2D, y: number, alto: number) {
  * guessing: a canvas sized by guesswork either clips the last total or leaves
  * a white strip under it, and which one happens depends on how many products
  * were sold.
+ *
+ * No decimals asked for: a sale's blocks bring the ones it was made with (`BloqueDelResumen.usdEur`).
+ * The number passed on is only read by the abono's cards, absent here.
  */
 export function dibujarResumenDeVenta(datos: DatosDelResumen): Blob | null {
-  return dibujar(datos);
+  return dibujar(datos, DEFAULT_USD_EUR_DECIMALS);
 }
 
 /**
@@ -350,7 +355,7 @@ export function dibujarResumenDeAbono(datos: {
   abono: AbonoDelResumen;
   rates: BolivarRates | null;
   fecha?: string | null;
-}): Blob | null {
+}, usdEur: UsdEurDecimals): Blob | null {
   // `bloques` vacío a propósito: un abono no tiene tarjetas por moneda, y
   // pasar las dos cosas dibujaría un recibo con dos resúmenes distintos.
   return dibujar({
@@ -359,18 +364,18 @@ export function dibujarResumenDeAbono(datos: {
     rates: datos.rates,
     abono: datos.abono,
     fecha: datos.fecha,
-  });
+  }, usdEur);
 }
 
-function dibujar(datos: DatosDelResumen): Blob | null {
+function dibujar(datos: DatosDelResumen, usdEur: UsdEurDecimals): Blob | null {
   try {
-    const alto = recorrer(null, datos);
+    const alto = recorrer(null, datos, usdEur);
     const canvas = document.createElement("canvas");
     canvas.width = ANCHO;
     canvas.height = alto;
     const ctx = canvas.getContext("2d");
     if (ctx == null) return null;
-    recorrer(ctx, datos);
+    recorrer(ctx, datos, usdEur);
     return desdeDataUrl(canvas.toDataURL("image/png"));
   } catch {
     // A summary that cannot be drawn must never break the screen that is
@@ -384,7 +389,7 @@ function dibujar(datos: DatosDelResumen): Blob | null {
 // Keeping two in step by hand is how the second one quietly stops matching: a
 // row added to the drawing and forgotten in the measuring clips the picture,
 // and the clipping only shows up with the right number of products.
-function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelResumen): number {
+function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelResumen, usdEur: UsdEurDecimals): number {
   const medidor = ctx ?? medirCon();
   const centro = ANCHO / 2;
   let y = 0;
@@ -617,7 +622,7 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelResumen):
     const hayDeuda = a.deuda > moneyTolerance(a.currency);
     const deudaEnBs =
       datos.rates && hayDeuda && a.currency !== "VES"
-        ? priceIn("VES", { amount: a.deuda, currency: a.currency }, datos.rates)?.amount ?? null
+        ? priceIn("VES", { amount: a.deuda, currency: a.currency }, datos.rates, usdEur)?.amount ?? null
         : null;
 
     const inicio = y;
@@ -676,12 +681,12 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelResumen):
         ctx.font = fuente(12);
         ctx.fillStyle = TENUE;
         ctx.textAlign = "right";
-        ctx.fillText(formatPriceAmount(a.abonado, a.currency), xDer, by);
+        ctx.fillText(formatPriceAmount(a.abonado, a.currency, usdEur), xDer, by);
         ctx.textAlign = "left";
       }
       by += 18 * ESCALA;
     } else {
-      fila(`Abonó en ${nombre}`, formatPriceAmount(a.abonado, a.currency));
+      fila(`Abonó en ${nombre}`, formatPriceAmount(a.abonado, a.currency, usdEur));
       by += 18 * ESCALA;
     }
 
@@ -692,7 +697,7 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelResumen):
 
     by += 4 * ESCALA;
     separar();
-    fila("Deuda total", hayDeuda ? formatPriceAmount(a.deuda, a.currency) : "Sin deuda", "600", 16);
+    fila("Deuda total", hayDeuda ? formatPriceAmount(a.deuda, a.currency, usdEur) : "Sin deuda", "600", 16);
 
     if (deudaEnBs != null) {
       by += 16 * ESCALA;
@@ -719,7 +724,7 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelResumen):
   for (const o of datos.abono?.otrosLibros ?? []) {
     const deudaEnBs =
       datos.rates && o.currency !== "VES"
-        ? priceIn("VES", { amount: o.deuda, currency: o.currency }, datos.rates)?.amount ?? null
+        ? priceIn("VES", { amount: o.deuda, currency: o.currency }, datos.rates, usdEur)?.amount ?? null
         : null;
 
     const inicio = y;
@@ -733,7 +738,7 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelResumen):
       ctx.fillText("Deuda total", xIzq, by);
       const lado = 16 * ESCALA;
       ctx.textAlign = "right";
-      ctx.fillText(formatPriceAmount(o.deuda, o.currency), xDer - lado - 4 * ESCALA, by);
+      ctx.fillText(formatPriceAmount(o.deuda, o.currency, usdEur), xDer - lado - 4 * ESCALA, by);
       ctx.textAlign = "left";
       dibujarSiLista(ctx, o.currency, xDer - lado, by - lado + 2 * ESCALA, lado, lado);
     }
@@ -756,11 +761,13 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelResumen):
 
   // ── Una tarjeta por moneda ────────────────────────────────────────────
   for (const b of datos.bloques) {
+    // The sale's own decimals, never today's: the parameter of the same name is the abono's.
+    const { usdEur } = b;
     const hayDeuda = b.debe > moneyTolerance(b.currency);
     const totalDeuda = b.debe + (b.deudaAntigua ?? 0);
     const enBs =
       datos.rates && hayDeuda && b.currency !== "VES"
-        ? priceIn("VES", { amount: totalDeuda, currency: b.currency }, datos.rates).amount
+        ? priceIn("VES", { amount: totalDeuda, currency: b.currency }, datos.rates, usdEur).amount
         : null;
 
     // EL BORDE DE LA TARJETA SE DIBUJA AL FINAL, cuando ya se sabe dónde
@@ -812,7 +819,7 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelResumen):
         ctx.fillText(corto, xIzq, by);
         ctx.textAlign = "right";
         ctx.fillText(formatCantidad(l.quantity), xCant, by);
-        ctx.fillText(formatPriceAmount(l.total, b.currency), xDer, by);
+        ctx.fillText(formatPriceAmount(l.total, b.currency, usdEur), xDer, by);
         ctx.textAlign = "left";
       }
       // CT-184: A DISCOUNTED LINE SAYS SO UNDER ITS AMOUNT, as the sale froze it -- the % and
@@ -824,7 +831,7 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelResumen):
           ctx.font = fuente(11);
           ctx.fillStyle = TENUE;
           ctx.textAlign = "right";
-          const antes = formatPriceAmount(l.listTotal, b.currency);
+          const antes = formatPriceAmount(l.listTotal, b.currency, usdEur);
           ctx.fillText(antes, xDer, by);
           const ancho = ctx.measureText(antes).width;
           ctx.strokeStyle = TENUE;
@@ -896,7 +903,7 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelResumen):
     // pagado y sumarlo otra vez abre un hueco del tamaño de una fila.
     by += 4 * ESCALA;
     separar();
-    fila(`Total en ${nombre}`, formatPriceAmount(b.total, b.currency));
+    fila(`Total en ${nombre}`, formatPriceAmount(b.total, b.currency, usdEur));
     bolivaresDebajo(b.totalBs);
     by += 10 * ESCALA;
 
@@ -908,29 +915,29 @@ function recorrer(ctx: CanvasRenderingContext2D | null, datos: DatosDelResumen):
       // tarjetas, y que la pantalla usa.
       fila(
         hayDeuda ? `Abonó en ${nombre}` : "Pago de contado",
-        formatPriceAmount(b.cobrado, b.currency),
+        formatPriceAmount(b.cobrado, b.currency, usdEur),
       );
       bolivaresDebajo(b.cobradoBs);
       by += 10 * ESCALA;
     }
 
     if ((b.saldoUsado ?? 0) > moneyTolerance(b.currency)) {
-      fila("Saldo a favor", formatPriceAmount(b.saldoUsado ?? 0, b.currency));
+      fila("Saldo a favor", formatPriceAmount(b.saldoUsado ?? 0, b.currency, usdEur));
       by += 10 * ESCALA;
     }
 
     if (hayDeuda) {
       separar();
-      fila("Debe (esta venta)", formatPriceAmount(b.debe, b.currency));
+      fila("Debe (esta venta)", formatPriceAmount(b.debe, b.currency, usdEur));
       by += 18 * ESCALA;
 
       if (b.deudaAntigua != null) {
-        fila("Deuda antigua", formatPriceAmount(b.deudaAntigua, b.currency));
+        fila("Deuda antigua", formatPriceAmount(b.deudaAntigua, b.currency, usdEur));
         by += 18 * ESCALA;
       }
 
       by += 4 * ESCALA;
-      fila("Deuda total", formatPriceAmount(totalDeuda, b.currency), "600", 16);
+      fila("Deuda total", formatPriceAmount(totalDeuda, b.currency, usdEur), "600", 16);
 
       if (enBs != null) {
         by += 16 * ESCALA;

@@ -23,6 +23,8 @@
 //     frame's phrase would now be false. «Devuelves todo lo abonado» when nothing is kept.
 // ===========================================================================
 
+import { roundMoney, tidyMoney } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import Link from "next/link";
 import { Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -37,7 +39,6 @@ import { formatBs } from "@/lib/exchange-rate/format";
 import { layawayWords } from "@/lib/layaways/naming";
 import { retentionPhrase } from "@/lib/layaways/retention-phrase";
 import { percentLabel } from "@/lib/layaways/percent";
-import { roundMoney } from "@/lib/money/decimals";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { dayLabel } from "@/lib/promotions/rules";
@@ -90,14 +91,15 @@ export function ApartadoRegistrado({
   // draws that button yet.
   ventaId?: string | null;
 }) {
+  const usdEur = useUsdEurDecimals();
   const words = layawayWords(resumen.country);
   const monedas = ORDEN.filter((c) => resumen.lineas.some((l) => l.currency === c));
 
   // «Retienes $6,00 (10 %) y €1,50 (10 %)», one function for this screen and the detail.
   // Just set aside: nothing is delivered yet, so what is undelivered is the total.
   const totalDe = (c: PriceCurrency) =>
-    roundMoney(resumen.lineas.filter((l) => l.currency === c).reduce((s, l) => s + roundMoney(l.quantity * l.unitPrice, c), 0), c);
-  const siCancela = retentionPhrase(resumen.retenciones, totalDe, totalDe);
+    tidyMoney(resumen.lineas.filter((l) => l.currency === c).reduce((s, l) => s + roundMoney(l.quantity * l.unitPrice, c, usdEur), 0), c);
+  const siCancela = retentionPhrase(resumen.retenciones, totalDe, totalDe, usdEur);
 
   const cuotas = resumen.installments > 1 ? `${resumen.installments} cuotas` : "pago único";
 
@@ -122,10 +124,10 @@ export function ApartadoRegistrado({
 
       {monedas.map((c) => {
         const lineas = resumen.lineas.filter((l) => l.currency === c);
-        const total = roundMoney(lineas.reduce((s, l) => s + roundMoney(l.quantity * l.unitPrice, c), 0), c);
+        const total = tidyMoney(lineas.reduce((s, l) => s + roundMoney(l.quantity * l.unitPrice, c, usdEur), 0), c);
         const pagosDe = resumen.pagos.filter((p) => p.currency === c);
-        const abonado = roundMoney(pagosDe.reduce((s, p) => s + p.amount, 0), c);
-        const falta = roundMoney(total - abonado, c);
+        const abonado = tidyMoney(pagosDe.reduce((s, p) => s + p.amount, 0), c);
+        const falta = tidyMoney(total - abonado, c);
         // The typed bolívares, when the only payment of this currency was typed in bolívares.
         const tecleadoBs =
           pagosDe.length === 1 && pagosDe[0].entryCurrency === "VES" && pagosDe[0].entryAmount != null
@@ -143,7 +145,7 @@ export function ApartadoRegistrado({
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <span className="text-sm font-medium">{l.name}</span>
                     <span className="text-xs text-muted-foreground tabular-nums">
-                      {formatCantidad(l.quantity)} × {formatPriceAmount(l.unitPrice, c)}
+                      {formatCantidad(l.quantity)} × {formatPriceAmount(l.unitPrice, c, usdEur)}
                       {l.tier === "wholesale" ? " · al mayor" : l.tier === "retail" ? " · al detal" : ""}
                     </span>
                   </div>
@@ -153,10 +155,10 @@ export function ApartadoRegistrado({
                   <span className="flex shrink-0 flex-wrap items-center justify-end gap-1">
                     {l.promoPercent ? <PromoChip percent={l.promoPercent} /> : null}
                     <PromoPrice
-                      before={l.listPrice != null ? formatPriceAmount(roundMoney(l.quantity * l.listPrice, c), c) : null}
+                      before={l.listPrice != null ? formatPriceAmount(roundMoney(l.quantity * l.listPrice, c, usdEur), c, usdEur) : null}
                     >
                       <span className="text-sm font-semibold tabular-nums">
-                        {formatPriceAmount(roundMoney(l.quantity * l.unitPrice, c), c)}
+                        {formatPriceAmount(roundMoney(l.quantity * l.unitPrice, c, usdEur), c, usdEur)}
                       </span>
                     </PromoPrice>
                   </span>
@@ -171,17 +173,17 @@ export function ApartadoRegistrado({
               </span>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs text-muted-foreground">Total</span>
-                <span className="text-sm tabular-nums">{formatPriceAmount(total, c)}</span>
+                <span className="text-sm tabular-nums">{formatPriceAmount(total, c, usdEur)}</span>
               </div>
               <div className="flex items-start justify-between gap-2">
                 <span className="text-xs text-muted-foreground">Abonado</span>
                 <span className="flex flex-col items-end gap-0.5">
                   <span className="flex items-center gap-1 text-sm tabular-nums text-money-in">
-                    {tecleadoBs != null ? formatBs(tecleadoBs) : formatPriceAmount(abonado, c)}
+                    {tecleadoBs != null ? formatBs(tecleadoBs) : formatPriceAmount(abonado, c, usdEur)}
                     {tecleadoBs != null ? <CurrencyFlagIcon currency="VES" className="size-4 shrink-0" /> : null}
                   </span>
                   <span className="text-xs tabular-nums text-muted-foreground">
-                    {tecleadoBs != null ? `${formatPriceAmount(abonado, c)} · ` : ""}
+                    {tecleadoBs != null ? `${formatPriceAmount(abonado, c, usdEur)} · ` : ""}
                     {percentLabel(abonado, total)}
                   </span>
                 </span>
@@ -190,7 +192,7 @@ export function ApartadoRegistrado({
               <div className="flex items-start justify-between gap-2">
                 <span className="text-sm font-medium">Falta para retirar</span>
                 <span className="flex flex-col items-end gap-0.5">
-                  <span className="text-base font-semibold tabular-nums">{formatPriceAmount(falta, c)}</span>
+                  <span className="text-base font-semibold tabular-nums">{formatPriceAmount(falta, c, usdEur)}</span>
                   <span className="text-xs tabular-nums text-muted-foreground">{percentLabel(falta, total)}</span>
                 </span>
               </div>

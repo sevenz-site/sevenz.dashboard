@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -69,6 +70,7 @@ export function OrderAddProductButton({
   lineasDelBloque: LineaDelBloque[];
   lineasDelPedido: LineaDelPedidoParaEditar[];
 }) {
+  const usdEur = useUsdEurDecimals();
   const promoDelPedido = useOrderPromo();
   const [abierta, setAbierta] = useState(false);
   // THE GRID'S RESULTS, held here as the sale wizard holds them in its parent.
@@ -79,8 +81,7 @@ export function OrderAddProductButton({
   return (
     <>
       {/* OUTLINE, 40 TALL, FULL WIDTH — `Botón outline · Agregar producto` in
-          frame `2210:22299`. The same `Button` and the same `Plus` as «Agregar
-          producto» inside the sheet, which is the sale's. */}
+          frame `2210:22299`. */}
       <Button
         type="button"
         variant="outline"
@@ -146,7 +147,7 @@ export function OrderAddProductButton({
                   rates: catalogo?.rates ?? null,
                   lineasDelBloque,
                   lineasDelPedido,
-                });
+                }, usdEur);
                 setAbierta(false);
               }}
             />

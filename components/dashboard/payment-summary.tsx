@@ -1,3 +1,4 @@
+import { tidyMoney, moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
@@ -7,7 +8,6 @@ import { TARJETA, TITULO_DE_SECCION } from "@/components/dashboard/detail-rows";
 import { NOMBRE_DE_MONEDA } from "@/components/dashboard/detail-rows";
 import { formatBs, conHoy, roundBs } from "@/lib/exchange-rate/format";
 import { formatLedgerAmount, type LedgerDisplay } from "@/lib/exchange-rate/movement-display";
-import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 import { Fecha } from "@/components/fecha";
 import { FilaDeTotal } from "@/components/dashboard/fila-de-total";
 import { estadosDelFiado, type EstadoDelPlazo } from "@/lib/estado-del-plazo";
@@ -113,6 +113,7 @@ function estadoDeLaLinea(
 }
 
 export function PaymentSummary({
+  usdEur,
   createdAt,
   currency,
   ledger,
@@ -120,6 +121,8 @@ export function PaymentSummary({
   saldoDelLibro = null,
   encabezado = null,
 }: {
+  /** Decimals for dollars and euros: the sale's, the layaway's or the business's own. */
+  usdEur: UsdEurDecimals;
   createdAt: string;
   currency: LedgerCurrency | null;
   ledger: LedgerDisplay | null;
@@ -142,7 +145,7 @@ export function PaymentSummary({
   );
   // At the ledger's precision (null = pesos, two decimals; dollars and euros three since the
   // owner's decision of 2026-12-17).
-  const total = roundMoney(lines.reduce((sum, l) => sum + l.amount, 0), currency);
+  const total = tidyMoney(lines.reduce((sum, l) => sum + l.amount, 0), currency);
   // Bolivars only where the business has them: a Colombian book is `null`.
   const bsPorLinea = currency ? lines.map(bolivaresDeLaLinea) : lines.map(() => null);
   const bsTotal =
@@ -175,7 +178,7 @@ export function PaymentSummary({
         </span>
         <span className="flex flex-col items-end gap-1">
           <span className="flex items-center gap-1 text-base font-semibold tabular-nums text-money-in">
-            +{formatLedgerAmount(total, currency, ledger).primary}
+            +{formatLedgerAmount(total, currency, ledger, usdEur).primary}
             {flag}
           </span>
           {bsTotal != null ? (
@@ -190,7 +193,7 @@ export function PaymentSummary({
         ? (() => {
             // A credit balance without a minus, explained by the chip: the
             // owner's rule of 2026-10-23, the same as in the fiado's detail.
-            const s = formatLedgerAmount(Math.abs(saldoDelLibro), currency, ledger);
+            const s = formatLedgerAmount(Math.abs(saldoDelLibro), currency, ledger, usdEur);
             return (
               // `border-t-0`: «Abonó» above already ends with a line, and two
               // borders touching read as one thick rule.
@@ -243,7 +246,7 @@ export function PaymentSummary({
           const derecha = (
             <span className="flex flex-col items-end">
               <span className="flex items-center gap-1 text-sm tabular-nums text-money-in">
-                +{formatLedgerAmount(l.amount, currency, ledger).primary}
+                +{formatLedgerAmount(l.amount, currency, ledger, usdEur).primary}
                 {flag}
               </span>
               {bs != null ? (

@@ -24,6 +24,8 @@
 //     1e, 1f, 1g): stage 7, it needs the T1 template and the Max plan.
 // ===========================================================================
 
+import { moneyDecimals, roundMoney, moneyTolerance, moneyUnit } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useState } from "react";
 import { CalendarClock, Check, ChevronDown, Info, X } from "lucide-react";
 import { IconoDeFiado } from "@/components/dashboard/iconos-de-movimiento";
@@ -56,7 +58,6 @@ import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import { RETENTION_PRESETS, isRetentionPercent, percentLabel, retentionAmountOfPercent } from "@/lib/layaways/percent";
 import type { PaymentMethod } from "@/lib/payments/methods";
 import { FALTA_METODO, mostrarCampoDeMetodo } from "@/lib/payments/required-method";
-import { moneyTolerance, moneyUnit, roundMoney, moneyDecimals } from "@/lib/money/decimals";
 import {
   formatAmountForInput,
   formatPriceAmount,
@@ -178,6 +179,7 @@ export function LayawayPaymentFields({
   onTipo: (tipo: "contado" | "credito") => void;
   onGuardar: (draft: LayawayDraft) => void;
 }) {
+  const usdEur = useUsdEurDecimals();
   const monedas = totales.map((t) => t.currency);
   const totalDe = (c: PriceCurrency) => totales.find((t) => t.currency === c)?.amount ?? 0;
   const tasaDe = (c: PriceCurrency): number | null =>
@@ -205,9 +207,9 @@ export function LayawayPaymentFields({
   const [monto, setMonto] = useState(() =>
     inicial?.abono ? formatAmountForInput(inicial.abono.entryAmount, COMO_SE_ESCRIBE) : "",
   );
-  // The cap follows the currency being typed: three decimals in dollars and euros (owner, 2026-12-17),
+  // The cap follows the currency being typed: the business's two or three decimals in dollars and euros,
   // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
-  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(monto, setMonto, moneyDecimals(entrega));
+  const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(monto, setMonto, moneyDecimals(entrega, usdEur));
   // «¿A qué moneda abona?» -- only asked when the money is bolívares and the layaway has two
   // books. Paid in dollars, it goes to the dollars: there is nothing to ask.
   const [destinoVes, setDestinoVes] = useState<PriceCurrency>(
@@ -227,7 +229,7 @@ export function LayawayPaymentFields({
   // see `enElLibro` in `pago-campos.tsx`), or a whole payment would leave $0,01 to collect. One
   // unit of the book's currency since 2026-12-17: $0,001 for dollars and euros, 0,01 for pesos.
   const abonado =
-    totalDestino > 0 && Math.abs(convertido - totalDestino) <= moneyUnit(destino) ? totalDestino : roundMoney(convertido, destino);
+    totalDestino > 0 && Math.abs(convertido - totalDestino) <= moneyUnit(destino, usdEur) ? totalDestino : roundMoney(convertido, destino, usdEur);
   const abonoDeMas = abonado - totalDestino > moneyTolerance(destino);
   const hayAbono = abonado > 0;
 
@@ -306,7 +308,7 @@ export function LayawayPaymentFields({
       const v = retenidoEn(c);
       // The percentage is written as chosen or typed, never worked back from the amount
       // (`retentionPercentLabel`, the 10,2 % of 2026-12-10).
-      return v == null ? [] : [`${formatExactAmount(v, c)} (${porcentaje} %)`];
+      return v == null ? [] : [`${formatExactAmount(v, c, usdEur)} (${porcentaje} %)`];
     });
     if (partes.length === 0) return null;
     return `Retienes ${partes.length > 1 ? `${partes.slice(0, -1).join(", ")} y ${partes.at(-1)}` : partes[0]}.`;
@@ -320,8 +322,8 @@ export function LayawayPaymentFields({
     if (actual != null && actual > 0) {
       const desdeVes = entrega === "VES" ? actual : actual * (tasaDe(entrega) ?? 0);
       const hacia = siguiente === "VES" ? desdeVes : tasaDe(siguiente) ? desdeVes / (tasaDe(siguiente) as number) : null;
-      // Written with the target currency's decimals: three in dollars and euros since 2026-12-17.
-      setMonto(hacia != null && desdeVes > 0 ? formatAmountForInput(hacia, { miles: true, maxDecimales: moneyDecimals(siguiente) }) : "");
+      // Written with the target currency's decimals: the business's two or three in dollars and euros.
+      setMonto(hacia != null && desdeVes > 0 ? formatAmountForInput(hacia, { miles: true, maxDecimales: moneyDecimals(siguiente, usdEur) }) : "");
     }
     if (siguiente !== "VES") setDestinoVes(siguiente);
     setEntrega(siguiente);
@@ -390,13 +392,13 @@ export function LayawayPaymentFields({
             <span className="text-sm">Total en {nombre(t.currency)}</span>
             <span className="flex items-center gap-2">
               <CurrencyFlagIcon currency={t.currency} className="size-4 shrink-0" />
-              <PromoPrice before={t.listTotal > t.amount + moneyTolerance(t.currency) ? formatPriceAmount(t.listTotal, t.currency) : null}>
-                <span className="text-base font-semibold tabular-nums">{formatPriceAmount(t.amount, t.currency)}</span>
+              <PromoPrice before={t.listTotal > t.amount + moneyTolerance(t.currency) ? formatPriceAmount(t.listTotal, t.currency, usdEur) : null}>
+                <span className="text-base font-semibold tabular-nums">{formatPriceAmount(t.amount, t.currency, usdEur)}</span>
               </PromoPrice>
             </span>
             {tasa ? (
               <span className="text-sm text-muted-foreground tabular-nums">
-                {conHoy(formatPriceAmount(t.amount * tasa, "VES"))}
+                {conHoy(formatPriceAmount(t.amount * tasa, "VES", usdEur))}
               </span>
             ) : null}
           </div>
@@ -507,7 +509,7 @@ export function LayawayPaymentFields({
           <div className="flex items-end justify-between gap-2">
             <span className="flex flex-col gap-0.5">
               <span className="text-xs font-medium">Equivalencia</span>
-              <span className="text-xl font-semibold tabular-nums text-money-in">{formatPriceAmount(abonado, destino)}</span>
+              <span className="text-xl font-semibold tabular-nums text-money-in">{formatPriceAmount(abonado, destino, usdEur)}</span>
               {hayAbono && !abonoDeMas ? (
                 <span className="text-xs text-muted-foreground tabular-nums">
                   {percentLabel(abonado, totalDestino)} del total
@@ -523,7 +525,7 @@ export function LayawayPaymentFields({
 
         {abonoDeMas ? (
           <p className="text-xs text-destructive">
-            El abono no puede pasar de {formatPriceAmount(totalDestino, destino)}, el total en {nombre(destino).toLowerCase()}.
+            El abono no puede pasar de {formatPriceAmount(totalDestino, destino, usdEur)}, el total en {nombre(destino).toLowerCase()}.
           </p>
         ) : null}
       </div>

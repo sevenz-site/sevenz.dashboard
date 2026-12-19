@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Minus, Plus, Trash2 } from "lucide-react";
@@ -105,6 +106,7 @@ export function OrderLineStepper({
   // esto puede ser una pestana vieja.
   sePuedeQuitar: boolean;
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   const [quitando, startQuitar] = useTransition();
   const borrador = useBorrador(pedidoId);
@@ -134,7 +136,7 @@ export function OrderLineStepper({
       producto,
       rates,
       lineasDelPedido,
-    });
+    }, usdEur);
     // EL SERVIDOR VUELVE A PINTAR. El subtotal y el total de arriba los
     // calcula él, así que sin esto la cantidad cambiaría y el dinero no --
     // dos cifras en la misma tarjeta contándose cosas distintas.

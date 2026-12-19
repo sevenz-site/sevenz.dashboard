@@ -1,5 +1,7 @@
 "use client";
 
+import { tidyMoney, type UsdEurDecimals } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useRef, useSyncExternalStore } from "react";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { formatBs } from "@/lib/exchange-rate/format";
@@ -16,7 +18,6 @@ import {
   type BolivarRates,
   type PriceCurrency,
 } from "@/lib/products/price";
-import { roundMoney } from "@/lib/money/decimals";
 
 // WHAT THIS ORDER WOULD BECOME, PER CURRENCY — frame `1564:11979`, the block
 // that appears inside «Pedido» once at least one line has been registered.
@@ -85,7 +86,7 @@ export function resumirPorMoneda(
   borrador: BorradorDeRegistro | null,
   // CT-184: the order's promotions (`useOrderPromo`), so this total is the de-contado figure
   // the screens show. Without it, sealed prices and the draft's `unitPrice`, as before.
-  promo: PromoDelPedido | null = null,
+  usdEur: UsdEurDecimals, promo: PromoDelPedido | null = null,
 ): Map<PriceCurrency, { total: number; abonado: number }> {
   const porMoneda = new Map<
     PriceCurrency,
@@ -128,13 +129,13 @@ export function resumirPorMoneda(
         precioDeHoy: edicion?.unitPrice,
         tier: edicion?.tier,
         promo,
-      }),
-      moneda,
+      }, usdEur),
+      usdEur, moneda,
     ).cash;
 
     const acc = porMoneda.get(moneda) ?? { total: 0, abonado: 0 };
     // At the currency's precision (USD/EUR 3, COP 2, VES 4): owner's decision of 2026-12-17.
-    acc.total = roundMoney(acc.total + total, moneda);
+    acc.total = tidyMoney(acc.total + total, moneda);
     porMoneda.set(moneda, acc);
   }
   // THE PRODUCTS ADDED ON STEP 1/3 (2026-11-19) are part of what this sale
@@ -156,16 +157,16 @@ export function resumirPorMoneda(
         precioDeHoy: a.unitPrice ?? 0,
         tier: a.tier,
         promo,
-      }),
-      moneda,
+      }, usdEur),
+      usdEur, moneda,
     ).cash;
     const acc = porMoneda.get(moneda) ?? { total: 0, abonado: 0 };
-    acc.total = roundMoney(acc.total + total, moneda);
+    acc.total = tidyMoney(acc.total + total, moneda);
     porMoneda.set(moneda, acc);
   }
   // Y el abono, una vez por moneda, después de haber sumado los totales.
   for (const [moneda, acc] of porMoneda) {
-    acc.abonado = roundMoney(borrador.monedas[moneda]?.amount ?? 0, moneda);
+    acc.abonado = tidyMoney(borrador.monedas[moneda]?.amount ?? 0, moneda);
   }
   return porMoneda;
 }
@@ -194,16 +195,16 @@ export function resumirPorMoneda(
 export function quedaFiado(
   lineas: LineaDelPedido[],
   borrador: BorradorDeRegistro | null,
-  promo: PromoDelPedido | null = null,
+  usdEur: UsdEurDecimals, promo: PromoDelPedido | null = null,
 ): boolean {
   // De contado when the payment covers the de-contado total; anything less is a fiado
   // (lib/promotions/channels.ts), so comparing against that total is the whole question.
-  for (const [moneda, { total, abonado }] of resumirPorMoneda(lineas, borrador, promo)) {
+  for (const [moneda, { total, abonado }] of resumirPorMoneda(lineas, borrador, usdEur, promo)) {
     // A CURRENCY SET ASIDE AS A LAYAWAY LENDS NOTHING (CT-186, frame 14): the goods stay on the
     // shelf until it is paid, so it does not ask the «mala paga» question. The sale wizard does
     // the same (`marcadaYFiando` in `nueva-venta.tsx`).
     if (borrador?.monedas[moneda]?.apartado) continue;
-    if (roundMoney(total - abonado, moneda) > 0) return true;
+    if (tidyMoney(total - abonado, moneda) > 0) return true;
   }
   return false;
 }
@@ -243,8 +244,9 @@ export function OrderRegistrationSummary({
   deudaAntigua: Partial<Record<PriceCurrency, number>>;
   rates: BolivarRates | null;
 }) {
+  const usdEur = useUsdEurDecimals();
   const borrador = useBorrador(pedidoId);
-  const porMoneda = resumirPorMoneda(lineas, borrador);
+  const porMoneda = resumirPorMoneda(lineas, borrador, usdEur);
   if (porMoneda.size === 0) return null;
 
   return (
@@ -252,17 +254,17 @@ export function OrderRegistrationSummary({
       {[...porMoneda.entries()]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([moneda, { total, abonado }]) => {
-          const debeEstaVenta = roundMoney(total - abonado, moneda);
+          const debeEstaVenta = tidyMoney(total - abonado, moneda);
           const antigua = deudaAntigua[moneda] ?? 0;
-          const deudaTotal = roundMoney(debeEstaVenta + antigua, moneda);
+          const deudaTotal = tidyMoney(debeEstaVenta + antigua, moneda);
           const enBs =
             rates && moneda !== "VES"
-              ? (priceIn("VES", { amount: total, currency: moneda }, rates)
+              ? (priceIn("VES", { amount: total, currency: moneda }, rates, usdEur)
                   ?.amount ?? null)
               : null;
           const totalEnBs =
             rates && moneda !== "VES"
-              ? (priceIn("VES", { amount: deudaTotal, currency: moneda }, rates)
+              ? (priceIn("VES", { amount: deudaTotal, currency: moneda }, rates, usdEur)
                   ?.amount ?? null)
               : null;
           const nombre = currencyName(moneda);
@@ -287,7 +289,7 @@ export function OrderRegistrationSummary({
                       currency={moneda}
                       className="size-4 shrink-0"
                     />
-                    {formatPriceAmount(total, moneda)}
+                    {formatPriceAmount(total, moneda, usdEur)}
                   </span>
                   {enBs != null ? (
                     <span className="pl-5 text-xs text-muted-foreground tabular-nums">
@@ -305,13 +307,13 @@ export function OrderRegistrationSummary({
                     </>
                   }
                 >
-                  {formatPriceAmount(abonado, moneda)}
+                  {formatPriceAmount(abonado, moneda, usdEur)}
                 </Fila>
               </div>
 
               <div className="flex flex-col gap-2 border-t pt-3 tabular-nums">
                 <Fila nombre="Debe (esta venta)">
-                  {formatPriceAmount(debeEstaVenta, moneda)}
+                  {formatPriceAmount(debeEstaVenta, moneda, usdEur)}
                 </Fila>
                 {/* A CREDIT IS NOT WRITTEN WITH A MINUS. The repo's rule of
                     2026-10-23: «Por cobrar −$178.00» does not read as «you are
@@ -319,7 +321,7 @@ export function OrderRegistrationSummary({
                     sign backwards. The absolute value, and the word carries
                     the sign. */}
                 <Fila nombre="Deuda antigua">
-                  {formatPriceAmount(Math.abs(antigua), moneda)}
+                  {formatPriceAmount(Math.abs(antigua), moneda, usdEur)}
                   {antigua < 0 ? (
                     <span className="text-money-in"> a favor</span>
                   ) : null}
@@ -328,7 +330,7 @@ export function OrderRegistrationSummary({
                   <span className="text-base font-semibold">Deuda total</span>
                   <span className="flex flex-col items-end">
                     <span className="text-base font-semibold tabular-nums">
-                      {formatPriceAmount(Math.abs(deudaTotal), moneda)}
+                      {formatPriceAmount(Math.abs(deudaTotal), moneda, usdEur)}
                       {deudaTotal < 0 ? (
                         <span className="text-money-in"> a favor</span>
                       ) : null}

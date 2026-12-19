@@ -1,3 +1,5 @@
+"use client";
+
 // ONE PAYMENT OF A LAYAWAY, THE CARD AND ITS PHOTO (CT-186) -- shared by the owner's screen
 // (`app/(app)/apartados/[id]/abonos/[paymentId]`, stage 4) and the customer's
 // (`app/s/[token]/a/[layawayId]/abonos/[paymentId]`, stage 6). Moved here unchanged from the
@@ -8,8 +10,10 @@
 // MANDA EL MONTO QUE TECLEÓ EL TENDERO»), and the amount carries its % of the currency's total
 // («En el apartado, todo monto va con su porcentaje»).
 //
-// No "use client": both pages are server components.
+// "use client" since 2026-12-18, only to read how many decimals the business works with
+// (`useUsdEurDecimals`). Both pages are server components and every prop is plain data.
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import Image from "next/image";
 import { ImageOff } from "lucide-react";
 import { ChipConTono } from "@/components/dashboard/chip-de-estado";
@@ -60,6 +64,7 @@ export function LayawayPaymentCard({
    */
   comprador?: { nombre: string; documento?: string; telefono?: string };
 }) {
+  const usdEur = useUsdEurDecimals();
   const metodo = methodLabel(paymentMethod, currency);
   const tecleadoEnBs = entryCurrency === "VES" && entryAmount != null;
   // The rows, drawn the same whether they sit in the buyer's card or in the bare box.
@@ -83,18 +88,18 @@ export function LayawayPaymentCard({
           <span className="font-semibold tabular-nums">
             {tecleadoEnBs
               ? formatBs(Number(entryAmount))
-              : formatPriceAmount(amount, currency)}
+              : formatPriceAmount(amount, currency, usdEur)}
           </span>
           {tecleadoEnBs ? (
             <span className="text-xs text-muted-foreground tabular-nums">
-              {alDiaDelPago(formatPriceAmount(amount, currency))}
+              {alDiaDelPago(formatPriceAmount(amount, currency, usdEur))}
             </span>
           ) : null}
         </span>
       </Fila>
       <Fila rotulo="Del total">
         {total > 0
-          ? `${percentLabel(amount, total)} de ${formatPriceAmount(total, currency)}`
+          ? `${percentLabel(amount, total)} de ${formatPriceAmount(total, currency, usdEur)}`
           : "—"}
       </Fila>
       <Fila rotulo="Método de pago">{metodo ?? "Sin registrar"}</Fila>

@@ -69,27 +69,27 @@ const FRI = at("2026-12-18T21:40:00Z");
 const EOM = at("2026-12-31T23:20:00Z");
 
 {
-  const d = closeDecision(base(), THU, ctx(conVentas));
+  const d = closeDecision(base(), THU, ctx(conVentas), 3);
   check("2a. con ventas: el texto elegido el 2026-12-17", plain(d.body) === "Hasta ahora: 5 ventas por $340,000 y 3 ventas por €50,000. Ganancia: $120,000 y €15,000.", d.body);
   check("2b. título y destino del día", d.title === "Mini abasto El Chino · Cierre del día" && d.url.includes("seccion=cierre-del-dia") && d.kind === "day_close");
 }
 check("2c. costos incompletos: sin ganancia, para no inventarla",
-  plain(closeBody("VE", cierre(conVentas.libros, false))) === "Hasta ahora: 5 ventas por $340,000 y 3 ventas por €50,000.");
-check("2d. un solo libro", plain(closeBody("VE", cierre({ USD: { ventas: 1, vendido: 12.5, ganancia: 4, conCosto: 1 } }))) === "Hasta ahora: 1 venta por $12,500. Ganancia: $4,000.");
-check("2e. pesos colombianos", plain(closeBody("CO", cierre({ COP: { ventas: 2, vendido: 50000, ganancia: 10000, conCosto: 2 } }))) === "Hasta ahora: 2 ventas por $ 50.000,00. Ganancia: $ 10.000,00.",
-  closeBody("CO", cierre({ COP: { ventas: 2, vendido: 50000, ganancia: 10000, conCosto: 2 } })));
+  plain(closeBody("VE", cierre(conVentas.libros, false), 3)) === "Hasta ahora: 5 ventas por $340,000 y 3 ventas por €50,000.");
+check("2d. un solo libro", plain(closeBody("VE", cierre({ USD: { ventas: 1, vendido: 12.5, ganancia: 4, conCosto: 1 } }), 3)) === "Hasta ahora: 1 venta por $12,500. Ganancia: $4,000.");
+check("2e. pesos colombianos", plain(closeBody("CO", cierre({ COP: { ventas: 2, vendido: 50000, ganancia: 10000, conCosto: 2 } }), 3)) === "Hasta ahora: 2 ventas por $ 50.000,00. Ganancia: $ 10.000,00.",
+  closeBody("CO", cierre({ COP: { ventas: 2, vendido: 50000, ganancia: 10000, conCosto: 2 } }), 3));
 {
-  const w = closeDecision(base(), FRI, ctx(conVentas));
-  const m = closeDecision(base(), EOM, ctx(conVentas));
+  const w = closeDecision(base(), FRI, ctx(conVentas), 3);
+  const m = closeDecision(base(), EOM, ctx(conVentas), 3);
   check("2f. viernes: cierre de la semana, abre su tarjeta", w.kind === "week_close" && w.title.endsWith("Cierre de la semana") && w.url.includes("cierre-de-la-semana"));
   check("2g. fin de mes: cierre del mes, abre su tarjeta", m.kind === "month_close" && m.title.endsWith("Cierre del mes") && m.url.includes("cierre-del-mes"));
 }
 {
-  const mon = closeDecision(base(), MON, ctx(vacio));
-  const thu = closeDecision(base(), THU, ctx(vacio));
-  const sat = closeDecision(base(), SAT, ctx(vacio));
-  const fri = closeDecision(base(), FRI, ctx(vacio));
-  const eom = closeDecision(base(), EOM, ctx(vacio));
+  const mon = closeDecision(base(), MON, ctx(vacio), 3);
+  const thu = closeDecision(base(), THU, ctx(vacio), 3);
+  const sat = closeDecision(base(), SAT, ctx(vacio), 3);
+  const fri = closeDecision(base(), FRI, ctx(vacio), 3);
+  const eom = closeDecision(base(), EOM, ctx(vacio), 3);
   check("3a. lunes sin ventas: «Hoy no registraste ventas», abre una venta nueva",
     mon.kind === "no_sales" && mon.title === "Mini abasto El Chino · Hoy no registraste ventas" && mon.body === "Anótalas para llevar las cuentas claras." && mon.url === "/ventas/nueva");
   check("3b. jueves sin ventas: el cierre del día en cero", thu.kind === "day_close" && thu.body === "Hoy no registraste ventas todavía.");
@@ -98,15 +98,15 @@ check("2e. pesos colombianos", plain(closeBody("CO", cierre({ COP: { ventas: 2, 
   check("3e. mes en cero", eom.kind === "month_close" && eom.body === "Este mes no registraste ventas todavía.");
 }
 const why = (d) => ("skip" in d ? d.skip : d.kind);
-check("4a. 14 días sin registrar y en cero: sale", why(closeDecision(base({ days_since_record: 14 }), THU, ctx(vacio))) === "day_close");
-check("4b. 15 días sin registrar y en cero: no sale", why(closeDecision(base({ days_since_record: 15 }), MON, ctx(vacio))) === "poco_uso");
-check("4c. nunca registró nada y en cero: no sale", why(closeDecision(base({ days_since_record: null }), FRI, ctx(vacio))) === "poco_uso");
-check("4d. el tope no toca un periodo con ventas", why(closeDecision(base({ days_since_record: 15 }), FRI, ctx(conVentas))) === "week_close");
-check("5a. ya salió uno hoy: no repite", why(closeDecision(base(), THU, ctx(conVentas, { sentToday: true }))) === "ya_enviado");
-check("5b. cuenta pausada", why(closeDecision(base({ paused: true }), THU, ctx(conVentas))) === "cuenta_pausada");
-check("5c. cuenta pedida a borrar", why(closeDecision(base(), THU, ctx(conVentas, { leaving: true }))) === "cuenta_por_borrar");
-check("5d. no se pudo leer el cierre: no inventa nada", why(closeDecision(base(), THU, ctx(null))) === "error_al_leer");
-check("5e. sin nombre de negocio: «Tu negocio»", closeDecision(base({ business_name: "" }), THU, ctx(conVentas)).title === "Tu negocio · Cierre del día");
+check("4a. 14 días sin registrar y en cero: sale", why(closeDecision(base({ days_since_record: 14 }), THU, ctx(vacio), 3)) === "day_close");
+check("4b. 15 días sin registrar y en cero: no sale", why(closeDecision(base({ days_since_record: 15 }), MON, ctx(vacio), 3)) === "poco_uso");
+check("4c. nunca registró nada y en cero: no sale", why(closeDecision(base({ days_since_record: null }), FRI, ctx(vacio), 3)) === "poco_uso");
+check("4d. el tope no toca un periodo con ventas", why(closeDecision(base({ days_since_record: 15 }), FRI, ctx(conVentas), 3)) === "week_close");
+check("5a. ya salió uno hoy: no repite", why(closeDecision(base(), THU, ctx(conVentas, { sentToday: true }), 3)) === "ya_enviado");
+check("5b. cuenta pausada", why(closeDecision(base({ paused: true }), THU, ctx(conVentas), 3)) === "cuenta_pausada");
+check("5c. cuenta pedida a borrar", why(closeDecision(base(), THU, ctx(conVentas, { leaving: true }), 3)) === "cuenta_por_borrar");
+check("5d. no se pudo leer el cierre: no inventa nada", why(closeDecision(base(), THU, ctx(null), 3)) === "error_al_leer");
+check("5e. sin nombre de negocio: «Tu negocio»", closeDecision(base({ business_name: "" }), THU, ctx(conVentas), 3).title === "Tu negocio · Cierre del día");
 
 // ── 2. AGAINST DEV ────────────────────────────────────────────────────────
 const admin = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
@@ -152,7 +152,7 @@ try {
   const { data: s1 } = await admin.from("push_sends").select("kind, push_group, title, body, url, status").eq("owner_id", A);
   // $: 2×10 + 1×5 + 3×4 = 37 in 2 sales, profit 2×4 + 1×2 + 3×3 = 19. €: 20 in 1 sale, profit 8.
   check("10. el lote lo intenta: una fila en push_sends", s1?.length === 1, JSON.stringify(r1));
-  check("11. las cifras cuadran con las ventas escritas (calcularCierre, el cálculo de Reportes)", plain(s1?.[0]?.body) === "Hasta ahora: 2 ventas por $37,000 y 1 venta por €20,000. Ganancia: $19,000 y €8,000.", s1?.[0]?.body);
+  check("11. las cifras cuadran con las ventas escritas (calcularCierre, el cálculo de Reportes)", plain(s1?.[0]?.body) === "Hasta ahora: 2 ventas por $37,00 y 1 venta por €20,00. Ganancia: $19,00 y €8,00.", s1?.[0]?.body);
   check("12. tipo, título y grupo", s1?.[0]?.kind === esperado && s1?.[0]?.title?.startsWith(`ZZ QA cierres ${tag} · Cierre`) && s1?.[0]?.push_group === "summaries",
     `${s1?.[0]?.kind} · ${s1?.[0]?.title}`);
   check("13. el aparato falso no recibe nada (failed), y se reintenta", s1?.[0]?.status === "failed");

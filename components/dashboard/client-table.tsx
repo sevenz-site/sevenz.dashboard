@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useState } from "react";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import Link from "next/link";
@@ -83,6 +84,7 @@ export function ClientTable({
   // standalone Clientes list.
   source: "cartera" | "malas_pagas" | "clientes";
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   const tour = useTour();
   const tourDemoActive = tour.step === 2;
@@ -162,7 +164,7 @@ export function ClientTable({
         clientId={row.client_id}
         clientName={row.name}
         whatsapp={row.whatsapp}
-        balanceText={formatBalanceSummary(row.balance, row.balance_usd, row.balance_eur, ledger)}
+        balanceText={formatBalanceSummary(row.balance, row.balance_usd, row.balance_eur, ledger, usdEur)}
         ownerCountry={ownerCountry}
       />
     </div>
@@ -180,7 +182,7 @@ export function ClientTable({
       clientId={row.client_id}
       clientName={row.name}
       whatsapp={row.whatsapp}
-      balanceText={formatBalanceSummary(row.balance, row.balance_usd, row.balance_eur, ledger)}
+      balanceText={formatBalanceSummary(row.balance, row.balance_usd, row.balance_eur, ledger, usdEur)}
       owesMoney={ownerCountry === "VE" ? row.balance_usd > 0 || row.balance_eur > 0 : row.balance > 0}
       ownerCountry={ownerCountry}
       source={source}

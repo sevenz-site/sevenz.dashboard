@@ -1,6 +1,6 @@
+import { roundMoney, tidyMoney, widenDecimals, type UsdEurDecimals } from "@/lib/money/decimals";
 import { formatBs, formatDisplayCurrency, formatPlainAmount } from "@/lib/exchange-rate/format";
 import { formatCurrency } from "@/lib/format";
-import { roundMoney } from "@/lib/money/decimals";
 
 // EL PRECIO DE UN PRODUCTO EN CADA MONEDA.
 //
@@ -109,18 +109,21 @@ export function priceIn(
   rates: BolivarRates,
   // Lo que el tendero fijó a mano, por moneda. Una entrada aquí es un candado
   // cerrado; su ausencia es un candado abierto.
-  overrides: Partial<Record<PriceCurrency, number>> = {},
+  usdEur: UsdEurDecimals, overrides: Partial<Record<PriceCurrency, number>> = {},
 ): PriceInCurrency {
   // Each currency keeps its own decimals (`lib/money/decimals.ts`): four in bolívares
-  // (2026-11-17), three in dollars and euros (2026-12-17), two in pesos and USDT.
-  const round = (n: number) => roundMoney(n, currency);
+  // (2026-11-17), the business's two or three in dollars and euros, two in pesos and USDT.
+  //
+  // ONLY THE CONVERTED ONE is rounded at the business's two or three (2026-12-18). The base and
+  // the pinned price are what the shopkeeper typed, and $0,125 rounded to two would sell as $0,13.
+  const round = (n: number) => roundMoney(n, currency, usdEur);
   const manual = overrides[currency];
   if (manual != null && manual > 0) {
-    return { currency, amount: round(manual), origin: "manual" };
+    return { currency, amount: tidyMoney(manual, currency), origin: "manual" };
   }
 
   if (currency === base.currency) {
-    return { currency, amount: round(base.amount), origin: "base" };
+    return { currency, amount: tidyMoney(base.amount, currency), origin: "base" };
   }
 
   const bsPorBase = bolivaresPorUnidad(base.currency, rates);
@@ -147,12 +150,12 @@ export function priceIn(
 export function allPrices(
   base: { amount: number; currency: PriceCurrency },
   rates: BolivarRates,
-  overrides: Partial<Record<PriceCurrency, number>> = {},
+  usdEur: UsdEurDecimals, overrides: Partial<Record<PriceCurrency, number>> = {},
 ): PriceInCurrency[] {
   if (base.currency === "COP") {
-    return [{ currency: "COP", amount: roundMoney(base.amount, "COP"), origin: "base" }];
+    return [{ currency: "COP", amount: roundMoney(base.amount, "COP", usdEur), origin: "base" }];
   }
-  return VE_PRICE_CURRENCIES.map((c) => priceIn(c, base, rates, overrides));
+  return VE_PRICE_CURRENCIES.map((c) => priceIn(c, base, rates, usdEur, overrides));
 }
 
 /**
@@ -171,10 +174,10 @@ export function suggestedPrice(
   cost: number,
   marginPct: number,
   // The cost's currency, for its decimals. Without one it rounds like dollars and euros.
-  currency: string | null = "USD",
+  usdEur: UsdEurDecimals, currency: string | null = "USD",
 ): number | null {
   if (!(cost > 0) || !(marginPct >= 0)) return null;
-  return roundMoney(cost * (1 + marginPct / 100), currency);
+  return roundMoney(cost * (1 + marginPct / 100), currency, usdEur);
 }
 
 /**
@@ -639,7 +642,10 @@ export function formatAmountWhileTyping(
 // catalogue order line could be in USDT, and `catalog_order_items` still accepts the
 // string (zero rows on 2026-11-12, in both databases). Such a line prints its code
 // after the number -- "12,00 USDT", the form USDT always had -- instead of "undefined".
-export function formatPriceAmount(amount: number, currency: PriceCurrency): string {
+// AS STORED: at the business's decimals, and at three only for an amount that has a third one, so a
+// price of $0,125 reads $0,125 in a business at two (owner, 2026-12-18: «Se queda en $0,125»). A
+// figure worked out on the spot is rounded by its caller before it gets here.
+export function formatPriceAmount(amount: number, currency: PriceCurrency, usdEur: UsdEurDecimals): string {
   switch (currency) {
     case "COP":
       return formatCurrency(amount);
@@ -647,10 +653,17 @@ export function formatPriceAmount(amount: number, currency: PriceCurrency): stri
       return formatBs(amount);
     case "USD":
     case "EUR":
-      return formatDisplayCurrency(amount, currency);
+      return formatDisplayCurrency(amount, currency, widenDecimals(usdEur, [amount]));
     default:
       return `${formatPlainAmount(amount)} ${String(currency)}`;
   }
+}
+
+// A FIGURE WORKED OUT ON THE SPOT -- a quantity times a price, a margin, a report's total -- rounded
+// at the business's decimals before it is written. `formatPriceAmount` would keep a third decimal
+// the multiplication made up: 99 sweets at $0,125 are $12,38 in a business at two, not $12,375.
+export function formatComputedAmount(amount: number, currency: PriceCurrency, usdEur: UsdEurDecimals): string {
+  return formatPriceAmount(roundMoney(amount, currency, usdEur), currency, usdEur);
 }
 
 // THE CURRENCY'S NAME IN WORDS, for labelling a figure.
@@ -773,13 +786,13 @@ export function priceFromCost(
   costCurrency: CostCurrency,
   marginPct: number,
   target: PriceCurrency,
-  rates: BolivarRates,
+  rates: BolivarRates, usdEur: UsdEurDecimals,
 ): number | null {
   if (costCurrency === "OTHER") return null;
   if (!(cost > 0)) return null;
   const enDestino = mismoNumero(costCurrency, target)
     ? cost
-    : priceIn(target, { amount: cost, currency: costCurrency }, rates).amount;
+    : priceIn(target, { amount: cost, currency: costCurrency }, rates, usdEur).amount;
   if (enDestino == null) return null;
-  return roundMoney(enDestino * (1 + marginPct / 100), target);
+  return roundMoney(enDestino * (1 + marginPct / 100), target, usdEur);
 }

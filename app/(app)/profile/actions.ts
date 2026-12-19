@@ -8,6 +8,7 @@ import { mensajeDeError } from "@/lib/errores-legibles";
 import { storageFileExists } from "@/lib/storage-file-exists";
 import { logSecurityAudit, securityFacts, verifyCode } from "@/lib/security/second-factor";
 import { normalizeCode, rejectionText } from "@/lib/security/code-text";
+import { asUsdEurDecimals } from "@/lib/money/decimals";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
 import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
 
@@ -92,6 +93,11 @@ export async function updateBusinessSettings(
   const showAddress = showAddressSent && Boolean(address) && formData.get("catalog_show_address") === "1";
   const logoPath = String(formData.get("logo_path") ?? "").trim();
   const country = String(formData.get("country") ?? "CO");
+  // Two or three decimals for dollars and euros (owner's request of 2026-12-18). Null when the
+  // form did not send it: a tab opened before that day, or a Colombian business, which works in
+  // pesos and does not see the option. Null writes nothing.
+  const decimalsSent = String(formData.get("usd_eur_decimals") ?? "");
+  const usdEurDecimals = country === "VE" && (decimalsSent === "2" || decimalsSent === "3") ? asUsdEurDecimals(decimalsSent) : null;
 
   if (!businessName || !firstName || !lastName) {
     return rechazar("required_field", "Completa nombre del negocio, nombre y apellido.");
@@ -134,7 +140,7 @@ export async function updateBusinessSettings(
   // be cleaned up once the new value is saved.
   const { data: before } = await supabase
     .from("owners")
-    .select("logo_path, whatsapp, business_name, first_name, last_name, address, tax_id, catalog_show_address")
+    .select("logo_path, whatsapp, business_name, first_name, last_name, address, tax_id, catalog_show_address, usd_eur_decimals")
     .eq("id", user.id)
     .single();
 
@@ -164,6 +170,7 @@ export async function updateBusinessSettings(
       tax_id: taxId || null,
       ...logoUpdate,
       ...(showAddressSent ? { catalog_show_address: showAddress } : {}),
+      ...(usdEurDecimals != null ? { usd_eur_decimals: usdEurDecimals } : {}),
       // `payment_info` is no longer written from here: since migration 179
       // payment methods live in `owner_payment_methods`, one row each, saved
       // by their own actions below. Writing `formData.get("payment_info")`
@@ -190,6 +197,9 @@ export async function updateBusinessSettings(
 
   revalidatePath("/profile");
   revalidatePath("/dashboard");
+  // Every screen writes its amounts with this, so none may keep a copy made with the old number.
+  const decimalsChanged = usdEurDecimals != null && asUsdEurDecimals(before?.usd_eur_decimals) !== usdEurDecimals;
+  if (decimalsChanged) revalidatePath("/", "layout");
 
   // The history of /admin says WHICH fields moved, never their values (the owner's
   // decision of 2026-11-07). Nothing is written for a save that changed nothing, and a
@@ -202,6 +212,7 @@ export async function updateBusinessSettings(
     (before?.tax_id ?? "") !== taxId && "documento fiscal",
     "logo_path" in logoUpdate && (before?.logo_path ?? null) !== logoUpdate.logo_path && "logo",
     showAddressSent && Boolean(before?.catalog_show_address) !== showAddress && "dirección en el catálogo",
+    decimalsChanged && "decimales en dólares y euros",
   ].filter(Boolean);
   if (changed.length > 0) {
     await logSecurityAudit(user.id, "business_profile_changed", "owner", { fields: changed }).catch((e) =>
@@ -223,6 +234,10 @@ export async function updateBusinessSettings(
       // OWNER SHOW WHERE THE SHOP IS? Read from what was just written, or from the row when
       // an older tab did not send it.
       shows_address_in_catalog: showAddressSent ? showAddress : Boolean(before?.catalog_show_address),
+      // Since 2026-12-18: HOW MANY BUSINESSES WANT THREE DECIMALS? Owner's, that day: «usuarios
+      // mencionan que trabajar con 3 decimales en dólares y euros es confuso». If nobody picks
+      // three, the option can go and everything stays at two.
+      usd_eur_decimals: usdEurDecimals ?? asUsdEurDecimals(before?.usd_eur_decimals),
     },
     user.email,
   );

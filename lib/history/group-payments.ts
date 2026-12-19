@@ -1,5 +1,5 @@
+import { tidyMoney } from "@/lib/money/decimals";
 import { roundBs } from "@/lib/exchange-rate/format";
-import { roundMoney } from "@/lib/money/decimals";
 // ONE ABONO, ONE ROW: the lines of a split payment, put back together.
 //
 // Owner's request of 2026-10-30, from a user's comment: an abono of USD 20
@@ -104,7 +104,7 @@ export function groupPayments<T extends GroupableMovement>(movements: T[]): Paym
         ...last,
         // At the book's precision: every line shares one currency (it is in the key), three
         // decimals in dollars and euros since the owner's decision of 2026-12-17.
-        amount: roundMoney(
+        amount: tidyMoney(
           ordered.reduce((sum, l) => sum + Number(l.amount), 0),
           last.currency,
         ),

@@ -1,3 +1,4 @@
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { OrdersCard } from "@/components/dashboard/orders-card";
 import { PromotionsCard } from "@/components/dashboard/promotions-card";
 import { countRunningPromotions } from "@/lib/promotions/load";
@@ -49,6 +50,7 @@ import { loadOwnerPromotion, ownerPercent } from "@/lib/promotions/owner";
 export default async function ProductosPage() {
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
+  const usdEur = await ownerUsdEurDecimals(supabase, user!.id);
 
   const [
     { data: products, error: productsError },
@@ -203,7 +205,7 @@ export default async function ProductosPage() {
             wholesale: currenciesOf(currencyRows, p.id, "wholesale", p.base_currency_wholesale),
           },
           rates,
-        ),
+        ), usdEur,
       ),
     ]),
   );

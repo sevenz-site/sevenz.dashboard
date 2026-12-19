@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
@@ -117,6 +118,7 @@ export function TarjetaDeFiado({
   // número perfectamente creíble.
   cifra: "original" | "pendiente";
 }) {
+  const usdEur = useUsdEurDecimals();
   // EL MISMO RÓTULO QUE LA FILA DEL HISTORIAL: «Fiado · lo que se llevó». Si la
   // venta trae productos van ellos; si no, lo que el tendero escribió; y si no
   // hay ninguno de los dos se queda en «Fiado» a secas, que sigue siendo
@@ -137,7 +139,7 @@ export function TarjetaDeFiado({
 
   const enBs =
     rates && fiado.currency
-      ? priceIn("VES", { amount: enRojo, currency: fiado.currency }, rates)?.amount
+      ? priceIn("VES", { amount: enRojo, currency: fiado.currency }, rates, usdEur)?.amount
       : null;
 
   const clase = CLASE_TARJETA;
@@ -165,7 +167,7 @@ export function TarjetaDeFiado({
             {fiado.currency ? (
               <CurrencyFlagIcon currency={fiado.currency} className="size-3.5 shrink-0" />
             ) : null}
-            Debe {formatPriceAmount(fiado.pending, fiado.currency ?? "COP")}
+            Debe {formatPriceAmount(fiado.pending, fiado.currency ?? "COP", usdEur)}
           </span>
         ) : null}
       </div>
@@ -193,7 +195,7 @@ export function TarjetaDeFiado({
                 consistencia gana: un mismo fiado no puede salir con «+» en una
                 pantalla y con «−» en otra, que es exactamente lo que el dueño
                 vio. */}
-            -{formatPriceAmount(enRojo, fiado.currency ?? "COP")}
+            -{formatPriceAmount(enRojo, fiado.currency ?? "COP", usdEur)}
           </span>
           {enBs != null ? (
             <span className="text-[10px] text-muted-foreground tabular-nums">{formatBsHoy(enBs)}</span>

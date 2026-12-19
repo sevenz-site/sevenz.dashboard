@@ -64,9 +64,9 @@ const creadas = [];
 const pedidos = [];
 try {
   // ── 1. Pure rules ─────────────────────────────────────────────────────
-  check("1a. $3,80 al 40% = $2,28 y €7,50 al 20% = €6,00 (los frames)", applyPromotion(3.8, 40, "USD") === 2.28 && applyPromotion(7.5, 20, "EUR") === 6);
-  check("1b. bolívares con 4 decimales: Bs. 1.234,5678 al 15% = 1.049,3826", applyPromotion(1234.5678, 15, "VES") === 1049.3826, String(applyPromotion(1234.5678, 15, "VES")));
-  check("1c. sin % el precio no cambia", applyPromotion(3.8, null, "USD") === 3.8);
+  check("1a. $3,80 al 40% = $2,28 y €7,50 al 20% = €6,00 (los frames)", applyPromotion(3.8, 40, "USD", 3) === 2.28 && applyPromotion(7.5, 20, "EUR", 3) === 6);
+  check("1b. bolívares con 4 decimales: Bs. 1.234,5678 al 15% = 1.049,3826", applyPromotion(1234.5678, 15, "VES", 3) === 1049.3826, String(applyPromotion(1234.5678, 15, "VES", 3)));
+  check("1c. sin % el precio no cambia", applyPromotion(3.8, null, "USD", 3) === 3.8);
   const base = { name: "X", bannerPath: null, startsOn: "2026-12-01", endsOn: "2026-12-03", extendedUntil: null, groups: [{ percent: 20, wholesalePercent: null, allProducts: true, productIds: [] }], channels: ALL_CHANNELS };
   check("1d. una promoción bien formada pasa", checkPromotion(base).ok);
 
@@ -129,10 +129,10 @@ try {
     channelsLine(soloContado));
   check("8c. la nota del carrito (frame 21b)", onlyModeNote("cash", [30]) === "El 30% de descuento aplica solo para pago de contado.");
   // The frames' case: 2 × $3,80 at 30% = $5,32 de contado, $7,60 a fiado.
-  const t = totalsByMode([{ quantity: 2, unitPrice: 2.66, listPrice: 3.8, cash: true, credit: false }]);
+  const t = totalsByMode([{ quantity: 2, unitPrice: 2.66, listPrice: 3.8, cash: true, credit: false }], 3);
   check("8d. solo de contado: $5,32 de contado y $7,60 a fiado (frames 21b y 28)", t.cash === 5.32 && t.credit === 7.6, JSON.stringify(t));
   check("8e. paga $5,32 → de contado; paga $3 → fiado (abono parcial = fiado)", modeOf(5.32, t.cash) === "cash" && modeOf(3, t.cash) === "credit");
-  const soloFiado = totalsByMode([{ quantity: 2, unitPrice: 2.66, listPrice: 3.8, cash: false, credit: true }]);
+  const soloFiado = totalsByMode([{ quantity: 2, unitPrice: 2.66, listPrice: 3.8, cash: false, credit: true }], 3);
   check("8f. solo a fiado: pagar hoy todo lo rebajado se rechaza; dejar algo, no",
     creditLeavesNothing(5.32, soloFiado) && !creditLeavesNothing(3, soloFiado) && !creditLeavesNothing(7.6, soloFiado));
   // «2 rebajados y 1 normal» (2026-11-27) holds once the promotion is over; with it on, the
@@ -141,12 +141,12 @@ try {
   const promoActiva = { hoy: { id: "p", name: "P", retail: { prod: 30 }, wholesale: {}, channels: ALL_CHANNELS }, canales: ALL_CHANNELS, selladas: { l1: sellada } };
   const promoTerminada = { hoy: null, canales: ALL_CHANNELS, selladas: { l1: sellada } };
   const linea = (promo) =>
-    totalesDeLasPartes(partesDeLaLinea({ lineaId: "l1", productId: "prod", cantidad: 3, cantidadPedida: 2, moneda: "USD", monedaSellada: "USD", precioSellado: 2.66, precioDeHoy: 3.8, tier: "retail", promo }));
+    totalesDeLasPartes(partesDeLaLinea({ lineaId: "l1", productId: "prod", cantidad: 3, cantidadPedida: 2, moneda: "USD", monedaSellada: "USD", precioSellado: 2.66, precioDeHoy: 3.8, tier: "retail", promo }, 3), 3);
   check("8g. 3 aceites (pidió 2) con la promoción activa: los 3 rebajados = $7,98", linea(promoActiva).cash === 7.98, JSON.stringify(linea(promoActiva)));
   check("8h. con la promoción terminada: 2 rebajados y 1 normal = $9,12", linea(promoTerminada).cash === 9.12, JSON.stringify(linea(promoTerminada)));
-  const agregado = totalesDeLasPartes(partesDeLaLinea({ lineaId: "agregada:x", productId: "prod", cantidad: 1, cantidadPedida: null, moneda: "USD", monedaSellada: null, precioSellado: null, precioDeHoy: 3.8, tier: "retail", promo: promoActiva }));
+  const agregado = totalesDeLasPartes(partesDeLaLinea({ lineaId: "agregada:x", productId: "prod", cantidad: 1, cantidadPedida: null, moneda: "USD", monedaSellada: null, precioSellado: null, precioDeHoy: 3.8, tier: "retail", promo: promoActiva }, 3), 3);
   check("8i. un producto agregado al registrar lleva la promoción activa", agregado.cash === 2.66 && agregado.list === 3.8, JSON.stringify(agregado));
-  const deContado = totalesDeLasPartes(partesDeLaLinea({ lineaId: "l1", productId: "prod", cantidad: 2, cantidadPedida: 2, moneda: "USD", monedaSellada: "USD", precioSellado: 2.66, precioDeHoy: undefined, tier: "retail", promo: { ...promoTerminada, canales: soloContado } }));
+  const deContado = totalesDeLasPartes(partesDeLaLinea({ lineaId: "l1", productId: "prod", cantidad: 2, cantidadPedida: 2, moneda: "USD", monedaSellada: "USD", precioSellado: 2.66, precioDeHoy: undefined, tier: "retail", promo: { ...promoTerminada, canales: soloContado } }, 3), 3);
   check("8j. un pedido de una promoción solo de contado: $5,32 de contado, $7,60 a fiado (frame 29)", deContado.cash === 5.32 && deContado.credit === 7.6, JSON.stringify(deContado));
 
   // ── 2-5. Against dev ──────────────────────────────────────────────────
@@ -247,7 +247,7 @@ try {
   check("5a. el pedido del cliente se crea", !e5 && r5?.ok === true, e5?.message ?? JSON.stringify(r5));
   const { data: lineas } = await admin.from("catalog_order_items").select("product_id, unit_price, list_price, promo_percent, promotion_id, currency, tier").eq("order_id", r5?.order_id);
   const L = (id) => (lineas ?? []).find((l) => l.product_id === id);
-  const esperado = (p, pct) => applyPromotion(Number(p.price_retail), pct, p.base_currency_retail);
+  const esperado = (p, pct) => applyPromotion(Number(p.price_retail), pct, p.base_currency_retail, 3);
   check("5b. A se guarda al 40%, al céntimo de lo que dice el carrito",
     Number(L(A.id)?.unit_price) === esperado(A, 40) && Number(L(A.id)?.list_price) === Number(A.price_retail) && Number(L(A.id)?.promo_percent) === 40 && L(A.id)?.promotion_id === pid,
     `${L(A.id)?.unit_price} vs ${esperado(A, 40)}`);
@@ -256,7 +256,7 @@ try {
   check("5d. C se guarda al 20%", Number(L(C.id)?.unit_price) === esperado(C, 20), `${L(C.id)?.unit_price} vs ${esperado(C, 20)}`);
   const { data: ped } = await admin.from("catalog_orders").select("promotion_id").eq("id", r5?.order_id).single();
   check("5e. el pedido queda ligado a la promoción", ped?.promotion_id === pid);
-  const esperadoW = applyPromotion(Number(W.price_wholesale), 30, W.base_currency_wholesale);
+  const esperadoW = applyPromotion(Number(W.price_wholesale), 30, W.base_currency_wholesale, 3);
   check("6a. W al mayor se guarda con su 30%, no con el 40% del detal",
     L(W.id)?.tier === "wholesale" && Number(L(W.id)?.unit_price) === esperadoW && Number(L(W.id)?.promo_percent) === 30 && Number(L(W.id)?.list_price) === Number(W.price_wholesale),
     `${L(W.id)?.tier} ${L(W.id)?.unit_price} vs ${esperadoW}`);

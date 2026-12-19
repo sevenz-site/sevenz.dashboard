@@ -1,3 +1,4 @@
+import { roundMoney, type UsdEurDecimals } from "@/lib/money/decimals";
 import { applyPromotion, type PromoCurrency } from "@/lib/promotions/pricing";
 import {
   holds,
@@ -8,7 +9,6 @@ import {
   type PromotionChannels,
 } from "@/lib/promotions/channels";
 import type { OwnerPromotion } from "@/lib/promotions/owner";
-import { roundMoney } from "@/lib/money/decimals";
 
 // WHAT A CATALOGUE ORDER CHARGES WHILE IT IS BEING REGISTERED, WITH ITS PROMOTIONS (CT-184,
 // migrations 228, 231 and 232). The registration screens draw it; `registrarVenta` charges it,
@@ -64,7 +64,7 @@ export function partesDeLaLinea({
   precioDeHoy: number | null | undefined;
   tier: "retail" | "wholesale" | null | undefined;
   promo: PromoDelPedido | null;
-}): ParteDeLinea[] {
+}, usdEur: UsdEurDecimals): ParteDeLinea[] {
   const sellada = promo?.selladas[lineaId];
   const mismaMoneda = monedaSellada != null && String(moneda) === String(monedaSellada);
   const parteSellada = (n: number): ParteDeLinea => ({
@@ -84,7 +84,7 @@ export function partesDeLaLinea({
     if (!pct || !hoy) return { quantity: n, unitPrice: lista, listPrice: null, percent: null, cash: true, credit: true, layaway: true };
     return {
       quantity: n,
-      unitPrice: applyPromotion(lista, pct, moneda as PromoCurrency),
+      unitPrice: applyPromotion(lista, pct, moneda as PromoCurrency, usdEur),
       listPrice: lista,
       percent: pct,
       cash: holds(hoy.channels, "catalog", "cash"),
@@ -112,20 +112,20 @@ export function totalesDeLasPartes(
   partes: readonly ParteDeLinea[],
   // The block's currency, for rounding at its precision (USD/EUR 3, COP 2, VES 4: owner's
   // decision of 2026-12-17). Optional only so a caller not yet passing it keeps two decimals.
-  currency?: string | null,
+  usdEur: UsdEurDecimals, currency?: string | null,
 ): {
   cash: number;
   credit: number;
   layaway: number;
   list: number;
 } {
-  const { cash, credit } = totalsByMode(partes, currency);
+  const { cash, credit } = totalsByMode(partes, usdEur, currency);
   const list = partes.reduce((s, p) => s + p.quantity * (p.listPrice ?? p.unitPrice), 0);
   // THE LAYAWAY TOTAL, the way `crearApartado` adds it up: each part rounded to cents, then the
   // sum, with the discount only where the order's promotion reaches «como apartado»
   // (`catalogLayaway`, migration 238). If the screen summed differently, the layaway sheet would
   // promise one «Falta para retirar» and the server would store another.
-  const r = (n: number) => roundMoney(n, currency);
+  const r = (n: number) => roundMoney(n, currency, usdEur);
   const layaway = r(partes.reduce((s, p) => s + r(p.quantity * lineUnitPrice(p, "layaway")), 0));
   return { cash, credit, layaway, list: r(list) };
 }

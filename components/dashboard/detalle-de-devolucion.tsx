@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { conHoy } from "@/lib/exchange-rate/format";
 import Link from "next/link";
 import { methodLabel } from "@/lib/payments/methods";
@@ -26,6 +27,7 @@ export type ReturnFiadoLine = {
 };
 
 export function DetalleDeDevolucion({
+  usdEur,
   createdAt,
   devolucion,
   currency,
@@ -35,6 +37,8 @@ export function DetalleDeDevolucion({
   ventaHref = null,
   otherFiados,
 }: {
+  /** Decimals for dollars and euros: the sale's, the layaway's or the business's own. */
+  usdEur: UsdEurDecimals;
   createdAt: string;
   devolucion: ReturnSummary;
   currency: LedgerCurrency | null;
@@ -46,8 +50,8 @@ export function DetalleDeDevolucion({
   ventaHref?: string | null;
   otherFiados: ReturnFiadoLine[];
 }) {
-  const money = (n: number) => formatLedgerAmount(n, currency, ledger).primary;
-  const balance = formatLedgerAmount(Math.abs(runningBalance), currency, ledger);
+  const money = (n: number) => formatLedgerAmount(n, currency, ledger, usdEur).primary;
+  const balance = formatLedgerAmount(Math.abs(runningBalance), currency, ledger, usdEur);
 
   return (
     <dl className="flex flex-col gap-4">

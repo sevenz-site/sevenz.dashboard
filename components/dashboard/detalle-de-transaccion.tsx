@@ -1,3 +1,4 @@
+import { tidyMoney, moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
 import Image from "next/image";
 import Link from "next/link";
 import { MetodoDePagoFila } from "@/components/dashboard/metodo-de-pago-fila";
@@ -17,6 +18,8 @@ import type { FiadoAbierto } from "@/components/dashboard/tarjeta-de-fiado";
 import { TarjetaDeAbono, type AbonoDirigido } from "@/components/dashboard/tarjeta-de-abono";
 import { PaymentSummary, type PaymentLine } from "@/components/dashboard/payment-summary";
 import { FilaDeTotal } from "@/components/dashboard/fila-de-total";
+import { FilasDeGanancia } from "@/components/dashboard/filas-de-ganancia";
+import type { TotalDeMoneda } from "@/lib/reports/transaction-profit";
 import { formatBs, conHoy } from "@/lib/exchange-rate/format";
 import { formatPlazoDias } from "@/lib/format";
 import { Fecha } from "@/components/fecha";
@@ -24,7 +27,6 @@ import { formatLedgerAmount, type LedgerDisplay } from "@/lib/exchange-rate/move
 import type { SaleLineRow } from "@/lib/sale-lines";
 import type { ReturnMenuContext } from "@/components/dashboard/producto-mas-menu";
 import { estadosDelFiado, pagadoDelFiado } from "@/lib/estado-del-plazo";
-import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 import type { LedgerCurrency, MovementCurrencyCode, MovementType } from "@/lib/types";
 
 // EL CUERPO DEL DETALLE DE UNA TRANSACCIÓN — frames `1465:18349` (abono) y
@@ -57,6 +59,8 @@ import type { LedgerCurrency, MovementCurrencyCode, MovementType } from "@/lib/t
 // ES UN COMPONENTE DE SERVIDOR, sin estado. Todo lo interactivo —el menú, la
 // confirmación de borrado, el compartir— vive en la cabecera de cada página.
 export type DatosDelDetalle = {
+  /** Decimals for dollars and euros: the sale's, the layaway's or the business's own. */
+  usdEur: UsdEurDecimals;
   type: MovementType;
   amount: number;
   // El libro al que pertenece (USD/EUR), o `null` en un negocio colombiano.
@@ -94,8 +98,13 @@ export type DatosDelDetalle = {
   fichasDeProducto?: Record<string, ProductoDeLaLinea> | null;
   // De la VENTA ENTERA y por moneda, no del libro que esta ficha enseña: lo
   // eligió el dueño ese día (*«ambas monedas si la venta incluyó ambas
-  // monedas»*). Ya formateadas, una por moneda presente.
-  gananciaTotal?: { moneda: LedgerCurrency | null; cifra: string; incompleta: boolean }[] | null;
+  // monedas»*). Una por moneda presente.
+  //
+  // SIN FORMATEAR, A PROPÓSITO: las dibuja `FilasDeGanancia`, que es también
+  // quien las formatea y quien decide su rótulo. Cuando esta pantalla recibía
+  // la cifra ya hecha, el mapeo vivía en la página y la pantalla de contado se
+  // quedó sin él. Ver el comentario de ese componente.
+  gananciaTotal?: TotalDeMoneda[] | null;
   // The part of a sale settled with saldo a favor: nothing is owed on it, and
   // the row says why.
   pagadoConSaldo?: boolean;
@@ -196,6 +205,7 @@ export type DatosDelDetalle = {
 };
 
 export function DetalleDeTransaccion({
+  usdEur,
   type,
   amount,
   currency = null,
@@ -234,7 +244,7 @@ export function DetalleDeTransaccion({
   // no se dibujan: el resumen en caja y el grupo de plazo y cuotas, que era el
   // de UN fiado. Ver `PaymentSummary`.
   const conReparto = type === "payment" && lineasDelAbono != null && lineasDelAbono.length > 0;
-  const ledgerAmount = formatLedgerAmount(amount, currency, ledger);
+  const ledgerAmount = formatLedgerAmount(amount, currency, ledger, usdEur);
 // ── UN SALDO A FAVOR NO SE ESCRIBE CON UN MENOS ────────────────────
   //
   // Reportado por el dueño el 2026-10-23, con la captura de un abono antiguo:
@@ -251,7 +261,7 @@ export function DetalleDeTransaccion({
   // equivalencia»*. El verde se queda, y ahora dice lo mismo que el chip en
   // vez de contradecir al rótulo.
   const aFavor = runningBalance < 0;
-  const balance = formatLedgerAmount(Math.abs(runningBalance), currency, ledger);
+  const balance = formatLedgerAmount(Math.abs(runningBalance), currency, ledger, usdEur);
 
   // En qué moneda se escribió este movimiento. Solo tiene sentido en un negocio
   // que lleva divisas; en uno colombiano hay una sola moneda y decirlo sería
@@ -456,7 +466,7 @@ export function DetalleDeTransaccion({
     <dl className="flex flex-col gap-4">
 
       {conReparto ? (
-        <PaymentSummary
+        <PaymentSummary usdEur={usdEur}
           createdAt={createdAt}
           currency={currency}
           ledger={ledger}
@@ -492,7 +502,7 @@ export function DetalleDeTransaccion({
         {productos.length > 0 && !deudaAntigua ? (
           <ProductosDelMovimiento
             productos={productos}
-            formatearMonto={(n) => formatLedgerAmount(n, currency, ledger).primary}
+            formatearMonto={(n) => formatLedgerAmount(n, currency, ledger, usdEur).primary}
             devolucion={devolucion}
             numeros={numerosDeLinea}
             fichas={fichasDeProducto}
@@ -516,28 +526,12 @@ export function DetalleDeTransaccion({
             CONSECUENCIA QUE EL DUEÑO ELIGIÓ SABIÉNDOLA: en un fiado en euros
             nacido de una venta mixta, aquí sale también la fila en dólares,
             que no es del libro que esta ficha enseña. */}
-        {gananciaTotal && gananciaTotal.length > 0
-          ? gananciaTotal.map((g) => (
-              <FilaDeTotal
-                key={g.moneda ?? "libro"}
-                rotulo={
-                  // CON DOS LIBROS SE DICE CUÁL, y con el nombre que usa el
-                  // resto de la ficha («Dólares»), no el código ISO: es el
-                  // mismo rótulo que «Resumen de compra en Dólares».
-                  gananciaTotal.length > 1 && g.moneda
-                    ? `Ganancia en ${NOMBRE_DE_MONEDA[g.moneda]}`
-                    : "Ganancia de la venta"
-                }
-                cifra={g.cifra}
-                // SE DICE QUE LA CIFRA ESTÁ INCOMPLETA en vez de enseñarla a
-                // secas: una línea sin costo no suma ganancia, así que el
-                // total sale más bajo de lo real y nada lo delataría.
-                bolivares={g.incompleta ? "Sin algunos costos" : null}
-                moneda={g.moneda}
-                tono="neutro"
-              />
-            ))
-          : null}
+        {/* EL DIBUJO Y LOS RÓTULOS VIVEN EN `FilasDeGanancia`, no aquí: es un
+            valor que sale en más de una pantalla, y escribirlo suelto dentro de
+            este componente es justo lo que dejó la pantalla de contado sin él
+            durante seis días. Lo que se queda aquí es DÓNDE va, que sí es
+            propio de esta ficha. */}
+        <FilasDeGanancia totales={gananciaTotal} ledger={ledger} usdEur={usdEur} />
 
         {/* «TOTAL», RIGHT UNDER THE PRODUCTS -- owner's request of
             2026-11-03: what this fiado still owes, which «Total por cobrar»
@@ -546,7 +540,7 @@ export function DetalleDeTransaccion({
             hiding the row there would hide the figure. */}
         {type === "charge" && pendienteDelFiado != null ? (
           (() => {
-            const t = formatLedgerAmount(pendienteDelFiado, currency, ledger);
+            const t = formatLedgerAmount(pendienteDelFiado, currency, ledger, usdEur);
             return (
               <FilaDeTotal
                 rotulo="Total"
@@ -714,8 +708,8 @@ export function DetalleDeTransaccion({
                 // orden en que hay que ir restando.
                 let queda = amount ?? 0;
                 for (const a of abonosEnOrden) {
-                  // At the book's precision (three decimals in dollars and euros, 2026-12-17).
-                  queda = roundMoney(queda - a.amount, currency);
+                  // At the book's precision (the business's two or three decimals in dollars and euros).
+                  queda = tidyMoney(queda - a.amount, currency);
                   porAbono.set(a.movementId, queda);
                 }
                 return abonosEnOrden.map((a, i) => (
@@ -894,7 +888,7 @@ export function DetalleDeTransaccion({
             cuotas={acuerdo.cuotas ?? 1}
             cuotaDays={acuerdo.cuotaDays}
             amount={acuerdo.importe}
-            formatearMonto={(n) => formatLedgerAmount(n, currency, ledger).primary}
+            formatearMonto={(n) => formatLedgerAmount(n, currency, ledger, usdEur).primary}
             // LO ABONADO A ESTE FIADO, para la columna «Estado». Son las dos
             // cosas que lo pagan: el abono del momento de la venta (la `129`)
             // y los dirigidos que vinieron después.

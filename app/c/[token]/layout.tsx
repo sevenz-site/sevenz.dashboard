@@ -1,4 +1,7 @@
+import { MoneyDecimalsProvider } from "@/components/money-decimals";
+import { linkUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { CartPill } from "@/components/public/cart-pill";
+import { createClient } from "@/lib/supabase/server";
 
 // EL LAYOUT DEL CATALOGO PUBLICO, y existe por una sola razon: la pildora del
 // carrito tiene que salir en la lista Y en el detalle.
@@ -20,11 +23,13 @@ export default async function CatalogoLayout({
   params: Promise<{ token: string }>;
 }) {
   const { token } = await params;
+  // The business's two or three decimals, the same figures the shopkeeper sees (2026-12-18).
+  const usdEur = await linkUsdEurDecimals(await createClient(), token);
 
   return (
-    <>
+    <MoneyDecimalsProvider value={usdEur}>
       {children}
       <CartPill token={token} />
-    </>
+    </MoneyDecimalsProvider>
   );
 }

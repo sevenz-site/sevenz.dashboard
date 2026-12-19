@@ -1,3 +1,4 @@
+import { widenDecimals, type UsdEurDecimals } from "@/lib/money/decimals";
 import { toBs, type EffectiveRate } from "@/lib/exchange-rate/convert";
 import { formatBs, formatDisplayCurrency } from "@/lib/exchange-rate/format";
 import { formatCurrency } from "@/lib/format";
@@ -27,16 +28,18 @@ export type LedgerDisplay = {
 // eliminado. Si lo unico que hace falta es formatear en la moneda del
 // movimiento, sin equivalente en bolivares, usa formatDisplayCurrency
 // directamente.
+// AS STORED: at the business's decimals, and at three only for an amount that has a third one
+// (`widenDecimals`). A figure worked out on the spot is rounded by its caller before it gets here.
 export function formatLedgerAmount(
   amount: number,
   currency: LedgerCurrency | null,
-  ledger: LedgerDisplay | null,
+  ledger: LedgerDisplay | null, usdEur: UsdEurDecimals,
 ): { primary: string; secondary: string | null } {
   if (!ledger || !currency) {
     return { primary: formatCurrency(amount), secondary: null };
   }
   return {
-    primary: formatDisplayCurrency(amount, currency),
+    primary: formatDisplayCurrency(amount, currency, widenDecimals(usdEur, [amount])),
     secondary: formatBs(toBs(amount, currency, ledger.rate)),
   };
 }
@@ -48,9 +51,9 @@ export function formatBalanceSummary(
   balanceCop: number,
   balanceUsd: number,
   balanceEur: number,
-  ledger: LedgerDisplay | null,
+  ledger: LedgerDisplay | null, usdEur: UsdEurDecimals,
 ): string {
-  return formatBalanceSummaryOfBooks(balanceCop, balanceUsd, balanceEur, ledger !== null);
+  return formatBalanceSummaryOfBooks(balanceCop, balanceUsd, balanceEur, ledger !== null, usdEur);
 }
 
 // The same summary when the caller knows whether the business keeps two books but holds no
@@ -61,14 +64,14 @@ export function formatBalanceSummaryOfBooks(
   balanceCop: number,
   balanceUsd: number,
   balanceEur: number,
-  twoBooks: boolean,
+  twoBooks: boolean, usdEur: UsdEurDecimals,
 ): string {
   if (!twoBooks) return formatCurrency(balanceCop);
 
   const parts: string[] = [];
-  if (balanceUsd > 0) parts.push(formatDisplayCurrency(balanceUsd, "USD"));
-  if (balanceEur > 0) parts.push(formatDisplayCurrency(balanceEur, "EUR"));
-  if (parts.length === 0) return formatDisplayCurrency(0, "USD");
+  if (balanceUsd > 0) parts.push(formatDisplayCurrency(balanceUsd, "USD", widenDecimals(usdEur, [balanceUsd])));
+  if (balanceEur > 0) parts.push(formatDisplayCurrency(balanceEur, "EUR", widenDecimals(usdEur, [balanceEur])));
+  if (parts.length === 0) return formatDisplayCurrency(0, "USD", usdEur);
   return parts.join(" y ");
 }
 

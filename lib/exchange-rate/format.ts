@@ -8,7 +8,7 @@
 // asked as a choice, «Todo, y se teclean 4»: rates, equivalents and typed amounts, in the
 // owner's and the client's view, and the fields accept four. It was two until that day.
 // Pesos keep two: this is the bolivar's rule, not the app's. (Dollars and euros kept two as well
-// until 2026-12-17; they now keep three, see `displayNumberFormatter`.)
+// until 2026-12-17; since 2026-12-18 each business chooses two or three.)
 export const BS_DECIMALS = 4;
 
 const bsNumberFormatter = new Intl.NumberFormat("es-VE", {
@@ -86,14 +86,14 @@ export function formatBsAmount(amount: number): string {
 // respecto a lo que había son los separadores — el símbolo y su posición se
 // quedan donde estaban. Es la misma razón, y el mismo patrón, que `formatBs`
 // lleva documentados aquí arriba desde el primer día.
-// THREE DECIMALS for dollars and euros, always: owner's decision of 2026-12-17, «Todo, siempre
-// 3» ($13,120). The digit count lives in `lib/money/decimals.ts`; it is a literal here only
-// because that file imports this one. USDT and free-text currencies keep two (`plainNumberFormatter`):
-// the rule names dollars and euros, and those two shared this formatter only by accident.
-const displayNumberFormatter = new Intl.NumberFormat("es-VE", {
-  minimumFractionDigits: 3,
-  maximumFractionDigits: 3,
-});
+// TWO OR THREE DECIMALS, the business's own choice since 2026-12-18 (`UsdEurDecimals` in
+// `lib/money/decimals.ts`, which has both decisions; it was «Todo, siempre 3» for one day, v0.20.0).
+// Typed as a literal here only because that file imports this one. USDT and free-text currencies
+// keep two (`plainNumberFormatter`): the rule names dollars and euros.
+const displayNumberFormatters = {
+  2: new Intl.NumberFormat("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+  3: new Intl.NumberFormat("es-VE", { minimumFractionDigits: 3, maximumFractionDigits: 3 }),
+} as const;
 
 const plainNumberFormatter = new Intl.NumberFormat("es-VE", {
   minimumFractionDigits: 2,
@@ -109,7 +109,7 @@ export function formatPlainAmount(amount: number): string {
   return plainNumberFormatter.format(amount);
 }
 
-export function formatDisplayCurrency(amount: number, currency: "USD" | "EUR"): string {
+export function formatDisplayCurrency(amount: number, currency: "USD" | "EUR", usdEur: 2 | 3): string {
   // EL SIGNO VA DELANTE DEL SÍMBOLO: «-$1.234,56», no «$-1.234,56». Lo que
   // `style: "currency"` hacía solo, aquí hay que escribirlo — y sin esto el
   // menos quedaba entre el símbolo y la cifra, que se lee como un error de la
@@ -117,7 +117,7 @@ export function formatDisplayCurrency(amount: number, currency: "USD" | "EUR"): 
   // `Math.abs` y un chip «A favor» (regla de CLAUDE.md del 2026-10-23), así
   // que esto es la red de debajo, no el camino normal.
   const negativo = amount < 0;
-  return `${negativo ? "-" : ""}${DISPLAY_SYMBOL[currency]}${displayNumberFormatter.format(
+  return `${negativo ? "-" : ""}${DISPLAY_SYMBOL[currency]}${displayNumberFormatters[usdEur].format(
     Math.abs(amount),
   )}`;
 }

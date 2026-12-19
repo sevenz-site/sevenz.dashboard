@@ -1,5 +1,7 @@
 "use server";
 
+import { tidyMoney, moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { after } from "next/server";
 import { trackServer } from "@/lib/mixpanel-server";
 import { flowContext, moneyProps, settlesDebt, type FlowInput } from "@/lib/analytics/amounts";
@@ -28,7 +30,6 @@ import {
   type FiadoParaRepartirMulti,
 } from "@/lib/abonos/reparto";
 import { formatBs, roundBs } from "@/lib/exchange-rate/format";
-import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 
 // EL ABONO DIRIGIDO — paso 3/3 del flujo, frame `1389:9381`.
 //
@@ -108,6 +109,7 @@ export async function registrarAbonoDirigido(
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
+  const usdEur = await ownerUsdEurDecimals(supabase, user.id);
 
   const flujo = flowContext(entrada.analitica);
   // WHY A PAYMENT DID NOT SAVE. See `Sale Rejected` in `ventas/actions.ts`: same
@@ -177,16 +179,16 @@ export async function registrarAbonoDirigido(
   let entryAmount: number | null = null;
   let entryCurrency: "VES" | LedgerCurrency | null = sello.entryCurrency;
   if (entrada.monedaTecleada === "VES" && libro) {
-    const convertido = convertirDesdeBolivares(monto, libro, sello);
+    const convertido = convertirDesdeBolivares(monto, libro, sello, usdEur, pendiente);
     if ("error" in convertido) return rechazar("conversion_failed", convertido.error);
     monto = convertido.monto;
     entryAmount = convertido.entryAmount;
     entryCurrency = "VES";
   } else {
-    // A typed dollar or euro amount is kept at its ledger's precision (three decimals since the
-    // owner's decision of 2026-12-17): the field accepts four, because it also takes bolívares,
+    // A typed dollar or euro amount is kept as typed, at the three decimals the column holds and
+    // not at the business's two: that is how a debt of $5,006 gets paid whole. The field accepts four, because it also takes bolívares,
     // and a fourth decimal stored here would show on no screen and break every sum by a fraction.
-    monto = roundMoney(monto, libro);
+    monto = tidyMoney(monto, libro);
   }
 
   if (!(monto > 0)) return rechazar("invalid_amount", "Escribe cuánto te pagó.");
@@ -205,7 +207,7 @@ export async function registrarAbonoDirigido(
   if (monto - pendiente > moneyTolerance(libro)) {
     return rechazar(
       "exceeds_fiado",
-      `Ese fiado solo debe ${formatPriceAmount(pendiente, (libro ?? "COP") as PriceCurrency)}. Escribe esa cantidad o menos.`,
+      `Ese fiado solo debe ${formatPriceAmount(pendiente, (libro ?? "COP") as PriceCurrency, usdEur)}. Escribe esa cantidad o menos.`,
     );
   }
 
@@ -292,7 +294,7 @@ export async function registrarAbonoDirigido(
   // error queda en `whatsapp_sends`.
   const idDelAbono = creado.id as string;
   after(async () => {
-    const r = await enviarReciboAlCliente(idDelAbono);
+    const r = await enviarReciboAlCliente(idDelAbono, usdEur);
     // Un «omitido» normal —sin permiso, sin número, desactivado— no es un error
     // y no ensucia el log. Un «fallido» sí: el cliente esperaba su comprobante.
     if (r.estado === "fallido") console.error("[recibo]", idDelAbono, r.error);
@@ -449,13 +451,13 @@ const REASON_OF_RPC_CODE: Record<string, PaymentRejectionReason> = {
 
 function mensajeDelCodigo(
   code: string | undefined,
-  pendiente?: number,
+  usdEur: UsdEurDecimals, pendiente?: number,
   libro?: LedgerCurrency | null,
 ): string {
   switch (code) {
     case "excede_el_fiado":
       return pendiente != null
-        ? `Uno de los fiados solo debe ${formatPriceAmount(pendiente, (libro ?? "COP") as PriceCurrency)}. Ajusta el reparto.`
+        ? `Uno de los fiados solo debe ${formatPriceAmount(pendiente, (libro ?? "COP") as PriceCurrency, usdEur)}. Ajusta el reparto.`
         : "Uno de los fiados recibe más de lo que debe. Ajusta el reparto.";
     case "fiado_saldado":
       return "Uno de los fiados que ibas a pagar ya está saldado. Vuelve a abrir la pantalla.";
@@ -517,7 +519,7 @@ async function armarRepartoCruzandoLibros(
   supabase: Awaited<ReturnType<typeof createClient>>,
   ownerId: string,
   entrada: AbonoRepartidoEntrada,
-  abiertos: Record<string, unknown>[],
+  abiertos: Record<string, unknown>[], usdEur: UsdEurDecimals,
 ): Promise<ArmadoDelReparto> {
   if (entrada.monedaTecleada !== "VES") {
     // No debería llegar: la pantalla solo ofrece cruzar libros con bolívares.
@@ -579,9 +581,8 @@ async function armarRepartoCruzandoLibros(
   };
   const desdeBolivares = (bs: number, moneda: LedgerCurrency | null) => {
     const t = tasaDe(moneda);
-    // At the ledger's precision: three decimals in dollars and euros since the owner's
-    // decision of 2026-12-17, the same rounding as `convertirDesdeBolivares`.
-    return t == null ? null : roundMoney(bs / t, moneda);
+    // Unrounded: `repartirEnBolivares` rounds it, knowing what each fiado owes.
+    return t == null ? null : bs / t;
   };
 
   const montoBs = entrada.montoTecleado;
@@ -610,7 +611,7 @@ async function armarRepartoCruzandoLibros(
     ),
     aBolivares,
     desdeBolivares,
-  });
+  }, usdEur);
   const conImporte = reparto.lineas.filter((l) => l.asignado > moneyTolerance(l.currency));
   if (conImporte.length === 0) return { error: "Escribe cuánto te pagó." };
 
@@ -739,6 +740,7 @@ export async function registrarAbonoRepartido(
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
+  const usdEur = await ownerUsdEurDecimals(supabase, user.id);
 
   const flujo = flowContext(entrada.analitica);
   // WHY A PAYMENT DID NOT SAVE. See `Sale Rejected` in `ventas/actions.ts`.
@@ -792,7 +794,7 @@ export async function registrarAbonoRepartido(
       supabase,
       user.id,
       entrada,
-      (abiertos ?? []) as Record<string, unknown>[],
+      (abiertos ?? []) as Record<string, unknown>[], usdEur,
     );
     if ("error" in armado) return rechazar("split_invalid", armado.error);
     lineasRpc = armado.lineas;
@@ -831,7 +833,7 @@ export async function registrarAbonoRepartido(
   let tecleadoEnBs: number | null = null;
   let entryCurrency: "VES" | LedgerCurrency | null = sello.entryCurrency;
   if (entrada.monedaTecleada === "VES" && entrada.libro) {
-    const convertido = convertirDesdeBolivares(total, entrada.libro, sello);
+    const convertido = convertirDesdeBolivares(total, entrada.libro, sello, usdEur, deudaDelLibro(delLibro, entrada.libro));
     if ("error" in convertido) return rechazar("conversion_failed", convertido.error);
     total = convertido.monto;
     tecleadoEnBs = convertido.entryAmount;
@@ -848,7 +850,7 @@ export async function registrarAbonoRepartido(
   if (total - deuda > moneyTolerance(entrada.libro)) {
     return rechazar(
       "exceeds_debt",
-      `Te debe ${formatPriceAmount(deuda, (entrada.libro ?? "COP") as PriceCurrency)} en esta moneda. Escribe esa cantidad o menos.`,
+      `Te debe ${formatPriceAmount(deuda, (entrada.libro ?? "COP") as PriceCurrency, usdEur)} en esta moneda. Escribe esa cantidad o menos.`,
     );
   }
 
@@ -872,10 +874,12 @@ export async function registrarAbonoRepartido(
         aMano: entrada.aMano ?? {},
         aManoBs: suyosPorFiado,
         fromBolivars: (bs) => {
-          const c = convertirDesdeBolivares(bs, libroDelReparto, sello);
-          return "error" in c ? null : c.monto;
+          // Unrounded, like the screen's: `absorbPinnedCents` rounds it.
+          const rate = sello.ledger?.rate;
+          const perUnit = libroDelReparto === "USD" ? rate?.usd : rate?.eur;
+          return perUnit && perUnit > 0 ? bs / perUnit : null;
         },
-      })
+      }, usdEur)
     : (entrada.aMano ?? {});
 
   const reparto = repartir({ monto: total, fiados: delLibro, aMano: aManoAjustado, currency: entrada.libro });
@@ -1000,7 +1004,7 @@ export async function registrarAbonoRepartido(
 
   const r = escrito as { ok?: boolean; code?: string; group_id?: string; pendiente?: number } | null;
   if (!r?.ok) {
-    return rechazar(REASON_OF_RPC_CODE[r?.code ?? ""] ?? "db_error", mensajeDelCodigo(r?.code, r?.pendiente, entrada.libro));
+    return rechazar(REASON_OF_RPC_CODE[r?.code ?? ""] ?? "db_error", mensajeDelCodigo(r?.code, usdEur, r?.pendiente, entrada.libro));
   }
 
   // ── EL PERMISO DE WHATSAPP, DESPUÉS Y SIN PODER TUMBAR EL PAGO ──────
@@ -1027,7 +1031,7 @@ export async function registrarAbonoRepartido(
   // que esto existe para evitar.
   const grupo = r.group_id as string;
   after(async () => {
-    const res = await enviarReciboDeGrupo(grupo);
+    const res = await enviarReciboDeGrupo(grupo, usdEur);
     if (res.estado === "fallido") console.error("[recibo grupo]", grupo, res.error);
   });
 

@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { readAllByIds, readAllPages } from "@/lib/supabase/read-all";
 import { cargarDineroDeApartados } from "@/lib/reports/dinero-de-apartados";
@@ -385,7 +386,7 @@ export function resumirTramo(
   filas: FilasDelTramo,
   country: string | null,
   desdeUtc: string,
-  hastaExclusivoUtc: string,
+  hastaExclusivoUtc: string, usdEur: UsdEurDecimals,
 ): ResumenDelTramo {
   const a = Date.parse(desdeUtc);
   const b = Date.parse(hastaExclusivoUtc);
@@ -396,7 +397,7 @@ export function resumirTramo(
     { year: 0, month: 1, monthName: "", desdeUtc, hastaExclusivoUtc },
     country,
     filas.lineas.filter((l) => dentro(l.cuando)),
-    devoluciones,
+    devoluciones, usdEur,
   );
   void _mes;
   return { ...resto, actividad: resto.lineas > 0 || devoluciones.length > 0 || filas.movimientos.some(dentro) };
@@ -412,10 +413,10 @@ export type FilaDeTramo = {
 export function filasDeTramos(
   filas: FilasDelTramo,
   tramos: Tramo[],
-  country: string | null,
+  country: string | null, usdEur: UsdEurDecimals,
 ): FilaDeTramo[] {
   return tramos.map((t) => {
-    const r = resumirTramo(filas, country, t.desdeUtc, t.hastaExclusivoUtc);
+    const r = resumirTramo(filas, country, t.desdeUtc, t.hastaExclusivoUtc, usdEur);
     return {
       tramo: t,
       libros: ledgersOfCountry(country)

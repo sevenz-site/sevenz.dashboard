@@ -169,6 +169,8 @@ export type Owner = {
   // Mi negocio › «Trabajar con códigos de barras» (CT-182, migration 219). Absent before 219
   // runs, which reads as off: the app stays as it was.
   barcodes_enabled?: boolean;
+  // Mi negocio › «Decimales en dólares y euros»: 2 or 3 (migration 278).
+  usd_eur_decimals?: number | null;
   created_at: string;
 };
 

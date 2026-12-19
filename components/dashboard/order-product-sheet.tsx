@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { costoDeLaFicha } from "@/lib/products/margin-price";
 import { conHoy } from "@/lib/exchange-rate/format";
 import { forwardRef } from "react";
@@ -83,8 +84,9 @@ export function OrderProductSheet({
   rates: BolivarRates | null;
   children: React.ReactNode;
 }) {
+  const usdEur = useUsdEurDecimals();
   // At the line currency's precision (USD/EUR 3, COP 2, VES 4): owner's decision of 2026-12-17.
-  const totalLinea = roundMoney(cantidad * precioUnitario, moneda);
+  const totalLinea = roundMoney(cantidad * precioUnitario, moneda, usdEur);
 
   // EL EQUIVALENTE EN BOLÍVARES ES EL DE HOY, y la palabra «hoy» no es
   // decorado: el monto está sellado y su valor en bolívares no, porque la
@@ -180,7 +182,7 @@ export function OrderProductSheet({
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="text-xs text-muted-foreground">Pedido</span>
             <span className="text-xl leading-7 text-money-in tabular-nums">
-              {cantidad} × {formatPriceAmount(precioUnitario, moneda)}
+              {cantidad} × {formatPriceAmount(precioUnitario, moneda, usdEur)}
             </span>
             <span className="text-xs font-medium text-muted-foreground">
               {escalon === "wholesale" ? "al mayor" : "al detal"}
@@ -190,12 +192,12 @@ export function OrderProductSheet({
             {/* LA BANDERA AL BORDE DERECHO: esta columna es `items-end`. Ver
                 `DESIGN-SYSTEM.md`, regla del dueño del 2026-10-24. */}
             <span className="flex items-center gap-1 text-sm tabular-nums">
-              {formatPriceAmount(totalLinea, moneda)}
+              {formatPriceAmount(totalLinea, moneda, usdEur)}
               <CurrencyFlagIcon currency={moneda} />
             </span>
             {enBolivares != null ? (
               <span className="w-full text-right text-xs text-muted-foreground tabular-nums">
-                {conHoy(formatPriceAmount(enBolivares, "VES"))}
+                {conHoy(formatPriceAmount(enBolivares, "VES", usdEur))}
               </span>
             ) : null}
           </div>
@@ -238,7 +240,7 @@ export function OrderProductSheet({
                     ? // La moneda «Otro» se escribe a mano y no tiene bandera
                       // ni formato: se enseña tal cual la tecleó el tendero.
                       `${producto.cost} ${producto.cost_currency_other ?? ""}`.trim()
-                    : formatPriceAmount(Number(producto.cost), producto.cost_currency as PriceCurrency)}
+                    : formatPriceAmount(Number(producto.cost), producto.cost_currency as PriceCurrency, usdEur)}
               </Fila>
               <Fila nombre="Proveedor">{producto.supplier?.trim() || "No registrado"}</Fila>
               {producto.unit?.trim() ? <Fila nombre="Unidad">{producto.unit}</Fila> : null}
@@ -309,7 +311,8 @@ export const OrderProductRowButton = forwardRef<
   { nombre, cantidad, precioUnitario, moneda, escalon, fotoPath, precioDeLista = null, porcentaje = null, ...props },
   ref,
 ) {
-  const total = roundMoney(cantidad * precioUnitario, moneda);
+  const usdEur = useUsdEurDecimals();
+  const total = roundMoney(cantidad * precioUnitario, moneda, usdEur);
   const conDescuento = porcentaje != null && precioDeLista != null;
 
   return (
@@ -341,9 +344,9 @@ export const OrderProductRowButton = forwardRef<
           <span className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
             {/* THE DISCOUNT IS SEEN (CLAUDE.md, «Todo descuento se ve», 2026-11-28). */}
             {conDescuento ? <PromoChip percent={porcentaje} /> : null}
-            <PromoPrice before={conDescuento ? formatPriceAmount(precioDeLista, moneda) : null}>
+            <PromoPrice before={conDescuento ? formatPriceAmount(precioDeLista, moneda, usdEur) : null}>
               <span>
-                {cantidad} × {formatPriceAmount(precioUnitario, moneda)}
+                {cantidad} × {formatPriceAmount(precioUnitario, moneda, usdEur)}
               </span>
             </PromoPrice>
             <span>· {escalon === "wholesale" ? "al mayor" : "al detal"}</span>
@@ -354,12 +357,12 @@ export const OrderProductRowButton = forwardRef<
         <span className="flex flex-col items-end">
           <span className="flex items-center gap-1 text-sm tabular-nums">
             <CurrencyFlagIcon currency={moneda} />
-            {formatPriceAmount(total, moneda)}
+            {formatPriceAmount(total, moneda, usdEur)}
           </span>
           {conDescuento ? (
             <s className="text-xs text-muted-foreground tabular-nums">
               <span className="sr-only">Antes </span>
-              {formatPriceAmount(roundMoney(cantidad * precioDeLista, moneda), moneda)}
+              {formatPriceAmount(roundMoney(cantidad * precioDeLista, moneda, usdEur), moneda, usdEur)}
             </s>
           ) : null}
         </span>

@@ -31,25 +31,25 @@ const TASAS = { usd: 100, eur: 120, usdt: null };
   const costoHoy = new Map([["p", { costo: 1.5, monedaCosto: "USD" }]]);
   const vendida = { productId: "p", currency: "USD", unitPrice: 2, quantity: 100 };
 
-  const conCosto = cuentasPorProducto([{ ...vendida, unitCost: 1 }], costoHoy, TASAS).get("p");
+  const conCosto = cuentasPorProducto([{ ...vendida, unitCost: 1 }], costoHoy, TASAS, 3).get("p");
   check("1a. el caso de la harina: gana 100 aunque hoy el costo sea 1,50", casi(conCosto.ganancia.USD, 100), JSON.stringify(conCosto));
-  const sinCosto = cuentasPorProducto([{ ...vendida, unitCost: null }], costoHoy, TASAS).get("p");
+  const sinCosto = cuentasPorProducto([{ ...vendida, unitCost: null }], costoHoy, TASAS, 3).get("p");
   check("1b. una línea sin costo guardado sigue con el costo de hoy", casi(sinCosto.ganancia.USD, 50), JSON.stringify(sinCosto));
-  const nada = cuentasPorProducto([{ ...vendida, unitCost: null }], new Map([["p", { costo: null, monedaCosto: null }]]), TASAS).get("p");
+  const nada = cuentasPorProducto([{ ...vendida, unitCost: null }], new Map([["p", { costo: null, monedaCosto: null }]]), TASAS, 3).get("p");
   check("1d. sin costo guardado ni costo hoy: sin ganancia, nunca cero", nada.ganancia.USD === undefined && nada.lineasSinCosto === 1, JSON.stringify(nada));
 
   const devuelta = lineasDevueltas([{ productId: "p", currency: "USD", unitPrice: 2, unitCost: 1, quantity: 100 }]);
-  const neto = cuentasPorProducto([{ ...vendida, unitCost: 1 }, ...devuelta], costoHoy, TASAS).get("p");
+  const neto = cuentasPorProducto([{ ...vendida, unitCost: 1 }, ...devuelta], costoHoy, TASAS, 3).get("p");
   check("1e. devolver lo vendido deja la ganancia en cero con el mismo costo", casi(neto.ganancia.USD, 0), JSON.stringify(neto));
 
-  check("1f. misma moneda: se guarda tal cual", costoParaCongelar({ costo: 4, monedaCosto: "USD" }, "USD", TASAS) === 4);
-  check("1g. moneda distinta: se guarda convertida con la tasa del día", casi(costoParaCongelar({ costo: 12, monedaCosto: "USD" }, "EUR", TASAS), 10));
-  check("1h. sin costo no se guarda nada", costoParaCongelar({ costo: null, monedaCosto: null }, "USD", TASAS) === null);
-  check("1i. un costo de cero tampoco: desconocido no es gratis", costoParaCongelar({ costo: 0, monedaCosto: "USD" }, "USD", TASAS) === null);
-  check("1j. moneda «Otra»: no se inventa la conversión", costoParaCongelar({ costo: 4, monedaCosto: "OTHER" }, "USD", TASAS) === null);
-  check("1k. sin tasas y con monedas distintas: no se guarda", costoParaCongelar({ costo: 4, monedaCosto: "USD" }, "EUR", null) === null);
-  check("1l. Colombia, sin tasas y en su moneda: sí se guarda", costoParaCongelar({ costo: 4000, monedaCosto: "COP" }, "COP", null) === 4000);
-  check("1m. el costo nulo de moneda se lee como dólares, igual que el capital", costoParaCongelar({ costo: 4, monedaCosto: null }, "USD", TASAS) === 4);
+  check("1f. misma moneda: se guarda tal cual", costoParaCongelar({ costo: 4, monedaCosto: "USD" }, "USD", TASAS, 3) === 4);
+  check("1g. moneda distinta: se guarda convertida con la tasa del día", casi(costoParaCongelar({ costo: 12, monedaCosto: "USD" }, "EUR", TASAS, 3), 10));
+  check("1h. sin costo no se guarda nada", costoParaCongelar({ costo: null, monedaCosto: null }, "USD", TASAS, 3) === null);
+  check("1i. un costo de cero tampoco: desconocido no es gratis", costoParaCongelar({ costo: 0, monedaCosto: "USD" }, "USD", TASAS, 3) === null);
+  check("1j. moneda «Otra»: no se inventa la conversión", costoParaCongelar({ costo: 4, monedaCosto: "OTHER" }, "USD", TASAS, 3) === null);
+  check("1k. sin tasas y con monedas distintas: no se guarda", costoParaCongelar({ costo: 4, monedaCosto: "USD" }, "EUR", null, 3) === null);
+  check("1l. Colombia, sin tasas y en su moneda: sí se guarda", costoParaCongelar({ costo: 4000, monedaCosto: "COP" }, "COP", null, 3) === 4000);
+  check("1m. el costo nulo de moneda se lee como dólares, igual que el capital", costoParaCongelar({ costo: 4, monedaCosto: null }, "USD", TASAS, 3) === 4);
 }
 
 // ── Part 1b: nothing writes a sale line without its cost ─────────────────────
@@ -183,11 +183,11 @@ if (!env.NEXT_PUBLIC_SUPABASE_URL?.includes(REF)) {
   const lineaDe = async (saleId) => (await admin.from("sale_lines").select("unit_cost").eq("sale_id", saleId).single()).data;
   const rango = () => ({ desde: new Date(Date.now() - 86400000), hasta: new Date(Date.now() + 86400000) });
   const gananciaProveedores = async (dueno, ownerId, productId, rates) => {
-    const proveedores = await cargarProveedores({ supabase: dueno, ownerId, rango: rango(), rates });
+    const proveedores = await cargarProveedores({ supabase: dueno, ownerId, rango: rango(), rates }, 3);
     return proveedores.flatMap((p) => p.lista).find((x) => x.id === productId)?.ganancia ?? null;
   };
   const gananciaInventario = async (dueno, ownerId, productId, rates) => {
-    const i = await cargarInventario({ supabase: dueno, ownerId, rango: rango(), rates, productId });
+    const i = await cargarInventario({ supabase: dueno, ownerId, rango: rango(), rates, productId }, 3);
     return [...i.margenLista, ...i.masVendidosLista, ...i.disponiblesLista, ...i.porAgotarseLista, ...i.agotadasLista].find((x) => x.id === productId)?.ganancia ?? null;
   };
 
@@ -255,7 +255,7 @@ if (!env.NEXT_PUBLIC_SUPABASE_URL?.includes(REF)) {
     check("2n3. resta lo que esa unidad dejó, con el costo de su venta", casi(gd?.amount, 24), JSON.stringify(gd));
 
     // Moving a product to another supplier does not take its past sales along.
-    const proveedorDe = async (nombre) => (await cargarProveedores({ supabase: ve.dueno, ownerId: ve.id, rango: rango(), rates })).find((p) => p.nombre.toLowerCase() === nombre.toLowerCase()) ?? null;
+    const proveedorDe = async (nombre) => (await cargarProveedores({ supabase: ve.dueno, ownerId: ve.id, rango: rango(), rates }, 3)).find((p) => p.nombre.toLowerCase() === nombre.toLowerCase()) ?? null;
     const azucar = await producto(ve.id, "QA Costo azucar", "USD", 10, 5, "USD", "Makro");
     const v9 = await vender(accion, ve.cookie, { clientId: cli, lineas: [{ productId: azucar, quantity: 2, currency: "USD" }], pagos: [{ currency: "USD", amount: 20 }], credito: [] });
     check("2t. la línea guarda el proveedor del día", (await admin.from("sale_lines").select("supplier").eq("sale_id", v9.saleId).single()).data?.supplier === "Makro");
@@ -272,7 +272,7 @@ if (!env.NEXT_PUBLIC_SUPABASE_URL?.includes(REF)) {
     check("2y. la venta siguiente ya cuenta para Éxito", v10.ok === true && casi(exitoDespues?.lista.find((x) => x.id === azucar)?.ganancia?.amount, 5), JSON.stringify(exitoDespues?.lista));
     const mayusculas = await producto(ve.id, "QA Costo mayusculas", "USD", 10, 5, "USD", "MAKRO");
     await vender(accion, ve.cookie, { clientId: cli, lineas: [{ productId: mayusculas, quantity: 1, currency: "USD" }], pagos: [{ currency: "USD", amount: 10 }], credito: [] });
-    const unaSola = (await cargarProveedores({ supabase: ve.dueno, ownerId: ve.id, rango: rango(), rates })).filter((p) => p.nombre.toLowerCase() === "makro");
+    const unaSola = (await cargarProveedores({ supabase: ve.dueno, ownerId: ve.id, rango: rango(), rates }, 3)).filter((p) => p.nombre.toLowerCase() === "makro");
     check("2z. «Makro» y «MAKRO» siguen siendo uno", unaSola.length === 1, JSON.stringify(unaSola.map((p) => p.nombre)));
     await admin.from("products").update({ supplier: "Nuevo" }).eq("id", sin);
     const nuevo = await proveedorDe("Nuevo");

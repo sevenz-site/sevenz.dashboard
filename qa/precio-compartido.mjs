@@ -116,7 +116,7 @@ for (const { owner_id, token } of enlaces ?? []) {
       wholesale_min_quantity: d.wholesale_min_quantity ?? null,
       base_currency: d.base_currency ?? "USD",
       rates,
-    });
+    }, 3);
     const delDueno = previewPriceLine(
       ownerPreviewPriceInput(
         p,
@@ -126,7 +126,7 @@ for (const { owner_id, token } of enlaces ?? []) {
           wholesale: currenciesOf(monedas ?? [], p.id, "wholesale", p.base_currency_wholesale),
         },
         rates,
-      ),
+      ), 3,
     );
     comparados++;
     if (publica) conPrecio++;
@@ -142,7 +142,7 @@ for (const { owner_id, token } of enlaces ?? []) {
         wholesale_min_quantity: null,
         base_currency: c.base_currency,
         rates: ratesFrom(catalogo),
-      });
+      }, 3);
       const sinDesde = (s) => (s ?? "").replace(/ \(desde \d+\)$/, "");
       if (sinDesde(publica) !== sinDesde(deRejilla))
         distintosRejilla.push(`${p.name}: vista previa «${publica}» · catálogo «${deRejilla}»`);

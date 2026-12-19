@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
@@ -101,6 +102,7 @@ export function BloqueDePrecios({
   // pedido los dibuja sueltos, uno detrás de otro. Es lo único que cambia.
   enTarjeta?: boolean;
 }) {
+  const usdEur = useUsdEurDecimals();
   // Sin precio en ese escalón no hay bloque: una lista de huecos no dice
   // "todavía no lo has puesto", dice "algo se rompió".
   if (base == null) return null;
@@ -108,10 +110,10 @@ export function BloqueDePrecios({
   const precios: { currency: PriceCurrency; amount: number | null }[] = monedas
     ? (() => {
         const bloque = { price: base.amount, pinned: overrides ?? {}, base: base.currency, currencies: monedas };
-        return monedasDelBloque(bloque, rates).map((c) => ({ currency: c, amount: precioEnMoneda(bloque, c, rates) }));
+        return monedasDelBloque(bloque, rates, usdEur).map((c) => ({ currency: c, amount: precioEnMoneda(bloque, c, rates, usdEur) }));
       })()
     : rates
-      ? allPrices(base, rates, overrides ?? {})
+      ? allPrices(base, rates, usdEur, overrides ?? {})
       : [{ ...base }];
 
   const margenes = costo
@@ -146,7 +148,7 @@ export function BloqueDePrecios({
               nombre={`Precio en ${currencyName(p.currency)}`}
               bandera={p.currency}
             >
-              {p.amount == null ? "—" : formatPriceAmount(p.amount, p.currency)}
+              {p.amount == null ? "—" : formatPriceAmount(p.amount, p.currency, usdEur)}
             </Fila>
           ),
         )}

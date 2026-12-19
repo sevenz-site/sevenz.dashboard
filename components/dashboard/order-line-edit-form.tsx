@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useRouter } from "next/navigation";
 import { ProductDetail } from "@/components/public/product-detail";
 import { aplicarEdicionDeLinea } from "@/lib/orders/editar-linea";
@@ -73,6 +74,7 @@ export function OrderLineEditForm({
   /** See `ProductDetail.monedaExtra`. Passed for a product added on step 1/3. */
   monedaExtra?: PriceCurrency;
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
 
   return (
@@ -118,7 +120,7 @@ export function OrderLineEditForm({
           producto,
           rates,
           lineasDelPedido,
-        });
+        }, usdEur);
 
         // ── QUÉ PASA DESPUÉS, Y AQUÍ HUBO UN FALLO REAL ────────────────
         //

@@ -1,6 +1,6 @@
+import { tidyMoney, moneyTolerance } from "@/lib/money/decimals";
 import { calcularCuotas } from "@/lib/cuotas";
 import { getClientStatus, type ClientStatus } from "@/lib/types";
-import { moneyTolerance, roundMoney } from "@/lib/money/decimals";
 
 // LOS TRES ESTADOS DE UN PLAZO, y a qué cuota pertenece cada abono.
 //
@@ -54,7 +54,7 @@ export type EstadoDelPlazo = "dentro" | "vencido" | "pagado";
 // owner's decision of 2026-12-17. Optional only so the callers written before it keep compiling;
 // left out, it rounds to two as it always did.
 export function pagadoDelFiado(amount: number, pending: number, currency?: string | null): number {
-  return Math.max(0, roundMoney(amount - pending, currency));
+  return Math.max(0, tidyMoney(amount - pending, currency));
 }
 
 export const ETIQUETA_DEL_ESTADO: Record<EstadoDelPlazo, string> = {
@@ -140,7 +140,7 @@ export function estadosDelFiado({
   let acumulado = 0;
   for (const f of filas) {
     acumulado += f.monto;
-    umbrales.push(roundMoney(acumulado, currency));
+    umbrales.push(tidyMoney(acumulado, currency));
   }
 
   // ── EL RECORRIDO, en orden de fecha ───────────────────────────────────
@@ -159,7 +159,7 @@ export function estadosDelFiado({
     // A QUÉ CUOTA SE ATRIBUYE: la primera que todavía no estaba cubierta
     // ANTES de este abono. Es la que el cliente estaba pagando.
     const objetivo = umbrales.findIndex((u) => pagado + HOLGURA < u);
-    pagado = roundMoney(pagado + p.amount, currency);
+    pagado = tidyMoney(pagado + p.amount, currency);
 
     if (objetivo < 0) {
       // Pagó de más: no quedaba ninguna cuota por cubrir. No es un error —el
@@ -182,7 +182,7 @@ export function estadosDelFiado({
     pendiente:
       pagado + HOLGURA >= umbrales[i]
         ? 0
-        : roundMoney(Math.min(f.monto, umbrales[i] - pagado), currency),
+        : tidyMoney(Math.min(f.monto, umbrales[i] - pagado), currency),
     estado:
       pagado + HOLGURA >= umbrales[i]
         ? "pagado"

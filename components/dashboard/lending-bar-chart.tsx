@@ -1,7 +1,8 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { Bar, BarChart, CartesianGrid, XAxis } from "recharts";
-import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
+import { formatComputedAmount, type PriceCurrency } from "@/lib/products/price";
 import {
   ChartContainer,
   ChartLegend,
@@ -51,6 +52,7 @@ export function WeeklyLendingChart({
   // cifra como la escribe el resto de la app.
   currency?: PriceCurrency;
 }) {
+  const usdEur = useUsdEurDecimals();
   return (
     <div
       className={
@@ -82,7 +84,7 @@ export function WeeklyLendingChart({
                       {nombre === "fiado" ? "Fiado" : "Abono"}
                     </span>
                     <span className="ml-auto font-mono font-medium tabular-nums text-foreground">
-                      {formatPriceAmount(Number(valor), currency ?? "USD")}
+                      {formatComputedAmount(Number(valor), currency ?? "USD", usdEur)}
                     </span>
                   </>
                 )}

@@ -40,7 +40,7 @@ const ambos = previewPriceLine({
   wholesale_min_quantity: null,
   base_currency: "USD",
   rates: RATES,
-});
+}, 3);
 console.log("    →", JSON.stringify(ambos));
 check("dólar y euro, cada uno con su bandera", ambos?.startsWith(US) && ambos.includes(EU), ambos);
 check("el euro sale convertido a la tasa, no copiado", ambos?.includes("10,00") || ambos?.includes("10.00"), ambos);
@@ -52,7 +52,7 @@ const soloDolar = previewPriceLine({
   wholesale_min_quantity: null,
   base_currency: "USD",
   rates: RATES,
-});
+}, 3);
 check("con solo el dólar activado no aparece el euro", soloDolar != null && !soloDolar.includes(EU), soloDolar);
 
 // ── 3. SIN TASA NO SE INVENTA UNA MONEDA ────────────────────────────────
@@ -62,7 +62,7 @@ const sinTasa = previewPriceLine({
   wholesale_min_quantity: null,
   base_currency: "USD",
   rates: null,
-});
+}, 3);
 check("sin tasa el euro no se ofrece (no hay 1:1 de relleno)", sinTasa != null && !sinTasa.includes(EU), sinTasa);
 
 // ── 4. COLOMBIA: sus pesos y nada más ───────────────────────────────────
@@ -72,7 +72,7 @@ const colombia = previewPriceLine({
   wholesale_min_quantity: null,
   base_currency: "COP",
   rates: null,
-});
+}, 3);
 check("un negocio colombiano enseña sus pesos", colombia?.startsWith(CO) === true, colombia);
 
 // ── 5. SOLO AL MAYOR: dice que es al mayor y desde cuánto ───────────────
@@ -82,7 +82,7 @@ const soloMayor = previewPriceLine({
   wholesale_min_quantity: 6,
   base_currency: "USD",
   rates: RATES,
-});
+}, 3);
 check("solo al mayor, lo dice y dice desde cuántas unidades", soloMayor?.endsWith("al mayor (desde 6)") === true, soloMayor);
 
 // ── 6. DETAL Y MAYOR: se ve el de detal, sin la etiqueta ────────────────
@@ -92,17 +92,17 @@ const losDos = previewPriceLine({
   wholesale_min_quantity: 6,
   base_currency: "USD",
   rates: RATES,
-});
+}, 3);
 check("con los dos escalones sale el de detal", losDos != null && !losDos.includes("al mayor") && losDos.includes("5"), losDos);
 
 // ── 7. SIN PRECIO, SIN LÍNEA ────────────────────────────────────────────
 check(
   "sin ningún escalón no hay línea",
-  previewPriceLine({ retail: null, wholesale: null, wholesale_min_quantity: null, base_currency: "USD", rates: RATES }) === null,
+  previewPriceLine({ retail: null, wholesale: null, wholesale_min_quantity: null, base_currency: "USD", rates: RATES }, 3) === null,
 );
 check(
   "un precio en cero no se enseña como gratis",
-  previewPriceLine({ retail: retail(0, ["USD"]), wholesale: null, wholesale_min_quantity: null, base_currency: "USD", rates: RATES }) === null,
+  previewPriceLine({ retail: retail(0, ["USD"]), wholesale: null, wholesale_min_quantity: null, base_currency: "USD", rates: RATES }, 3) === null,
 );
 
 // ── 8. BASE EN BOLÍVARES: ni dólar ni euro, cae a la base ───────────────
@@ -112,7 +112,7 @@ const enBs = previewPriceLine({
   wholesale_min_quantity: null,
   base_currency: "VES",
   rates: RATES,
-});
+}, 3);
 check("un producto en bolívares no queda sin precio", enBs != null && enBs.length > 0, enBs);
 
 // ── 9. UN PRECIO FIJADO A MANO MANDA SOBRE LA CONVERSIÓN ────────────────
@@ -122,7 +122,7 @@ const fijado = previewPriceLine({
   wholesale_min_quantity: null,
   base_currency: "USD",
   rates: RATES,
-});
+}, 3);
 check("el euro fijado a mano (9) gana al calculado (10)", fijado != null && (fijado.includes("9,00") || fijado.includes("9.00")), fijado);
 
 // ── 10. LA MISMA CIFRA QUE LA PÁGINA ────────────────────────────────────
@@ -131,7 +131,7 @@ check("el euro fijado a mano (9) gana al calculado (10)", fijado != null && (fij
 // roja.
 const bloque = bloqueDesdeRpc(retail(12, ["USD", "EUR"]), "USD");
 const rates = { ...RATES, usdt: null };
-const deLaPagina = formatPriceAmount(precioEnMoneda(bloque, "EUR", rates), "EUR");
+const deLaPagina = formatPriceAmount(precioEnMoneda(bloque, "EUR", rates, 3), "EUR", 3);
 check("el euro de la vista previa es el que calcula la página", ambos?.includes(deLaPagina) === true, deLaPagina);
 
 console.log(fallos === 0 ? "\nTODO PASA" : `\n${fallos} FALLO(S)`);

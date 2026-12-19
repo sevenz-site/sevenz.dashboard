@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import type { FactsForTheModel } from "@/lib/reports/assistant/facts";
 import { hechosEnTexto } from "@/lib/reports/assistant/prompt";
 import { MAX_CHARS, noteLength, type AssistantNote } from "@/lib/reports/assistant/fallback";
@@ -69,7 +70,7 @@ function cifras(texto: string): string[] {
   return texto.match(/\d[\d.,]*\d|\d/g) ?? [];
 }
 
-export function validarNota(bruto: unknown, f: FactsForTheModel): Veredicto {
+export function validarNota(bruto: unknown, f: FactsForTheModel, usdEur: UsdEurDecimals): Veredicto {
   if (typeof bruto !== "object" || bruto === null) {
     return { ok: false, motivo: "validation", detalle: "la respuesta no es un objeto" };
   }
@@ -115,7 +116,7 @@ export function validarNota(bruto: unknown, f: FactsForTheModel): Veredicto {
 
   // ── LA COMPROBACIÓN QUE IMPORTA ───────────────────────────────────
   const permitidas = new Set(PERMITIDOS);
-  for (const h of hechosEnTexto(f)) for (const c of cifras(h.valor)) permitidas.add(c);
+  for (const h of hechosEnTexto(f, usdEur)) for (const c of cifras(h.valor)) permitidas.add(c);
 
   const inventadas = [...new Set(cifras([summary, ...recommendations].join(" ")))].filter(
     (c) => !permitidas.has(c),

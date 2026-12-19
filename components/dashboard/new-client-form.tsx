@@ -1,5 +1,6 @@
 "use client";
 
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { track } from "@/lib/mixpanel";
 import { newFlowId } from "@/lib/analytics/flow-client";
@@ -86,6 +87,7 @@ export function NewClientForm({
   rateContext?: MovementRateContext | null;
   ownerId: string;
 }) {
+  const usdEur = useUsdEurDecimals();
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const [paso, setPaso] = useState<1 | 2>(1);
@@ -124,7 +126,7 @@ export function NewClientForm({
   const { ref: refMonto, onChange: alTeclearMonto } = useGroupedAmount(
     monto,
     setMonto,
-    moneyDecimals(ownerCountry === "VE" ? moneda : null),
+    moneyDecimals(ownerCountry === "VE" ? moneda : null, usdEur),
   );
   const [plazo, setPlazo] = useState("sin_especificar");
   const [cuotas, setCuotas] = useState("sin_especificar");

@@ -1,3 +1,4 @@
+import type { UsdEurDecimals } from "@/lib/money/decimals";
 import type { ProductosParaVenta } from "@/app/(app)/ventas/actions";
 import type { LineaVenta } from "@/components/dashboard/paso-producto";
 import type { DatosRapidos } from "@/components/dashboard/quick-product-sheet";
@@ -14,13 +15,13 @@ export function lineaParaProducto(
   r: ProductosParaVenta,
   productId: string,
   cantidad: number,
-  creadoEnVenta?: DatosRapidos,
+  usdEur: UsdEurDecimals, creadoEnVenta?: DatosRapidos,
 ): LineaVenta | null {
   const p = r.productos.find((x) => x.id === productId);
   if (!p) return null;
   const unidades = Math.max(cantidad, cantidadMinima(p.producto));
   const bloque = escalonParaCantidad(p.producto, unidades) === "wholesale" ? p.producto.wholesale : p.producto.retail;
-  const moneda = monedasDelBloque(bloque ?? null, r.rates).filter((c) => r.monedasDelLibro.includes(c))[0];
+  const moneda = monedasDelBloque(bloque ?? null, r.rates, usdEur).filter((c) => r.monedasDelLibro.includes(c))[0];
   if (!moneda) return null;
   return {
     productId: p.id,
