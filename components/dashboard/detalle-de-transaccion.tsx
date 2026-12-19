@@ -18,6 +18,8 @@ import type { FiadoAbierto } from "@/components/dashboard/tarjeta-de-fiado";
 import { TarjetaDeAbono, type AbonoDirigido } from "@/components/dashboard/tarjeta-de-abono";
 import { PaymentSummary, type PaymentLine } from "@/components/dashboard/payment-summary";
 import { FilaDeTotal } from "@/components/dashboard/fila-de-total";
+import { FilasDeGanancia } from "@/components/dashboard/filas-de-ganancia";
+import type { TotalDeMoneda } from "@/lib/reports/transaction-profit";
 import { formatBs, conHoy } from "@/lib/exchange-rate/format";
 import { formatPlazoDias } from "@/lib/format";
 import { Fecha } from "@/components/fecha";
@@ -96,8 +98,13 @@ export type DatosDelDetalle = {
   fichasDeProducto?: Record<string, ProductoDeLaLinea> | null;
   // De la VENTA ENTERA y por moneda, no del libro que esta ficha enseña: lo
   // eligió el dueño ese día (*«ambas monedas si la venta incluyó ambas
-  // monedas»*). Ya formateadas, una por moneda presente.
-  gananciaTotal?: { moneda: LedgerCurrency | null; cifra: string; incompleta: boolean }[] | null;
+  // monedas»*). Una por moneda presente.
+  //
+  // SIN FORMATEAR, A PROPÓSITO: las dibuja `FilasDeGanancia`, que es también
+  // quien las formatea y quien decide su rótulo. Cuando esta pantalla recibía
+  // la cifra ya hecha, el mapeo vivía en la página y la pantalla de contado se
+  // quedó sin él. Ver el comentario de ese componente.
+  gananciaTotal?: TotalDeMoneda[] | null;
   // The part of a sale settled with saldo a favor: nothing is owed on it, and
   // the row says why.
   pagadoConSaldo?: boolean;
@@ -519,28 +526,12 @@ export function DetalleDeTransaccion({
             CONSECUENCIA QUE EL DUEÑO ELIGIÓ SABIÉNDOLA: en un fiado en euros
             nacido de una venta mixta, aquí sale también la fila en dólares,
             que no es del libro que esta ficha enseña. */}
-        {gananciaTotal && gananciaTotal.length > 0
-          ? gananciaTotal.map((g) => (
-              <FilaDeTotal
-                key={g.moneda ?? "libro"}
-                rotulo={
-                  // CON DOS LIBROS SE DICE CUÁL, y con el nombre que usa el
-                  // resto de la ficha («Dólares»), no el código ISO: es el
-                  // mismo rótulo que «Resumen de compra en Dólares».
-                  gananciaTotal.length > 1 && g.moneda
-                    ? `Ganancia en ${NOMBRE_DE_MONEDA[g.moneda]}`
-                    : "Ganancia de la venta"
-                }
-                cifra={g.cifra}
-                // SE DICE QUE LA CIFRA ESTÁ INCOMPLETA en vez de enseñarla a
-                // secas: una línea sin costo no suma ganancia, así que el
-                // total sale más bajo de lo real y nada lo delataría.
-                bolivares={g.incompleta ? "Sin algunos costos" : null}
-                moneda={g.moneda}
-                tono="neutro"
-              />
-            ))
-          : null}
+        {/* EL DIBUJO Y LOS RÓTULOS VIVEN EN `FilasDeGanancia`, no aquí: es un
+            valor que sale en más de una pantalla, y escribirlo suelto dentro de
+            este componente es justo lo que dejó la pantalla de contado sin él
+            durante seis días. Lo que se queda aquí es DÓNDE va, que sí es
+            propio de esta ficha. */}
+        <FilasDeGanancia totales={gananciaTotal} ledger={ledger} usdEur={usdEur} />
 
         {/* «TOTAL», RIGHT UNDER THE PRODUCTS -- owner's request of
             2026-11-03: what this fiado still owes, which «Total por cobrar»

@@ -191,10 +191,14 @@ export default async function TransaccionPage({
           c.costoUnitario == null
             ? null
             : formatLedgerAmount(roundMoney(c.costoUnitario, libroDeVenta(c.currency), usdEur), libroDeVenta(c.currency), ledger, usdEur).primary,
+        // THE FIGURE GOES IN ABSOLUTE VALUE AND THE WORD CARRIES THE SIGN
+        // (`ProductosDelMovimiento` turns `esPerdida` into «Pérdida» in red).
+        // Owner's decision of 2026-12-17: *«deja la pérdida en rojo»*.
         ganancia:
           c.ganancia == null
             ? null
-            : formatLedgerAmount(roundMoney(c.ganancia, libroDeVenta(c.currency), usdEur), libroDeVenta(c.currency), ledger, usdEur).primary,
+            : formatLedgerAmount(roundMoney(Math.abs(c.ganancia), libroDeVenta(c.currency), usdEur), libroDeVenta(c.currency), ledger, usdEur).primary,
+        esPerdida: c.ganancia != null && c.ganancia < 0,
         costoDeHoy: c.costoDeHoy,
       },
     ]),
@@ -754,11 +758,10 @@ export default async function TransaccionPage({
         devolucion={contextoDeDevolucion}
         numerosDeLinea={numerosDeLinea}
         fichasDeProducto={ganancia.fichas}
-        gananciaTotal={ganancia.totales.map((t) => ({
-          moneda: libroDeVenta(t.currency),
-          cifra: formatLedgerAmount(roundMoney(t.ganancia, libroDeVenta(t.currency), usdEur), libroDeVenta(t.currency), ledger, usdEur).primary,
-          incompleta: t.lineasSinCosto > 0,
-        }))}
+        // NOT MAPPED HERE: `FilasDeGanancia` does it, the same component the
+        // cash-sale screen mounts. The mapping used to live in this page, which
+        // is precisely why the other screen never had it.
+        gananciaTotal={ganancia.totales}
         pagadoConSaldo={m.paid_with_credit === true}
         createdAt={m.created_at}
         runningBalance={saldoTrasElAbono ?? Number(m.running_balance)}
