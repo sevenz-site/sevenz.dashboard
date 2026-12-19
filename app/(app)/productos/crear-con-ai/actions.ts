@@ -5,7 +5,8 @@ import { createClient } from "@/lib/supabase/server";
 import { trackServer } from "@/lib/mixpanel-server";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
 import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
-import type { ReadCurrency } from "@/lib/products/ai-reading";
+import { readAllPages } from "@/lib/supabase/read-all";
+import type { CatalogProduct, ReadCurrency } from "@/lib/products/ai-reading";
 
 export type AddStockInput = {
   productId: string;
@@ -77,4 +78,29 @@ export async function addStockFromReading(input: AddStockInput): Promise<{ error
   // lines read that ended up added to a product he already had.
   trackServer("Product Updated", user.id, { source: "photo", product_id: input.productId, fields_changed: ["stock_opening"] }, user.email);
   return { stock: Number(data) };
+}
+
+// TODAY'S CATALOGUE for the list of what was read: it knows the product just created and its stock
+// (`currentMatch`). Null when it could not be read: the list stays as it was read.
+export async function catalogueForReadings(): Promise<CatalogProduct[] | null> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return null;
+  try {
+    const products = await readAllPages<CatalogProduct>((from, to) =>
+      supabase
+        .from("products")
+        .select("id, name, stock_opening", { count: "exact" })
+        .eq("owner_id", user.id)
+        .is("trashed_at", null)
+        .order("id")
+        .range(from, to),
+    );
+    return products.map((p) => ({ id: p.id, name: p.name, stock_opening: p.stock_opening == null ? null : Number(p.stock_opening) }));
+  } catch (error) {
+    console.error("[catalogueForReadings]", error instanceof Error ? error.message : error);
+    return null;
+  }
 }

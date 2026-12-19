@@ -74,6 +74,7 @@ import { BolivarHint } from "@/components/dashboard/bolivar-hint";
 import { useBarcodeScanner } from "@/components/barcode/scanner-provider";
 import type { ProductRow } from "@/lib/products/catalog";
 import { CREATE_WITH_AI_LABEL, CREATE_WITH_AI_ROUTE } from "@/lib/products/routes";
+import { isFixedByReload } from "@/lib/stale-deployment";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { DescriptionField } from "@/components/dashboard/description-field";
 import { DescriptionText } from "@/components/description-text";
@@ -950,6 +951,15 @@ export function ProductoFlujo({
   // when creating: the owner asked for «cuando se crea un producto repetido».
   const [repetido, setRepetido] = useState(false);
 
+  // THE CONNECTION DROPPED WHILE TALKING TO THE SERVER (2026-12-19). Without this the error screen
+  // replaced the form and what he had typed was gone. A page older than the server is left to that
+  // screen, which reloads it.
+  function conexionCaida(e: unknown, message: string) {
+    if (isFixedByReload(e)) throw e;
+    console.error("[ProductoFlujo] save:", e);
+    setError(message);
+  }
+
   function save() {
     if (editing) {
       revisarCostoYGuardar();
@@ -957,7 +967,14 @@ export function ProductoFlujo({
     }
     setError(null);
     startTransition(async () => {
-      if (await productNameTaken(name)) {
+      let taken: boolean;
+      try {
+        taken = await productNameTaken(name);
+      } catch (e) {
+        conexionCaida(e, "No se guardó: revisa tu conexión e intenta de nuevo.");
+        return;
+      }
+      if (taken) {
         setRepetido(true);
         return;
       }
@@ -1017,11 +1034,27 @@ export function ProductoFlujo({
     setError(null);
     startTransition(async () => {
       const conFlujo = { ...input, analitica: { flowId: flujo, source } };
-      const result = editing
-        ? await updateProduct(product!.id, conFlujo)
-        : await createProduct(conFlujo);
+      let result: Awaited<ReturnType<typeof createProduct>>;
+      try {
+        result = editing ? await updateProduct(product!.id, conFlujo) : await createProduct(conFlujo);
+      } catch (e) {
+        // THE ANSWER WAS LOST, NOT NECESSARILY THE SAVE. Trying again does not duplicate in silence:
+        // `save` checks the name first and asks.
+        conexionCaida(
+          e,
+          editing
+            ? "No pudimos confirmar que se guardó. Revisa tu conexión y guarda de nuevo."
+            : "No pudimos confirmar que se guardó. Revisa tu conexión e intenta de nuevo: si ya está en tu catálogo, te lo decimos antes de repetirlo.",
+        );
+        return;
+      }
 
-      if (result.error) {
+      // AN ERROR WITH AN ID IS A PRODUCT THAT EXISTS: it was saved and only its currencies, prices per
+      // currency or codes failed («Guardamos el producto, pero…»). Staying on the form left «Crear
+      // producto» ready to duplicate it, and the list it came from still offering to create it. Out,
+      // like any save, with what failed said (2026-12-19).
+      const incomplete = !editing && result.id ? result.error : null;
+      if (result.error && !incomplete) {
         if (avisarCuentaPausada(result.error)) return;
         setError(result.error);
         return;
@@ -1036,7 +1069,8 @@ export function ProductoFlujo({
       finishFlow("product", exitHref);
       salir();
       router.refresh();
-      toast.success(editing ? "Producto actualizado." : "Producto creado.");
+      if (incomplete) toast.warning(incomplete, { description: "Ya está en tu catálogo: ábrelo para corregirlo.", duration: 10000 });
+      else toast.success(editing ? "Producto actualizado." : "Producto creado.");
     });
   }
 

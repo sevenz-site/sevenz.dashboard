@@ -59,6 +59,12 @@ export const CREATE_WITH_AI_ROUTE = "/productos/crear-con-ai";
 // comments and the route keep «Crear con AI»: same flow.
 export const CREATE_WITH_AI_LABEL = "Crear desde foto (AI)";
 
+// «Editar producto» opened from a card of that list: it saves and goes back to the list, not to the
+// Catálogo (CLAUDE.md, «VOLVER REGRESA A DONDE SE ENTRÓ»).
+const EDIT_ORIGIN_AI = "ai";
+export const editFromAiHref = (productId: string) => `/productos/${productId}/editar?desde=${EDIT_ORIGIN_AI}`;
+export const isEditFromAi = (desde: unknown): boolean => desde === EDIT_ORIGIN_AI;
+
 // «IMPORTAR EXCEL» (2026-12-18): the third way to create products, from the same sheet. Its list
 // ends in a pinned «Crear N productos», so `app-main.tsx` also names it among the screens with a
 // button bar.

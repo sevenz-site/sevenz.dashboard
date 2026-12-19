@@ -5,6 +5,7 @@ import { SetupNotice } from "@/components/setup-notice";
 import { ProductoFlujo } from "@/components/dashboard/producto-flujo";
 import { cargarDatosDelFlujo, cargarProductoParaEditar } from "@/lib/products/datos-del-flujo";
 import { requirePageContext } from "@/lib/auth/session-context";
+import { CREATE_WITH_AI_ROUTE, isEditFromAi } from "@/lib/products/routes";
 
 export const metadata = { title: "Editar producto — Sevenz" };
 
@@ -18,12 +19,15 @@ export const metadata = { title: "Editar producto — Sevenz" };
 // `product`, que es lo que ese formulario ya distinguía con `editing`.
 export default async function EditarProductoPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ desde?: string | string[] }>;
 }) {
   if (!isSupabaseConfigured()) return <SetupNotice />;
 
   const { id } = await params;
+  const fromAi = isEditFromAi((await searchParams).desde);
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
   if (!user) redirect("/login");
@@ -52,6 +56,7 @@ export default async function EditarProductoPage({
       // AL EDITAR MANDA LA DEL PRODUCTO QUE SE ABRE, no la del último creado:
       // esa es para estrenar uno, y aquí ya hay una decisión tomada.
       lastCostCurrency={null}
+      {...(fromAi ? { exitHref: CREATE_WITH_AI_ROUTE, exitLabel: "Volver a lo leído" } : {})}
     />
   );
 }
