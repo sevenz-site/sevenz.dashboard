@@ -403,7 +403,6 @@ try {
     kamAccion("accionPagarKam", { commission_id: "00000000-0000-0000-0000-000000000000", paid_on: "2099-01-01", amount: "1", method: "zelle" }),
     { clave: "app/admin/actions.ts#runServiceChecks", fase: 1, ataques: [["un dueño pide el estado de los servicios", A.cookie, () => []], ["un anónimo", null, () => []]], control: null, sinControl: "hace sondas a servicios externos; el formato sin argumentos lo prueba getUnreadNotificationCount" },
     { clave: `${S}#submitDocumentId`, fase: 1, ataques: [["con un token falso", null, () => ["zz-no-existe", "87654321", "V"]]], control: [null, () => [ctx.tokB, "87654321", "V"]] },
-    { clave: `${S}#submitFeedback`, fase: 1, ataques: [["con un token falso", null, () => ["zz-no-existe", "zz opinión"]]], control: [null, () => [ctx.tokB, "zz opinión"]] },
     { clave: `${S}#acceptWhatsappConsent`, fase: 1, ataques: [["con un token falso", null, () => ["zz-no-existe"]]], control: [null, () => [ctx.tokB]] },
     { clave: `${S}#revokeWhatsappConsent`, fase: 1, ataques: [["con un token falso", null, () => ["zz-no-existe"]]], control: [null, () => [ctx.tokB]] },
     { clave: `${S}#uploadProfilePicture`, fase: 1, inalcanzable: "cerrada a propósito junto con /s/[token]/perfil", ataques: [["sigue cerrada (no sube nada)", null, () => []]], control: null, sinControl: "cerrada a propósito; no tiene camino bueno que probar" },

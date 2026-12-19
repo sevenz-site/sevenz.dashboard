@@ -1,9 +1,8 @@
-import { PublicEventLink, PublicEventOnMount } from "@/components/public/public-event";
+import { PublicEventOnMount } from "@/components/public/public-event";
 import { ZonaDelNegocioProvider } from "@/components/fecha";
 import type { Metadata } from "next";
 import { ordenarHistorial } from "@/lib/orden-del-historial";
 import { notFound } from "next/navigation";
-import Image from "next/image";
 import Link from "next/link";
 import { ContactWhatsappLink } from "@/components/public/contact-whatsapp-link";
 import { createClient } from "@/lib/supabase/server";
@@ -47,7 +46,7 @@ import {
 import {
   type LedgerDisplay,
 } from "@/lib/exchange-rate/movement-display";
-import { FeedbackBanner } from "@/components/public/feedback-banner";
+import { KnowSevenzBanner } from "@/components/public/know-sevenz-banner";
 import { TusApartados } from "@/components/public/tus-apartados";
 import { parseSharedLayaways, type SharedLayaway } from "@/lib/layaways/shared";
 import { dayInZone, zonaDelNegocio } from "@/lib/format";
@@ -828,7 +827,7 @@ export default async function SharedBalancePage({
           donde lo dibuja el frame `1378:7916`. Antes estaba aqui, debajo del
           saldo. */}
 
-        {/* «TUS APARTADOS» UNDER WHAT HE OWES, before the feedback banner and the catalogue: the
+        {/* «TUS APARTADOS» UNDER WHAT HE OWES, before the catalogue: the
             WhatsApp button «Ver mi apartado» (stage 7) lands on this page, so the section has to be
             in sight without scrolling past the catalogue (risk W5 of APARTADO-PLAN.md). Frame 13
             draws the section alone and does not say where it goes; this place is ours. */}
@@ -845,8 +844,6 @@ export default async function SharedBalancePage({
             country={shared.owner_country}
           />
         ) : null}
-
-        <FeedbackBanner token={token} />
 
         {/* AQUÍ ESTUVO «¿Es tu cuenta? Verifica con tu WhatsApp», retirado el
           2026-10-17 a petición del dueño.
@@ -926,23 +923,7 @@ export default async function SharedBalancePage({
           ) : null}
         </div>
 
-        <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed p-5 text-center">
-          <Image
-            src="/logo-primary.svg"
-            alt="Sevenz"
-            width={120}
-            height={44}
-            className="mb-1"
-          />
-          <p className="text-sm font-medium">
-            ¿Quieres tener las cuentas claras con tus clientes?
-          </p>
-          <Button asChild size="sm">
-            <PublicEventLink href="/signup" token={token} code="client_signup_tapped">
-              Regístrate en Sevenz
-            </PublicEventLink>
-          </Button>
-        </div>
+        <KnowSevenzBanner token={token} />
 
         {rateContext ? <ExchangeRateLegalDisclaimer /> : null}
       </div>

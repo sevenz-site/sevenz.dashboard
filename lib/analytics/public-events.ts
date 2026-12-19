@@ -30,7 +30,7 @@ export const PUBLIC_EVENTS = {
     surface: "balance",
     props: { transaction_type: ["fiado", "old_debt", "payment", "return", "cash_sale"] },
   },
-  client_signup_tapped: { event: "Client Signup Link Tapped", surface: "balance", props: {} },
+  client_site_tapped: { event: "Client Site Link Tapped", surface: "balance", props: {} },
   // The rate calculator on the balance link (2026-11-19). Business question, the
   // owner's: «¿los clientes calculan antes de pagar?». Read next to the payments
   // recorded for the same clients: many openings and no more payments means the

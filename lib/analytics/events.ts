@@ -657,7 +657,8 @@ export type EventProps = {
   // from someone with a session, usually the shopkeeper opening their own link. ──
   "Balance Link Opened": PublicContext;
   "Client Transaction Opened": PublicContext & { transaction_type?: string };
-  "Client Signup Link Tapped": PublicContext;
+  // Business question next to it, in `know-sevenz-banner.tsx`.
+  "Client Site Link Tapped": PublicContext;
   // BUSINESS QUESTION, the owner's of 2026-11-19: «¿los clientes calculan antes
   // de pagar?». If clients open it a lot and payments do not go up, the problem
   // was never the arithmetic. `prefilled` says which balance it opened with.
@@ -670,7 +671,6 @@ export type EventProps = {
   "Catalog Filtered": PublicContext & { filter?: string; results_count?: number };
   "Client Document Submitted": { client_id?: string; result: "success" | "rejected" | "rate_limited" };
   "Client WhatsApp Consent Answered": { client_id?: string; decision: "accept" | "revoke" };
-  "Client Feedback Answered": { client_id?: string; result: "success" | "rate_limited" };
   "Catalog Order Rejected": { reason: CatalogOrderRejectionReason };
 
   // ── Older events, with the loose shape they were written with. Each one

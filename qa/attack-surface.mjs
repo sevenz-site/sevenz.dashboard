@@ -584,8 +584,6 @@ export const MANIFEST = {
     resolve_shared_client: "public",
     // the client leaves their ID number, by token
     submit_shared_document_id: "public",
-    // the client leaves feedback, by token
-    submit_shared_feedback: "public",
   },
 
   // Every server action, and how it is attacked:
@@ -803,7 +801,6 @@ export const MANIFEST = {
     "app/s/[token]/actions.ts#acceptWhatsappConsent": "atacada",
     "app/s/[token]/actions.ts#revokeWhatsappConsent": "atacada",
     "app/s/[token]/actions.ts#submitDocumentId": "atacada",
-    "app/s/[token]/actions.ts#submitFeedback": "atacada",
     "app/s/[token]/actions.ts#uploadProfilePicture": "atacada",
     "app/signup/actions.ts#signup": "excluida: crea cuentas y manda correos reales a través de Supabase Auth",
     // 2026-12-08, HttpOnly cookie: the browser has no session, so the server signs each upload
