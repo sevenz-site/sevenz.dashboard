@@ -1,4 +1,5 @@
 import { inflateRawSync } from "node:zlib";
+import type { SheetFailReason } from "@/lib/analytics/events";
 
 // READS A .xlsx OR A .csv INTO ROWS OF CELLS («Importar excel», owner's request of 2026-12-18).
 //
@@ -29,33 +30,40 @@ const MAX_COLUMNS = 60;
 const MAX_INFLATED_BYTES = 60 * 1024 * 1024;
 
 // A message the owner can act on. Anything else thrown here is a bug or a damaged file.
-export class SheetError extends Error {}
+// `reason` is for the event only («Product Excel Used»); the owner reads the message.
+export class SheetError extends Error {
+  reason: SheetFailReason;
+  constructor(message: string, reason: SheetFailReason) {
+    super(message);
+    this.reason = reason;
+  }
+}
 
 const SAVE_AS_XLSX = "Ábrelo en Excel y usa «Guardar como» con el tipo «Libro de Excel (.xlsx)», o «CSV».";
 
 export function readSpreadsheet(bytes: Uint8Array, fileName: string): SheetData[] {
-  if (bytes.length === 0) throw new SheetError("El archivo está vacío.");
+  if (bytes.length === 0) throw new SheetError("El archivo está vacío.", "empty");
   if (bytes.length > MAX_SHEET_FILE_BYTES) {
-    throw new SheetError("El archivo pesa más de 4 MB. Quítale las imágenes o divídelo en dos.");
+    throw new SheetError("El archivo pesa más de 4 MB. Quítale las imágenes o divídelo en dos.", "too_large");
   }
   const is = (...sig: number[]) => sig.every((b, i) => bytes[i] === b);
   // D0CF11E0: the container of the old .xls, and also of a .xlsx saved with a password.
   if (is(0xd0, 0xcf, 0x11, 0xe0)) {
-    throw new SheetError(`Este archivo es un Excel antiguo (.xls) o tiene contraseña, y no podemos leerlo. ${SAVE_AS_XLSX}`);
+    throw new SheetError(`Este archivo es un Excel antiguo (.xls) o tiene contraseña, y no podemos leerlo. ${SAVE_AS_XLSX}`, "old_format");
   }
   if (is(0x25, 0x50, 0x44, 0x46)) {
-    throw new SheetError("Esto es un PDF, no un Excel. Para una factura en foto usa «Crear desde foto (AI)».");
+    throw new SheetError("Esto es un PDF, no un Excel. Para una factura en foto usa «Crear desde foto (AI)».", "pdf");
   }
   const sheets = is(0x50, 0x4b) ? readXlsx(bytes) : [numbered(fileName, readCsv(decodeText(bytes)))];
   const withData = sheets
     .map(trimSheet)
     .filter((s) => s.rows.length > 0);
-  if (withData.length === 0) throw new SheetError("El archivo no tiene ninguna fila con datos.");
+  if (withData.length === 0) throw new SheetError("El archivo no tiene ninguna fila con datos.", "empty");
   const tooLong = withData.find((s) => s.rows.length > MAX_SHEET_ROWS + 20);
   if (tooLong) {
     // REFUSED, NOT CUT: importing the first 2.000 in silence would leave him believing the whole
     // list is in his catalogue.
-    throw new SheetError(`El archivo tiene ${tooLong.rows.length.toLocaleString("es-VE")} filas y el máximo es ${MAX_SHEET_ROWS.toLocaleString("es-VE")}. Divídelo en varios archivos.`);
+    throw new SheetError(`El archivo tiene ${tooLong.rows.length.toLocaleString("es-VE")} filas y el máximo es ${MAX_SHEET_ROWS.toLocaleString("es-VE")}. Divídelo en varios archivos.`, "too_many_rows");
   }
   return withData;
 }
@@ -86,7 +94,7 @@ function decodeText(bytes: Uint8Array): string {
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
   // A binary file renamed to .csv (an image, a .numbers) is not text in any of these.
   if (bytes.subarray(0, 2000).includes(0)) {
-    throw new SheetError(`No podemos leer este tipo de archivo. ${SAVE_AS_XLSX}`);
+    throw new SheetError(`No podemos leer este tipo de archivo. ${SAVE_AS_XLSX}`, "unsupported");
   }
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -176,12 +184,12 @@ function zipReader(bytes: Uint8Array): (name: string) => string | null {
       break;
     }
   }
-  if (end < 0) throw new SheetError(DAMAGED);
+  if (end < 0) throw new SheetError(DAMAGED, "damaged");
   const entries = new Map<string, { method: number; size: number; at: number }>();
   const names = new TextDecoder();
   let p = view.getUint32(end + 16, true);
   for (let n = view.getUint16(end + 10, true); n > 0; n--) {
-    if (p + 46 > bytes.length || view.getUint32(p, true) !== 0x02014b50) throw new SheetError(DAMAGED);
+    if (p + 46 > bytes.length || view.getUint32(p, true) !== 0x02014b50) throw new SheetError(DAMAGED, "damaged");
     const nameLength = view.getUint16(p + 28, true);
     entries.set(names.decode(bytes.subarray(p + 46, p + 46 + nameLength)).replace(/^\//, "").toLowerCase(), {
       method: view.getUint16(p + 10, true),
@@ -194,7 +202,7 @@ function zipReader(bytes: Uint8Array): (name: string) => string | null {
   return (name) => {
     const e = entries.get(name.toLowerCase());
     if (!e) return null;
-    if (e.at + 30 > bytes.length || view.getUint32(e.at, true) !== 0x04034b50) throw new SheetError(DAMAGED);
+    if (e.at + 30 > bytes.length || view.getUint32(e.at, true) !== 0x04034b50) throw new SheetError(DAMAGED, "damaged");
     const start = e.at + 30 + view.getUint16(e.at + 26, true) + view.getUint16(e.at + 28, true);
     const packed = bytes.subarray(start, start + e.size);
     let out: Uint8Array;
@@ -205,9 +213,9 @@ function zipReader(bytes: Uint8Array): (name: string) => string | null {
       else throw new Error(`method ${e.method}`);
     } catch (error) {
       if ((error as { code?: string }).code === "ERR_BUFFER_TOO_LARGE" || budget <= 0) {
-        throw new SheetError("El archivo es demasiado grande para leerlo. Divídelo en varios archivos.");
+        throw new SheetError("El archivo es demasiado grande para leerlo. Divídelo en varios archivos.", "too_large");
       }
-      throw new SheetError(DAMAGED);
+      throw new SheetError(DAMAGED, "damaged");
     }
     budget -= out.length;
     return new TextDecoder().decode(out);
@@ -274,7 +282,7 @@ function readXlsx(bytes: Uint8Array): SheetData[] {
   const read = zipReader(bytes);
   const workbook = read("xl/workbook.xml");
   if (!workbook) {
-    throw new SheetError(`No podemos leer este tipo de archivo. ${SAVE_AS_XLSX}`);
+    throw new SheetError(`No podemos leer este tipo de archivo. ${SAVE_AS_XLSX}`, "unsupported");
   }
   const targets = new Map<string, string>();
   for (const m of (read("xl/_rels/workbook.xml.rels") ?? "").matchAll(/<(?:\w+:)?Relationship\s([^>]*)>/g)) {

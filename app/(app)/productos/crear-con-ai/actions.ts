@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
+import { trackServer } from "@/lib/mixpanel-server";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
 import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
 import type { ReadCurrency } from "@/lib/products/ai-reading";
@@ -72,5 +73,8 @@ export async function addStockFromReading(input: AddStockInput): Promise<{ error
   }
 
   revalidatePath("/productos");
+  // The other half of «Product Photo Read» (its question is in `app/api/extract-productos`): the
+  // lines read that ended up added to a product he already had.
+  trackServer("Product Updated", user.id, { source: "photo", product_id: input.productId, fields_changed: ["stock_opening"] }, user.email);
   return { stock: Number(data) };
 }

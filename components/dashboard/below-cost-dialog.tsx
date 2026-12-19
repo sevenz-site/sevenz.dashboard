@@ -87,7 +87,18 @@ export function BelowCostDialog({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel onClick={onCancel}>Cambiar precio</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>{confirmLabel}</AlertDialogAction>
+          {/* `preventDefault` keeps Radix from closing the dialog itself: that close reaches
+              `onOpenChange`, which is `onCancel`. Until 2026-12-19 confirming therefore ran BOTH, and
+              the product editor jumped to 2/4 Precio while it saved, as if the price had been
+              refused. The caller closes it by clearing `open` in `onConfirm`. */}
+          <AlertDialogAction
+            onClick={(e) => {
+              e.preventDefault();
+              onConfirm();
+            }}
+          >
+            {confirmLabel}
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

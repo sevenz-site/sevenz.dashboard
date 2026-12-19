@@ -196,7 +196,21 @@ export type NewClientRejectionReason =
   | "invalid_debt"
   | "db_error";
 
-export type ProductSource = "wizard" | "quick_sheet";
+// `photo` and `excel` since 2026-12-19: the same form, opened from a line of «Crear desde foto (AI)»
+// or from a row of «Importar excel». Before that day both arrived as `wizard`.
+export type ProductSource = "wizard" | "quick_sheet" | "photo" | "excel";
+// Why a file of «Importar excel» was not read, or its products not saved.
+export type SheetFailReason =
+  | "too_large"
+  | "too_many_rows"
+  | "old_format"
+  | "pdf"
+  | "unsupported"
+  | "empty"
+  | "damaged"
+  | "paused_account"
+  | "invalid_rows"
+  | "db_error";
 // Where an EDIT came from. `sale_edit` is its own value (owner's decision of 2026-11-27,
 // «un valor propio "sale_edit"»): a catalogue product edited from inside a sale. It is not
 // `quick_sheet`, which is the sale's quick sheet reopening the product it has just created.
@@ -451,7 +465,31 @@ export type EventProps = {
     source: ProductUpdateSource;
     product_id: string;
     fields_changed: string[];
-    photo_count: number;
+    // Absent from `photo` and `excel`: those only write the stock or the price.
+    photo_count?: number;
+  };
+  // One per photo. Its comment, with the question it answers, is in `app/api/extract-productos`.
+  "Product Photo Read": {
+    result: "read" | "failed";
+    document_kind?: "factura" | "nota_entrega" | "ticket" | "producto" | "otro";
+    lines_read?: number;
+    lines_to_review?: number;
+    lines_matched?: number;
+    currency_seen?: boolean;
+    already_added?: boolean;
+  };
+  // Its comment, with the question it answers, is above `createProductsFromSheet`.
+  "Product Excel Used": FlowContext & {
+    action: "file_read" | "file_rejected" | "products_saved" | "save_rejected";
+    reason?: SheetFailReason;
+    // Every row with data, titles included: from the file as it was read.
+    rows_in_file?: number;
+    // The rows that turned out to be products, once the columns were confirmed.
+    products_found?: number;
+    columns_corrected?: number;
+    products_created?: number;
+    products_refused?: number;
+    published?: boolean;
   };
   "Product Publication Changed": { product_id: string; published_retail: boolean; published_wholesale: boolean };
   "Product Deleted": { product_id: string };

@@ -259,6 +259,14 @@ try {
   check("Libreta sin su permiso: rechazado", denied(r) && (await balance(pedro.id)) === 6, says(r));
   const ai = await fetch(`${BASE}/api/extract`, { method: "POST", headers: { cookie: luisC, "content-type": "application/json" }, body: "{}" });
   check("Leer la libreta con IA sin su permiso: 403, no gasta la cuota", ai.status === 403, String(ai.status));
+  const post = (path, cookie, body) => fetch(BASE + path, { method: "POST", headers: cookie ? { cookie } : {}, body, redirect: "manual" });
+  const csv = "Nombre,Precio\nHarina,2\n";
+  const sheet = [await post("/api/read-spreadsheet", luisC, csv), await post("/api/read-spreadsheet", martaC, csv)];
+  const rows = (await sheet[1].json()).sheets?.[0]?.rows?.length;
+  check("Leer un Excel: Luis sin «Crear productos» 403, Marta sí", sheet[0].status === 403 && sheet[1].status === 200 && rows > 0, `${sheet.map((x) => x.status)} · ${rows} filas`);
+  // An empty body, so that the owner's control does not spend the AI's quota.
+  const photo = [await post("/api/extract-productos", luisC, "{}"), await post("/api/extract-productos", martaC, "{}")];
+  check("Leer una factura con IA: Luis 403, a Marta no la frena el permiso", photo[0].status === 403 && photo[1].status === 400, photo.map((x) => x.status).join());
   await grant("clients.view");
   r = await act(V + "datosDelCliente", [pedro.id], luisC, "/clients");
   check("Los datos de Pedro sin «Ver saldo»: no viaja lo que debe", !r.value?.saldo?.USD && !/"USD":6/.test(r.text), says(r));

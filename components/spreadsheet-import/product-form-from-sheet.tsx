@@ -68,6 +68,7 @@ export function ProductFormFromSheet(props: FormProps) {
       }}
       initialCodes={row.barcode ? [row.barcode] : []}
       prefill={prefill}
+      source="excel"
       exitHref={LIST}
       exitLabel="Volver a la lista del Excel"
       onCreated={() => patch((s) => ({ outcomes: { ...s.outcomes, [row.id]: "created" } }))}

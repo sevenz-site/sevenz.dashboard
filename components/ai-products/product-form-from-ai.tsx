@@ -86,6 +86,7 @@ export function ProductFormFromAi(props: FormProps) {
     <ProductoFlujo
       {...props}
       prefill={prefill}
+      source="photo"
       exitHref={CREATE_WITH_AI_ROUTE}
       exitLabel="Volver a lo leído"
       onCreated={(productId) => {

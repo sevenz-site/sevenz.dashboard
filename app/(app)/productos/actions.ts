@@ -2,7 +2,7 @@
 
 import { trackServer } from "@/lib/mixpanel-server";
 import { flowContext, type FlowInput } from "@/lib/analytics/amounts";
-import type { ProductRejectionReason, ProductSource, ProductUpdateSource } from "@/lib/analytics/events";
+import type { ProductRejectionReason, ProductSource, ProductUpdateSource, SheetFailReason } from "@/lib/analytics/events";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
@@ -17,6 +17,7 @@ import { photoRowsToRemove, photosWithinCap } from "@/lib/products/photos";
 import { readProductPhotoCap } from "@/lib/products/photo-cap";
 import type { BolivarRates, CostCurrency, PriceCurrency, PriceTier } from "@/lib/products/price";
 import { IMPORT_CHUNK, type SheetProduct } from "@/lib/products/spreadsheet-import";
+import { MAX_SHEET_ROWS } from "@/lib/products/spreadsheet-read";
 import { foldForSearch } from "@/lib/search/fold";
 import { normalizeBarcodeList } from "@/lib/barcodes/normalize";
 import { storageFileExists } from "@/lib/storage-file-exists";
@@ -178,7 +179,7 @@ export type ProductInput = {
   // Which attempt this is and who called. Only for the funnels: this action has two
   // doors, the wizard and the quick sheet inside a sale.
   // `sale_edit` only means something to `updateProduct`; `createProduct` reads anything
-  // that is not `quick_sheet` as the wizard.
+  // it does not know as the wizard.
   analitica?: FlowInput & { source?: ProductUpdateSource };
   name: string;
   unit: string | null;
@@ -790,7 +791,8 @@ export async function createProduct(input: ProductInput): Promise<ProductResult>
   if (!user) return { error: "Sesión expirada, vuelve a entrar." };
 
   const flujo = flowContext(input.analitica);
-  const source: ProductSource = input.analitica?.source === "quick_sheet" ? "quick_sheet" : "wizard";
+  const door = input.analitica?.source;
+  const source: ProductSource = door === "quick_sheet" || door === "photo" || door === "excel" ? door : "wizard";
   // WHAT STOPS A PRODUCT FROM SAVING. A refusal left no trace before. Filed under
   // the owner.
   const rechazar = (reason: ProductRejectionReason, error: string): ProductResult => {
@@ -902,8 +904,20 @@ export async function createProduct(input: ProductInput): Promise<ProductResult>
 // the products of that chunk are deleted and the chunk says it failed. A product left without its
 // currency rows would look saved and sell wrong.
 //
-// NO «Product Created» EVENT YET, said out loud: 200 of them in a minute would bury the ones that
-// measure creating by hand. A single event for the import is pending with the rest of CT-195.
+// NO «Product Created» PER PRODUCT: 200 of them in a minute would bury the ones that measure
+// creating by hand. «Product Excel Used» counts them instead, in `products_created`.
+//
+// «PRODUCT EXCEL USED». BUSINESS QUESTION: does the Excel get a business's whole catalogue in, or do
+// owners load a file and leave? And does the app guess the columns right? Many files read and few
+// saved: the list is too much work and that is the screen to fix. Files rejected with `old_format`:
+// reading .xls is worth building. `columns_corrected` above zero in most files: the guessing needs
+// more names, and the owner is doing the app's work.
+//
+// Four `action`s: `file_read` and `file_rejected` from `/api/read-spreadsheet`, `products_saved` and
+// `save_rejected` from here. A file of 200 products saves in chunks of IMPORT_CHUNK and sends one
+// `products_saved` per chunk, so FILES are counted by distinct `flow_id` and PRODUCTS by the sum of
+// `products_created`. Filed under the owner. The file's name, its headers and its products never
+// travel. A floor in one case: a file over 4 MB is refused on the phone and never gets here.
 //
 // PL-52 phase 2 (employees): this maps to `catalog.create` (and `catalog.costs` for the cost), and
 // `updateProductFromSheet` to `catalog.stock` plus the price permission. Today only the owner
@@ -912,11 +926,24 @@ export type SheetSaveResult = { error: string } | { created: string[]; failed: {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function createProductsFromSheet(rows: SheetProduct[], publish: boolean): Promise<SheetSaveResult> {
+export async function createProductsFromSheet(
+  rows: SheetProduct[],
+  publish: boolean,
+  analitica?: FlowInput & { productsFound?: unknown; columnsCorrected?: unknown },
+): Promise<SheetSaveResult> {
   const { supabase, user, error: sesion } = await sesionQuePuedeEscribir();
-  if (!user || sesion) return { error: sesion ?? "Sesión expirada, vuelve a entrar." };
+  if (!user) return { error: sesion ?? "Sesión expirada, vuelve a entrar." };
+  const count = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= MAX_SHEET_ROWS ? v : undefined);
+  const about = { ...flowContext(analitica), products_found: count(analitica?.productsFound), columns_corrected: count(analitica?.columnsCorrected) };
+  const refuse = (reason: SheetFailReason, error: string): SheetSaveResult => {
+    trackServer("Product Excel Used", user.id, { ...about, action: "save_rejected", reason }, user.email);
+    return { error };
+  };
+  const report = (products_created: number, products_refused: number) =>
+    trackServer("Product Excel Used", user.id, { ...about, action: "products_saved", products_created, products_refused, published: publish }, user.email);
+  if (sesion) return refuse("paused_account", sesion);
   if (!Array.isArray(rows) || rows.length === 0 || rows.length > IMPORT_CHUNK || rows.some((r) => !UUID.test(String(r?.id)))) {
-    return { error: "No pudimos leer esos productos. Vuelve a cargar el archivo." };
+    return refuse("invalid_rows", "No pudimos leer esos productos. Vuelve a cargar el archivo.");
   }
   const GENERIC = "No pudimos guardar estos productos. Intenta de nuevo.";
 
@@ -929,7 +956,7 @@ export async function createProductsFromSheet(rows: SheetProduct[], publish: boo
     .in("id", rows.map((r) => r.id));
   if (eSaved) {
     console.error("[createProductsFromSheet] read:", eSaved.message);
-    return { error: GENERIC };
+    return refuse("db_error", GENERIC);
   }
   const created = (saved ?? []).map((r) => r.id as string);
   const failed: { id: string; error: string }[] = [];
@@ -945,10 +972,10 @@ export async function createProductsFromSheet(rows: SheetProduct[], publish: boo
         supabase.from("product_barcodes").select("code, products(name, trashed_at)").eq("owner_id", user.id).in("code", codesWanted),
     contextoParaMonto().then((c) => c?.rates ?? null),
   ]);
-  if (!categoryIds) return { error: "No pudimos guardar las categorías. Intenta de nuevo." };
+  if (!categoryIds) return refuse("db_error", "No pudimos guardar las categorías. Intenta de nuevo.");
   if (taken.error) {
     console.error("[createProductsFromSheet] codes:", taken.error.message);
-    return { error: "No pudimos revisar los códigos de barras. Intenta de nuevo." };
+    return refuse("db_error", "No pudimos revisar los códigos de barras. Intenta de nuevo.");
   }
   const ownerOfCode = new Map(
     (taken.data as { code: string; products?: unknown }[]).map((r) => {
@@ -977,7 +1004,10 @@ export async function createProductsFromSheet(rows: SheetProduct[], publish: boo
     }
     ready.push({ row: r, checked, values: rowFrom(input, checked, user.id), barcode: codes[0] ?? null });
   }
-  if (ready.length === 0) return { created, failed };
+  if (ready.length === 0) {
+    report(0, failed.length);
+    return { created, failed };
+  }
 
   const { error } = await supabase.from("products").insert(
     ready.map(({ row, values }) => ({
@@ -989,7 +1019,7 @@ export async function createProductsFromSheet(rows: SheetProduct[], publish: boo
   );
   if (error) {
     console.error("[createProductsFromSheet] insert:", error.message);
-    return { error: GENERIC };
+    return refuse("db_error", GENERIC);
   }
 
   const ids = ready.map((x) => x.row.id);
@@ -1013,9 +1043,11 @@ export async function createProductsFromSheet(rows: SheetProduct[], publish: boo
     console.error("[createProductsFromSheet] satellites:", eCurrencies?.message ?? eCodes?.message);
     const { error: eUndo } = await supabase.from("products").delete().eq("owner_id", user.id).in("id", ids);
     if (eUndo) console.error("[createProductsFromSheet] undo:", eUndo.message);
-    return { error: GENERIC };
+    return refuse("db_error", GENERIC);
   }
   revalidatePath("/productos");
+  // Only what THIS call created: `created` also holds the ones an earlier try already counted.
+  report(ids.length, failed.length);
   return { created: [...created, ...ids], failed };
 }
 
@@ -1116,6 +1148,18 @@ export async function updateProductFromSheet(
     return { error: "No pudimos actualizar el producto. Intenta de nuevo." };
   }
   revalidatePath("/productos");
+  // `excel` answers: is the file used to load a catalogue once, or to keep prices and stock up to
+  // date? The second is a reason to come back every week and worth a shortcut of its own.
+  trackServer(
+    "Product Updated",
+    user.id,
+    {
+      source: "excel",
+      product_id: productId,
+      fields_changed: [...(change.price != null ? ["price_retail"] : []), ...(change.stock != null ? ["stock_opening"] : [])],
+    },
+    user.email,
+  );
   return { error: null };
 }
 
