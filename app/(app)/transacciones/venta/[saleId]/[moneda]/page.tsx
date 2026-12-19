@@ -20,6 +20,7 @@ import { FilaDeTotal } from "@/components/dashboard/fila-de-total";
 import { FilasDeGanancia } from "@/components/dashboard/filas-de-ganancia";
 import { Fila, Grupo, NOMBRE_DE_MONEDA, TARJETA } from "@/components/dashboard/detail-rows";
 import { ProductosDelMovimiento } from "@/components/dashboard/productos-del-movimiento";
+import { saleDeletionSummary } from "@/lib/sales/deletion-summary";
 import { VentaAcciones } from "@/components/dashboard/venta-acciones";
 import { DetalleBotones } from "@/components/dashboard/detalle-acciones";
 import type { DatosParaCompartir } from "@/lib/share-balance";
@@ -263,12 +264,6 @@ export default async function VentaDeContadoPage({
     .eq("type", "charge")
     .is("deleted_at", null);
 
-  const porMoneda = new Map<string, number>();
-  for (const p of pagosCrudos ?? []) {
-    const clave = (p.currency ?? "") as string;
-    porMoneda.set(clave, (porMoneda.get(clave) ?? 0) + Number(p.amount));
-  }
-
   // ── THE «⋮» OF EACH PRODUCT (migration 186) ─────────────────────────────
   //
   // A book that left a charge is not cash: its return belongs to that fiado.
@@ -290,16 +285,11 @@ export default async function VentaDeContadoPage({
     };
   }
 
-  const loQueSeLleva = [
-    ...[...porMoneda].map(
-      ([c, total]) =>
-        `Cobro de contado de ${formatLedgerAmount(total, (c || null) as LedgerCurrency | null, ledger, usdEur).primary}`,
-    ),
-    ...(fiados ?? []).map(
-      (f) =>
-        `Fiado de ${formatLedgerAmount(Number(f.amount), (f.currency ?? null) as LedgerCurrency | null, ledger, usdEur).primary}`,
-    ),
-  ];
+  const { items: loQueSeLleva, payments: abonosDirigidos } = await saleDeletionSummary(
+    supabase,
+    { saleId, clientId: cliente.id },
+    (n, c) => formatLedgerAmount(n, libroDeVenta(c as string), ledger, usdEur).primary,
+  );
 
   // ── «COMPARTIR», LIKE A FIADO'S AND AN ABONO'S ──────────────────────
   //
@@ -332,6 +322,8 @@ export default async function VentaDeContadoPage({
           saleId={venta.id as string}
           clientId={cliente.id}
           loQueSeLleva={loQueSeLleva}
+          // A mixed sale has a fiado too, and its abonos were left behind without a word.
+          directedPayments={abonosDirigidos}
           compartir={compartir}
           rutaPublica={rutaPublica}
         />

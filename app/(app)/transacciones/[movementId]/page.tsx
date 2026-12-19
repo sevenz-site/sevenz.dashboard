@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { DetalleDeTransaccion } from "@/components/dashboard/detalle-de-transaccion";
 import { metodoUnico } from "@/components/dashboard/metodo-de-pago-fila";
 import { DetalleAcciones, DetalleBotones } from "@/components/dashboard/detalle-acciones";
+import { saleDeletionSummary } from "@/lib/sales/deletion-summary";
 import { VentaAcciones } from "@/components/dashboard/venta-acciones";
 import { libroDeVenta } from "@/lib/ventas-de-contado";
 import { formatLedgerAmount } from "@/lib/exchange-rate/movement-display";
@@ -151,7 +152,7 @@ export default async function TransaccionPage({
   const [productos, { data: ventaSellada }, ajuste] = await Promise.all([
     lineasDe(supabase, m.sale_id, m.currency, { conCosto: true }),
     m.sale_id
-      ? supabase.from("sales").select("usd_eur_decimals").eq("id", m.sale_id).eq("owner_id", ctx.ownerId).maybeSingle()
+      ? supabase.from("sales").select("usd_eur_decimals, layaway_id, deleted_at").eq("id", m.sale_id).eq("owner_id", ctx.ownerId).maybeSingle()
       : Promise.resolve({ data: null }),
     ownerUsdEurDecimals(supabase, ctx.ownerId),
   ]);
@@ -673,31 +674,25 @@ export default async function TransaccionPage({
   }
 
 
-  // A SALE PAID WITH SALDO A FAVOR IS DELETED WHOLE (migration 189). The return
-  // that left that saldo sends the shopkeeper here, and taking out the charge
-  // alone would leave the sale alive and its units off the shelf.
-  let ventaPagadaConSaldo: string[] | null = null;
-  if (m.paid_with_credit === true && m.sale_id) {
-    const [{ data: pagos }, { data: cargos }] = await Promise.all([
-      supabase.from("sale_payments").select("amount, currency").eq("sale_id", m.sale_id),
-      supabase
-        .from("movements")
-        .select("amount, currency, paid_with_credit")
-        .eq("sale_id", m.sale_id)
-        .eq("type", "charge")
-        .is("deleted_at", null),
-    ]);
-    const cifra = (n: unknown, c: unknown) =>
-      formatLedgerAmount(Number(n), libroDeVenta(c as string), ledger, usdEur).primary;
-    ventaPagadaConSaldo = [
-      ...(pagos ?? []).map((p) => `Cobro de contado de ${cifra(p.amount, p.currency)}`),
-      ...(cargos ?? []).map((c) =>
-        c.paid_with_credit
-          ? `Pagado con saldo a favor: ${cifra(c.amount, c.currency)}`
-          : `Fiado de ${cifra(c.amount, c.currency)}`,
-      ),
-    ];
-  }
+  // A FIADO BORN IN A SALE IS DELETED WITH ITS SALE. Owner's decision of 2026-12-19, «Arréglalo»,
+  // and it DISPLACES his split of 2026-10-20 («Eliminar transacción» took only the movement,
+  // «Eliminar venta» the whole sale). Taking out the charge alone left the sale alive: the client
+  // owed nothing, and the day's close still counted the sale and the shelf stayed short, with no
+  // row anywhere to undo it from. Sales paid with saldo a favor already went whole (migration 189).
+  //
+  // NOT A LAYAWAY'S DELIVERY: a layaway that delivered cannot be deleted, and taking its sale would
+  // leave it «Entregado» with nothing behind. Its fiado keeps the old menu, and the server agrees
+  // (`deleteMovement`).
+  const ventaQueSeElimina =
+    m.type === "charge" &&
+    m.sale_id &&
+    ventaSellada &&
+    !ventaSellada.deleted_at &&
+    (!ventaSellada.layaway_id || m.paid_with_credit === true)
+      ? await saleDeletionSummary(supabase, { saleId: m.sale_id, clientId: cliente.id }, (n, c) =>
+          formatLedgerAmount(n, libroDeVenta(c as string), ledger, usdEur).primary,
+        )
+      : null;
 
   return (
     <div className="flex flex-1 flex-col gap-4">
@@ -716,8 +711,16 @@ export default async function TransaccionPage({
             <IconoVolver className="text-primary" />
           </Link>
         </Button>
-        {ventaPagadaConSaldo ? (
-          <VentaAcciones saleId={m.sale_id as string} clientId={cliente.id} loQueSeLleva={ventaPagadaConSaldo} />
+        {ventaQueSeElimina ? (
+          <VentaAcciones
+            saleId={m.sale_id as string}
+            clientId={cliente.id}
+            loQueSeLleva={ventaQueSeElimina.items}
+            directedPayments={ventaQueSeElimina.payments}
+            compartir={compartir}
+            rutaPublica={`t/${m.id}`}
+            payHref={puedePagar ? `/abonos/nuevo/${m.id}/monto?desde=detalle` : null}
+          />
         ) : (
         <DetalleAcciones
           movementId={m.id}

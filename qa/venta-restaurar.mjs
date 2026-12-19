@@ -34,7 +34,10 @@ if (!env.NEXT_PUBLIC_SUPABASE_URL.includes(REF)) {
   process.exit(1);
 }
 const BASE = process.env.QA_BASE_URL ?? "http://localhost:3000";
-const MANIFIESTO = new URL("../.next/dev/server/server-reference-manifest.json", import.meta.url);
+const MANIFIESTO = new URL(
+  process.env.QA_MANIFIESTO === "build" ? "../.next/server/server-reference-manifest.json" : "../.next/dev/server/server-reference-manifest.json",
+  import.meta.url,
+);
 const svc = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
 const login = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.NEXT_PUBLIC_SUPABASE_ANON_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -285,10 +288,115 @@ try {
   const { data: selloPedido } = await svc.from("catalog_orders").select("status, sale_id, registered_at").eq("id", pedido.id).single();
   check("13d. sin la segunda venta, se restaura", rO2?.ok === true && !(await borrada(sPedido)), JSON.stringify(rO2));
   check("13e. y el pedido vuelve a quedar sellado con ESA venta", selloPedido?.sale_id === sPedido && selloPedido?.registered_at != null, JSON.stringify(selloPedido));
+
+  // ══ 14-20. A FIADO BORN IN A SALE GOES WITH ITS SALE (owner's decision of 2026-12-19) ══
+  //
+  // Until that day, deleting the fiado left its sale alive: the client at zero, the day's close
+  // still counting the sale, the units never back on the shelf, and no row to undo it from.
+  const C = await nuevoCliente(A.id, "Beto Fiado");
+  const pC = await nuevoProducto(A.id, 10);
+  const vivo = async (m) => (await svc.from("movements").select("deleted_at").eq("id", m).single()).data?.deleted_at == null;
+  const avisosDeMov = async (m) => (await svc.from("movement_deletions").select("restored_at").eq("movement_id", m)).data ?? [];
+  const saldo = async (libro = "balance_usd") => Number((await svc.from("client_summary_all").select(libro).eq("client_id", C).single()).data?.[libro]);
+  const mov = async (fila) => {
+    const { data, error } = await svc
+      .from("movements")
+      .insert({ client_id: C, created_by: A.id, source: "manual", currency: "USD", ...fila })
+      .select("id, transaction_code")
+      .single();
+    if (error) throw new Error(`movements: ${error.message}`);
+    return data;
+  };
+  // A sale on credit: lines that take stock, what was collected, and one charge per book.
+  const ventaFiada = async ({ cobrado = 0, fiados, layaway = null }) => {
+    const { data: s, error } = await svc
+      .from("sales")
+      .insert({ owner_id: A.id, client_id: C, created_by: A.id, layaway_id: layaway })
+      .select("id")
+      .single();
+    if (error) throw new Error(`sales: ${error.message}`);
+    await svc.from("sale_lines").insert({ sale_id: s.id, product_id: pC, name: "ZZ Arroz", quantity: 2, unit_price: 10, currency: "USD" });
+    if (cobrado) await svc.from("sale_payments").insert({ sale_id: s.id, amount: cobrado, currency: "USD" });
+    const cargos = [];
+    for (const [amount, currency] of fiados) cargos.push((await mov({ type: "charge", amount, currency, sale_id: s.id })).id);
+    return { id: s.id, cargos };
+  };
+
+  // 14. The reported case, through the OLD door: what a tab opened before the deploy still calls.
+  const v14 = await ventaFiada({ fiados: [[20, "USD"]] });
+  check("14. montaje: debe $20 y quedan 8", (await saldo()) === 20 && (await stock(pC)) === 8, `saldo ${await saldo()} · stock ${await stock(pC)}`);
+  const r14 = await llamar("deleteMovement", [v14.cargos[0]], A.cookie);
+  check("14a. eliminar el fiado elimina SU VENTA", r14?.error === null && (await borrada(v14.id)) && !(await vivo(v14.cargos[0])), JSON.stringify(r14));
+  check("14b. el inventario vuelve a 10 y el cliente queda en $0", (await stock(pC)) === 10 && (await saldo()) === 0, `stock ${await stock(pC)} · saldo ${await saldo()}`);
+  check("14c. un solo aviso, el del fiado", (await avisosDeMov(v14.cargos[0])).length === 1 && (await avisosDe(v14.id)).length === 0);
+  await llamar("restoreMovement", [v14.cargos[0]], A.cookie);
+  check("14d. restaurarlo devuelve la venta, la deuda y el descuento", !(await borrada(v14.id)) && (await saldo()) === 20 && (await stock(pC)) === 8, `saldo ${await saldo()} · stock ${await stock(pC)}`);
+  const r14e = await llamar("deleteMovement", [v14.cargos[0]], B.cookie);
+  check("14e. otro dueño no puede eliminarlo", Boolean(r14e?.error) && (await vivo(v14.cargos[0])), JSON.stringify(r14e));
+  await llamar("eliminarVenta", [v14.id], A.cookie);
+
+  // 15. Two books on credit: gone together, back together from EITHER notice.
+  const v15 = await ventaFiada({ fiados: [[7, "USD"], [3, "EUR"]] });
+  await llamar("eliminarVenta", [v15.id], A.cookie);
+  check("15a. los fiados en $ y en € se van con la venta", !(await vivo(v15.cargos[0])) && !(await vivo(v15.cargos[1])) && (await saldo()) === 0 && (await saldo("balance_eur")) === 0);
+  await llamar("restoreMovement", [v15.cargos[1]], A.cookie);
+  check("15b. restaurar UNO devuelve los dos", (await vivo(v15.cargos[0])) && (await vivo(v15.cargos[1])) && (await saldo()) === 7 && (await saldo("balance_eur")) === 3, `$${await saldo()} · €${await saldo("balance_eur")}`);
+  check("15c. y cierra los dos avisos", [...(await avisosDeMov(v15.cargos[0])), ...(await avisosDeMov(v15.cargos[1]))].every((x) => x.restored_at));
+
+  // 16. One abono split over both books of that sale: one abono to the shopkeeper, one notice.
+  const l1 = await mov({ type: "payment", amount: 4, currency: "USD", applies_to_movement_id: v15.cargos[0] });
+  const l2 = await mov({ type: "payment", amount: 1, currency: "EUR", applies_to_movement_id: v15.cargos[1], transaction_code: l1.transaction_code });
+  check("16. montaje: las dos líneas comparten código", Boolean(l1.transaction_code) && l1.transaction_code === l2.transaction_code);
+  await llamar("eliminarVenta", [v15.id, { withPayments: true }], A.cookie);
+  const avisos16 = [...(await avisosDeMov(l1.id)), ...(await avisosDeMov(l2.id))];
+  check("16a. con la casilla, el abono se va entero y deja UN aviso", !(await vivo(l1.id)) && !(await vivo(l2.id)) && avisos16.length === 1, `avisos ${avisos16.length}`);
+  check("16b. y el cliente queda en cero en los dos libros", (await saldo()) === 0 && (await saldo("balance_eur")) === 0, `$${await saldo()} · €${await saldo("balance_eur")}`);
+  await llamar("restoreMovement", [v15.cargos[0]], A.cookie);
+  check("16c. restaurar la venta NO devuelve el abono: tiene su propio aviso", (await vivo(v15.cargos[1])) && !(await vivo(l1.id)) && (await saldo()) === 7, `saldo ${await saldo()}`);
+  const conAviso = (await avisosDeMov(l1.id)).length ? l1.id : l2.id;
+  await llamar("restoreMovement", [conAviso], A.cookie);
+  check("16d. y ese aviso devuelve las dos líneas", (await vivo(l1.id)) && (await vivo(l2.id)) && (await saldo()) === 3 && (await saldo("balance_eur")) === 2, `$${await saldo()} · €${await saldo("balance_eur")}`);
+  await llamar("eliminarVenta", [v15.id, { withPayments: true }], A.cookie);
+
+  // 17. The default: the abono was really handed over, so it stays (decision of 2026-10-23).
+  const v17 = await ventaFiada({ cobrado: 5, fiados: [[15, "USD"]] });
+  const ab = await mov({ type: "payment", amount: 6, applies_to_movement_id: v17.cargos[0] });
+  await llamar("eliminarVenta", [v17.id], A.cookie);
+  check("17a. sin la casilla, el abono se queda y descuenta del saldo", (await vivo(ab.id)) && (await saldo()) === -6, `saldo ${await saldo()}`);
+  await llamar("restoreMovement", [v17.cargos[0]], A.cookie);
+  check("17b. al restaurar, vuelve a deber lo de antes ($9)", (await saldo()) === 9, `saldo ${await saldo()}`);
+  const r17 = await llamar("deleteMovement", [v17.cargos[0], { conAbonos: true }], A.cookie);
+  check("17c. la puerta vieja también respeta la casilla", r17?.error === null && !(await vivo(ab.id)) && (await borrada(v17.id)) && (await saldo()) === 0, JSON.stringify(r17));
+
+  // 18. CONTROL: a fiado with no sale behind it (old debt, notebook) is only itself.
+  const suelto = await mov({ type: "charge", amount: 11 });
+  const r18 = await llamar("deleteMovement", [suelto.id], A.cookie);
+  check("18. un fiado SIN venta se elimina solo, como antes", r18?.error === null && !(await vivo(suelto.id)) && (await saldo()) === 0, JSON.stringify(r18));
+
+  // 19. CONTROL: a layaway's delivery. A layaway that delivered cannot be deleted, so its sale stays.
+  const { data: apartado, error: eAp } = await svc
+    .from("layaways")
+    .insert({ owner_id: A.id, client_id: C, created_by: A.id, status: "delivered", deadline: "2030-01-01" })
+    .select("id")
+    .single();
+  if (eAp) throw new Error(`layaways: ${eAp.message}`);
+  const v19 = await ventaFiada({ fiados: [[8, "USD"]], layaway: apartado.id });
+  const r19 = await llamar("deleteMovement", [v19.cargos[0]], A.cookie);
+  check("19. la venta de un apartado entregado NO se elimina con su fiado", r19?.error === null && !(await vivo(v19.cargos[0])) && !(await borrada(v19.id)), JSON.stringify(r19));
+
+  // 20. A paused account deletes nothing through the old door either.
+  const v20 = await ventaFiada({ fiados: [[9, "USD"]] });
+  await svc.from("subscriptions").update({ estado: "bloqueada" }).eq("owner_id", A.id);
+  const r20 = await llamar("deleteMovement", [v20.cargos[0]], A.cookie);
+  await svc.from("subscriptions").update({ estado: subA?.estado ?? "prueba" }).eq("owner_id", A.id);
+  check("20. cuenta pausada: no se elimina nada", Boolean(r20?.error) && (await vivo(v20.cargos[0])) && !(await borrada(v20.id)), JSON.stringify(r20));
 } catch (e) {
   check("ERROR: la suite se detuvo", false, e instanceof Error ? e.stack : String(e));
 } finally {
-  for (const id of usuarios) {
+  // QA_KEEP=1 deletes nothing and says which throwaway businesses stay in DEV.
+  const keep = process.env.QA_KEEP === "1";
+  if (keep) console.log(`\nSin limpiar (QA_KEEP=1), negocios de prueba en DEV: ${usuarios.join(", ")}`);
+  for (const id of keep ? [] : usuarios) {
     const { data: ss } = await svc.from("sales").select("id").eq("owner_id", id);
     for (const s of ss ?? []) {
       await svc.from("sale_payments").delete().eq("sale_id", s.id);

@@ -271,6 +271,9 @@ export type EventProps = {
     sale_id: string;
     client_id: string;
     charges_deleted: number;
+    // The abonos that went with it, since 2026-12-19: the count `Transaction Deleted` carries,
+    // now that a fiado born in a sale is deleted as a sale.
+    payments_deleted: number;
     from_order: boolean;
     restorable: boolean;
   };

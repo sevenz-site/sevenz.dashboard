@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { MoreVertical, Share2, Trash2 } from "lucide-react";
+import { Banknote, MoreVertical, Share2, Trash2 } from "lucide-react";
 import { compartirTransaccion } from "@/components/dashboard/detalle-acciones";
+import { DirectedPaymentsQuestion } from "@/components/dashboard/directed-payments-question";
 import type { DatosParaCompartir } from "@/lib/share-balance";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -50,21 +52,29 @@ export function VentaAcciones({
   loQueSeLleva,
   compartir = null,
   rutaPublica = null,
+  payHref = null,
+  directedPayments = 0,
 }: {
   saleId: string;
   clientId: string;
   loQueSeLleva: string[];
   // «COMPARTIR», FIRST IN THE MENU AS IN A FIADO'S — owner's request of
   // 2026-11-09: the cash-sale detail «debe tener el botón "Compartir" igual que
-  // abono y fiado». Null for the Mostrador, which has nobody to send it to, and
-  // for the fiado screen that mounts this menu for a sale paid with saldo.
+  // abono y fiado». Null for the Mostrador, which has nobody to send it to.
   compartir?: DatosParaCompartir | null;
   rutaPublica?: string | null;
+  // «PAGAR», only from the detail of a fiado that still owes. Since 2026-12-19 that screen mounts
+  // this menu too, and it had «Pagar» before: no function is lost on the way.
+  payHref?: string | null;
+  // How many abonos point at the sale's fiados. See `saleDeletionSummary`.
+  directedPayments?: number;
 }) {
   const router = useRouter();
   const guardia = useGuardiaDeCuentaPausada();
   const [confirmando, setConfirmando] = useState(false);
   const [borrando, setBorrando] = useState(false);
+  // Off by default and re-armed on every opening: see `DirectedPaymentsQuestion`.
+  const [withPayments, setWithPayments] = useState(false);
 
   // HAY FIADO DE POR MEDIO O NO, y la frase cambia. No es cosmético: con un
   // fiado dentro, el borrado mueve el saldo del cliente y lo que se restaura
@@ -83,7 +93,9 @@ export function VentaAcciones({
   async function borrar() {
     if (guardia()) return;
     setBorrando(true);
-    const r = await eliminarVenta(saleId);
+    const r = await eliminarVenta(saleId, {
+      withPayments: directedPayments > 0 && withPayments,
+    });
     setBorrando(false);
     if (!r.ok) {
       if (!avisarCuentaPausada(r.error)) toast.error(r.error);
@@ -108,10 +120,19 @@ export function VentaAcciones({
               Compartir
             </DropdownMenuItem>
           ) : null}
+          {payHref ? (
+            <DropdownMenuItem asChild>
+              <Link href={payHref}>
+                <Banknote className="size-4" />
+                Pagar
+              </Link>
+            </DropdownMenuItem>
+          ) : null}
           <DropdownMenuItem
             variant="destructive"
             onSelect={(e) => {
               e.preventDefault();
+              setWithPayments(false);
               setConfirmando(true);
             }}
           >
@@ -144,6 +165,14 @@ export function VentaAcciones({
               </li>
             ))}
           </ul>
+
+          <DirectedPaymentsQuestion
+            count={directedPayments}
+            withWhat="la venta"
+            checked={withPayments}
+            onChange={setWithPayments}
+            disabled={borrando}
+          />
 
           <p className="text-xs leading-relaxed text-muted-foreground">
             {hayFiado

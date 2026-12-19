@@ -727,6 +727,9 @@ export async function cargarFacturacion({
   // fiado de una venta mixta, ese libro pasa a ser lo que ahora es -- una
   // venta pagada. Se acepta a propósito; la alternativa sería que la cifra
   // dependiera de algo que ya no existe.
+  //
+  // SINCE 2026-12-19 THIS IS ONLY OLD SALES AND LAYAWAY DELIVERIES: a fiado born
+  // in a sale is now deleted with its sale (see `eliminarVenta`).
   const librosFiados = new Set(
     (cargosDeVenta ?? [])
       // Settled with saldo a favor (migration 185): nothing was lent.
