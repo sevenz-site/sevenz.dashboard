@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { ErrorParaElDueno, mensajeDeError } from "@/lib/errores-legibles";
-import { createClient } from "@/lib/supabase/server";
+import type { createClient } from "@/lib/supabase/server";
+import { SESSION_EXPIRED, actionContext } from "@/lib/auth/action-context";
 import { createServiceClient } from "@/lib/supabase/service";
 import type { ExtractedMovement } from "@/lib/types";
 
@@ -600,13 +601,11 @@ const extractFromImage = extractFromImageViaGeminiWithRetry;
 void extractFromImageViaOpenRouter; // keep it referenced so lint doesn't flag it as unused
 
 export async function POST(request: Request) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) {
-    return NextResponse.json({ error: "No autenticado." }, { status: 401 });
-  }
+  // The reading costs the business AI quota, so it asks for the permission of what it is for
+  // (PL-52), not only for a session.
+  const a = await actionContext("sales.import_notebook");
+  if (!a.ok) return NextResponse.json({ error: a.error }, { status: a.error === SESSION_EXPIRED ? 401 : 403 });
+  const { supabase } = a;
 
   // Aquí vivía la puerta del tope mensual del plan Free, que era la
   // autoritativa: las pantallas solo pintaban el contador y esto era lo que de

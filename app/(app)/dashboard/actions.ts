@@ -1,13 +1,13 @@
 "use server";
 
-import { trackServer } from "@/lib/mixpanel-server";
+import { actionContext, trackAs } from "@/lib/auth/action-context";
 import type {
   DeleteRejectionReason,
   RestoreRejectionReason,
   TransactionType,
 } from "@/lib/analytics/events";
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
+import { createServiceClient } from "@/lib/supabase/service";
 import { recalcularSelloDelPedido, ventaChocaConElPedido } from "@/lib/orders/monedas-pendientes";
 import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
@@ -50,17 +50,15 @@ import { withLogoVersion } from "@/lib/catalog/link-version";
 export async function getOrCreateShareLink(
   clientId: string,
 ): Promise<{ token: string; path: string } | { error: string }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Sesión expirada, vuelve a entrar." };
+  const a = await actionContext("clients.balance");
+  if (!a.ok) return { error: a.error };
+  const { supabase, ctx } = a;
 
   const { data: client } = await supabase
     .from("clients")
     .select("id")
     .eq("id", clientId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .maybeSingle();
   if (!client) return { error: "Cliente inválido." };
 
@@ -71,7 +69,7 @@ export async function getOrCreateShareLink(
     .maybeSingle();
 
   // A failed read of the logo is not a failed link: it gives the plain address.
-  const { data: owner } = await supabase.from("owners").select("logo_path").eq("id", user.id).maybeSingle();
+  const { data: owner } = await supabase.from("owners").select("logo_path").eq("id", ctx.ownerId).maybeSingle();
   const conVersion = (token: string) => ({
     token,
     path: withLogoVersion(`/s/${token}`, (owner?.logo_path as string | null | undefined) ?? null),
@@ -130,23 +128,21 @@ export async function deleteMovement(
   movementId: string,
   opciones?: { conAbonos?: boolean },
 ): Promise<{ error: string | null }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Sesión expirada, vuelve a entrar." };
+  const a = await actionContext("transactions.delete");
+  if (!a.ok) return { error: a.error };
+  const { supabase, ctx } = a;
 
   // WHAT STOPS A DELETE. The screen explains it to the shopkeeper; this says how
   // often each block is hit, and so which sentence needs another look.
   const rechazar = (reason: DeleteRejectionReason, error: string) => {
-    trackServer("Transaction Delete Rejected", user.id, { target: "movement", reason }, user.email);
+    trackAs(a, "Transaction Delete Rejected", { target: "movement", reason });
     return { error };
   };
 
   // Borrar un movimiento es un update — el borrado es blando — y un update
   // que la política rechaza no da error: afecta a cero filas y se vería como
   // un borrado que funcionó. Por eso se pregunta antes.
-  if (!(await puedeEscribir(supabase, user.id))) {
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) {
     return rechazar("paused_account", MENSAJE_CUENTA_PAUSADA);
   }
 
@@ -163,7 +159,7 @@ export async function deleteMovement(
     .from("movements")
     .select("id, client_id, type, transaction_code, is_old_debt, clients!inner(owner_id)")
     .eq("id", movementId)
-    .eq("clients.owner_id", user.id)
+    .eq("clients.owner_id", ctx.ownerId)
     .is("deleted_at", null)
     .maybeSingle();
 
@@ -177,16 +173,15 @@ export async function deleteMovement(
   // *«Todas las transacciones deben tener eventos»*. Many deletes of one kind point
   // at a mistake the screen keeps inviting. Filed under the owner.
   const registrarBorrado = (abonos: number) =>
-    trackServer(
+    trackAs(
+      a,
       "Transaction Deleted",
-      user.id,
       {
         movement_id: movementId,
         client_id: movement.client_id as string,
         transaction_type: transactionType(movement.type as string, movement.is_old_debt as boolean),
         payments_deleted: abonos,
       },
-      user.email,
     );
 
   if (movement.type === "return") {
@@ -297,10 +292,12 @@ export async function deleteMovement(
   // dueño realizó solo una transacción, no 4»*. Lo que aquí no se guarda —que
   // se borraron juntas— lo dice el `deleted_at` compartido, y
   // `getNotifications` suma sus líneas para que el aviso diga el total.
-  const { error: notifyError } = await supabase.from("movement_deletions").insert(
+  // AN EMPLOYEE'S NOTICE IS WRITTEN BY THE DATABASE (migration 280, D12), as the rows go: he has no
+  // right to write it, or to skip it. Same rule: one per thing deleted, a split abono counts once.
+  const { error: notifyError } = !ctx.isOwner ? { error: null } : await supabase.from("movement_deletions").insert(
     [movementId, ...abonosBorrados].map((id) => ({
       movement_id: id,
-      owner_id: user.id,
+      owner_id: ctx.ownerId,
       client_id: movement.client_id,
     })),
   );
@@ -317,23 +314,21 @@ export async function deleteMovement(
 // Restores a movement previously deleted via deleteMovement, recalculating
 // balances the same way. Triggered from the "movimiento eliminado" notification.
 export async function restoreMovement(movementId: string): Promise<{ error: string | null }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Sesión expirada, vuelve a entrar." };
+  const a = await actionContext("transactions.delete");
+  if (!a.ok) return { error: a.error };
+  const { supabase, ctx } = a;
 
   // WHAT STOPS A RESTORE. Since v0.2.0 a client in the bin refuses it, so
   // `client_trashed` says how often that new rule gets in the way.
   const rechazar = (reason: RestoreRejectionReason, error: string) => {
-    trackServer("Transaction Restore Rejected", user.id, { reason }, user.email);
+    trackAs(a, "Transaction Restore Rejected", { reason });
     return { error };
   };
 
   // Borrar un movimiento es un update — el borrado es blando — y un update
   // que la política rechaza no da error: afecta a cero filas y se vería como
   // un borrado que funcionó. Por eso se pregunta antes.
-  if (!(await puedeEscribir(supabase, user.id))) {
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) {
     return rechazar("paused_account", MENSAJE_CUENTA_PAUSADA);
   }
 
@@ -344,7 +339,7 @@ export async function restoreMovement(movementId: string): Promise<{ error: stri
     .from("movements")
     .select("id, client_id, sale_id, type, transaction_code, is_old_debt, deleted_at, clients!inner(owner_id, trashed_at, deleted_at)")
     .eq("id", movementId)
-    .eq("clients.owner_id", user.id)
+    .eq("clients.owner_id", ctx.ownerId)
     .not("deleted_at", "is", null)
     .maybeSingle();
 
@@ -374,9 +369,9 @@ export async function restoreMovement(movementId: string): Promise<{ error: stri
   // DO RESTORES GET USED? The notification is the only way back, so this decides
   // whether it is enough. Filed under the owner.
   const registrarRestauracion = () =>
-    trackServer(
+    trackAs(
+      a,
       "Transaction Restored",
-      user.id,
       {
         movement_id: movementId,
         client_id: movement.client_id as string,
@@ -384,7 +379,6 @@ export async function restoreMovement(movementId: string): Promise<{ error: stri
         revived_sale: movement.type !== "return" && Boolean(movement.sale_id),
         source: "notification",
       },
-      user.email,
     );
 
   // AN ORDER REGISTERED AGAIN BLOCKS THE REVIVAL OF ITS OLD SALE (CT-105, 2026-12-11). Found
@@ -397,7 +391,7 @@ export async function restoreMovement(movementId: string): Promise<{ error: stri
       .from("sales")
       .select("catalog_order_id, deleted_at")
       .eq("id", movement.sale_id)
-      .eq("owner_id", user.id)
+      .eq("owner_id", ctx.ownerId)
       .maybeSingle();
     if (
       suVenta?.deleted_at &&
@@ -446,7 +440,7 @@ export async function restoreMovement(movementId: string): Promise<{ error: stri
       .from("sales")
       .update({ deleted_at: null })
       .eq("id", movement.sale_id)
-      .eq("owner_id", user.id)
+      .eq("owner_id", ctx.ownerId)
       .not("deleted_at", "is", null);
     if (errorVenta) console.error("restoreMovement: no se pudo revivir la venta", errorVenta.message);
 
@@ -467,7 +461,8 @@ export async function restoreMovement(movementId: string): Promise<{ error: stri
       .eq("id", movement.sale_id)
       .maybeSingle();
     if (ventaRestaurada?.catalog_order_id) {
-      await recalcularSelloDelPedido(supabase, ventaRestaurada.catalog_order_id as string);
+      // The order's seal is not a table an employee writes; the sale was just checked as this business's.
+      await recalcularSelloDelPedido(ctx.isOwner ? supabase : createServiceClient(), ventaRestaurada.catalog_order_id as string);
       revalidatePath(`/productos/ordenes/${ventaRestaurada.catalog_order_id}`);
       revalidatePath("/productos/ordenes");
     }
@@ -505,6 +500,8 @@ export async function restoreMovement(movementId: string): Promise<{ error: stri
     return rechazar("db_error", mensajeDeError("recalcular el saldo", recalcError, "recalc"));
   }
 
+  // For an employee this matches nothing: the database closes the notice itself when the row comes
+  // back (migration 280), so that nobody can close one without restoring.
   await supabase
     .from("movement_deletions")
     .update({ restored_at: new Date().toISOString() })
@@ -532,15 +529,13 @@ export async function guardarWhatsappDeCliente(
   clientId: string,
   whatsapp: string,
 ): Promise<{ ok: true } | { error: string }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Sesión expirada, vuelve a entrar." };
+  const a = await actionContext("clients.edit");
+  if (!a.ok) return { error: a.error };
+  const { supabase, ctx } = a;
   // Asked first because the update below does NOT fail for a paused account: the policy of
   // 061 hides the row, zero rows change, no error comes back, and the screen said «Guardamos
   // el WhatsApp de …» with nothing saved. Measured in dev, 2026-12-03.
-  if (!(await puedeEscribir(supabase, user.id))) return { error: MENSAJE_CUENTA_PAUSADA };
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) return { error: MENSAJE_CUENTA_PAUSADA };
 
   const numero = whatsapp.trim();
   if (!numero) return { error: "Escribe el número de WhatsApp." };
@@ -549,7 +544,7 @@ export async function guardarWhatsappDeCliente(
     .from("clients")
     .select("id")
     .eq("id", clientId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .maybeSingle();
   if (!client) return { error: "Cliente inválido." };
 
@@ -557,7 +552,7 @@ export async function guardarWhatsappDeCliente(
     .from("clients")
     .update({ whatsapp: numero })
     .eq("id", clientId)
-    .eq("owner_id", user.id);
+    .eq("owner_id", ctx.ownerId);
   if (error) return { error: "No pudimos guardar el número. Intenta de nuevo." };
 
   revalidatePath("/clients");

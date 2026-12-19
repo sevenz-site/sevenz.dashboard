@@ -534,6 +534,9 @@ export const MANIFEST = {
     get_shared_promotion: "public",
     // 231/232: the caller's own percents for the direct sale. No argument: it reads auth.uid().
     owner_promotion_percents: "owner",
+    // 280 (PL-52): opens or brings back the caller's own «Mostrador». No argument: the business
+    // comes from the session, and it answers nothing without a selling permission.
+    ensure_walk_in_client: "owner",
     // 228/230: helpers called only from inside the functions above and create_catalog_order_core.
     // Revoked from public, anon and authenticated, with no grant.
     business_today: "service",

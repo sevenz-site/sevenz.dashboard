@@ -36,8 +36,14 @@ export function notAllowed(key: PermissionKey | null): string {
     : "Solo el dueño del negocio puede hacer esto.";
 }
 
+// Besides one key or the owner alone, two more doors:
+//
+// · A LIST means «any of these»: a sale may be de contado or a fiado, and which one it is comes
+//   out of the arithmetic further down, where the action asks again for the exact one.
+// · "member" means «whoever works here», for what shows nothing of the business (today's rate,
+//   the currencies it sells in). Written out so it reads as a decision too.
 export async function actionContext(
-  key: PermissionKey | null,
+  key: PermissionKey | readonly PermissionKey[] | "member" | null,
 ): Promise<ActionContext | { ok: false; error: string }> {
   const supabase = await createClient();
   const {
@@ -47,7 +53,10 @@ export async function actionContext(
   const [ctx, locked] = await Promise.all([getSessionContext(), needsNewPassword()]);
   // After «No fui yo» nothing is saved until the password changes.
   if (!ctx || locked) return { ok: false, error: SESSION_EXPIRED };
-  if (key === null ? !ctx.isOwner : !can(ctx, key)) return { ok: false, error: notAllowed(key) };
+  if (key === "member") return { ok: true, supabase, user, ctx };
+  if (key === null) return ctx.isOwner ? { ok: true, supabase, user, ctx } : { ok: false, error: notAllowed(null) };
+  const keys = typeof key === "string" ? [key] : key;
+  if (!keys.some((k) => can(ctx, k))) return { ok: false, error: notAllowed(keys[0]) };
   return { ok: true, supabase, user, ctx };
 }
 

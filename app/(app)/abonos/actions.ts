@@ -3,7 +3,8 @@
 import { tidyMoney, moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
 import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { after } from "next/server";
-import { trackServer } from "@/lib/mixpanel-server";
+import { actionContext, trackAs } from "@/lib/auth/action-context";
+import { can } from "@/lib/auth/session-context";
 import { flowContext, moneyProps, settlesDebt, type FlowInput } from "@/lib/analytics/amounts";
 import type { PaymentRejectionReason } from "@/lib/analytics/events";
 import { revalidatePath } from "next/cache";
@@ -104,25 +105,23 @@ const HOLGURA = 0.005;
 export async function registrarAbonoDirigido(
   entrada: AbonoDirigidoEntrada,
 ): Promise<AbonoDirigidoResultado> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
-  const usdEur = await ownerUsdEurDecimals(supabase, user.id);
+  const a = await actionContext("sales.payment");
+  if (!a.ok) return { ok: false, error: a.error };
+  const { supabase, ctx } = a;
+  const usdEur = await ownerUsdEurDecimals(supabase, ctx.ownerId);
 
   const flujo = flowContext(entrada.analitica);
   // WHY A PAYMENT DID NOT SAVE. See `Sale Rejected` in `ventas/actions.ts`: same
   // question, same reasons to ask it.
   const rechazar = (reason: PaymentRejectionReason, error: string): AbonoDirigidoResultado => {
-    trackServer("Payment Rejected", user.id, { ...flujo, mode: "directed", reason }, user.email);
+    trackAs(a, "Payment Rejected", { ...flujo, mode: "directed", reason });
     return { ok: false, error };
   };
 
   // La cuenta pausada se para aquí, antes de tocar nada. Un insert rechazado
   // por la política vuelve como «new row violates row-level security policy»,
   // que no se le puede enseñar a nadie.
-  if (!(await puedeEscribir(supabase, user.id))) return rechazar("paused_account", MENSAJE_CUENTA_PAUSADA);
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) return rechazar("paused_account", MENSAJE_CUENTA_PAUSADA);
 
   // ── EL FIADO, Y LA PROPIEDAD COMPROBADA A TRAVÉS DEL CLIENTE ────────
   const { data: fiado } = await supabase
@@ -133,7 +132,7 @@ export async function registrarAbonoDirigido(
     .maybeSingle();
 
   const cliente = fiado?.clients as unknown as { id: string; name: string; owner_id: string } | null;
-  if (!fiado || !cliente || cliente.owner_id !== user.id) {
+  if (!fiado || !cliente || cliente.owner_id !== ctx.ownerId) {
     return rechazar("fiado_not_found", "No encontramos ese fiado.");
   }
   // Un abono no tiene a qué abonar. Llegar aquí con el id de uno solo puede ser
@@ -165,7 +164,7 @@ export async function registrarAbonoDirigido(
   // ── LA TASA, SELLADA ANTES DE CONVERTIR NADA ────────────────────────
   const resolucion = await resolveMovementRateSnapshot(
     supabase,
-    user.id,
+    ctx.ownerId,
     libro,
     entrada.usarPrevista === true,
   );
@@ -216,13 +215,13 @@ export async function registrarAbonoDirigido(
   // business's receipt. Same rule as the client's profile picture (`clients/[id]/actions.ts`).
   // Filed as `split_invalid` for the reason given in `registrarAbonoRepartido`.
   const foto = entrada.photoPath?.trim() || null;
-  if (foto && !foto.startsWith(`${user.id}/`)) return rechazar("split_invalid", "No pudimos guardar la foto.");
+  if (foto && !foto.startsWith(`${ctx.ownerId}/`)) return rechazar("split_invalid", "No pudimos guardar la foto.");
 
   const { data: creado, error: errorInsert } = await supabase
     .from("movements")
     .insert({
       client_id: cliente.id,
-      created_by: user.id,
+      created_by: ctx.userId,
       type: "payment",
       amount: monto,
       currency: libro,
@@ -256,11 +255,11 @@ export async function registrarAbonoDirigido(
   // problema pequeño por el peor que tiene esta app. `guardarPermisoDeclarado`
   // es append-only, así que volver a concederlo cuando ya estaba no rompe nada
   // — deja otra fila, que es justo el rastro que Meta pide.
-  if (entrada.permisoMostrado || entrada.avisarPorWhatsapp) {
+  if (can(ctx, "clients.whatsapp_on") && (entrada.permisoMostrado || entrada.avisarPorWhatsapp)) {
     try {
       await guardarPermisoDeclarado(supabase, {
         clientId: cliente.id,
-        ownerId: user.id,
+        ownerId: ctx.ownerId,
         clientName: cliente.name,
         source: "owner_movement_form",
         flow: "payment",
@@ -308,9 +307,9 @@ export async function registrarAbonoDirigido(
   // request of 2026-11-04: *«Todas las transacciones deben tener eventos»*. Once
   // per payment, here and not on the success screen, which can be reloaded. Filed
   // under the owner.
-  trackServer(
+  trackAs(
+    a,
     "Payment Recorded",
-    user.id,
     {
       ...flujo,
       movement_id: idDelAbono,
@@ -326,7 +325,6 @@ export async function registrarAbonoDirigido(
       ),
       consent_declared: entrada.avisarPorWhatsapp === true,
     },
-    user.email,
   );
 
   return { ok: true, movementId: idDelAbono, clientId: cliente.id };
@@ -735,21 +733,19 @@ async function armarRepartoCruzandoLibros(
 export async function registrarAbonoRepartido(
   entrada: AbonoRepartidoEntrada,
 ): Promise<AbonoRepartidoResultado> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
-  const usdEur = await ownerUsdEurDecimals(supabase, user.id);
+  const a = await actionContext("sales.payment");
+  if (!a.ok) return { ok: false, error: a.error };
+  const { supabase, ctx } = a;
+  const usdEur = await ownerUsdEurDecimals(supabase, ctx.ownerId);
 
   const flujo = flowContext(entrada.analitica);
   // WHY A PAYMENT DID NOT SAVE. See `Sale Rejected` in `ventas/actions.ts`.
   const rechazar = (reason: PaymentRejectionReason, error: string): AbonoRepartidoResultado => {
-    trackServer("Payment Rejected", user.id, { ...flujo, mode: "split", reason }, user.email);
+    trackAs(a, "Payment Rejected", { ...flujo, mode: "split", reason });
     return { ok: false, error };
   };
 
-  if (!(await puedeEscribir(supabase, user.id))) return rechazar("paused_account", MENSAJE_CUENTA_PAUSADA);
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) return rechazar("paused_account", MENSAJE_CUENTA_PAUSADA);
 
   // LA PROPIEDAD, EXPLÍCITA. El id llega del navegador; la regla de
   // `CLAUDE.md` es que la política es el respaldo y esto es el candado. La
@@ -758,7 +754,7 @@ export async function registrarAbonoRepartido(
     .from("clients")
     .select("id, name")
     .eq("id", entrada.clienteId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .is("trashed_at", null)
     .maybeSingle();
   if (!cliente) return rechazar("client_not_found", "No encontramos ese cliente.");
@@ -792,7 +788,7 @@ export async function registrarAbonoRepartido(
   if (entrada.cruzaLibros) {
     const armado = await armarRepartoCruzandoLibros(
       supabase,
-      user.id,
+      ctx.ownerId,
       entrada,
       (abiertos ?? []) as Record<string, unknown>[], usdEur,
     );
@@ -822,7 +818,7 @@ export async function registrarAbonoRepartido(
   // ── LA TASA, SELLADA ANTES DE CONVERTIR NADA ────────────────────────
   const resolucion = await resolveMovementRateSnapshot(
     supabase,
-    user.id,
+    ctx.ownerId,
     entrada.libro,
     entrada.usarPrevista === true,
   );
@@ -989,7 +985,7 @@ export async function registrarAbonoRepartido(
   if (foto) {
     // Filed as `split_invalid`: only a hand-made request gets here, and a new reason would be a
     // new value of `Payment Rejected` for a case the screen cannot produce.
-    if (!foto.startsWith(`${user.id}/`)) return rechazar("split_invalid", "No pudimos guardar la foto.");
+    if (!foto.startsWith(`${ctx.ownerId}/`)) return rechazar("split_invalid", "No pudimos guardar la foto.");
     lineasRpc = lineasRpc.map((l) => ({ ...l, photo_path: foto }));
   }
 
@@ -1008,11 +1004,11 @@ export async function registrarAbonoRepartido(
   }
 
   // ── EL PERMISO DE WHATSAPP, DESPUÉS Y SIN PODER TUMBAR EL PAGO ──────
-  if (entrada.permisoMostrado || entrada.avisarPorWhatsapp) {
+  if (can(ctx, "clients.whatsapp_on") && (entrada.permisoMostrado || entrada.avisarPorWhatsapp)) {
     try {
       await guardarPermisoDeclarado(supabase, {
         clientId: cliente.id,
-        ownerId: user.id,
+        ownerId: ctx.ownerId,
         clientName: cliente.name,
         source: "owner_movement_form",
         flow: "payment",
@@ -1053,9 +1049,9 @@ export async function registrarAbonoRepartido(
     const libro = fiado?.currency ?? null;
     pagadoPorLibro.set(libro, (pagadoPorLibro.get(libro) ?? 0) + Number(linea.amount ?? 0));
   }
-  trackServer(
+  trackAs(
+    a,
     "Payment Recorded",
-    user.id,
     {
       ...flujo,
       movement_id: (r as { movement_ids?: string[] }).movement_ids?.[0] ?? null,
@@ -1069,7 +1065,6 @@ export async function registrarAbonoRepartido(
       settles_debt: settlesDebt(abiertosDelCliente, pagadoPorLibro),
       consent_declared: entrada.avisarPorWhatsapp === true,
     },
-    user.email,
   );
 
   return {

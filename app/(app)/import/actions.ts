@@ -4,11 +4,11 @@ import { flowContext } from "@/lib/analytics/amounts";
 import type { ImportRejectionReason } from "@/lib/analytics/events";
 import { revalidatePath } from "next/cache";
 import { guardarPermisoDeclarado } from "@/lib/whatsapp/declared-consent";
-import { createClient } from "@/lib/supabase/server";
+import { actionContext, notAllowed, trackAs } from "@/lib/auth/action-context";
+import { can } from "@/lib/auth/session-context";
 import { readAllPages } from "@/lib/supabase/read-all";
 import { normalizeDocumentId } from "@/lib/format";
 import { resolveMovementRateSnapshot, type MovementRateSnapshot } from "@/lib/exchange-rate/resolve-movement-rate";
-import { trackServer } from "@/lib/mixpanel-server";
 import { recordMovementRejection } from "@/lib/movement-rejection";
 import type { LedgerCurrency, MovementType } from "@/lib/types";
 import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
@@ -109,25 +109,23 @@ export async function confirmImport(
   // Only for the funnels: which batch, and through which door.
   analitica?: { batchId?: unknown; door?: unknown },
 ): Promise<ConfirmImportState> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Sesión expirada, vuelve a entrar.", imported: 0 };
+  const a = await actionContext("sales.import_notebook");
+  if (!a.ok) return { error: a.error, imported: 0 };
+  const { supabase, ctx } = a;
 
   const batchId = flowContext({ flowId: analitica?.batchId }).flow_id;
   // WHAT STOPS A NOTEBOOK. Until now only the exchange rate left a trace, and this is
   // the most expensive drop-off in the app: the photo was read and the rows reviewed.
   // Filed under the owner.
   const rechazar = (reason: ImportRejectionReason, error: string) => {
-    trackServer("Import Rejected", user.id, { batch_id: batchId, reason }, user.email);
+    trackAs(a, "Import Rejected", { batch_id: batchId, reason });
     return { error, imported: 0 };
   };
 
   // Una importacion son decenas de inserts en `clients` y `movements`. Con la
   // cuenta pausada la politica los rechaza uno a uno, asi que el tendero
   // acabaria con un resumen de cuarenta lineas en rojo. Se para entera y antes.
-  if (!(await puedeEscribir(supabase, user.id))) {
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) {
     return rechazar("paused_account", MENSAJE_CUENTA_PAUSADA);
   }
   if (rows.length === 0) return rechazar("empty_batch", "No hay transacciones para subir.");
@@ -151,7 +149,7 @@ export async function confirmImport(
   // sabe por dónde iba y reimportar duplica lo que ya entró.
   const snapshots = new Map<string, MovementRateSnapshot>();
   for (const currency of new Set(rows.map((r) => r.currency ?? null))) {
-    const resolucion = await resolveMovementRateSnapshot(supabase, user.id, currency);
+    const resolucion = await resolveMovementRateSnapshot(supabase, ctx.ownerId, currency);
     if (!resolucion.ok) {
       // rows.length y no 1: aquí se pierde la tanda entera, y ese es el número
       // que dice lo que costó. Sin él, un rechazo de import parece tan barato
@@ -159,8 +157,8 @@ export async function confirmImport(
       await recordMovementRejection(supabase, {
         reason: resolucion.reason,
         source: "import",
-        userId: user.id,
-        userEmail: user.email,
+        userId: ctx.ownerId,
+        userEmail: ctx.isOwner ? a.user.email : null,
         attemptedCurrency: currency,
         rowsAffected: rows.length,
       });
@@ -176,7 +174,7 @@ export async function confirmImport(
   const { data: ownerRow } = await supabase
     .from("owners")
     .select("country")
-    .eq("id", user.id)
+    .eq("id", ctx.ownerId)
     .maybeSingle();
   const ownerCountry = (ownerRow?.country as string | undefined) ?? null;
 
@@ -194,16 +192,20 @@ export async function confirmImport(
   // onto a client no list shows and no total counts, which is the silent kind
   // of wrong — so the whole batch stops and names the client.
   const hiddenClientNames = new Map<string, string>();
+  const conNumero = new Set<string>();
+  const ocultosParaSiempre = new Set<string>();
   if (providedClientIds.length > 0) {
     // bounded: the existing clients named in ONE uploaded libreta.
     const { data: ownedClients } = await supabase
       .from("clients")
-      .select("id, name, document_id, trashed_at, deleted_at")
-      .eq("owner_id", user.id)
+      .select("id, name, document_id, whatsapp, trashed_at, deleted_at")
+      .eq("owner_id", ctx.ownerId)
       .in("id", providedClientIds);
     for (const c of ownedClients ?? []) {
       ownedClientIds.add(c.id as string);
       existingDocumentIds.set(c.id as string, c.document_id as string | null);
+      if (c.whatsapp) conNumero.add(c.id as string);
+      if (c.deleted_at) ocultosParaSiempre.add(c.id as string);
       if (c.trashed_at || c.deleted_at) hiddenClientNames.set(c.id as string, c.name as string);
     }
   }
@@ -225,8 +227,16 @@ export async function confirmImport(
     if (confirmada) restoreClientIds.add(id);
     else sinConfirmar.push(nombre);
   }
+  // BRINGING SOMEONE BACK IS ITS OWN PERMISSION, and «ocultar definitivamente» is only the owner's
+  // to undo (PL-52). The database refuses it too; here it is said in words, before the batch.
+  if (restoreClientIds.size > 0) {
+    if (!ctx.isOwner && [...restoreClientIds].some((id) => ocultosParaSiempre.has(id))) {
+      return { error: notAllowed(null), imported: 0 };
+    }
+    if (!can(ctx, "clients.trash")) return { error: notAllowed("clients.trash"), imported: 0 };
+  }
   if (sinConfirmar.length > 0) {
-    trackServer("Import Rejected", user.id, { batch_id: batchId, reason: "hidden_client" }, user.email);
+    trackAs(a, "Import Rejected", { batch_id: batchId, reason: "hidden_client" });
     return {
       error: `${sinConfirmar.join(", ")} está fuera de tu cartera. Vuelve a abrir la revisión y dinos si quieres recuperarlo con esta libreta.`,
       imported: 0,
@@ -256,7 +266,7 @@ export async function confirmImport(
       supabase
         .from("clients")
         .select("id, name, document_id, trashed_at, deleted_at", { count: "exact" })
-        .eq("owner_id", user.id)
+        .eq("owner_id", ctx.ownerId)
         .not("document_id", "is", null)
         .order("id")
         .range(from, to),
@@ -343,6 +353,7 @@ export async function confirmImport(
         if (!documentId) {
           return rechazar("document_missing", `Falta la cédula de "${row.client_name}".`);
         }
+        if (!can(ctx, "clients.edit")) return { error: notAllowed("clients.edit"), imported: 0 };
         clientDocuments.push({ client_id: clientId, document_id: documentId });
         // Para que una segunda fila del mismo cliente no lo pida otra vez.
         existingDocumentIds.set(clientId, documentId);
@@ -377,7 +388,7 @@ export async function confirmImport(
       // creados a lo largo del tiempo, no dos renglones de la misma página.
       const otroDeLaTanda = choques.find((c) => c.enLaTanda);
       if (otroDeLaTanda) {
-        trackServer("Import Rejected", user.id, { batch_id: batchId, reason: "duplicate_in_batch" }, user.email);
+        trackAs(a, "Import Rejected", { batch_id: batchId, reason: "duplicate_in_batch" });
         return {
           error: `"${row.client_name.trim()}" y "${otroDeLaTanda.name}" llevan la misma cédula en esta libreta. Cada persona necesita la suya.`,
           imported: 0,
@@ -390,7 +401,7 @@ export async function confirmImport(
       // hecho y esto no se vea nunca.
       if (choques.length > 0 && !row.confirm_duplicate) {
         const nombres = choques.map((c) => c.name).join(", ");
-        trackServer("Import Rejected", user.id, { batch_id: batchId, reason: "document_taken" }, user.email);
+        trackAs(a, "Import Rejected", { batch_id: batchId, reason: "document_taken" });
         return {
           error:
             choques.length === 1
@@ -441,7 +452,10 @@ export async function confirmImport(
     // que el dueño corrigió a mano en la ficha, y en esa duda gana siempre lo
     // que ya estaba.
     const numero = row.whatsapp?.trim();
-    if (numero && clientId) {
+    // Writing a number on an existing client is editing him, and his receipts go to that number.
+    // Only when he had none: the function leaves an existing one alone, so there is nothing to ask.
+    if (numero && clientId && !conNumero.has(clientId)) {
+      if (!can(ctx, "clients.edit")) return { error: notAllowed("clients.edit"), imported: 0 };
       clientWhatsapps.push({ client_id: clientId, whatsapp: numero });
     }
 
@@ -489,7 +503,7 @@ export async function confirmImport(
     // dueño necesita saber cabe en media frase, y es justo lo que antes no se
     // le podía decir. El detalle va al log, no a la pantalla.
     console.error("import_libreta:", rpcError);
-    trackServer("Import Rejected", user.id, { batch_id: batchId, reason: "db_error" }, user.email);
+    trackAs(a, "Import Rejected", { batch_id: batchId, reason: "db_error" });
     return {
       error: "No pudimos subir la libreta. No se guardó nada, puedes intentarlo otra vez.",
       imported: 0,
@@ -519,19 +533,18 @@ export async function confirmImport(
   // A CLIENT THAT COMES BACK THROUGH A NOTEBOOK leaves the bin by this door, which never
   // reached `restoreClient`. Filed under the owner.
   for (const clientId of restoreClientIds) {
-    trackServer("Client Restored", user.id, { client_id: clientId, source: "import" }, user.email);
+    trackAs(a, "Client Restored", { client_id: clientId, source: "import" });
   }
 
-  trackServer(
+  trackAs(
+    a,
     "Import Confirmed",
-    user.id,
     {
       movements_imported: imported,
       clients_created: resultado.clients_created ?? 0,
       batch_id: batchId,
       door: analitica?.door === "detail" ? "detail" : "list",
     },
-    user.email,
   );
 
   // Una llamada sube UN cliente -- `subirClientes` recorre los nombres y llama
@@ -555,7 +568,7 @@ export async function confirmImport(
   // Un permiso atribuido a la persona equivocada es peor que un permiso
   // perdido -- el perdido se vuelve a pedir, el equivocado ampara mensajes a
   // alguien que nunca dijo que si.
-  if (permiso?.seMostro) {
+  if (permiso?.seMostro && can(ctx, "clients.whatsapp_on")) {
     let clientIdDeLaTanda = (movements.find((m) => m.client_id)?.client_id ?? null) as
       | string
       | null;
@@ -565,7 +578,7 @@ export async function confirmImport(
       const { data: reciente } = await supabase
         .from("clients")
         .select("id, name")
-        .eq("owner_id", user.id)
+        .eq("owner_id", ctx.ownerId)
         .is("trashed_at", null)
         .order("created_at", { ascending: false })
         .limit(1)
@@ -583,7 +596,7 @@ export async function confirmImport(
     if (clientIdDeLaTanda) {
       await guardarPermisoDeclarado(supabase, {
         clientId: clientIdDeLaTanda,
-        ownerId: user.id,
+        ownerId: ctx.ownerId,
         clientName: rows[0]?.client_name?.trim() ?? "",
         source: "owner_import",
         flow: "import",

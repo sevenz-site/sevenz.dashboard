@@ -2,11 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 import { isMethodForBook, type PaymentMethod } from "@/lib/payments/methods";
-import { createClient } from "@/lib/supabase/server";
+import type { createClient } from "@/lib/supabase/server";
+import { actionContext, trackAs, type ActionContext } from "@/lib/auth/action-context";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
 import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
 import { mensajeDeError } from "@/lib/errores-legibles";
-import { trackServer } from "@/lib/mixpanel-server";
 import { flowContext, moneyProps, type FlowInput } from "@/lib/analytics/amounts";
 import type { FlowContext, ReturnRejectionReason } from "@/lib/analytics/events";
 
@@ -91,13 +91,12 @@ type ReturnResult = { ok: true; movementId: string } | { ok: false; error: strin
 // walked in production, pesos among them, so a refusal that keeps coming back is
 // the first sign of a case that needs looking at. Filed under the owner.
 function refuse(
-  ownerId: string,
-  email: string | undefined,
+  a: ActionContext,
   context: FlowContext & { sale_kind: "fiado" | "cash" },
   reason: ReturnRejectionReason,
   error: string,
 ): ReturnResult {
-  trackServer("Return Rejected", ownerId, { ...context, reason }, email);
+  trackAs(a, "Return Rejected", { ...context, reason });
   return { ok: false, error };
 }
 
@@ -107,19 +106,17 @@ function refuse(
 // hand money back or leave it as saldo. Everything comes from what the function
 // wrote, never from what the browser asked for. Filed under the owner.
 async function recordReturn(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  ownerId: string,
-  email: string | undefined,
+  a: ActionContext,
   context: FlowContext & { sale_kind: "fiado" | "cash" },
   input: { lineId: string; quantity: number },
   clientId: string,
   result: RpcResult,
 ) {
-  const { data: line } = await supabase.from("sale_lines").select("currency").eq("id", input.lineId).maybeSingle();
+  const { data: line } = await a.supabase.from("sale_lines").select("currency").eq("id", input.lineId).maybeSingle();
   const currency = (line?.currency as string | null | undefined) ?? null;
-  trackServer(
+  trackAs(
+    a,
     "Return Recorded",
-    ownerId,
     {
       ...context,
       return_id: result.return_id ?? null,
@@ -132,24 +129,21 @@ async function recordReturn(
       ...moneyProps("to_credit", [[currency, Number(result.to_credit ?? 0)]]),
       ...moneyProps("to_cash", [[currency, Number(result.to_cash ?? 0)]]),
     },
-    email,
   );
 }
 
 export async function registrarDevolucion(
   input: ReturnInput,
 ): Promise<ReturnResult> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: REFUSALS.sin_sesion };
+  const a = await actionContext("transactions.returns");
+  if (!a.ok) return { ok: false, error: a.error };
+  const { supabase, ctx } = a;
 
   const context = { ...flowContext(input.analitica), sale_kind: "fiado" as const };
   const rechazar = (reason: ReturnRejectionReason, error: string) =>
-    refuse(user.id, user.email, context, reason, error);
+    refuse(a, context, reason, error);
 
-  if (!(await puedeEscribir(supabase, user.id))) {
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) {
     return rechazar("paused_account", MENSAJE_CUENTA_PAUSADA);
   }
 
@@ -157,7 +151,7 @@ export async function registrarDevolucion(
     .from("movements")
     .select("id, client_id, clients!inner(owner_id)")
     .eq("id", input.movementId)
-    .eq("clients.owner_id", user.id)
+    .eq("clients.owner_id", ctx.ownerId)
     .eq("type", "charge")
     .is("deleted_at", null)
     .maybeSingle();
@@ -191,7 +185,7 @@ export async function registrarDevolucion(
   revalidatePath("/productos");
   revalidatePath(`/clients/${fiado.client_id}`);
   revalidatePath(`/transacciones/${input.movementId}`);
-  await recordReturn(supabase, user.id, user.email, context, input, fiado.client_id as string, result);
+  await recordReturn(a, context, input, fiado.client_id as string, result);
   return { ok: true, movementId: result.movement_id as string };
 }
 
@@ -215,17 +209,15 @@ const refusalOf = (result: RpcResult) =>
 export async function registrarDevolucionDeContado(
   input: Omit<ReturnInput, "movementId"> & { saleId: string },
 ): Promise<ReturnResult> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: REFUSALS.sin_sesion };
+  const a = await actionContext("transactions.returns");
+  if (!a.ok) return { ok: false, error: a.error };
+  const { supabase, ctx } = a;
 
   const context = { ...flowContext(input.analitica), sale_kind: "cash" as const };
   const rechazar = (reason: ReturnRejectionReason, error: string) =>
-    refuse(user.id, user.email, context, reason, error);
+    refuse(a, context, reason, error);
 
-  if (!(await puedeEscribir(supabase, user.id))) {
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) {
     return rechazar("paused_account", MENSAJE_CUENTA_PAUSADA);
   }
 
@@ -233,7 +225,7 @@ export async function registrarDevolucionDeContado(
     .from("sales")
     .select("id, client_id")
     .eq("id", input.saleId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .is("deleted_at", null)
     .maybeSingle();
   if (!venta) return rechazar("not_found", REFUSALS.venta_ajena);
@@ -265,6 +257,6 @@ export async function registrarDevolucionDeContado(
   revalidatePath("/dashboard");
   revalidatePath("/productos");
   revalidatePath(`/clients/${venta.client_id}`);
-  await recordReturn(supabase, user.id, user.email, context, input, venta.client_id as string, result);
+  await recordReturn(a, context, input, venta.client_id as string, result);
   return { ok: true, movementId: result.movement_id as string };
 }

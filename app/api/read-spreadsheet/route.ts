@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { SESSION_EXPIRED, actionContext } from "@/lib/auth/action-context";
 import { MAX_SHEET_FILE_BYTES, SheetError, readSpreadsheet, type SheetData } from "@/lib/products/spreadsheet-read";
 
 // «IMPORTAR EXCEL»: ONE FILE IN, ITS ROWS OUT (2026-12-18). Nothing is stored: the file is read in
@@ -12,11 +12,8 @@ export const runtime = "nodejs";
 export type SpreadsheetResponse = { sheets: SheetData[] };
 
 export async function POST(request: Request) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: "Sesión expirada, vuelve a entrar." }, { status: 401 });
+  const a = await actionContext("catalog.create");
+  if (!a.ok) return NextResponse.json({ error: a.error }, { status: a.error === SESSION_EXPIRED ? 401 : 403 });
 
   if (Number(request.headers.get("content-length") ?? 0) > MAX_SHEET_FILE_BYTES) {
     return NextResponse.json({ error: "El archivo pesa más de 4 MB. Quítale las imágenes o divídelo en dos." }, { status: 413 });

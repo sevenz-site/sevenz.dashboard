@@ -10,7 +10,7 @@ import {
   type AiReading,
   type CatalogProduct,
 } from "@/lib/products/ai-reading";
-import { createClient } from "@/lib/supabase/server";
+import { SESSION_EXPIRED, actionContext } from "@/lib/auth/action-context";
 import { readAllPages } from "@/lib/supabase/read-all";
 import { getSessionContext } from "@/lib/auth/session-context";
 
@@ -40,11 +40,11 @@ export type ReadingResponse = {
 };
 
 export async function POST(request: Request) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return NextResponse.json({ error: "No autenticado." }, { status: 401 });
+  // The reading costs the business AI quota, so it asks for the permission of what it is for
+  // (PL-52), not only for a session.
+  const a = await actionContext("catalog.create");
+  if (!a.ok) return NextResponse.json({ error: a.error }, { status: a.error === SESSION_EXPIRED ? 401 : 403 });
+  const { supabase, ctx } = a;
 
   const body = await request.json().catch(() => null);
   const dataUrl: unknown = body?.image;
@@ -68,7 +68,7 @@ export async function POST(request: Request) {
       supabase
         .from("products")
         .select("id, name, stock_opening")
-        .eq("owner_id", user.id)
+        .eq("owner_id", ctx.ownerId)
         .is("trashed_at", null)
         .order("id")
         .range(from, to),
@@ -88,7 +88,7 @@ export async function POST(request: Request) {
     const { data, error } = await supabase
       .from("stock_receipts")
       .select("created_at")
-      .eq("owner_id", user.id)
+      .eq("owner_id", ctx.ownerId)
       .eq("receipt_key", receiptKey)
       .maybeSingle();
     if (error) console.error("[extract-productos] no se pudo mirar si la factura ya se sumó:", error);

@@ -3,6 +3,10 @@
 import { roundMoney, tidyMoney, moneyTolerance, floorMoney, asUsdEurDecimals, recordDecimals, type UsdEurDecimals } from "@/lib/money/decimals";
 import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { trackServer } from "@/lib/mixpanel-server";
+import { actionContext, notAllowed, trackAs } from "@/lib/auth/action-context";
+import { can } from "@/lib/auth/session-context";
+import type { PermissionKey } from "@/lib/permissions/catalog";
+import { createServiceClient } from "@/lib/supabase/service";
 import { flowContext, moneyProps, paymentForm, type FlowInput } from "@/lib/analytics/amounts";
 import type {
   DeleteRejectionReason,
@@ -289,11 +293,9 @@ export async function buscarProductosParaVenta(
   query: string,
   options: { page?: number; categoryId?: string | null; withCategories?: boolean } = {},
 ): Promise<ProductosParaVenta> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { productos: [], rates: null, monedasDelLibro: [], prevista: null };
+  const a = await actionContext("catalog.view");
+  if (!a.ok) return { productos: [], rates: null, monedasDelLibro: [], prevista: null };
+  const { supabase, ctx } = a;
 
   const texto = query.trim();
   const page = Math.max(1, Math.floor(options.page ?? 1) || 1);
@@ -305,7 +307,7 @@ export async function buscarProductosParaVenta(
       // comprobación explícita que pide `CLAUDE.md` para toda acción que lea una
       // fila por un id que llegó de fuera -- aquí ni siquiera llega, y aun así se
       // filtra, porque la RLS es el respaldo y no la única defensa.
-      .eq("owner_id", user.id)
+      .eq("owner_id", ctx.ownerId)
       .is("trashed_at", null)
       // `id` breaks ties between equal names, so a product cannot show on two pages.
       .order("name", { ascending: true })
@@ -326,13 +328,13 @@ export async function buscarProductosParaVenta(
   // as before.
   if (texto !== "") {
     const [contexto, nombres, chips] = await Promise.all([
-      contextoDeVenta(supabase, user.id),
+      contextoDeVenta(supabase, ctx.ownerId),
       // One shop's live catalogue, id and name only, read to its end (`readAllPages`).
       readAllPages<{ id: string; name: string }>((from, to) => {
         let consulta = supabase
           .from("products")
           .select("id, name", { count: "exact" })
-          .eq("owner_id", user.id)
+          .eq("owner_id", ctx.ownerId)
           .is("trashed_at", null)
           .order("name", { ascending: true })
           .order("id", { ascending: true })
@@ -343,7 +345,7 @@ export async function buscarProductosParaVenta(
         console.error("buscarProductosParaVenta (nombres):", e instanceof Error ? e.message : e);
         return null;
       }),
-      options.withCategories ? categoriasConProductos(supabase, user.id) : Promise.resolve(null),
+      options.withCategories ? categoriasConProductos(supabase, ctx.ownerId) : Promise.resolve(null),
     ]);
     if (!contexto.ok) return { productos: [], rates: null, monedasDelLibro: [], prevista: null };
     const { rates, monedasDelLibro, prevista } = contexto;
@@ -361,7 +363,7 @@ export async function buscarProductosParaVenta(
         .from("products")
         .select(COLUMNAS_PRODUCTO)
         // The ids came from this owner's own list a moment ago; the filter stays anyway.
-        .eq("owner_id", user.id)
+        .eq("owner_id", ctx.ownerId)
         .is("trashed_at", null)
         .in("id", ids);
       if (error) {
@@ -387,9 +389,9 @@ export async function buscarProductosParaVenta(
   // wait one after the other, which on a weak signal is one more round of waiting per
   // keystroke.
   const [contexto, primera, chips] = await Promise.all([
-    contextoDeVenta(supabase, user.id),
+    contextoDeVenta(supabase, ctx.ownerId),
     pageQuery(page),
-    options.withCategories ? categoriasConProductos(supabase, user.id) : Promise.resolve(null),
+    options.withCategories ? categoriasConProductos(supabase, ctx.ownerId) : Promise.resolve(null),
   ]);
   if (!contexto.ok) return { productos: [], rates: null, monedasDelLibro: [], prevista: null };
   const { rates, monedasDelLibro, prevista } = contexto;
@@ -476,17 +478,15 @@ export async function productoParaVentaPorId(
   // never gets a trashed product into a sale.
   options: { incluirPapelera?: boolean } = {},
 ): Promise<ProductosParaVenta> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { productos: [], rates: null, monedasDelLibro: [], prevista: null };
+  const a = await actionContext("catalog.view");
+  if (!a.ok) return { productos: [], rates: null, monedasDelLibro: [], prevista: null };
+  const { supabase, ctx } = a;
 
-  const contexto = await contextoDeVenta(supabase, user.id);
+  const contexto = await contextoDeVenta(supabase, ctx.ownerId);
   if (!contexto.ok) return { productos: [], rates: null, monedasDelLibro: [], prevista: null };
   const { rates, monedasDelLibro, prevista } = contexto;
 
-  let consulta = supabase.from("products").select(COLUMNAS_PRODUCTO).eq("id", id).eq("owner_id", user.id);
+  let consulta = supabase.from("products").select(COLUMNAS_PRODUCTO).eq("id", id).eq("owner_id", ctx.ownerId);
   if (!options.incluirPapelera) consulta = consulta.is("trashed_at", null);
   const { data, error } = await consulta.limit(1);
 
@@ -510,12 +510,10 @@ export async function contextoParaMonto(): Promise<Pick<
   ProductosParaVenta,
   "rates" | "monedasDelLibro" | "prevista"
 > | null> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return null;
-  const contexto = await contextoDeVenta(supabase, user.id);
+  const a = await actionContext("member");
+  if (!a.ok) return null;
+  const { supabase, ctx } = a;
+  const contexto = await contextoDeVenta(supabase, ctx.ownerId);
   if (!contexto.ok) return null;
   return { rates: contexto.rates, monedasDelLibro: contexto.monedasDelLibro, prevista: contexto.prevista };
 }
@@ -524,12 +522,10 @@ export async function contextoParaMonto(): Promise<Pick<
 // Home (CT-182): the same list the sale's quick sheet gets, from the same function, so a
 // product created from a scan can always be sold. Empty when the business cannot be read.
 export async function monedasDelNegocio(): Promise<PriceCurrency[]> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return [];
-  const contexto = await contextoDeVenta(supabase, user.id);
+  const a = await actionContext("member");
+  if (!a.ok) return [];
+  const { supabase, ctx } = a;
+  const contexto = await contextoDeVenta(supabase, ctx.ownerId);
   return contexto.ok ? contexto.monedasDelLibro : [];
 }
 
@@ -553,15 +549,27 @@ const NOMBRE_MOSTRADOR = "Mostrador";
 // nunca vendan al mostrador son 24 filas que alguien tiene que explicar
 // después. Nace la primera vez que hace falta.
 export async function resolverMostrador(): Promise<{ id: string; name: string } | { error: string }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { error: "Tu sesión se cerró. Vuelve a entrar." };
+  const a = await actionContext(["sales.cash", "sales.credit"]);
+  if (!a.ok) return { error: a.error };
+  const { supabase, ctx } = a;
 
   // CREAR EL MOSTRADOR ES CREAR UN CLIENTE, así que pasa por la misma puerta
   // que el resto de las escrituras. Ver el comentario de `registrarVenta`.
-  if (!(await puedeEscribir(supabase, user.id))) return { error: MENSAJE_CUENTA_PAUSADA };
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) return { error: MENSAJE_CUENTA_PAUSADA };
+
+  // AN EMPLOYEE GOES THROUGH THE DATABASE'S OWN DOOR (migration 280). The walk-in is a row of
+  // `clients`, and a cashier who may only sell de contado may not create clients nor take one out
+  // of the Papelera: without this the first counter sale of a shop would fail for him and work
+  // for the owner. The function does those two things for the walk-in and for nobody else.
+  if (!ctx.isOwner) {
+    const { data, error } = await supabase.rpc("ensure_walk_in_client");
+    const fila = (Array.isArray(data) ? data[0] : data) as { id: string; name: string } | undefined;
+    if (error || !fila) {
+      console.error("resolverMostrador (employee):", error?.message);
+      return { error: "No pudimos abrir la venta de mostrador. Vuelve a intentarlo." };
+    }
+    return { id: fila.id, name: fila.name };
+  }
 
   // EL ÍNDICE ÚNICO PARCIAL ES QUIEN DE VERDAD GARANTIZA QUE HAYA UNO SOLO.
   // Dos pestañas pidiéndolo a la vez pasarían las dos por esta lectura sin
@@ -571,7 +579,7 @@ export async function resolverMostrador(): Promise<{ id: string; name: string } 
   const existente = await supabase
     .from("clients")
     .select("id, name, trashed_at, deleted_at")
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .eq("is_walk_in", true)
     .maybeSingle();
   if (existente.data) {
@@ -601,7 +609,7 @@ export async function resolverMostrador(): Promise<{ id: string; name: string } 
           trashed_balance_eur: null,
         })
         .eq("id", id)
-        .eq("owner_id", user.id);
+        .eq("owner_id", ctx.ownerId);
       if (restoreError) {
         console.error("resolverMostrador: restore failed", restoreError.message);
         return { error: "No pudimos abrir la venta de mostrador. Vuelve a intentarlo." };
@@ -613,7 +621,7 @@ export async function resolverMostrador(): Promise<{ id: string; name: string } 
 
   const creado = await supabase
     .from("clients")
-    .insert({ owner_id: user.id, name: NOMBRE_MOSTRADOR, is_walk_in: true })
+    .insert({ owner_id: ctx.ownerId, name: NOMBRE_MOSTRADOR, is_walk_in: true })
     .select("id, name")
     .maybeSingle();
   if (creado.data) return creado.data;
@@ -621,7 +629,7 @@ export async function resolverMostrador(): Promise<{ id: string; name: string } 
   const segunda = await supabase
     .from("clients")
     .select("id, name")
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .eq("is_walk_in", true)
     .maybeSingle();
   if (segunda.data) return segunda.data;
@@ -662,11 +670,9 @@ export type DatosDelCliente = {
 
 export async function datosDelCliente(clientId: string): Promise<DatosDelCliente> {
   const vacio: DatosDelCliente = { saldo: {}, aceptaAvisos: false, saldoAFavor: {} };
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return vacio;
+  const a = await actionContext("clients.view");
+  if (!a.ok) return vacio;
+  const { supabase, ctx } = a;
 
   // EL CLIENTE SE COMPRUEBA CONTRA EL DUEÑO DE LA SESIÓN, explícitamente. Es
   // la regla de `CLAUDE.md` para toda fila que se lee por un id que llega del
@@ -676,11 +682,15 @@ export async function datosDelCliente(clientId: string): Promise<DatosDelCliente
       .from("client_summary")
       .select("balance, balance_usd, balance_eur")
       .eq("client_id", clientId)
-      .eq("owner_id", user.id)
+      .eq("owner_id", ctx.ownerId)
       .maybeSingle(),
     supabase.rpc("client_accepts_whatsapp", { p_client_id: clientId }),
   ]);
   if (!data) return vacio;
+
+  // The balance and the saldo a favor are figures of «Ver saldo de clientes»: without it they do
+  // not leave the server, and the card says nothing about an old debt.
+  if (!can(ctx, "clients.balance")) return { ...vacio, aceptaAvisos: acepta.data === true };
 
   return {
     saldo: {
@@ -724,11 +734,9 @@ export async function guardarPermisoDeVenta(
   acepta: boolean,
 ): Promise<void> {
   if (!acepta) return;
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return;
+  const a = await actionContext("clients.whatsapp_on");
+  if (!a.ok) return;
+  const { supabase, ctx } = a;
 
   // EL CLIENTE SE COMPRUEBA CONTRA EL DUEÑO DE LA SESIÓN. Es la regla de
   // `CLAUDE.md` para toda fila que se toca por un id que llega del navegador,
@@ -737,13 +745,13 @@ export async function guardarPermisoDeVenta(
     .from("clients")
     .select("id")
     .eq("id", clientId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .maybeSingle();
   if (!cliente) return;
 
   await guardarPermisoDeclarado(supabase, {
     clientId,
-    ownerId: user.id,
+    ownerId: ctx.ownerId,
     clientName,
     source: "owner_movement_form",
         flow: "sale",
@@ -819,12 +827,13 @@ const CUENTA_VACIA: CuentaDelCliente = {
   ficha: null,
 };
 
+// «VER TRANSACCIONES DE UN CLIENTE» FOR THE WHOLE SHEET (PL-52): it is his balance and his
+// history in one look, and that permission already brings the balance with it. The score has its
+// own checkbox, so it is left out on its own.
 export async function cuentaDelCliente(clientId: string): Promise<CuentaDelCliente> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return CUENTA_VACIA;
+  const a = await actionContext("clients.transactions");
+  if (!a.ok) return CUENTA_VACIA;
+  const { supabase, ctx } = a;
 
   // EL CLIENTE SE COMPRUEBA CONTRA EL DUEÑO DE LA SESIÓN. Es la regla de
   // `CLAUDE.md` para toda fila leída por un id que llega del navegador, y aquí
@@ -833,7 +842,7 @@ export async function cuentaDelCliente(clientId: string): Promise<CuentaDelClien
     .from("client_summary")
     .select("*")
     .eq("client_id", clientId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .maybeSingle();
   if (!fila) return CUENTA_VACIA;
 
@@ -955,7 +964,7 @@ export async function cuentaDelCliente(clientId: string): Promise<CuentaDelClien
   // día. Cualquier cambio en una va en la otra; el precedente de que eso se
   // olvida está escrito dentro de esta misma función, con fecha.
   const resumen = fila as ClientSummary;
-  const ownerRate = await getOwnerRateContext(supabase, user.id);
+  const ownerRate = await getOwnerRateContext(supabase, ctx.ownerId);
 
   const estadosDeLibro = estadoPorLibro({
     saldos: ownerRate
@@ -987,7 +996,7 @@ export async function cuentaDelCliente(clientId: string): Promise<CuentaDelClien
     .from("clients")
     .select("address, profile_picture_path")
     .eq("id", clientId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .maybeSingle();
 
   const { data: ultimoDesmarcado } = await supabase
@@ -1046,7 +1055,7 @@ export async function cuentaDelCliente(clientId: string): Promise<CuentaDelClien
     estadosDeFiado,
     pendientePorFiado: pendientePorFiadoMapa,
     estadosDeLibro,
-    puntaje,
+    puntaje: can(ctx, "clients.credit_score") ? puntaje : null,
     ficha: fichaCruda
       ? {
           address: (fichaCruda.address as string | null) ?? null,
@@ -1651,12 +1660,10 @@ async function resolverLineasDeVenta(
 }
 
 export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVenta> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar y repite la venta." };
-  const usdEur = await ownerUsdEurDecimals(supabase, user.id);
+  const a = await actionContext(["sales.cash", "sales.credit"]);
+  if (!a.ok) return { ok: false, error: a.error };
+  const { supabase, ctx } = a;
+  const usdEur = await ownerUsdEurDecimals(supabase, ctx.ownerId);
 
   const flujo = flowContext(entrada.analitica);
   const origin = entrada.pedidoId ? "catalog_order" : "wizard";
@@ -1669,7 +1676,7 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
   // change. Without it a funnel cannot tell «se fue» from «no lo dejamos». Filed
   // under the owner. It runs on the server, so it does not depend on the browser.
   const rechazar = (reason: SaleRejectionReason, error: string): ResultadoVenta => {
-    trackServer("Sale Rejected", user.id, { ...flujo, origin, reason }, user.email);
+    trackAs(a, "Sale Rejected", { ...flujo, origin, reason });
     return { ok: false, error };
   };
 
@@ -1691,11 +1698,29 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
   // vuelve como error en absoluto —afecta a cero filas y la pantalla diría que
   // se guardó—. Preguntando antes, los dos casos dicen lo mismo y en
   // castellano.
-  if (!(await puedeEscribir(supabase, user.id))) {
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) {
     return rechazar("paused_account", MENSAJE_CUENTA_PAUSADA);
   }
 
+  // ── WHAT AN EMPLOYEE MAY SELL (PL-52) ───────────────────────────────
+  //
+  // These answers are not sent as «Sale Rejected»: that event asks which RULE stops a sale, and
+  // a box Marta left unticked is not one. De contado or a fiado is asked further down, where the
+  // arithmetic knows which of the two this is.
+  const sinPermiso = (key: PermissionKey): ResultadoVenta => ({ ok: false, error: notAllowed(key) });
+  if (entrada.pedidoId && !can(ctx, "orders.register")) return sinPermiso("orders.register");
+  // Undoing a half-written sale erases rows, and no employee holds that right in the database:
+  // with it, whoever charged $30 could erase the sale without leaving the notice. The order's
+  // seal is another table he does not write. Both are this action's own housekeeping, on rows
+  // whose business was already checked, so they go with the server's key.
+  const interno = ctx.isOwner ? supabase : createServiceClient();
+  // ONLY A PHOTO OF THIS BUSINESS, as the abono already asks (`abonos/actions.ts`): the path comes
+  // from the browser, and the client opens it from his link. Only a hand-made request gets here.
+  const fotos = [...entrada.pagos, ...entrada.credito].map((p) => p.photoPath?.trim()).filter(Boolean) as string[];
+  if (fotos.some((f) => !f.startsWith(`${ctx.ownerId}/`))) return { ok: false, error: "No pudimos guardar la foto." };
+
   const montosSinProducto = entrada.sinProducto?.montos ?? [];
+  if (montosSinProducto.length > 0 && !can(ctx, "sales.no_product")) return sinPermiso("sales.no_product");
   if (montosSinProducto.length > 0) {
     // ONE OR THE OTHER, refused and never merged: a cart sent together with typed amounts is a
     // screen that lost track of which sale it is, and guessing would charge for something twice.
@@ -1714,17 +1739,18 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
     .from("clients")
     .select("id, is_walk_in")
     .eq("id", entrada.clientId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .is("trashed_at", null)
     .maybeSingle();
   if (!cliente) return rechazar("client_not_found", "No encontramos ese cliente.");
+  if (!cliente.is_walk_in && !can(ctx, "clients.view")) return sinPermiso("clients.view");
 
-  const contexto = await contextoDeVenta(supabase, user.id);
+  const contexto = await contextoDeVenta(supabase, ctx.ownerId);
   if (!contexto.ok) return rechazar("context_unavailable", contexto.error);
   const { rates, monedasDelLibro } = contexto;
 
   // ── LOS PRECIOS SE VUELVEN A CALCULAR AQUÍ: `resolverLineasDeVenta`, above ──
-  const resueltas = await resolverLineasDeVenta(supabase, user.id, {
+  const resueltas = await resolverLineasDeVenta(supabase, ctx.ownerId, {
     lineas: entrada.lineas,
     montosSinProducto,
     descripcionSinProducto: entrada.sinProducto?.descripcion,
@@ -1794,7 +1820,7 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       // the three agree on what «prevista» means and on when it stops applying (once its date is
       // today in Caracas it is simply today's rate, and the flag is ignored without noise).
       if (pago.usarPrevista === true) {
-        const sello = await resolveMovementRateSnapshot(supabase, user.id, libroDeMoneda(pago.currency), true);
+        const sello = await resolveMovementRateSnapshot(supabase, ctx.ownerId, libroDeMoneda(pago.currency), true);
         if (sello.ok && sello.snapshot.rateModeUsed === "BCV_PREVISTA" && sello.snapshot.exchangeRateUsed) {
           tasa = sello.snapshot.exchangeRateUsed;
         }
@@ -1909,6 +1935,12 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
     return rechazar("walk_in_debt", "Para dejar algo fiado tienes que elegir o crear un cliente.");
   }
 
+  // SOMETHING LEFT UNPAID IS A FIADO, whoever the client is and however much he paid today; the
+  // saldo a favor included, because it moves the client's ledger. Nothing left is de contado.
+  // Asked before the saldo is compared, so the answer cannot be used to guess it.
+  const loQuePide: PermissionKey = restos.length > 0 ? "sales.credit" : "sales.cash";
+  if (!can(ctx, loQuePide)) return sinPermiso(loQuePide);
+
   // THE SALDO IS READ HERE, never taken from the browser's word: a figure sent
   // from outside would write a charge nobody can settle.
   const usoDeSaldo = new Map<PriceCurrency, number>();
@@ -1985,9 +2017,9 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
   const { data: venta, error: errorVenta } = await supabase
     .from("sales")
     .insert({
-      owner_id: user.id,
+      owner_id: ctx.ownerId,
       client_id: cliente.id,
-      created_by: user.id,
+      created_by: ctx.userId,
       note: entrada.nota?.trim() ? entrada.nota.trim().slice(0, 500) : null,
       // EL ENLACE CON EL PEDIDO VA EN EL INSERT, no en un `update` después.
       // Migración `158`: varias ventas pueden compartir pedido, una por
@@ -2006,7 +2038,7 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
 
   const deshacer = async (motivo: string, detalle: string | undefined) => {
     console.error(`registrarVenta ${motivo}:`, detalle);
-    const { error } = await supabase.from("sales").delete().eq("id", venta.id);
+    const { error } = await interno.from("sales").delete().eq("id", venta.id).eq("owner_id", ctx.ownerId);
     // Si la compensación falla, queda una venta a medias. Se deja constancia con
     // su id, que es lo único que permite encontrarla después.
     if (error) console.error(`registrarVenta no pudo deshacer la venta ${venta.id}:`, error.message);
@@ -2023,7 +2055,7 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
   const { data: costos, error: errorCostos } = await supabase
     .from("products")
     .select("id, cost, cost_currency, supplier")
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .in("id", ids);
   if (errorCostos) console.error("registrarVenta costos:", errorCostos.message);
   const costoPorId = new Map(
@@ -2091,7 +2123,7 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
     const credito = creditoPorMoneda.get(resto.currency);
     const snapshot = await resolveMovementRateSnapshot(
       supabase,
-      user.id,
+      ctx.ownerId,
       libroDeMoneda(resto.currency),
       credito?.usarPrevista === true,
     );
@@ -2105,7 +2137,7 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       .from("movements")
       .insert({
         client_id: cliente.id,
-        created_by: user.id,
+        created_by: ctx.userId,
         type: "charge",
         amount: resto.amount,
         currency: sello.currency,
@@ -2157,7 +2189,7 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       // Se borran también los cargos que ya entraron en esta misma venta: un
       // fiado en dólares sin su hermano en euros es una deuda a medias, y el
       // tendero volvería a guardar la venta entera.
-      for (const hecho of fiado) await supabase.from("movements").delete().eq("id", hecho.movementId);
+      for (const hecho of fiado) await interno.from("movements").delete().eq("id", hecho.movementId);
       await deshacer("movements", errorMovimiento?.message);
       return rechazar("db_error", "No pudimos guardar lo que queda fiado. Vuelve a intentarlo.");
     }
@@ -2185,11 +2217,11 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
   // dinero. Se escribe en el log para que se pueda arreglar a mano, que es lo
   // único peor que esto: que no se sepa.
   if (entrada.pedidoId) {
-    const { error: errorSello } = await supabase
+    const { error: errorSello } = await interno
       .from("catalog_orders")
       .update({ sale_id: venta.id })
       .eq("id", entrada.pedidoId)
-      .eq("owner_id", user.id)
+      .eq("owner_id", ctx.ownerId)
       .is("sale_id", null);
     if (errorSello) {
       console.error("registrarVenta sello del pedido:", errorSello.message, {
@@ -2220,9 +2252,9 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
   const adeudado = new Map(
     restos.map((r) => [r.currency, redondear(r.amount - (usoDeSaldo.get(r.currency) ?? 0), r.currency, usdEur)] as const),
   );
-  trackServer(
+  trackAs(
+    a,
     "Sale Completed",
-    user.id,
     {
       ...flujo,
       sale_id: venta.id,
@@ -2246,7 +2278,6 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       has_term: entrada.credito.some((c) => c.plazoDias != null),
       installments: Math.max(0, ...entrada.credito.map((c) => c.cuotas ?? 0)),
     },
-    user.email,
   );
 
   return {
@@ -2738,12 +2769,10 @@ export type ResumenDeVenta =
 //     el tendero le enseña a su cliente: tiene que salir del mismo sitio del
 //     que sale su saldo.
 export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
-  const ajuste = await ownerUsdEurDecimals(supabase, user.id);
+  const a = await actionContext("member");
+  if (!a.ok) return { ok: false, error: a.error };
+  const { supabase, ctx } = a;
+  const ajuste = await ownerUsdEurDecimals(supabase, ctx.ownerId);
 
   // LA VENTA SE COMPRUEBA CONTRA EL DUEÑO DE LA SESIÓN, explícitamente y no
   // solo por RLS -- la regla de `CLAUDE.md` para toda fila leída por un id que
@@ -2756,12 +2785,17 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
     // escribe ni un movimiento (migracion `124`), asi que su codigo solo vive
     // en esta fila. Es la razon por la que la migracion `147` puso la columna
     // en `sales` ademas de en `movements`.
-    .select("id, client_id, created_at, transaction_code, catalog_order_id, usd_eur_decimals")
+    .select("id, client_id, created_at, created_by, transaction_code, catalog_order_id, usd_eur_decimals")
     .eq("id", saleId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .is("deleted_at", null)
     .maybeSingle();
-  if (!venta) return { ok: false, error: "No encontramos esa venta." };
+  // THE RECEIPT OF A SALE YOU MADE IS YOURS; anybody else's is a client's history (PL-52).
+  const esSuya = venta?.created_by === ctx.userId;
+  if (!venta || (!esSuya && !can(ctx, "clients.transactions"))) {
+    return { ok: false, error: "No encontramos esa venta." };
+  }
+  const veSaldo = can(ctx, "clients.balance");
 
   // THE DECIMALS EACH SALE WAS MADE WITH (`sales.usd_eur_decimals`, migration 278). Until
   // 2026-12-18 this worked the past out with today's option: three sweets at $0,125 sold at two
@@ -2797,7 +2831,7 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
       .from("sales")
       .select("id, created_at, usd_eur_decimals")
       .eq("catalog_order_id", venta.catalog_order_id)
-      .eq("owner_id", user.id)
+      .eq("owner_id", ctx.ownerId)
       .is("deleted_at", null);
     for (const h of hermanas ?? []) {
       sellar(h.id as string, h.usd_eur_decimals as number | null);
@@ -2828,7 +2862,7 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
       .select("id, name, document_id, document_type, whatsapp, is_walk_in")
       .eq("id", venta.client_id)
       .maybeSingle(),
-    contextoDeVenta(supabase, user.id),
+    contextoDeVenta(supabase, ctx.ownerId),
   ]);
 
   // LO QUE DEBÍA ANTES, Y «ANTES» ES UNA FECHA, no «el saldo de hoy menos esta
@@ -3009,7 +3043,8 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
       // como cero y no en negativo: la fila dice «Deuda antigua», y un número
       // rojo con signo menos debajo de esa palabra se lee al revés de lo que
       // significa.
-      deudaAntigua: esMostrador ? null : tidyMoney(Math.max(0, deudaPrevia.get(currency) ?? 0), currency),
+      // What he owed from before is his balance, with its own permission.
+      deudaAntigua: esMostrador || !veSaldo ? null : tidyMoney(Math.max(0, deudaPrevia.get(currency) ?? 0), currency),
     };
   });
 
@@ -3077,25 +3112,23 @@ export async function resumenDeVenta(saleId: string): Promise<ResumenDeVenta> {
 export async function restaurarVenta(
   avisoId: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
+  const a = await actionContext("transactions.delete");
+  if (!a.ok) return { ok: false, error: a.error };
+  const { supabase, ctx } = a;
 
   const rechazar = (reason: RestoreRejectionReason, error: string) => {
-    trackServer("Transaction Restore Rejected", user.id, { reason }, user.email);
+    trackAs(a, "Transaction Restore Rejected", { reason });
     return { ok: false as const, error };
   };
 
-  if (!(await puedeEscribir(supabase, user.id))) return rechazar("paused_account", MENSAJE_CUENTA_PAUSADA);
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) return rechazar("paused_account", MENSAJE_CUENTA_PAUSADA);
 
   // OWNERSHIP IN CODE, not only RLS: `avisoId` comes from the browser.
   const { data: aviso } = await supabase
     .from("sale_deletions")
     .select("id, sale_id, restored_at")
     .eq("id", avisoId)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .maybeSingle();
   if (!aviso) return rechazar("not_found", "No encontramos esa venta eliminada.");
 
@@ -3103,7 +3136,7 @@ export async function restaurarVenta(
     .from("sales")
     .select("id, client_id, catalog_order_id, deleted_at, clients!inner(trashed_at, deleted_at)")
     .eq("id", aviso.sale_id as string)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .maybeSingle();
   if (!venta) return rechazar("not_found", "No encontramos esa venta eliminada.");
 
@@ -3144,7 +3177,7 @@ export async function restaurarVenta(
     .from("sales")
     .update({ deleted_at: null })
     .eq("id", venta.id as string)
-    .eq("owner_id", user.id)
+    .eq("owner_id", ctx.ownerId)
     .not("deleted_at", "is", null)
     .select("id");
   if (errorVenta) return rechazar("db_error", mensajeDeError("restaurar la venta", errorVenta, "restaurarVenta"));
@@ -3153,7 +3186,8 @@ export async function restaurarVenta(
   }
 
   if (venta.catalog_order_id) {
-    await recalcularSelloDelPedido(supabase, venta.catalog_order_id as string);
+    // The order's seal is not a table an employee writes; see `interno` in `registrarVenta`.
+    await recalcularSelloDelPedido(ctx.isOwner ? supabase : createServiceClient(), venta.catalog_order_id as string);
     revalidatePath(`/productos/ordenes/${venta.catalog_order_id}`);
     revalidatePath("/productos/ordenes");
   }
@@ -3172,16 +3206,15 @@ export async function restaurarVenta(
   // deleting is deliberate and the notice is mainly an audit trail (the reason it exists for
   // employees, PL-52); if many come back, deleting by mistake is common and the delete
   // confirmation needs to slow the shopkeeper down. Filed under the owner.
-  trackServer(
+  trackAs(
+    a,
     "Sale Restored",
-    user.id,
     {
       sale_id: venta.id as string,
       client_id: venta.client_id as string,
       from_order: Boolean(venta.catalog_order_id),
       source: "notification",
     },
-    user.email,
   );
   return { ok: true };
 }
@@ -3221,18 +3254,16 @@ export async function restaurarVenta(
 export async function eliminarVenta(
   saleId: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: "Tu sesión se cerró. Vuelve a entrar." };
+  const a = await actionContext("transactions.delete");
+  if (!a.ok) return { ok: false, error: a.error };
+  const { supabase, ctx } = a;
 
   const rechazar = (reason: DeleteRejectionReason, error: string) => {
-    trackServer("Transaction Delete Rejected", user.id, { target: "sale", reason }, user.email);
+    trackAs(a, "Transaction Delete Rejected", { target: "sale", reason });
     return { ok: false as const, error };
   };
 
-  if (!(await puedeEscribir(supabase, user.id))) return rechazar("paused_account", MENSAJE_CUENTA_PAUSADA);
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) return rechazar("paused_account", MENSAJE_CUENTA_PAUSADA);
 
   // LA PROPIEDAD, EN CÓDIGO. `sales` lleva `owner_id` directo y aun así se
   // compara aquí: es la regla de `CLAUDE.md` para toda fila que se toca por un
@@ -3246,7 +3277,7 @@ export async function eliminarVenta(
     .is("deleted_at", null)
     .maybeSingle();
 
-  if (!venta || venta.owner_id !== user.id) {
+  if (!venta || venta.owner_id !== ctx.ownerId) {
     return rechazar("not_found", "No encontramos esa venta.");
   }
 
@@ -3291,6 +3322,9 @@ export async function eliminarVenta(
     .is("deleted_at", null);
 
   const ahora = new Date().toISOString();
+  // FOR AN EMPLOYEE THE NOTICE IS WRITTEN BY THE DATABASE (migration 280, D12), as the rows go:
+  // he has no right to write it, or to skip it. Here it would only be written twice.
+  const avisaLaBase = !ctx.isOwner;
 
   // ═══════════════════════════════════════════════════════════════════════
   // THE MOVEMENTS GO FIRST AND THE SALE LAST, AND EVERY FAILURE RETURNS.
@@ -3337,9 +3371,10 @@ export async function eliminarVenta(
     // missing is only the notification offering to undo it. Failing the whole
     // action here would tell the owner the sale was not deleted when it was,
     // which is the very lie this fix exists to remove.
+    if (avisaLaBase) continue;
     const { error: errorAviso } = await supabase.from("movement_deletions").insert({
       movement_id: m.id,
-      owner_id: user.id,
+      owner_id: ctx.ownerId,
       client_id: m.client_id,
     });
     if (errorAviso) console.error("[venta] aviso de borrado:", errorAviso.message);
@@ -3349,7 +3384,7 @@ export async function eliminarVenta(
     .from("sales")
     .update({ deleted_at: ahora })
     .eq("id", saleId)
-    .eq("owner_id", user.id);
+    .eq("owner_id", ctx.ownerId);
 
   if (errorVenta) {
     return rechazar("db_error", mensajeDeError("eliminar la venta", errorVenta, "eliminarVenta"));
@@ -3363,11 +3398,11 @@ export async function eliminarVenta(
   // AFTER the sale update, because the table's insert policy only accepts a sale that is already
   // deleted. And it does not fail the action, for the same reason as `movement_deletions` above: the
   // sale is gone and the books are right; only the way back would be missing.
-  let avisoGuardado = false;
-  if ((movimientos ?? []).length === 0) {
+  let avisoGuardado = avisaLaBase;
+  if (!avisaLaBase && (movimientos ?? []).length === 0) {
     const { error: errorAvisoVenta } = await supabase.from("sale_deletions").insert({
       sale_id: saleId,
-      owner_id: user.id,
+      owner_id: ctx.ownerId,
       client_id: venta.client_id,
     });
     if (errorAvisoVenta) console.error("[venta] aviso de venta eliminada:", errorAvisoVenta.message);
@@ -3410,7 +3445,7 @@ export async function eliminarVenta(
   // registra en el log para poder encontrarlo, no se convierte en un error que
   // le haga creer que la venta sigue ahí.
   if (venta.catalog_order_id) {
-    await recalcularSelloDelPedido(supabase, venta.catalog_order_id as string);
+    await recalcularSelloDelPedido(ctx.isOwner ? supabase : createServiceClient(), venta.catalog_order_id as string);
     revalidatePath(`/productos/ordenes/${venta.catalog_order_id}`);
     revalidatePath("/productos/ordenes");
   }
@@ -3422,9 +3457,9 @@ export async function eliminarVenta(
   // a sale with no fiado leaves its own notice, so `restorable` is false only when that notice
   // failed to save: it now measures a fault, not a missing feature. Filed under the owner.
   const cuantos = (movimientos ?? []).length;
-  trackServer(
+  trackAs(
+    a,
     "Sale Deleted",
-    user.id,
     {
       sale_id: saleId,
       client_id: venta.client_id as string,
@@ -3432,7 +3467,6 @@ export async function eliminarVenta(
       from_order: Boolean(venta.catalog_order_id),
       restorable: cuantos > 0 || avisoGuardado,
     },
-    user.email,
   );
   return { ok: true };
 }
