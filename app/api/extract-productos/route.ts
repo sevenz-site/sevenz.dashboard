@@ -13,6 +13,7 @@ import {
 import { createClient } from "@/lib/supabase/server";
 import { readAllPages } from "@/lib/supabase/read-all";
 import { getSessionContext } from "@/lib/auth/session-context";
+import { trackServer } from "@/lib/mixpanel-server";
 
 // «CREAR CON AI»: ONE PHOTO IN, WHAT IT SAYS OUT (owner's request of 2026-12-13).
 //
@@ -57,6 +58,7 @@ export async function POST(request: Request) {
     const { json } = await readImageWithGemini(dataUrl, productReadingPrompt());
     reading = normalizeReading(json);
   } catch (error) {
+    trackServer("Product Photo Read", user.id, { result: "failed" }, user.email);
     return NextResponse.json({ error: mensajeDeError("leer la foto", error, "extract-productos") }, { status: 502 });
   }
 
@@ -120,6 +122,32 @@ export async function POST(request: Request) {
       console.error("[extract-productos] no se pudo guardar el proveedor:", error);
     }
   }
+
+  // ── «PRODUCT PHOTO READ», ONE PER PHOTO ──
+  //
+  // BUSINESS QUESTION: does reading the photo save the owner work, or does he end up typing it
+  // anyway? Compare `lines_read` with what came out of them: «Product Created» and «Product Updated»
+  // with `source: "photo"`. Many lines read and few products: the reading is not trusted, and
+  // `lines_to_review` says whether it is because it reads badly. `document_kind` says what to teach
+  // it next: if almost all are «producto», the invoices are not what they bring. `failed` is the
+  // share that never got a list, and it spends the AI's free quota all the same.
+  //
+  // Filed under the owner. Numbers and the kind of document only: never a product, a supplier or a
+  // line of the invoice. A photo that does not reach the server is not here, so it is a floor.
+  trackServer(
+    "Product Photo Read",
+    user.id,
+    {
+      result: "read",
+      document_kind: reading.tipo,
+      lines_read: reading.productos.length,
+      lines_to_review: reading.productos.filter((l) => l.requiere_revision).length,
+      lines_matched: Object.keys(matches).length,
+      currency_seen: reading.comprobante.moneda != null,
+      already_added: alreadyAddedAt != null,
+    },
+    user.email,
+  );
 
   return NextResponse.json({ reading, matches, receiptKey, alreadyAddedAt } satisfies ReadingResponse);
 }

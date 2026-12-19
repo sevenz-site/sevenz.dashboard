@@ -184,7 +184,11 @@ export function ProductoFlujo({
   exitHref = "/productos",
   exitLabel = "Volver al catálogo",
   onCreated,
+  source = "wizard",
 }: {
+  // Which door opened it, for the events («Product Created»): `photo` and `excel` are the forms
+  // opened from a line that was read.
+  source?: "wizard" | "photo" | "excel";
   // «CREAR CON AI» (2026-12-13): a line read from an invoice or a product photo opens this
   // form already filled. Creating only, and every field stays editable: it is a suggestion.
   // A value the reading did not have arrives as null and the field stays EMPTY -- never the
@@ -1011,7 +1015,7 @@ export function ProductoFlujo({
   function guardar() {
     setError(null);
     startTransition(async () => {
-      const conFlujo = { ...input, analitica: { flowId: flujo, source: "wizard" as const } };
+      const conFlujo = { ...input, analitica: { flowId: flujo, source } };
       const result = editing
         ? await updateProduct(product!.id, conFlujo)
         : await createProduct(conFlujo);

@@ -148,6 +148,7 @@ export function ImportReviewStep({ catalogue, categories, rates, home, onBack }:
             description: r.description,
           })),
           state.publish,
+          { flowId: state.flowId, productsFound: state.rows.length, columnsCorrected: state.columnsCorrected },
         );
         if ("error" in res) {
           if (!avisarCuentaPausada(res.error)) {

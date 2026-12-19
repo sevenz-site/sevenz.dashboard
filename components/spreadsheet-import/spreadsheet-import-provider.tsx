@@ -14,6 +14,8 @@ import type { SheetData } from "@/lib/products/spreadsheet-read";
 export type RowOutcome = "created" | "updated" | "kept" | "removed";
 
 export type ImportState = {
+  // One per file read, for the events: it ties the file to the products saved from it.
+  flowId: string;
   fileName: string;
   sheets: SheetData[];
   sheetIndex: number;
@@ -24,6 +26,8 @@ export type ImportState = {
   rows: ImportRow[];
   skipped: number;
   outcomes: Record<string, RowOutcome>;
+  // How many columns he set differently from what the app proposed. For the events.
+  columnsCorrected: number;
   // Why the server refused a row, by row id. Cleared when the row is tried again.
   errors: Record<string, string>;
   // Rows whose notes he has read and accepted, and the ones he said are a different product.
@@ -37,6 +41,7 @@ export type ImportState = {
 };
 
 const EMPTY: ImportState = {
+  flowId: "",
   fileName: "",
   sheets: [],
   sheetIndex: 0,
@@ -45,6 +50,7 @@ const EMPTY: ImportState = {
   rows: [],
   skipped: 0,
   outcomes: {},
+  columnsCorrected: 0,
   errors: {},
   reviewed: {},
   separate: {},

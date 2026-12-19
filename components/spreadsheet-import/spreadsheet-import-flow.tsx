@@ -17,6 +17,7 @@ import { useSpreadsheetImport } from "@/components/spreadsheet-import/spreadshee
 import type { SpreadsheetResponse } from "@/app/api/read-spreadsheet/route";
 import { currencyName, type BolivarRates, type CostCurrency, type PriceCurrency } from "@/lib/products/price";
 import { columnCurrency, FIELD_LABEL, FIELD_ORDER, readRows, suggestMapping, type ExistingProduct, type ImportField, type Mapping } from "@/lib/products/spreadsheet-import";
+import { newFlowId } from "@/lib/analytics/flow-client";
 import { IMPORT_SHEET_ROUTE } from "@/lib/products/routes";
 import { cn } from "@/lib/utils";
 
@@ -89,15 +90,16 @@ function UploadStep({ home, lastCostCurrency, onLoaded }: ImportFlowProps & { on
       return;
     }
     setReading(true);
+    const flowId = newFlowId();
     try {
-      const res = await fetch("/api/read-spreadsheet", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+      const res = await fetch("/api/read-spreadsheet", { method: "POST", headers: { "Content-Type": "application/octet-stream", "x-flow-id": flowId }, body: file });
       const data = (await res.json().catch(() => null)) as (SpreadsheetResponse & { error?: string }) | null;
       if (!res.ok || !data?.sheets?.length) {
         setError(data?.error ?? "No pudimos leer el archivo. Intenta de nuevo.");
         return;
       }
       reset();
-      patch({ fileName: file.name, sheets: data.sheets, sheetIndex: 0, mapping: suggestMapping(data.sheets[0].rows, home, lastCostCurrency) });
+      patch({ flowId, fileName: file.name, sheets: data.sheets, sheetIndex: 0, mapping: suggestMapping(data.sheets[0].rows, home, lastCostCurrency) });
       goTo("columnas");
       onLoaded();
     } catch {
@@ -200,7 +202,9 @@ function ColumnsStep({ home, lastCostCurrency, mapping, checking }: ImportFlowPr
         toast.error("No encontramos productos con esas columnas. Revisa cuál es el nombre.");
         return;
       }
-      patch({ rows: products, skipped, readWith: key, outcomes: {}, errors: {}, reviewed: {}, separate: {}, byMargin: {} });
+      const proposed = suggestMapping(sheet.rows, home, lastCostCurrency).fields;
+      const columnsCorrected = mapping.fields.filter((f, i) => f !== proposed[i]).length;
+      patch({ columnsCorrected, rows: products, skipped, readWith: key, outcomes: {}, errors: {}, reviewed: {}, separate: {}, byMargin: {} });
     }
     goTo("productos");
   }
