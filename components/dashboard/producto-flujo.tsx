@@ -547,12 +547,24 @@ export function ProductoFlujo({
   // un producto puede escribir su detal en dólares y su mayor en euros.
   const baseDe = (tier: PriceTier) => currencies[tier][0] ?? defaultCurrency;
 
-  const [priceRetail, setPriceRetail] = useState(
-    formatAmountForInput(product?.price_retail ?? prefill?.price, { miles: true }),
-  );
-  const [priceWholesale, setPriceWholesale] = useState(
-    formatAmountForInput(product?.price_wholesale ?? prefill?.wholesale, { miles: true }),
-  );
+  // A COST THAT ARRIVES ALREADY WRITTEN PRICES THE PRODUCT, the same as typing it. The price was
+  // only worked out by `handleCost`, so opening a line of «Crear desde foto (AI)» (or a row of
+  // «Importar excel» with a cost and no price) showed «Margen 30 %» over an EMPTY price: cost
+  // $1,10 read from the invoice, and no $1,43. Found on 2026-12-19 taking the captures.
+  //
+  // Only for a new product, and only the tier that brings no price of its own: a price written in
+  // the file is the shopkeeper's figure and is never replaced. The wholesale one is worked out too,
+  // as typing does, although its switch starts off: it is not saved until somebody turns it on.
+  const initialPrice = (tier: PriceTier): string => {
+    const saved = tier === "retail" ? product?.price_retail : product?.price_wholesale;
+    const given = tier === "retail" ? prefill?.price : prefill?.wholesale;
+    if (product == null && given == null && prefill?.cost != null) {
+      return priceTextFromCost(cost, costCurrency, DEFAULT_MARGIN[tier], baseDe(tier)) ?? "";
+    }
+    return formatAmountForInput(saved ?? given, { miles: true });
+  };
+  const [priceRetail, setPriceRetail] = useState(() => initialPrice("retail"));
+  const [priceWholesale, setPriceWholesale] = useState(() => initialPrice("wholesale"));
   // EL MARGEN GUARDADO MANDA SOBRE EL VALOR POR DEFECTO al abrir una ficha que
   // ya existe. Si no, corregir el costo de un producto con 20 % de margen se
   // lo subiría a 30 % sin que nadie lo pidiera — ver `handleCost`.
@@ -733,10 +745,22 @@ export function ProductoFlujo({
     recalcularDesdeCosto(next, costCurrency);
   }
 
-  function recalcularDesdeCosto(texto: string, moneda: CostCurrency) {
+  // The price a cost gives at a margin, as the field writes it. Null when it cannot be worked out: no
+  // cost, a currency without a rate, or a business without rates. One function for the cost that is
+  // typed and the one that arrives written (`initialPrice`), so the two cannot disagree.
+  function priceTextFromCost(
+    texto: string,
+    moneda: CostCurrency,
+    margen: string,
+    base: PriceCurrency,
+  ): string | null {
     const c = parseTypedAmount(texto);
-    if (c == null || c <= 0 || moneda === "OTHER" || !rates) return;
+    if (c == null || c <= 0 || moneda === "OTHER" || !rates) return null;
+    const p = priceFromCost(c, moneda, Number(margen), base, rates, usdEur);
+    return p != null ? formatAmountForInput(p, { miles: true }) : null;
+  }
 
+  function recalcularDesdeCosto(texto: string, moneda: CostCurrency) {
     // RECALCULA SIEMPRE, no solo los precios vacíos. Lo pidió el dueño el
     // 2026-10-10 tras ver la pantalla: con el costo en 50 y un 6,5 viejo en el
     // precio, el margen salía como «Otro» y la cifra se quedaba ahí sin que
@@ -769,8 +793,8 @@ export function ProductoFlujo({
         (x) => x !== suBase && estaDesvinculada(fijos, x),
       );
       if (hayFijos) return;
-      const p = priceFromCost(c, moneda, Number(margen), suBase, rates, usdEur);
-      if (p != null) set(formatAmountForInput(p, { miles: true }));
+      const p = priceTextFromCost(texto, moneda, margen, suBase);
+      if (p != null) set(p);
     };
     recalcular("retail", marginRetail, fixed.retail, setPriceRetail);
     recalcular("wholesale", marginWholesale, fixed.wholesale, setPriceWholesale);
