@@ -62,7 +62,7 @@ export function OrderDraftReset({ pedidoId }: { pedidoId: string }) {
   useEffect(() => {
     // NO ES `setState` EN UN EFECTO: escribe en un almacén de fuera de React,
     // que es para lo que los efectos existen. El lint que prohíbe lo primero
-    // --y que ya tiene en rojo a `feedback-banner.tsx`-- no aplica aquí.
+    // no aplica aquí.
     borrarBorrador(pedidoId);
     // Back on the order means the attempt is over: the next one is a new flow.
     clearFlow(orderFlowKey(pedidoId));
