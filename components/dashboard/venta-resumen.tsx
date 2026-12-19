@@ -10,7 +10,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { dibujarResumenDeVenta } from "@/lib/sales/resumen-imagen";
-import { formatBs, formatBsDeLaVenta } from "@/lib/exchange-rate/format";
+import { formatBs, formatBsDeLaVenta, formatBsHoy } from "@/lib/exchange-rate/format";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { formatPriceAmount, priceIn, type BolivarRates } from "@/lib/products/price";
 import type { BloqueDelResumen, CompradorDelResumen } from "@/app/(app)/ventas/actions";
@@ -210,6 +210,8 @@ function TarjetaDeMoneda({ bloque, rates }: { bloque: BloqueDelResumen; rates: B
   // Half a unit of the block's currency: $0,0005 since the owner's decision of 2026-12-17.
   const hayDeuda = bloque.debe > moneyTolerance(bloque.currency);
   const totalDeuda = bloque.debe + (bloque.deudaAntigua ?? 0);
+  // «Deuda total» is what the client owes now, so it goes at TODAY's rate and says «hoy» (owner's
+  // request of 2026-12-19). The totals above it are the sale's and keep «al día de la venta».
   const enBs =
     rates && hayDeuda
       ? priceIn("VES", { amount: totalDeuda, currency: bloque.currency }, rates, usdEur).amount
@@ -309,7 +311,7 @@ function TarjetaDeMoneda({ bloque, rates }: { bloque: BloqueDelResumen; rates: B
                 {formatPriceAmount(totalDeuda, bloque.currency, usdEur)}
               </span>
               {enBs != null ? (
-                <span className="text-xs tabular-nums text-muted-foreground">{formatBs(enBs)}</span>
+                <span className="text-xs tabular-nums text-muted-foreground">{formatBsHoy(enBs)}</span>
               ) : null}
             </span>
           </div>

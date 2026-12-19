@@ -2633,10 +2633,11 @@ function PasoPago({
                     </span>
                     {rates ? (
                       <span className="text-xs tabular-nums text-muted-foreground">
-                        {formatPriceAmount(
-                          (debeEstaVenta + (antigua ?? 0)) *
-                            (c.currency === "EUR" ? rates.eur : rates.usd),
-                          "VES", usdEur,
+                        {conHoy(
+                          formatPriceAmount(
+                            (debeEstaVenta + (antigua ?? 0)) * (c.currency === "EUR" ? rates.eur : rates.usd),
+                            "VES", usdEur,
+                          ),
                         )}
                       </span>
                     ) : null}

@@ -2,12 +2,12 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { FileSpreadsheet, PackagePlus, Plus, ReceiptText } from "lucide-react";
+import { FileSpreadsheet, PackagePlus, Plus, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { useCreateWithAi } from "@/components/ai-products/create-with-ai-provider";
-import { CREATE_WITH_AI_ROUTE, IMPORT_SHEET_ROUTE } from "@/lib/products/routes";
+import { CREATE_WITH_AI_LABEL, CREATE_WITH_AI_ROUTE, IMPORT_SHEET_ROUTE } from "@/lib/products/routes";
 
 // THE THREE WAYS TO CREATE A PRODUCT, from «Crear producto» on the Catálogo. Owner's request of
 // 2026-12-18: «se debe mostrar sheet con mismos estilos y componentes del sheet que se abre desde
@@ -18,18 +18,23 @@ import { CREATE_WITH_AI_ROUTE, IMPORT_SHEET_ROUTE } from "@/lib/products/routes"
 // day). Both read `WAYS`, so one cannot gain an option the other lacks.
 //
 // IT DISPLACES «the floating button creates a product», the one thing it did on this screen since
-// 2026-10-20. «Crear producto manual» is that same flow, with its «Crear con AI» button.
+// 2026-10-20. «Crear producto manual» is that same flow, with its own button to the AI one.
+//
+// THE AI WAY IS THE LAST ONE, with the AI icon and the flow's own name (owner's request of
+// 2026-12-19: «debe tener el ícono de IA y debe ser la última opción del sheet»). It was the second,
+// «Crear desde factura», and opened a screen called «Crear con AI»: one flow with two names, and a
+// label that hid that a photo of the product works too.
 const WAYS = [
   { href: "/productos/nuevo", label: "Crear producto manual", Icon: PackagePlus },
-  { href: CREATE_WITH_AI_ROUTE, label: "Crear desde factura", Icon: ReceiptText },
   { href: IMPORT_SHEET_ROUTE, label: "Importar excel", Icon: FileSpreadsheet },
+  { href: CREATE_WITH_AI_ROUTE, label: CREATE_WITH_AI_LABEL, Icon: Sparkles },
 ] as const;
 
 function useChooseWay() {
   const router = useRouter();
   const { setBackHref } = useCreateWithAi();
   return (href: string) => {
-    // «Crear con AI» has two doors, this one and «Crear producto», and its back arrow returns to
+    // The AI flow has two doors, this one and «Crear producto», and its back arrow returns to
     // the one used (CLAUDE.md, «VOLVER REGRESA A DONDE SE ENTRÓ»).
     if (href === CREATE_WITH_AI_ROUTE) setBackHref("/productos");
     router.push(href);

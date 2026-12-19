@@ -21,6 +21,7 @@ import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { MAX_AI_PHOTOS, useCreateWithAi, type AiJob, type AiJobStatus, type LineOutcome } from "@/components/ai-products/create-with-ai-provider";
 import { addStockFromReading } from "@/app/(app)/productos/crear-con-ai/actions";
 import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
+import { CREATE_WITH_AI_LABEL } from "@/lib/products/routes";
 import { formatBs, formatDisplayCurrency, formatPlainAmount } from "@/lib/exchange-rate/format";
 import { formatCalendarDate, formatCurrency } from "@/lib/format";
 import type { AiReading, CatalogProduct, ReadCurrency, ReadLine } from "@/lib/products/ai-reading";
@@ -163,7 +164,7 @@ export function CreateWithAiFlow() {
   return (
     <div className="flex flex-1 flex-col gap-4 md:mx-auto md:w-full md:max-w-[560px]">
       <ScreenBackRow href={backHref} label={backHref === "/productos" ? "Volver al catálogo" : "Volver a Crear producto"} soloEnTelefono={false} />
-      <ScreenTitle>Crear con AI</ScreenTitle>
+      <ScreenTitle>{CREATE_WITH_AI_LABEL}</ScreenTitle>
       <ol className="-mt-2 list-decimal space-y-1 pl-5 text-sm text-muted-foreground marker:font-medium marker:text-foreground">
         {STEPS.map((s) => (
           <li key={s}>{s}</li>

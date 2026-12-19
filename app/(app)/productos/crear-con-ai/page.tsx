@@ -4,8 +4,9 @@ import { SetupNotice } from "@/components/setup-notice";
 import { PantallaCuentaPausada } from "@/components/dashboard/cuenta-pausada";
 import { sesionPausada } from "@/lib/cuenta-pausada-server";
 import { CreateWithAiFlow } from "@/components/ai-products/create-with-ai-flow";
+import { CREATE_WITH_AI_LABEL } from "@/lib/products/routes";
 
-export const metadata = { title: "Crear con AI — Sevenz" };
+export const metadata = { title: `${CREATE_WITH_AI_LABEL} — Sevenz` };
 
 // «CREAR CON AI», entered from the button beside «Crear producto» (owner's request of
 // 2026-12-13). Everything lives in the client: the photos, their reading and the list are

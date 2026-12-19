@@ -72,6 +72,7 @@ import { changedChoices, groupOf, initialChoices, verifyLine, type NewProductPro
 import { BolivarHint } from "@/components/dashboard/bolivar-hint";
 import { useBarcodeScanner } from "@/components/barcode/scanner-provider";
 import type { ProductRow } from "@/lib/products/catalog";
+import { CREATE_WITH_AI_LABEL, CREATE_WITH_AI_ROUTE } from "@/lib/products/routes";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { DescriptionField } from "@/components/dashboard/description-field";
 import { DescriptionText } from "@/components/description-text";
@@ -1093,11 +1094,11 @@ export function ProductoFlujo({
               onClick={() => {
                 // Its back arrow returns here, not to the Catálogo's sheet, its other door.
                 setAiBackHref("/productos/nuevo");
-                router.push("/productos/crear-con-ai");
+                router.push(CREATE_WITH_AI_ROUTE);
               }}
             >
               <Sparkles className="size-4" />
-              Crear con AI
+              {CREATE_WITH_AI_LABEL}
             </Button>
           ) : null}
           {paso === 4 && !editing ? (

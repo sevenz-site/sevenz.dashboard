@@ -54,6 +54,10 @@ export function isPromotionsRoute(pathname: string): boolean {
 // creating a product, entered from «Crear producto», so it hides the bottom bar and the floating
 // «Registrar» like the product form does: the floating button would sit on the list's buttons.
 export const CREATE_WITH_AI_ROUTE = "/productos/crear-con-ai";
+// THE FLOW'S ONE NAME, for its title and every door to it. Owner's request of 2026-12-19: it was
+// «Crear desde factura» on one door and «Crear con AI» on the other and on the screen. The older
+// comments and the route keep «Crear con AI»: same flow.
+export const CREATE_WITH_AI_LABEL = "Crear desde foto (AI)";
 
 // «IMPORTAR EXCEL» (2026-12-18): the third way to create products, from the same sheet. Its list
 // ends in a pinned «Crear N productos», so `app-main.tsx` also names it among the screens with a

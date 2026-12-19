@@ -44,7 +44,7 @@ export function readSpreadsheet(bytes: Uint8Array, fileName: string): SheetData[
     throw new SheetError(`Este archivo es un Excel antiguo (.xls) o tiene contraseña, y no podemos leerlo. ${SAVE_AS_XLSX}`);
   }
   if (is(0x25, 0x50, 0x44, 0x46)) {
-    throw new SheetError("Esto es un PDF, no un Excel. Para una factura en foto usa «Crear desde factura».");
+    throw new SheetError("Esto es un PDF, no un Excel. Para una factura en foto usa «Crear desde foto (AI)».");
   }
   const sheets = is(0x50, 0x4b) ? readXlsx(bytes) : [numbered(fileName, readCsv(decodeText(bytes)))];
   const withData = sheets
