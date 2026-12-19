@@ -13,6 +13,7 @@ import {
   useTransition,
 } from "react";
 import { useRouter } from "next/navigation";
+import { finishFlow } from "@/lib/navigation/finished-flows";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
@@ -395,6 +396,7 @@ export function AbonoMonto({
         setError(r.error);
         return;
       }
+      finishFlow("payment");
       router.push(`/abonos/${r.movementId}`);
     });
   }

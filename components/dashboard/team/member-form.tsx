@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { finishFlow } from "@/lib/navigation/finished-flows";
 import { InfoIcon, MailIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -110,6 +111,7 @@ export function MemberForm({
       return;
     }
     if (!result.done) return;
+    finishFlow("member", "/profile/equipo");
     if (editing) {
       toast.success(
         result.done.url

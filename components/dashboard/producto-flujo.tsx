@@ -7,6 +7,7 @@ import { conHoy } from "@/lib/exchange-rate/format";
 import { newFlowId } from "@/lib/analytics/flow-client";
 import { useEffect, useRef, useState, useTransition, type Dispatch, type SetStateAction } from "react";
 import { useRouter } from "next/navigation";
+import { finishFlow } from "@/lib/navigation/finished-flows";
 import { Loader2, Minus, Plus, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
@@ -1032,6 +1033,7 @@ export function ProductoFlujo({
       // primer caso. Con una pantalla propia ese problema desaparece: salir
       // la desmonta, y volver a entrar la monta vacía.
       if (!editing) onCreated?.(result.id ?? null);
+      finishFlow("product", exitHref);
       salir();
       router.refresh();
       toast.success(editing ? "Producto actualizado." : "Producto creado.");

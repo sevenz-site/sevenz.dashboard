@@ -1,0 +1,291 @@
+// The walks of `back-after-finish.mjs`: each one enters a registration by one of its doors, fills
+// it on the real screens, finishes it, and returns the address it was opened from.
+const TEXT = (t) => `document.body.innerText.includes(${JSON.stringify(t)})`;
+const pick = async (c, selector, option) => {
+  await c.tap(`document.querySelector(${JSON.stringify(selector)})`, `desplegable ${selector}`);
+  await c.sleep(300);
+  await c.click(option);
+  await c.sleep(300);
+};
+const methodByLabel = `document.getElementById([...document.querySelectorAll('label')].find((l) => l.textContent.trim().startsWith('Método de pago'))?.htmlFor)`;
+
+async function sell(c, { withClient }) {
+  await c.click("Agregar ZZ harina");
+  await c.until("carrito", TEXT("Ir a pago"));
+  await c.click("Ir a pago");
+  await c.click("De contado");
+  await pick(c, "#pago-metodo-USD", "Efectivo");
+  if (withClient) await c.click("Finalizar");
+  else {
+    await c.click("Continuar");
+    await c.until("cliente", TEXT("Información del cliente"));
+    await c.type("input[placeholder^='Buscar']", "ZZ Pedro");
+    await c.click("ZZ Pedro");
+    await c.click("Finalizar");
+  }
+  await c.path(/^\/ventas\/[0-9a-f-]{36}/);
+}
+
+async function pay(c) {
+  await c.until("método", `!!${methodByLabel}`);
+  await pick(c, "#" + (await c.evaluate(`${methodByLabel}.id`)), "Efectivo");
+  await c.click("Pagar y finalizar");
+  await c.path(/^\/abonos\/[0-9a-f-]{36}/);
+}
+
+async function fillClient(c, finish) {
+  const doc = String(10000000 + Math.floor(Math.random() * 9e7));
+  await c.type("#name", `ZZ Nuevo ${doc}`);
+  await c.type("#document_id", doc);
+  await c.click("Continuar");
+  await c.until("paso 2", TEXT("Información de deuda"));
+  await c.click(finish);
+}
+
+async function fillOrder(c) {
+  await c.click("Registrar pedido");
+  await c.path(/\/confirmar/);
+  await c.click("Confirmar y continuar");
+  await c.path(/\/pago/);
+  await c.click("De contado");
+  await pick(c, "#pago-metodo-USD", "Efectivo");
+  await c.click("Pagar $");
+  await c.path(/\/cliente/);
+  await c.click("Registrar y finalizar");
+  await c.path(/^\/ventas\/[0-9a-f-]{36}/);
+}
+
+async function fillProduct(c) {
+  await c.type("#producto_nombre", `ZZ queso ${Date.now().toString(36)}`);
+  await c.type("#producto_cantidad", "10");
+  await c.click("Continuar");
+  await c.type("#producto_costo", "3");
+  await c.click("Continuar");
+  await c.until("paso 3", "!!document.querySelector('#producto_descripcion')");
+  await c.click("Continuar");
+  await c.click("Crear producto");
+  await c.until("guardado", "!/nuevo/.test(location.pathname)");
+}
+
+async function fillPromotion(c) {
+  await c.type("#promo-name", "ZZ promo");
+  await c.click("Siguiente");
+  await c.type("input[aria-label='Porcentaje de descuento']", "10");
+  await c.click("Siguiente");
+  await c.click("Activar promoción");
+  await c.path(/^\/productos\/promociones\/[0-9a-f-]{36}/);
+}
+
+const FLOWS = [
+  { key: "venta", name: "Venta de contado desde Inicio", run: async (c) => {
+    await c.visit("/ventas/nueva");
+    await sell(c, { withClient: false });
+    return "/dashboard";
+  } },
+  { key: "venta-cliente", name: "Venta desde la ficha del cliente", run: async (c) => {
+    await c.visit(`/clients/${c.client}`);
+    await c.visit(`/ventas/nueva?cliente=${c.client}&desde=perfil`);
+    await sell(c, { withClient: true });
+    return `/clients/${c.client}`;
+  } },
+  { key: "abono", name: "Abono desde la ficha del cliente", run: async (c) => {
+    await c.visit(`/clients/${c.client}`);
+    await c.visit(`/abonos/nuevo?cliente=${c.client}&desde=perfil`);
+    await c.type("input[placeholder='00']", "3");
+    await pay(c);
+    return `/clients/${c.client}`;
+  } },
+  { key: "abono-dirigido", name: "Abono desde el detalle de un fiado", run: async (c) => {
+    await c.visit(`/transacciones/${c.debt}`);
+    await c.visit(`/abonos/nuevo/${c.debt}/monto`);
+    await c.type("input[placeholder='00']", "2");
+    await c.until("método", `!!${methodByLabel}`);
+    await pick(c, "#" + (await c.evaluate(`${methodByLabel}.id`)), "Efectivo");
+    await c.click("Pagar");
+    await c.path(/^\/abonos\/[0-9a-f-]{36}/);
+    return `/transacciones/${c.debt}`;
+  } },
+  { key: "cliente", name: "Cliente nuevo", run: async (c) => {
+    await c.visit("/clients/nuevo");
+    await fillClient(c, "Registrar y finalizar");
+    await c.path(/^\/clients\/[0-9a-f-]{36}/);
+    return "/dashboard";
+  } },
+  { key: "cliente-venta", name: "Cliente nuevo y su venta", run: async (c) => {
+    await c.visit("/clients/nuevo");
+    await fillClient(c, "Continuar con venta");
+    await c.path(/^\/ventas\/nueva/);
+    await sell(c, { withClient: true });
+    return "/dashboard";
+  } },
+  { key: "producto", name: "Producto nuevo desde el catálogo", run: async (c) => {
+    await c.visit("/productos");
+    await c.visit("/productos/nuevo");
+    await fillProduct(c);
+    return "/dashboard";
+  } },
+  { key: "producto-editar", name: "Editar un producto", run: async (c) => {
+    await c.visit("/productos");
+    await c.visit(`/productos/${c.product}`);
+    await c.visit(`/productos/${c.product}/editar`);
+    for (let i = 0; i < 3; i++) { await c.click("Continuar"); await c.sleep(600); }
+    await c.click("Guardar");
+    await c.until("guardado", "!/editar/.test(location.pathname)");
+    return `/productos/${c.product}`;
+  } },
+  { key: "pedido", name: "Pedido registrado como venta", run: async (c) => {
+    const id = await c.order();
+    await c.visit("/productos/ordenes");
+    await c.visit(`/productos/ordenes/${id}`);
+    await fillOrder(c);
+    return `/productos/ordenes/${id}`;
+  } },
+  { key: "abono-manual", name: "Abono repartido a mano", run: async (c) => {
+    await c.visit(`/clients/${c.client}`);
+    await c.visit(`/abonos/nuevo?cliente=${c.client}&desde=perfil`);
+    await c.type("input[placeholder='00']", "4");
+    await c.click("Repartir manualmente");
+    await c.until("hoja", "!!document.querySelector('[role=dialog]')");
+    await c.click("Pagar");
+    await c.path(/\/monto/);
+    await c.type("input[placeholder='00']", "4");
+    await c.sleep(400);
+    await c.click("Pagar");
+    await c.path(/^\/abonos\/nuevo\?/);
+    await pay(c);
+    return `/clients/${c.client}`;
+  } },
+  { key: "promocion", name: "Promoción nueva", run: async (c) => {
+    await c.visit("/productos");
+    await c.visit("/productos/promociones");
+    await c.visit("/productos/promociones/nueva");
+    await fillPromotion(c);
+    return "/productos/promociones";
+  } },
+  { key: "apartado", name: "Venta en apartado", run: async (c) => {
+    await c.visit("/ventas/nueva");
+    await c.click("Agregar ZZ harina");
+    await c.until("carrito", TEXT("Ir a pago"));
+    await c.click("Ir a pago");
+    await c.click("Apartado");
+    await pick(c, "#apartado-retencion", "Retener el 10 %");
+    await c.sleep(500);
+    await c.click("Continuar");
+    await c.until("cliente", TEXT("Información del cliente"));
+    await c.type("input[placeholder^='Buscar']", "ZZ Pedro");
+    await c.click("ZZ Pedro");
+    await c.click("Finalizar");
+    await c.path(/^\/ventas\/apartado\/[0-9a-f-]{36}/);
+    return "/dashboard";
+  } },
+  // THE CUSTOMER'S OWN REGISTRATION: an order sent from the catalogue. Its confirmation takes the
+  // cart's place in the same entry, so there is nothing to close; this watches that it stays so.
+  { key: "pedido-cliente", name: "Pedido enviado por el cliente en el catálogo", run: async (c) => {
+    await c.open(`/c/${c.catalog}`);
+    await c.visit(`/c/${c.catalog}/${c.product}`);
+    await c.click("Agregar $");
+    await c.sleep(800);
+    await c.visit(`/c/${c.catalog}/carrito`);
+    await c.click("Completar orden");
+    await c.type("#orden_nombre", "ZZ Carmen");
+    await c.type("#orden_documento", "7654321");
+    await c.type("[role=dialog] input[type=tel]", "4121119999");
+    await c.click("Enviar pedido");
+    await c.until("confirmación", TEXT("quedó registrado"));
+    return null;
+  } },
+  { key: "excel", name: "Productos creados desde un Excel", run: async (c) => {
+    await c.visit("/productos");
+    await c.visit("/productos/importar-excel");
+    await c.upload("input[type=file]", "productos.csv", "nombre,precio,cantidad\nZZ arroz " + Date.now().toString(36) + ",2.5,10\nZZ pasta " + Date.now().toString(36) + ",1.8,5\n");
+    await c.path(/paso=columnas/);
+    await c.click("Continuar");
+    await c.path(/paso=productos/);
+    await c.click("Crear 2 productos");
+    await c.until("aviso", "!!document.querySelector('[role=alertdialog]')");
+    await c.click("Crear");
+    await c.click("Ver mi catálogo");
+    await c.path(/^\/productos$/);
+    return "/dashboard";
+  } },
+];
+export default FLOWS;
+
+// THE EDGES: what must keep working, and the doors into the history that are not «<» from a fresh
+// success screen. Each returns the list of [what, passed, detail].
+export async function edges(c) {
+  const out = [];
+  const back = async () => { await c.evaluate("history.back()", 0).catch(() => {}); await c.sleep(1800); };
+  const has = (t) => c.evaluate(TEXT(t));
+
+  // An OPEN flow still goes back one step at a time.
+  await c.open("/dashboard");
+  await c.visit("/ventas/nueva");
+  await c.click("Agregar ZZ harina");
+  await c.until("carrito", TEXT("Ir a pago"));
+  await c.click("Ir a pago");
+  await c.until("pago", TEXT("De contado"));
+  await back();
+  out.push(["a media venta, «<» vuelve del pago al carrito", (await has("Ir a pago")) && /nueva/.test(await c.where()), await c.where()]);
+  await back();
+  out.push(["y del carrito al producto", /nueva/.test(await c.where()) && !(await has("Ir a pago")), await c.where()]);
+  await back();
+  out.push(["y del producto a Inicio", (await c.where()) === "/dashboard", await c.where()]);
+
+  // Two sales in a row: the second one is a new flow, open until it ends.
+  await c.visit("/ventas/nueva");
+  await sell(c, { withClient: false });
+  const first = await c.where();
+  await c.visit("/ventas/nueva");
+  await c.click("Agregar ZZ harina");
+  await c.until("carrito", TEXT("Ir a pago"));
+  await back();
+  out.push(["una segunda venta también retrocede por pasos", /nueva/.test(await c.where()) && !(await has("Ir a pago")), await c.where()]);
+  await sell(c, { withClient: false });
+  const second = await c.where();
+  await back();
+  out.push(["terminada la segunda, «<» va al comprobante de la primera", (await c.where()) === first, await c.where()]);
+  await back();
+  out.push(["y de ahí a Inicio", (await c.where()) === "/dashboard", await c.where()]);
+
+  // A browser's forward button.
+  await c.evaluate("history.forward()"); await c.sleep(1800);
+  out.push(["adelante salta el registro cerrado y llega al comprobante", (await c.where()) === first, await c.where()]);
+  await c.evaluate("history.forward()"); await c.sleep(1800);
+  out.push(["y otra vez adelante, al segundo", (await c.where()) === second, await c.where()]);
+
+  // The success screen reloaded.
+  await c.reload();
+  await back();
+  out.push(["recargado el comprobante, «<» sigue sin reabrir la venta", (await c.where()) === first, await c.where()]);
+
+  // «CANCELAR» after a client created on the way: the client is saved, so its form stays closed.
+  await c.open("/dashboard");
+  await c.visit("/clients/nuevo");
+  await fillClient(c, "Continuar con venta");
+  await c.path(/^\/ventas\/nueva/);
+  await c.click("Agregar ZZ harina");
+  await c.until("carrito", TEXT("Ir a pago"));
+  await c.click("Ir a pago");
+  await c.until("pago", TEXT("De contado"));
+  await c.click("Cancelar");
+  await c.until("aviso", "!!document.querySelector('[role=alertdialog]')");
+  await c.click("Cancelar venta");
+  await c.sleep(2500);
+  out.push(["cancelada la venta de un cliente recién creado, sale a Inicio y no al cliente", (await c.where()) === "/dashboard", await c.where()]);
+
+  // The warning of «Mi negocio» about unsaved changes uses the history too, and still stops «<».
+  await c.visit("/profile");
+  await c.type("#business_name", "ZZ otro nombre");
+  await c.sleep(500);
+  await back();
+  out.push(["«Mi negocio» con cambios sin guardar sigue avisando antes de salir", (await c.where()) === "/profile" && (await c.evaluate("!!document.querySelector('[role=alertdialog],[role=dialog]')")), await c.where()]);
+
+  // The flow opened from scratch, as from a link: the history before it belongs to another page.
+  await c.open("/dashboard");
+  await c.open("/ventas/nueva");
+  await sell(c, { withClient: false });
+  await back(); await c.sleep(1500);
+  out.push(["abierta la venta desde un enlace, «<» sale a lo que había antes", (await c.where()) === "/dashboard", await c.where()]);
+  return out;
+}

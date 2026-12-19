@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { finishFlow } from "@/lib/navigation/finished-flows";
 import { toast } from "sonner";
 import { Percent } from "lucide-react";
 import {
@@ -305,6 +306,7 @@ export function ImportReviewStep({ catalogue, categories, rates, home, onBack }:
               type="button"
               className="h-10 w-full text-base font-semibold"
               onClick={() => {
+                finishFlow("sheet_import", "/productos");
                 router.push("/productos");
                 reset();
               }}
