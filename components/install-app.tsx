@@ -46,7 +46,7 @@ export function InstallAppDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   // Which door opened the steps, for the funnels.
-  entryPoint?: "banner" | "sidebar";
+  entryPoint?: "banner" | "sidebar" | "welcome";
 }) {
   // DO THE MANUAL STEPS GET READ? They are the only way to install on an iPhone. Filed
   // under the owner.

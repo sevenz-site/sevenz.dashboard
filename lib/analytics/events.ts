@@ -546,8 +546,20 @@ export type EventProps = {
     email_confirmation_required: boolean;
     used_login_calculator?: boolean;
     login_calculator_id?: string;
+    // Ties the steps of one attempt to its end (2026-12-20).
+    flow_id?: string;
   };
-  "Signup Rejected": { reason: string };
+  "Signup Rejected": { reason: string; flow_id?: string };
+  // Business question and its limits: app/api/signup-step-event/route.ts.
+  "Signup Step Completed": { step: 1 | 2 | 3; flow_id?: string };
+  // THE WELCOME CAROUSEL (2026-12-20), the first thing a new owner sees. BUSINESS QUESTION, for the
+  // owner's request of that day: «¿la ven entera o la pasan corriendo, y cuántos activan los avisos
+  // desde ahí?». If nearly nobody reaches the last screen, it is too long and screens go; if few
+  // turn the notices on there, that first screen is not explaining what they are for. Both filed
+  // under the owner. `Welcome Screen Viewed` comes from the browser: a floor. `Welcome Finished` is
+  // written on the server after saving: an exact count, once per owner.
+  "Welcome Screen Viewed": { screen: "notices" | "notebook" | "inventory" | "sales" | "reports"; step: number };
+  "Welcome Finished": { screens_total: number; notices: "granted" | "denied" | "not_answered" | "unavailable" };
   "Login Completed": { new_device?: boolean; second_factor?: boolean };
   // C1 of PL-22: the optional code by WhatsApp (email as fallback). `purpose` is which door
   // asked for it; `reason` is why a code was refused: `expired` growing means WhatsApp
@@ -675,7 +687,7 @@ export type EventProps = {
   // write: exact counts. `Push Prompt Answered` is a browser gesture: a floor.
   "Push Sent": { kind: string; push_group: "summaries" | "orders" | "stock"; devices: number; delivered: number; failed: number; gone: number };
   "Push Opened": { kind: string; push_group: string };
-  "Push Enabled": { source: "web" | "play"; entry_point: "prompt_modal" | "settings" | "auto" };
+  "Push Enabled": { source: "web" | "play"; entry_point: "prompt_modal" | "settings" | "auto" | "welcome" };
   "Push Disabled": { entry_point: "settings" };
   // The stock switch of one device (migration 291, owner's decision of 2026-12-22). Business
   // question in app/(app)/profile/push-actions.ts.
@@ -683,7 +695,7 @@ export type EventProps = {
   "Push Prompt Answered": { answer: "activate" | "not_now" | "understood"; permission: "granted" | "denied" | "default" | "not_asked" };
   "Install Banner Shown": { mode: "prompt" | "steps" };
   "Install Prompt Result": { outcome: "accepted" | "dismissed" };
-  "Install Steps Opened": { entry_point: "banner" | "sidebar" };
+  "Install Steps Opened": { entry_point: "banner" | "sidebar" | "welcome" };
   "App Installed": Record<string, never>;
   // install_source since 2026-11-20 (PL-48). Only "play" or "pwa": the event is sent only
   // when the app is installed, so "browser" never reaches it.

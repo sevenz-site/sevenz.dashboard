@@ -32,11 +32,14 @@ export function useFieldErrors(rules: FieldRules) {
     rulesRef.current = rules;
   });
 
-  const validate = useCallback((form: HTMLFormElement) => {
+  // `only` checks some of the fields: a form in steps (signup, 2026-12-20) validates the step on
+  // screen, and the red of a field nobody has seen yet would have nowhere to show.
+  const validate = useCallback((form: HTMLFormElement, only?: readonly string[]) => {
     const data = new FormData(form);
     const next: Record<string, string> = {};
     let firstInvalidName: string | null = null;
     for (const [name, rule] of Object.entries(rulesRef.current)) {
+      if (only && !only.includes(name)) continue;
       const message = rule(String(data.get(name) ?? ""), data);
       if (message) {
         next[name] = message;
@@ -46,7 +49,8 @@ export function useFieldErrors(rules: FieldRules) {
     setErrors(next);
     if (firstInvalidName) {
       const field = form.elements.namedItem(firstInvalidName);
-      if (field instanceof HTMLElement) field.focus();
+      // Radix's Select puts a hidden native <select> under this name: it cannot take the focus.
+      if (field instanceof HTMLElement && field.getAttribute("aria-hidden") !== "true") field.focus();
     }
     return firstInvalidName === null;
   }, []);

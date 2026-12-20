@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
@@ -18,13 +19,30 @@ export function AuthBackLink({
   href,
   label,
   external = false,
+  onBack,
+  action,
 }: {
   href: string;
   label: string;
   external?: boolean;
+  // INSIDE A FORM IN STEPS the arrow goes back one step instead of out (CLAUDE.md, «VOLVER
+  // REGRESA A DONDE SE ENTRÓ»): leaving from step 3 would lose everything typed.
+  onBack?: () => void;
+  // At the other end of the row: «Iniciar sesión» on the signup (owner's request of 2026-12-20).
+  action?: ReactNode;
 }) {
+  if (onBack) {
+    return (
+      <div className="mx-auto flex w-full max-w-sm items-center justify-between px-4 pt-4">
+        <Button type="button" variant="ghost" size="icon" onClick={onBack} aria-label={label} className="-ml-2">
+          <IconoVolver className="text-primary" />
+        </Button>
+        {action}
+      </div>
+    );
+  }
   return (
-    <div className="mx-auto w-full max-w-sm px-4 pt-4">
+    <div className="mx-auto flex w-full max-w-sm items-center justify-between px-4 pt-4">
       <Button variant="ghost" size="icon" asChild className="-ml-2">
         {external ? (
           <a href={href} aria-label={label}>
@@ -36,6 +54,7 @@ export function AuthBackLink({
           </Link>
         )}
       </Button>
+      {action}
     </div>
   );
 }

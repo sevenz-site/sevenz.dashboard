@@ -8,6 +8,7 @@ import Image from "next/image";
 import { AppSidebar } from "@/components/app-sidebar";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { TourProvider } from "@/components/dashboard/tour-provider";
+import { WelcomeGate } from "@/components/onboarding/welcome-carousel";
 import { NotificationsButton } from "@/components/dashboard/notifications-button";
 import { SidebarMenuTrigger } from "@/components/dashboard/sidebar-menu-trigger";
 import { UnreadNotificationsProvider } from "@/components/dashboard/unread-notifications-context";
@@ -85,6 +86,21 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ownerUsdEurDecimals(supabase, ctx.ownerId),
   ]);
 
+  // THE WELCOME CAROUSEL (2026-12-20), only for an owner whose balloon tour is still pending: it
+  // comes before the tour, so whoever finished the tour is past it, and no one else pays for this
+  // read. On its own and not in OWNER_SHELL_COLUMNS because an error here (the column of migration
+  // 290 not there yet) must mean «no carousel», never an app without its owner row.
+  let welcomePending = false;
+  if (owner && ctx.isOwner && !owner.onboarding_completed_at) {
+    const { data: welcome, error } = await supabase
+      .from("owners")
+      .select("welcome_completed_at")
+      .eq("id", ctx.ownerId)
+      .maybeSingle();
+    if (error) console.error("[layout] welcome_completed_at:", error.message);
+    else welcomePending = Boolean(welcome) && !welcome?.welcome_completed_at;
+  }
+
   return (
     <ZonaDelNegocioProvider country={owner?.country ?? null}>
     <MoneyDecimalsProvider value={usdEur}>
@@ -98,6 +114,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <SaleCatalogPrefetch ownerId={ctx.ownerId} enabled={can(ctx, "catalog.view")} />
       {/* MS-5: the till sound when a new-order push arrives with the app on screen. */}
       <PushCashSound />
+      {/* Outside the tour and the whole shell: until it ends, neither the balloons nor the menu
+          nor a dialog of Inicio exist to appear on top of it. */}
+      <WelcomeGate pending={welcomePending} country={owner?.country ?? null}>
       <TourProvider active={!owner?.onboarding_completed_at}>
         <UnsavedChangesProvider>
           <UnreadNotificationsProvider initialCount={unreadCount}>
@@ -168,6 +187,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </UnreadNotificationsProvider>
         </UnsavedChangesProvider>
       </TourProvider>
+      </WelcomeGate>
     </RevisionEnCursoProvider>
     </SearchFocusProvider>
     </SpreadsheetImportProvider>

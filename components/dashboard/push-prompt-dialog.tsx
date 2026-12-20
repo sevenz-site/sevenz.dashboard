@@ -57,7 +57,8 @@ import { useCuentaPausada } from "@/components/dashboard/cuenta-pausada";
 //   · when another dialog opens on this same visit (the WhatsApp opt-in, the summary notice)
 //     or during the first-run tour: two modals at once is a broken screen. It asks on the next
 //     opening instead.
-const ASKED_KEY = "sevenz:push-asked-this-session";
+// Exported: the welcome carousel asks on its first screen, and that counts as this opening's ask.
+export const ASKED_KEY = "sevenz:push-asked-this-session";
 
 type Mode = "ask" | "blocked";
 

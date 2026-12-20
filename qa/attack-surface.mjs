@@ -686,6 +686,7 @@ export const MANIFEST = {
     "app/admin/cuentas/security-actions.ts#accionVerificarCodigoAdmin": "cubierta: qa:segundo-factor, verify_login_code",
     "app/admin/cuentas/security-actions.ts#accionCambiarCorreo": "cubierta: qa:segundo-factor, admin_set_owner_email rechaza un correo ya usado y exige la verificación reciente",
     "app/(app)/actions.ts#completeOnboarding": "atacada",
+    "app/(app)/actions.ts#completeWelcome": "atacada",
     "app/(app)/actions.ts#getNotifications": "atacada",
     "app/(app)/actions.ts#getUnreadNotificationCount": "atacada",
     "app/(app)/actions.ts#logout": "atacada",
@@ -898,6 +899,8 @@ export const MANIFEST = {
     // same-origin only, capped per address; it can inflate a Mixpanel count, nothing else.
     "/api/public-usdt": "public",
     "/api/login-calculator-event": "public",
+    // signup-step-event (2026-12-20): 1, 2 or 3 in, 204 out whatever happens. Same guards.
+    "/api/signup-step-event": "public",
   },
 
   buckets: {

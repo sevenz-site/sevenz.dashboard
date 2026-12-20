@@ -84,7 +84,7 @@ export async function readPushSettings(endpoint: string | null): Promise<PushSet
 export async function subscribePush(
   device: PushDeviceInput,
   source: "web" | "play",
-  entryPoint: "prompt_modal" | "settings" | "auto",
+  entryPoint: "prompt_modal" | "settings" | "auto" | "welcome",
 ): Promise<{ error: string | null }> {
   const supabase = await createClient();
   const {

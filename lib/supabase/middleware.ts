@@ -98,6 +98,8 @@ export async function updateSession(request: NextRequest) {
     // That calculator's analytics (2026-12-09). Without this line the event answers 307
     // and is lost, silently. Guards itself: a code from a closed list in, 204 out.
     request.nextUrl.pathname === "/api/login-calculator-event" ||
+    // The steps of «Crea tu cuenta» (2026-12-20), with no session by definition. Same guard.
+    request.nextUrl.pathname === "/api/signup-step-event" ||
     // «No fui yo» (C2 of PL-22): the owner taps it on a phone with no session, and when the
     // thief is the one signed in, that is the session it ends. The page guards itself: a
     // one-use token in, three fixed sentences out, and nothing closes on a GET.

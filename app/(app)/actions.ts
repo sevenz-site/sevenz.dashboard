@@ -10,6 +10,7 @@ import { refreshStockAlerts } from "@/lib/stock-alerts";
 import { countUnreadNotifications } from "@/lib/notifications/unread-count";
 import type { LedgerCurrency, MovementCurrencyCode } from "@/lib/types";
 import { roundBs } from "@/lib/exchange-rate/format";
+import { WELCOME_TOTAL } from "@/lib/onboarding/welcome-screens";
 
 // ── WHERE THE SESSION ENDS: THIS DEVICE OR ALL OF THEM ──────────────────
 //
@@ -77,6 +78,46 @@ export async function completeOnboarding() {
     .from("owners")
     .update({ onboarding_completed_at: new Date().toISOString() })
     .eq("id", user.id);
+}
+
+// The welcome carousel is over (2026-12-20, migration 290). Saved on the server because the phone
+// forgets: without it the carousel would come back. Only the first time writes the date and the
+// event, so a second tab finishing it too counts once.
+//
+// The owner's own row by `user.id`: an employee has no `owners` row, so theirs matches nothing.
+export async function completeWelcome(params: {
+  screensTotal: number;
+  notices: "granted" | "denied" | "not_answered" | "unavailable";
+}): Promise<{ ok: boolean }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { ok: false };
+
+  const { data, error } = await supabase
+    .from("owners")
+    .update({ welcome_completed_at: new Date().toISOString() })
+    .eq("id", user.id)
+    .is("welcome_completed_at", null)
+    .select("id");
+  if (error) {
+    console.error("[completeWelcome]", error.message);
+    return { ok: false };
+  }
+  if (data?.length) {
+    const NOTICES = ["granted", "denied", "not_answered", "unavailable"] as const;
+    trackServer(
+      "Welcome Finished",
+      user.id,
+      {
+        screens_total: params?.screensTotal === WELCOME_TOTAL ? WELCOME_TOTAL : 0,
+        notices: NOTICES.find((n) => n === params?.notices) ?? "unavailable",
+      },
+      user.email,
+    );
+  }
+  return { ok: true };
 }
 
 export async function recordImportNotification(params: {

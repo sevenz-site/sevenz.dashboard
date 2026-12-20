@@ -567,6 +567,8 @@ try {
         ["productos/crear-con-ai/actions.ts#catalogueForReadings"]].map(([k]) => ({
       clave: P(k), fase: 2, ataques: [["un anónimo la llama", null, () => []]], control: [A.cookie, () => []],
     })),
+    // The welcome carousel (2026-12-20): it only ever writes the caller's own row, by session.
+    { clave: P("actions.ts#completeWelcome"), fase: 2, ataques: [["un anónimo la llama", null, () => [{ screensTotal: 5, notices: "denied" }]]], control: [A.cookie, () => [{ screensTotal: 5, notices: "denied" }]] },
     { clave: P("actions.ts#recordImportNotification"), fase: 2, ataques: [["un anónimo la llama", null, () => [{ fileName: "zz", status: "done", movementsCount: 1 }]]], control: [A.cookie, () => [{ fileName: "zz", status: "done", movementsCount: 1 }]] },
     { clave: P("profile/actions.ts#changePassword"), fase: 2, ataques: [["un anónimo la llama", null, () => [null, fd({ new_password: "zzZZ1234!x", confirm_password: "zzZZ1234!x" })]]], control: [A.cookie, () => [null, fd({ new_password: "zzZZ1234!x", confirm_password: "zzZZ1234!x" })]] },
     // CT-186 (v0.18.0): the layaway notices' switch. It takes no id, so the attack that exists is
