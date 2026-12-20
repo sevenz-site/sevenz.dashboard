@@ -230,7 +230,9 @@ try {
   const email = `zz-atras-${tag}@example.com`;
   const u = must(await admin.auth.admin.createUser({ email, email_confirm: true, user_metadata: { business_name: "ZZ QA atrás", first_name: "Rosa", last_name: "QA", country: "VE", whatsapp: "584140000001" } }), "createUser").user;
   owners.push(u.id);
-  must(await admin.from("owners").update({ country: "VE" }).eq("id", u.id), "owners");
+  // The welcome carousel (migration 290) covers the app on a new owner's first visit: this
+  // business has already seen it, or no flow could be walked.
+  must(await admin.from("owners").update({ country: "VE", welcome_completed_at: new Date().toISOString() }).eq("id", u.id), "owners");
   must(await admin.from("owner_exchange_settings").upsert({ owner_id: u.id, rate_mode: "BCV_AUTO" }, { onConflict: "owner_id" }), "tasa");
   const product = must(await admin.from("products").insert({ owner_id: u.id, name: "ZZ harina", base_currency: "USD", base_currency_retail: "USD", price_retail: 2, cost: 1, cost_currency: "USD", published_retail: true, published_wholesale: false, stock_opening: 500 }).select("id").single(), "producto").id;
   const client = must(await admin.from("clients").insert({ owner_id: u.id, name: "ZZ Pedro", document_id: "12345678", document_type: "V", whatsapp: "584121110000" }).select("id").single(), "cliente").id;
