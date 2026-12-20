@@ -19,8 +19,7 @@ import {
 //   1. Ese patron pinta el carrito vacio y lo corrige un instante despues.
 //      En un telefono se ve el parpadeo.
 //   2. `react-hooks/set-state-in-effect` lo RECHAZA, y con razon: llamar a
-//      setState dentro de un efecto encadena renders. Es la misma regla que
-//      hoy tiene en rojo a `components/public/feedback-banner.tsx`.
+//      setState dentro de un efecto encadena renders.
 //
 // `useSyncExternalStore` esta hecho exactamente para esto: lee de una fuente
 // que no es React —aqui `localStorage`— con una instantanea distinta para el

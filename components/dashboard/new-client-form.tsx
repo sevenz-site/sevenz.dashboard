@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { track } from "@/lib/mixpanel";
 import { newFlowId } from "@/lib/analytics/flow-client";
 import { useRouter } from "next/navigation";
+import { finishFlow } from "@/lib/navigation/finished-flows";
 import Link from "next/link";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { StickyActions } from "@/components/dashboard/sticky-actions";
@@ -33,6 +34,7 @@ import { registrarCliente, validarCliente } from "@/app/(app)/clients/nuevo/acti
 import { CONSENT_FIELD, CONSENT_SHOWN_FIELD, textoPermisoDeclarado } from "@/lib/whatsapp-opt-in";
 import { usePermisoDelNumero } from "@/hooks/use-permiso-del-numero";
 import { useGroupedAmount } from "@/hooks/use-grouped-amount";
+import { useStepHistory } from "@/hooks/use-step-history";
 import { moneyDecimals } from "@/lib/money/decimals";
 import { AvisoNumeroYaAcepta } from "@/components/dashboard/aviso-numero-ya-acepta";
 import type { LedgerCurrency, OwnerCountry } from "@/lib/types";
@@ -102,6 +104,12 @@ export function NewClientForm({
   const permiso = usePermisoDelNumero(whatsapp);
   const [error, setError] = useState<string | null>(null);
   const [enviando, startTransition] = useTransition();
+  // The phone's «<» on step 2 goes back to step 1 instead of leaving with everything typed (owner's
+  // «Sí, arréglalo», 2026-12-19). It does what the arrow of the screen does.
+  useStepHistory(paso, (to) => {
+    setError(null);
+    setPaso(to);
+  });
   // ── LA CÉDULA QUE YA ES DE ALGUIEN ───────────────────────────────
   //
   // DOS SALIDAS, y las dos hacen falta porque el choque significa dos cosas:
@@ -203,6 +211,7 @@ export function NewClientForm({
         }
         return;
       }
+      finishFlow("client");
       router.push(destino === "venta" ? `/ventas/nueva?cliente=${r.clientId}&desde=nuevo_cliente` : `/clients/${r.clientId}`);
     });
   }

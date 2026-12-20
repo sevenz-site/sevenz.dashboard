@@ -196,7 +196,21 @@ export type NewClientRejectionReason =
   | "invalid_debt"
   | "db_error";
 
-export type ProductSource = "wizard" | "quick_sheet";
+// `photo` and `excel` since 2026-12-19: the same form, opened from a line of «Crear desde foto (AI)»
+// or from a row of «Importar excel». Before that day both arrived as `wizard`.
+export type ProductSource = "wizard" | "quick_sheet" | "photo" | "excel";
+// Why a file of «Importar excel» was not read, or its products not saved.
+export type SheetFailReason =
+  | "too_large"
+  | "too_many_rows"
+  | "old_format"
+  | "pdf"
+  | "unsupported"
+  | "empty"
+  | "damaged"
+  | "paused_account"
+  | "invalid_rows"
+  | "db_error";
 // Where an EDIT came from. `sale_edit` is its own value (owner's decision of 2026-11-27,
 // «un valor propio "sale_edit"»): a catalogue product edited from inside a sale. It is not
 // `quick_sheet`, which is the sale's quick sheet reopening the product it has just created.
@@ -257,6 +271,9 @@ export type EventProps = {
     sale_id: string;
     client_id: string;
     charges_deleted: number;
+    // The abonos that went with it, since 2026-12-19: the count `Transaction Deleted` carries,
+    // now that a fiado born in a sale is deleted as a sale.
+    payments_deleted: number;
     from_order: boolean;
     restorable: boolean;
   };
@@ -451,7 +468,31 @@ export type EventProps = {
     source: ProductUpdateSource;
     product_id: string;
     fields_changed: string[];
-    photo_count: number;
+    // Absent from `photo` and `excel`: those only write the stock or the price.
+    photo_count?: number;
+  };
+  // One per photo. Its comment, with the question it answers, is in `app/api/extract-productos`.
+  "Product Photo Read": {
+    result: "read" | "failed";
+    document_kind?: "factura" | "nota_entrega" | "ticket" | "producto" | "otro";
+    lines_read?: number;
+    lines_to_review?: number;
+    lines_matched?: number;
+    currency_seen?: boolean;
+    already_added?: boolean;
+  };
+  // Its comment, with the question it answers, is above `createProductsFromSheet`.
+  "Product Excel Used": FlowContext & {
+    action: "file_read" | "file_rejected" | "products_saved" | "save_rejected";
+    reason?: SheetFailReason;
+    // Every row with data, titles included: from the file as it was read.
+    rows_in_file?: number;
+    // The rows that turned out to be products, once the columns were confirmed.
+    products_found?: number;
+    columns_corrected?: number;
+    products_created?: number;
+    products_refused?: number;
+    published?: boolean;
   };
   "Product Publication Changed": { product_id: string; published_retail: boolean; published_wholesale: boolean };
   "Product Deleted": { product_id: string };
@@ -659,7 +700,8 @@ export type EventProps = {
   // from someone with a session, usually the shopkeeper opening their own link. ──
   "Balance Link Opened": PublicContext;
   "Client Transaction Opened": PublicContext & { transaction_type?: string };
-  "Client Signup Link Tapped": PublicContext;
+  // Business question next to it, in `know-sevenz-banner.tsx`.
+  "Client Site Link Tapped": PublicContext;
   // BUSINESS QUESTION, the owner's of 2026-11-19: «¿los clientes calculan antes
   // de pagar?». If clients open it a lot and payments do not go up, the problem
   // was never the arithmetic. `prefilled` says which balance it opened with.
@@ -672,7 +714,6 @@ export type EventProps = {
   "Catalog Filtered": PublicContext & { filter?: string; results_count?: number };
   "Client Document Submitted": { client_id?: string; result: "success" | "rejected" | "rate_limited" };
   "Client WhatsApp Consent Answered": { client_id?: string; decision: "accept" | "revoke" };
-  "Client Feedback Answered": { client_id?: string; result: "success" | "rate_limited" };
   "Catalog Order Rejected": { reason: CatalogOrderRejectionReason };
 
   // ── Older events, with the loose shape they were written with. Each one

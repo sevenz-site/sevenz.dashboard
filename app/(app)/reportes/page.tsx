@@ -39,6 +39,7 @@ import {
 import { redirect } from "next/navigation";
 import { ALIAS_DE_SECCION, SECCIONES, type Seccion } from "@/lib/reports/secciones";
 import { cargarProveedores } from "@/lib/reports/proveedores";
+import { loadSupplierDetails } from "@/lib/reports/supplier-details";
 import { loadLowStockThreshold } from "@/lib/products/low-stock-threshold";
 import { ReportesProveedores } from "@/components/dashboard/reportes-proveedores";
 import { getOwnerRateContext } from "@/lib/exchange-rate/owner-rate";
@@ -361,6 +362,9 @@ export default async function ReportesPage({
   // condicional es una consulta por una pestaña que no la va a usar.
   const umbralDeStock =
     apartado === "proveedores" ? await loadLowStockThreshold(supabase, user!.id) : 0;
+  // «Datos del proveedor» for each sheet (migration 272), only on this tab.
+  const datosDeProveedores =
+    apartado === "proveedores" ? await loadSupplierDetails(supabase, user!.id) : {};
   const proveedores = proveedor
     ? (proveedoresTodos ?? []).filter((f) => f.clave === proveedor)
     : proveedoresTodos;
@@ -551,6 +555,7 @@ export default async function ReportesPage({
           periodoTexto={periodoTexto}
           tasas={tasas}
           umbral={umbralDeStock}
+          datos={datosDeProveedores}
         />
       ) : null}
     </div>

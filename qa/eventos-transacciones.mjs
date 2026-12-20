@@ -177,14 +177,15 @@ try {
 
   const aBorrar = await id(pFicha, "deleteMovement");
   const b15 = await llamarAccion(BASE, pFicha, aBorrar, cookie, [movimiento11, {}], '{"error":');
-  check("15. fiado con devolución: reason has_returns", b15.error && (await esperar("Transaction Delete Rejected", (p) => p.target === "movement" && p.reason === "has_returns")), JSON.stringify(b15));
+  check("15. fiado con devolución: reason has_returns", b15.error && (await esperar("Transaction Delete Rejected", // `target: "sale"` since 2026-12-19: a fiado born in a sale is deleted as its sale.
+  (p) => p.target === "sale" && p.reason === "has_returns")), JSON.stringify(b15));
 
   const c16 = await nuevoCliente(ve.id, "borrar");
   const v16 = await vender({ clientId: c16, lineas: [usd], pagos: [], credito: [plazo("USD")] });
   const m16 = v16.fiado[0].movementId;
   const b16 = await llamarAccion(BASE, pFicha, aBorrar, cookie, [m16, {}], '{"error":');
-  const e16 = await esperar("Transaction Deleted", (p) => p.movement_id === m16);
-  check("16. borrar un fiado: transaction_type fiado", b16.error === null && e16?.transaction_type === "fiado" && e16?.client_id === c16, JSON.stringify(e16));
+  const e16 = await esperar("Sale Deleted", (p) => p.sale_id === v16.saleId);
+  check("16. borrar un fiado de una venta: Sale Deleted con su fiado y sin abonos", b16.error === null && e16?.charges_deleted === 1 && e16?.payments_deleted === 0 && e16?.client_id === c16, JSON.stringify(e16));
 
   const aRestaurar = await id("/notificaciones", "restoreMovement");
   const r17 = await llamarAccion(BASE, "/notificaciones", aRestaurar, cookie, [m16], '{"error":');

@@ -64,7 +64,16 @@ export function DuplicateProductNameDialog({
           >
             Cambiar nombre
           </AlertDialogCancel>
-          <AlertDialogAction onClick={onCreateAnyway}>Crear igual</AlertDialogAction>
+          {/* Same as in `BelowCostDialog`: without `preventDefault`, Radix's own close also runs
+              `onCancel`, and the editor went back to step 1 while it saved. */}
+          <AlertDialogAction
+            onClick={(e) => {
+              e.preventDefault();
+              onCreateAnyway();
+            }}
+          >
+            Crear igual
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

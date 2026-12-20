@@ -88,7 +88,8 @@ const send = (method, params = {}) => new Promise((res, rej) => { const id = ++n
 
 // The phone by default. `AYUDA_W=1280 AYUDA_H=800` takes the web width, for the release
 // documents that have to show both (CLAUDE.md, «Todo ajuste se evalúa también en la resolución web»).
-const W = Number(process.env.AYUDA_W ?? 375), H = Number(process.env.AYUDA_H ?? 812), SCALE = 2;
+const W = Number(process.env.AYUDA_W ?? 375), SCALE = 2;
+let H = Number(process.env.AYUDA_H ?? 812);
 await send("Page.enable"); await send("Network.enable"); await send("Runtime.enable");
 // `AYUDA_DESKTOP=1` is a real desktop browser: Windows Chrome user agent, a mouse and no touch.
 // Without it every width, 1280 included, is an Android phone with a touchscreen, which is right
@@ -201,6 +202,8 @@ createServer(async (req, res) => {
     if (q.op === "go") out = await go(q.url, q.wait);
     else if (q.op === "eval") out = await evaluate(q.expr);
     else if (q.op === "shot") out = await shot(q);
+    // A taller window, for a sheet that has to be captured whole in one picture.
+    else if (q.op === "size") { H = q.h; out = await send("Emulation.setDeviceMetricsOverride", { width: W, height: H, deviceScaleFactor: DESKTOP ? 1 : SCALE, mobile: !DESKTOP && W < 768 }); }
     else if (q.op === "sleep") out = await sleep(q.ms);
     // C1 walk: forget every cookie, so the next sign-in is «a device Sevenz does not know».
     else if (q.op === "clear") { await send("Network.clearBrowserCookies"); out = "ok"; }

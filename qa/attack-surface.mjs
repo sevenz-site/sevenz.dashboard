@@ -179,6 +179,10 @@ export const MANIFEST = {
     applied_data_migrations: { via: "none" },
     bcv_exchange_rate_fetches: { via: "none", note: "public BCV rate; owners read it" },
     catalog_order_items: { via: "order" },
+    // 262 (PL-52): the foundations of employees, in production since v0.21.0 with no screen yet.
+    // Read-only for sessions; only the server writes.
+    business_job_titles: { via: "owner" },
+    business_members: { via: "owner" },
     catalog_orders: { via: "owner" },
     catalog_share_links: { via: "owner" },
     client_feedback: { via: "none" },
@@ -246,6 +250,11 @@ export const MANIFEST = {
     // 219 (CT-182): a product's barcodes; the owner reads and writes his own, and the policy
     // also checks that the product is his
     product_barcodes: { via: "owner" },
+    // 268 and 272 (CT-195, «Crear con AI»): the stock added from a photographed receipt, the
+    // receipt itself and what it says about the supplier. `qa:attack` plants a row of B's in each.
+    stock_receipts: { via: "owner" },
+    stock_entries: { via: "owner" },
+    supplier_records: { via: "owner" },
     sale_returns: { via: "owner" },
     // 183 (CT-162): inventory notices; the owner reads and marks read, only a definer writes
     stock_alerts: { via: "owner" },
@@ -474,6 +483,12 @@ export const MANIFEST = {
     mi_fin_de_prueba: "owner",
     mi_motivo_de_bloqueo: "owner",
     // 177: no longer callable by a stranger
+    // 262: who this session is for the business. Public on purpose: policies of role public call
+    // them, so anon must be able to run them (and gets null/false). They answer only about the caller.
+    current_owner_id: "public",
+    is_business_owner: "public",
+    member_can: "public",
+    my_session_context: "owner",
     owner_puede_escribir: "owner",
     record_movement_rejection: "owner",
     // 183: takes no argument, acts on auth.uid()'s products only
@@ -554,8 +569,6 @@ export const MANIFEST = {
     resolve_shared_client: "public",
     // the client leaves their ID number, by token
     submit_shared_document_id: "public",
-    // the client leaves feedback, by token
-    submit_shared_feedback: "public",
   },
 
   // Every server action, and how it is attacked:
@@ -658,6 +671,14 @@ export const MANIFEST = {
     "app/(app)/productos/actions.ts#productoPorCodigo": "atacada",
     "app/(app)/productos/actions.ts#codigosDelProducto": "atacada",
     "app/(app)/productos/actions.ts#createProduct": "atacada",
+    // «Importar excel» (2026-12-18). Both take ids from the browser: the new product's own id, sent
+    // with B's, and the product to update.
+    "app/(app)/productos/actions.ts#createProductsFromSheet": "atacada",
+    "app/(app)/productos/actions.ts#updateProductFromSheet": "atacada",
+    // «Crear con AI» (CT-195): adds to the stock of a product id from the browser. Needs 268.
+    "app/(app)/productos/crear-con-ai/actions.ts#addStockFromReading": "atacada",
+    // 2026-12-19: takes nothing from the browser, answers only the caller's own catalogue.
+    "app/(app)/productos/crear-con-ai/actions.ts#catalogueForReadings": "atacada",
     // 184: takes only a name and writes it for auth.uid(); no id of anyone's travels
     "app/(app)/devoluciones/actions.ts#registrarDevolucionDeContado": "cubierta: qa:devoluciones-contado, la función comprueba al dueño con sus propios derechos",
     "app/(app)/devoluciones/actions.ts#registrarDevolucion": "cubierta: qa:devoluciones, la función comprueba el dueño y rechaza fiados, líneas y clientes ajenos",
@@ -758,7 +779,6 @@ export const MANIFEST = {
     "app/s/[token]/actions.ts#acceptWhatsappConsent": "atacada",
     "app/s/[token]/actions.ts#revokeWhatsappConsent": "atacada",
     "app/s/[token]/actions.ts#submitDocumentId": "atacada",
-    "app/s/[token]/actions.ts#submitFeedback": "atacada",
     "app/s/[token]/actions.ts#uploadProfilePicture": "atacada",
     "app/signup/actions.ts#signup": "excluida: crea cuentas y manda correos reales a través de Supabase Auth",
     // 2026-12-08, HttpOnly cookie: the browser has no session, so the server signs each upload
@@ -781,6 +801,10 @@ export const MANIFEST = {
     "/api/cron/whatsapp-cartera-attention": "cron",
     "/api/cron/whatsapp-cartera-summary": "cron",
     "/api/extract": "session",
+    // «Crear con AI» and «Importar excel»: a photo and a file, read and answered. Neither takes an
+    // id; both compare with, or answer about, the session's own business only.
+    "/api/extract-productos": "session",
+    "/api/read-spreadsheet": "session",
     "/api/reportes/asistente": "session",
     "/api/reportes/catalogo": "session",
     // The day's and the month's close as a file (2026-11-17). Takes no id: it reads the session's

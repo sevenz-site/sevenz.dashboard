@@ -4,6 +4,7 @@ import { useUsdEurDecimals } from "@/components/money-decimals";
 import { moneyTolerance } from "@/lib/money/decimals";
 import { leerUnaVezAlEntrar } from "@/lib/suscripcion-de-almacenamiento";
 import { useRouter } from "next/navigation";
+import { finishFlow } from "@/lib/navigation/finished-flows";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { PagoCampos, type Registro } from "@/components/dashboard/pago-campos";
 import {
@@ -382,6 +383,7 @@ export function OrderCurrencyPaymentForm({
     // EL BORRADOR SE BORRA SOLO DESPUÉS DE QUE LA VENTA ATERRICE.
     borrarBorrador(pedidoId);
     // The first operation's success screen: a sale's summary, or the layaway's (frame 14).
+    finishFlow("order");
     router.push(resultado.destino);
     router.refresh();
   }

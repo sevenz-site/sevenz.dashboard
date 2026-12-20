@@ -2,7 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { isProductDetailRoute } from "@/lib/products/routes";
+import { isProductDetailRoute, isProductIntakeRoute } from "@/lib/products/routes";
 
 // Several screens get a contextual bar of their own — a "← back" row, or a
 // whole dark header — so this one would be a second bar competing for the
@@ -124,6 +124,9 @@ export function AppHeader({ children }: { children: React.ReactNode }) {
     // avisa: un `[^/]+` casaría también con `/productos/ordenes`.
     isProductDetailRoute(pathname) ||
     pathname === "/productos/nuevo" ||
+    // «Crear con AI» (2026-12-13) and «Importar excel» (2026-12-18): their own back row, written
+    // here BEFORE the screens.
+    isProductIntakeRoute(pathname) ||
     /^\/productos\/[^/]+\/editar$/.test(pathname);
 
   // Screens that do not need this bar on a phone, for either of two reasons:

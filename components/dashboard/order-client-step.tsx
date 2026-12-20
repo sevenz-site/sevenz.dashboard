@@ -6,6 +6,7 @@ import { useOrderPromo } from "@/components/dashboard/order-promo-context";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { finishFlow } from "@/lib/navigation/finished-flows";
 import { useState } from "react";
 import { HandHelping, UserRoundSearch } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -341,6 +342,7 @@ export function OrderClientStep({
     // diciendo «Registrar» y nada de lo que el tendero había tecleado.
     borrarBorrador(pedidoId);
     // The first operation's success screen: a sale's summary, or the layaway's (frame 14).
+    finishFlow("order");
     router.push(r.destino);
   }
 

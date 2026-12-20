@@ -49,3 +49,28 @@ export const PROMOTIONS_ROUTE = "/productos/promociones";
 export function isPromotionsRoute(pathname: string): boolean {
   return pathname === PROMOTIONS_ROUTE || pathname.startsWith(`${PROMOTIONS_ROUTE}/`);
 }
+
+// «CREAR CON AI» (2026-12-13): the photo upload and the list of what was read. It is a step of
+// creating a product, entered from «Crear producto», so it hides the bottom bar and the floating
+// «Registrar» like the product form does: the floating button would sit on the list's buttons.
+export const CREATE_WITH_AI_ROUTE = "/productos/crear-con-ai";
+// THE FLOW'S ONE NAME, for its title and every door to it. Owner's request of 2026-12-19: it was
+// «Crear desde factura» on one door and «Crear con AI» on the other and on the screen. The older
+// comments and the route keep «Crear con AI»: same flow.
+export const CREATE_WITH_AI_LABEL = "Crear desde foto (AI)";
+
+// «Editar producto» opened from a card of that list: it saves and goes back to the list, not to the
+// Catálogo (CLAUDE.md, «VOLVER REGRESA A DONDE SE ENTRÓ»).
+const EDIT_ORIGIN_AI = "ai";
+export const editFromAiHref = (productId: string) => `/productos/${productId}/editar?desde=${EDIT_ORIGIN_AI}`;
+export const isEditFromAi = (desde: unknown): boolean => desde === EDIT_ORIGIN_AI;
+
+// «IMPORTAR EXCEL» (2026-12-18): the third way to create products, from the same sheet. Its list
+// ends in a pinned «Crear N productos», so `app-main.tsx` also names it among the screens with a
+// button bar.
+export const IMPORT_SHEET_ROUTE = "/productos/importar-excel";
+
+// Both are full screens with their own back row: no app header, no bottom bar, no floating button.
+export function isProductIntakeRoute(pathname: string): boolean {
+  return pathname === CREATE_WITH_AI_ROUTE || pathname === IMPORT_SHEET_ROUTE;
+}
