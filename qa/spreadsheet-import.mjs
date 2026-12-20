@@ -8,6 +8,7 @@
 // Run: npm run qa:spreadsheet-import
 
 import { readFileSync } from "node:fs";
+import { deflateRawSync } from "node:zlib";
 import { readSpreadsheet, SheetError, MAX_SHEET_ROWS } from "../lib/products/spreadsheet-read.ts";
 import { columnCurrency, decimalStyle, existingIndex, priceWithMargin, readNumber, readRows, rowState, suggestMapping } from "../lib/products/spreadsheet-import.ts";
 
@@ -159,6 +160,92 @@ check("8f. demasiadas filas se rechaza, no se corta en silencio", fails(utf8(lar
 const antes = performance.now();
 csv(`Producto;Costo;Precio\n${Array.from({ length: MAX_SHEET_ROWS }, (_, i) => `Producto número ${i};1,5;2,5`).join("\n")}`);
 check("8g. 2.000 filas se leen en menos de 2 segundos", performance.now() - antes < 2000, performance.now() - antes);
+
+
+// ── 9. A file built to keep the server busy ─────────────────────────────
+// A .xlsx is a zip, so a file of under 1 KB can hold megabytes of XML. Until the v0.21.0 checklist
+// (2026-12-20) the reader found rows, cells and shared strings with lazy regexes, and XML that
+// opens a tag without closing it cost the square of its size: 200 KB took 2,9 s, and the cap is
+// 60 MB. These build such files in memory. The controls (9f to 9h) are what stops «fixing» it by
+// refusing everything.
+const xlsx = (parts) => {
+  const enc = new TextEncoder();
+  const local = [];
+  const central = [];
+  let at = 0;
+  for (const [name, text] of Object.entries(parts)) {
+    const n = enc.encode(name);
+    const packed = deflateRawSync(enc.encode(text));
+    const head = Buffer.alloc(30);
+    head.writeUInt32LE(0x04034b50, 0);
+    head.writeUInt16LE(8, 8);
+    head.writeUInt32LE(packed.length, 18);
+    head.writeUInt16LE(n.length, 26);
+    const dir = Buffer.alloc(46);
+    dir.writeUInt32LE(0x02014b50, 0);
+    dir.writeUInt16LE(8, 10);
+    dir.writeUInt32LE(packed.length, 20);
+    dir.writeUInt16LE(n.length, 28);
+    dir.writeUInt32LE(at, 42);
+    local.push(head, n, packed);
+    central.push(dir, n);
+    at += 30 + n.length + packed.length;
+  }
+  const dirBytes = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(Object.keys(parts).length, 10);
+  end.writeUInt32LE(dirBytes.length, 12);
+  end.writeUInt32LE(at, 16);
+  return new Uint8Array(Buffer.concat([...local, dirBytes, end]));
+};
+const workbookOf = (sheet, strings = "<sst></sst>") =>
+  xlsx({
+    "xl/workbook.xml": '<workbook><sheets><sheet name="Hoja" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    "xl/_rels/workbook.xml.rels": '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>',
+    "xl/sharedStrings.xml": strings,
+    "xl/worksheets/sheet1.xml": sheet,
+  });
+const timed = (file) => {
+  const t = performance.now();
+  const error = fails(file);
+  return { ms: performance.now() - t, error };
+};
+const KB200 = 200 * 1024;
+const openRows = timed(workbookOf(`<worksheet><sheetData>${"<row>".repeat(KB200 / 5)}</sheetData></worksheet>`));
+check("9a. 200 KB de filas sin cerrar se contestan en menos de 300 ms", openRows.ms < 300 && openRows.error !== null, openRows);
+const openCells = timed(workbookOf(`<worksheet><sheetData><row r="1">${"<c>".repeat(KB200 / 3)}</row></sheetData></worksheet>`));
+check("9b. 200 KB de celdas sin cerrar, igual", openCells.ms < 300 && openCells.error !== null, openCells);
+const openStrings = timed(workbookOf('<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>', `<sst>${"<si>".repeat(KB200 / 4)}</sst>`));
+check("9c. 200 KB de textos compartidos sin cerrar, igual", openStrings.ms < 300, openStrings);
+const brokenTag = timed(workbookOf(`<worksheet><sheetData>${"<row ".repeat(KB200 / 5)}</sheetData></worksheet>`));
+check("9d. una etiqueta que abre otra por dentro es un archivo dañado, y rápido", brokenTag.ms < 300 && brokenTag.error?.includes("dañado"), brokenTag);
+const longText = "x".repeat(20_000);
+const manyCells = Array.from({ length: 1500 }, (_, i) => `<row r="${i + 1}"><c r="A${i + 1}" t="s"><v>0</v></c></row>`).join("");
+const inflated = timed(workbookOf(`<worksheet><sheetData>${manyCells}</sheetData></worksheet>`, `<sst><si><t>${longText}</t></si></sst>`));
+check("9e. miles de celdas apuntando a un mismo texto largo no inflan la respuesta", inflated.error?.includes("demasiado grande"), inflated);
+{
+  const rows = readSpreadsheet(
+    workbookOf(
+      '<x:worksheet><x:sheetData><x:row r="1"><x:c r="A1" t="s"><x:v>0</x:v></x:c><x:c r="B1" t="inlineStr"><x:is><x:t>Precio</x:t></x:is></x:c></x:row>' +
+        '<x:row r="2"/><x:row r="3"><x:c r="A3" t="s"><x:v>1</x:v></x:c><x:c r="B3"><x:v>1.5</x:v></x:c><x:c r="C3" s="1"/></x:row></x:sheetData></x:worksheet>',
+      "<sst><si><t>Nombre</t></si><si><r><t>Arroz </t></r><rPh><t>guía</t></rPh><r><t>blanco</t></r></si><si/></sst>",
+    ),
+    "x.xlsx",
+  )[0];
+  check("9f. control: un libro con prefijo, fila vacía, texto en línea y guía fonética se lee igual", rows.rows.length === 2 && rows.rows[0].map((c) => c.value).join() === "Nombre,Precio" && rows.rows[1][0].value === "Arroz blanco" && rows.rows[1][1].value === 1.5, rows.rows);
+  check("9g. control: el número de fila sigue siendo el de Excel", rows.lines.join() === "1,3", rows.lines);
+}
+const blankRows = '<row><c s="1"/></row>'.repeat(300_000);
+const sparse = readSpreadsheet(workbookOf(`<worksheet><sheetData><row r="1"><c t="inlineStr"><is><t>Pan</t></is></c></row>${blankRows}<row><c t="inlineStr"><is><t>Queso</t></is></c></row></sheetData></worksheet>`), "x.xlsx")[0];
+check("9i. control: 300.000 filas vacías con formato no cuentan, y la fila de después conserva su número", sparse.rows.length === 2 && sparse.lines.join() === "1,300002", sparse.lines);
+const tooMany = timed(workbookOf(`<worksheet><sheetData>${"<row><c><v>1</v></c></row>".repeat(MAX_SHEET_ROWS + 500)}</sheetData></worksheet>`));
+check("9j. un Excel con filas de más se rechaza diciendo cuántas tiene", tooMany.error?.includes("2.500 filas"), tooMany);
+const millions = timed(workbookOf(`<worksheet><sheetData>${"<row><c><v>1</v></c></row>".repeat(400_000)}</sheetData></worksheet>`));
+check("9k. 400.000 filas (25 KB de archivo) se rechazan en menos de 1 segundo", millions.ms < 1000 && millions.error?.includes("Divídelo"), millions);
+const full = Array.from({ length: MAX_SHEET_ROWS }, (_, i) => `<row r="${i + 1}"><c r="A${i + 1}" t="inlineStr"><is><t>Producto número ${i} &amp; compañía</t></is></c><c r="B${i + 1}"><v>${i}.5</v></c></row>`).join("");
+const fullRead = timed(workbookOf(`<worksheet><sheetData>${full}</sheetData></worksheet>`));
+check("9h. control: un libro lleno (2.000 filas) se lee, y en menos de 2 segundos", fullRead.error === null && fullRead.ms < 2000, fullRead);
 
 const mal = filas.filter((f) => !f.pasa).length;
 console.log(`\n${filas.length - mal}/${filas.length}`);

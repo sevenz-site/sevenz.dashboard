@@ -213,6 +213,8 @@ async function backToTheStart(presses) {
 
 // EVERY KIND OF FLOW CLOSES ITS SCREENS SOMEWHERE. A kind with no call is a flow that reopens, and
 // no walk here would notice if nobody wrote its walk.
+// EIGHT ON THIS BRANCH: `member` («Equipo y permisos», PL-52) is the ninth and stays out of v0.21.0.
+// On `dev` this line says 9, and that is the one to keep when `main` goes back into `dev`.
 {
   const kinds = [...readFileSync("lib/navigation/finished-flows.ts", "utf8").split("FLOW_ROUTES: Record")[1].split("};")[0].matchAll(/^ {2}(\w+): \//gm)].map((m) => m[1]);
   const code = readdirSync("components", { recursive: true, withFileTypes: true })
@@ -220,7 +222,7 @@ async function backToTheStart(presses) {
     .map((d) => readFileSync(join(d.parentPath, d.name), "utf8"))
     .join("\n");
   const missing = kinds.filter((k) => !code.includes(`finishFlow("${k}"`));
-  check("cada tipo de registro cierra sus pantallas al guardar", kinds.length >= 9 && missing.length === 0, missing.length ? `falta: ${missing.join(", ")}` : kinds.join(", "));
+  check("cada tipo de registro cierra sus pantallas al guardar", kinds.length >= 8 && missing.length === 0, missing.length ? `falta: ${missing.join(", ")}` : kinds.join(", "));
 }
 
 const tag = Date.now().toString(36);

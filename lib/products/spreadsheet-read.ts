@@ -28,6 +28,8 @@ export const MAX_SHEET_FILE_BYTES = 4 * 1024 * 1024;
 export const MAX_SHEET_ROWS = 2000;
 const MAX_COLUMNS = 60;
 const MAX_INFLATED_BYTES = 60 * 1024 * 1024;
+// A full list (2.000 rows of 60 columns) with 130 characters in every cell.
+const MAX_SHEET_TEXT = 16 * 1024 * 1024;
 
 // A message the owner can act on. Anything else thrown here is a bug or a damaged file.
 // `reason` is for the event only («Product Excel Used»); the owner reads the message.
@@ -38,6 +40,9 @@ export class SheetError extends Error {
     this.reason = reason;
   }
 }
+
+const tooManyRows = (rows: number) =>
+  `El archivo tiene ${rows.toLocaleString("es-VE")} filas y el máximo es ${MAX_SHEET_ROWS.toLocaleString("es-VE")}. Divídelo en varios archivos.`;
 
 const SAVE_AS_XLSX = "Ábrelo en Excel y usa «Guardar como» con el tipo «Libro de Excel (.xlsx)», o «CSV».";
 
@@ -63,7 +68,7 @@ export function readSpreadsheet(bytes: Uint8Array, fileName: string): SheetData[
   if (tooLong) {
     // REFUSED, NOT CUT: importing the first 2.000 in silence would leave him believing the whole
     // list is in his catalogue.
-    throw new SheetError(`El archivo tiene ${tooLong.rows.length.toLocaleString("es-VE")} filas y el máximo es ${MAX_SHEET_ROWS.toLocaleString("es-VE")}. Divídelo en varios archivos.`, "too_many_rows");
+    throw new SheetError(tooManyRows(tooLong.rows.length), "too_many_rows");
   }
   return withData;
 }
@@ -172,6 +177,7 @@ function readCsv(raw: string): SheetCell[][] {
 // ── XLSX ──────────────────────────────────────────────────────────────
 
 const DAMAGED = `No pudimos abrir el archivo: está dañado o no es un Excel. ${SAVE_AS_XLSX}`;
+const TOO_BIG = "El archivo es demasiado grande para leerlo. Divídelo en varios archivos.";
 
 // The zip's own index, at its end: name → where its bytes are. Only what a .xlsx uses (stored or
 // deflated entries, no zip64, no encryption).
@@ -213,7 +219,7 @@ function zipReader(bytes: Uint8Array): (name: string) => string | null {
       else throw new Error(`method ${e.method}`);
     } catch (error) {
       if ((error as { code?: string }).code === "ERR_BUFFER_TOO_LARGE" || budget <= 0) {
-        throw new SheetError("El archivo es demasiado grande para leerlo. Divídelo en varios archivos.", "too_large");
+        throw new SheetError(TOO_BIG, "too_large");
       }
       throw new SheetError(DAMAGED, "damaged");
     }
@@ -239,10 +245,63 @@ const attr = (tag: string, name: string): string | null => {
   return m ? unescapeXml(m[1]) : null;
 };
 
+// THE XML IS NEVER SCANNED TWICE FROM THE SAME PLACE (v0.21.0 checklist, 2026-12-20).
+//
+// Until that day the rows, the cells and the shared strings were found with lazy regexes
+// (`<row>[\s\S]*?</row>`). On a file whose XML opens a tag and never closes it, such a regex runs
+// to the end of the text from EVERY opening tag. Measured that day with «<row>» repeated: 50 KB
+// took 0,1 s, 100 KB 0,9 s, 200 KB 2,9 s, and the cap is 60 MB of XML, which fits in a file under
+// 1 KB. One request would have held a server instance until the platform killed it.
+//
+// Two pieces close it, and both are needed:
+//   · `plainTags` refuses XML with a «<» inside a tag, so every `[^>]*` below stops at the end of
+//     its own tag. Real writers never produce that: text carries «&lt;».
+//   · `elements` finds each `<name>…</name>` with indexOf, and an opening tag with no closing one
+//     ends the walk: nothing after it can close either.
+function plainTags(xml: string | null): string | null {
+  if (!xml) return xml;
+  for (let at = xml.indexOf("<"); at >= 0; ) {
+    const close = xml.indexOf(">", at + 1);
+    const next = xml.indexOf("<", at + 1);
+    if (close < 0 || (next >= 0 && next < close)) throw new SheetError(DAMAGED, "damaged");
+    at = next;
+  }
+  return xml;
+}
+
+// Every `<name …>…</name>` or `<name …/>` of `xml`, in order. `inner` is null for the second form.
+function* elements(xml: string, name: string): Generator<{ attrs: string; inner: string | null; start: number; end: number }> {
+  const open = new RegExp(`<((?:\\w+:)?${name})(?=[\\s/>])`, "g");
+  for (let m = open.exec(xml); m; m = open.exec(xml)) {
+    const tagEnd = xml.indexOf(">", open.lastIndex);
+    if (tagEnd < 0) return;
+    if (xml[tagEnd - 1] === "/") {
+      yield { attrs: xml.slice(open.lastIndex, tagEnd - 1), inner: null, start: m.index, end: tagEnd + 1 };
+      open.lastIndex = tagEnd + 1;
+      continue;
+    }
+    const closing = `</${m[1]}>`;
+    const at = xml.indexOf(closing, tagEnd + 1);
+    if (at < 0) return;
+    yield { attrs: xml.slice(open.lastIndex, tagEnd), inner: xml.slice(tagEnd + 1, at), start: m.index, end: at + closing.length };
+    open.lastIndex = at + closing.length;
+  }
+}
+
 // All the text inside a <si> or <is>, without the phonetic guide Japanese files carry.
 const textOf = (xml: string): string => {
+  let kept = xml;
+  if (xml.includes("rPh")) {
+    kept = "";
+    let at = 0;
+    for (const e of elements(xml, "rPh")) {
+      kept += xml.slice(at, e.start);
+      at = e.end;
+    }
+    kept += xml.slice(at);
+  }
   let out = "";
-  for (const m of xml.replace(/<(?:\w+:)?rPh[\s\S]*?<\/(?:\w+:)?rPh>/g, "").matchAll(/<(?:\w+:)?t(?:\s[^>]*)?>([^<]*)<\/(?:\w+:)?t>/g)) out += m[1];
+  for (const m of kept.matchAll(/<(?:\w+:)?t(?:\s[^>]*)?>([^<]*)<\/(?:\w+:)?t>/g)) out += m[1];
   return unescapeXml(out);
 };
 
@@ -259,7 +318,7 @@ function currenciesOfStyles(xml: string | null): (SheetCurrency | undefined)[] {
   if (!xml) return [];
   const custom = new Map<string, string>();
   for (const m of xml.matchAll(/<(?:\w+:)?numFmt\s([^>]*)>/g)) custom.set(attr(m[1], "numFmtId") ?? "", attr(m[1], "formatCode") ?? "");
-  const block = /<(?:\w+:)?cellXfs[\s>][\s\S]*?<\/(?:\w+:)?cellXfs>/.exec(xml)?.[0] ?? "";
+  const block = elements(xml, "cellXfs").next().value?.inner ?? "";
   // `[$-409]` is only a language, with no symbol: removed so its «$» is not read as dollars.
   return [...block.matchAll(/<(?:\w+:)?xf\s([^>]*)>/g)].map((m) => {
     const code = custom.get(attr(m[1], "numFmtId") ?? "");
@@ -279,7 +338,8 @@ function columnOf(ref: string): number {
 }
 
 function readXlsx(bytes: Uint8Array): SheetData[] {
-  const read = zipReader(bytes);
+  const unzip = zipReader(bytes);
+  const read = (name: string) => plainTags(unzip(name));
   const workbook = read("xl/workbook.xml");
   if (!workbook) {
     throw new SheetError(`No podemos leer este tipo de archivo. ${SAVE_AS_XLSX}`, "unsupported");
@@ -290,7 +350,7 @@ function readXlsx(bytes: Uint8Array): SheetData[] {
     targets.set(attr(m[1], "Id") ?? "", target.startsWith("/") ? target.slice(1) : `xl/${target.replace(/^\.\//, "")}`);
   }
   const shared: string[] = [];
-  for (const m of (read("xl/sharedStrings.xml") ?? "").matchAll(/<(?:\w+:)?si(?:\s[^>]*)?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?si>)/g)) shared.push(textOf(m[1] ?? ""));
+  for (const si of elements(read("xl/sharedStrings.xml") ?? "", "si")) shared.push(textOf(si.inner ?? ""));
   const styles = currenciesOfStyles(read("xl/styles.xml"));
 
   const sheets: SheetData[] = [];
@@ -308,33 +368,48 @@ function readXlsx(bytes: Uint8Array): SheetData[] {
 function rowsOf(xml: string, shared: string[], styles: (SheetCurrency | undefined)[]): Pick<SheetData, "rows" | "lines"> {
   const rows: SheetCell[][] = [];
   const lines: number[] = [];
-  // `[^/>]` before the `>`: an empty row is written `<row r="3"/>`, and read as an opening tag it
-  // would swallow the next one.
-  for (const rowMatch of xml.matchAll(/<(?:\w+:)?row((?:\s(?:[^>]*[^/>])?)?)>([\s\S]*?)<\/(?:\w+:)?row>/g)) {
+  // The text this sheet sends back, counted cell by cell: thousands of cells can point at ONE long
+  // shared string, and the answer would weigh what the file never did.
+  let text = 0;
+  // ONLY ROWS WITH SOMETHING IN THEM ARE KEPT, and past the limit they are counted, not kept. A
+  // sheet can carry two million rows in 137 KB of file: kept whole, as they were until the v0.21.0
+  // checklist (2026-12-20), reading it took 950 MB of memory before `readSpreadsheet` refused it.
+  let line = 0;
+  let withData = 0;
+  for (const rowTag of elements(xml, "row")) {
+    // An empty row is written `<row r="3"/>`: it holds no cells and is not a row of the list.
+    if (rowTag.inner === null) continue;
+    line = Number(attr(rowTag.attrs, "r")) || line + 1;
     const row: SheetCell[] = [];
     let next = 0;
-    for (const c of rowMatch[2].matchAll(/<(?:\w+:)?c((?:\s[^>]*?)?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g)) {
-      const ref = attr(c[1], "r");
+    for (const c of elements(rowTag.inner, "c")) {
+      const ref = attr(c.attrs, "r");
       const at = ref ? columnOf(ref) : next;
       next = at + 1;
       if (at < 0 || at >= MAX_COLUMNS) continue;
-      const type = attr(c[1], "t") ?? "n";
-      const raw = /<(?:\w+:)?v(?:\s[^>]*)?>([^<]*)<\/(?:\w+:)?v>/.exec(c[2] ?? "")?.[1];
+      const type = attr(c.attrs, "t") ?? "n";
+      const raw = /<(?:\w+:)?v(?:\s[^>]*)?>([^<]*)<\/(?:\w+:)?v>/.exec(c.inner ?? "")?.[1];
       let value: string | number | null = null;
       if (type === "s") value = shared[Number(raw)] ?? null;
-      else if (type === "inlineStr") value = textOf(c[2] ?? "");
+      else if (type === "inlineStr") value = textOf(c.inner ?? "");
       // `#REF!`, `#N/A`: the cell holds no value. Empty, never the error's text as a name.
       else if (type === "e") value = null;
       else if (type === "str" || type === "d") value = raw == null ? null : unescapeXml(raw);
       else if (type === "b") value = raw === "1" ? "Sí" : "No";
       else if (raw != null && raw.trim() !== "" && Number.isFinite(Number(raw))) value = Number(raw);
       if (typeof value === "string") value = value.trim() === "" ? null : value.trim();
+      if (typeof value === "string" && (text += value.length) > MAX_SHEET_TEXT) throw new SheetError(TOO_BIG, "too_large");
       while (row.length < at) row.push({ value: null });
-      const currency = typeof value === "number" ? styles[Number(attr(c[1], "s") ?? -1)] : undefined;
+      const currency = typeof value === "number" ? styles[Number(attr(c.attrs, "s") ?? -1)] : undefined;
       row[at] = currency ? { value, currency } : { value };
     }
+    if (!row.some((c) => !isBlank(c))) continue;
+    // Far past any real list: the count in the message below would not be worth the seconds.
+    if (++withData > MAX_SHEET_ROWS * 50) throw new SheetError(TOO_BIG, "too_many_rows");
+    if (withData > MAX_SHEET_ROWS + 20) continue;
     rows.push(row);
-    lines.push(Number(attr(rowMatch[1], "r")) || (lines.at(-1) ?? 0) + 1);
+    lines.push(line);
   }
+  if (withData > MAX_SHEET_ROWS + 20) throw new SheetError(tooManyRows(withData), "too_many_rows");
   return { rows, lines };
 }
