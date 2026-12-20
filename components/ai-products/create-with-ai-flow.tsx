@@ -385,6 +385,15 @@ function ReceiptBlock({
           Ya sumaste inventario de esta factura el {formatCalendarDate(r.alreadyAddedAt)}. Si vuelves a sumar, se contará dos veces.
         </p>
       ) : null}
+      {/* CT-197: every invoice read is kept, so he is told where, and told when its photo is not. */}
+      {r.invoice === "saved" ? (
+        <p className="text-sm text-muted-foreground">Guardamos esta factura, con su foto, en «Proveedores».</p>
+      ) : r.invoice === "failed" ? (
+        <p className="flex items-start gap-1.5 text-sm text-destructive">
+          <CircleAlert className="mt-0.5 size-4 shrink-0" />
+          No pudimos guardar la foto de esta factura. Súbela otra vez para tenerla en «Proveedores».
+        </p>
+      ) : null}
       {reading.observaciones.map((o) => (
         <p key={o} className="flex items-start gap-1.5 text-sm text-amber-700 dark:text-amber-400">
           <TriangleAlert className="mt-0.5 size-4 shrink-0" />

@@ -4,7 +4,7 @@ import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Home, ChartColumn, Users, ShieldAlert, Package, Trash2, Upload, Building2, LogOut, Loader2, CircleHelp, Smartphone } from "lucide-react";
+import { Home, ChartColumn, Users, ShieldAlert, Package, Trash2, Truck, Upload, Building2, LogOut, Loader2, CircleHelp, Smartphone } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -52,6 +52,9 @@ const NAV_ITEMS = [
   // día a día, no una ocasional. El `gapBefore` de Papelera marca esa frontera
   // y sigue marcándola igual.
   { href: "/productos", label: "Catálogo", icon: Package, dataTour: undefined },
+  // Owner's answer of 2026-12-20, asked whether the invoices (CT-197) lived in Reportes or here:
+  // «Ambas, crear nueva sección de proveedores». So two doors, on purpose, like Catálogo's.
+  { href: "/proveedores", label: "Proveedores", icon: Truck, dataTour: undefined },
   // Directly below Malas pagas: the two screens answer the same question at
   // different strengths, and an owner looking for a client they can no longer
   // find will try both in order.
