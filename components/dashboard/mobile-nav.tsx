@@ -13,6 +13,7 @@ import { RegisterSheet } from "@/components/dashboard/register-sheet";
 import { CreateProductSheet } from "@/components/dashboard/create-product-sheet";
 import { cn } from "@/lib/utils";
 import { isCatalogBrandingRoute, isProductIntakeRoute, isProductDetailRoute, isPromotionsRoute } from "@/lib/products/routes";
+import { isSupplierInvoiceRoute } from "@/lib/suppliers/routes";
 import { useGuardiaDeCuentaPausada } from "@/components/dashboard/cuenta-pausada";
 import { useSearchFocus } from "@/components/dashboard/search-focus-context";
 import { useKeyboardOpen } from "@/hooks/use-keyboard-open";
@@ -331,6 +332,7 @@ function MobileNavBar({ onRegistrar, onCrearProducto }: { onRegistrar: () => voi
     isCatalogBrandingRoute(pathname) ||
     // Promociones (CT-184), since 2026-11-27: full screens with their buttons pinned at the bottom.
     isPromotionsRoute(pathname) ||
+    isSupplierInvoiceRoute(pathname) ||
     // A layaway's detail and its abono receipt (CT-186, stage 4, 2026-12-04): the frames draw
     // neither, and at 375px the floating «Registrar» and the scan button sat on top of the «Pagos»
     // cards. Must match `enAsistenteDeVenta` in app-main.tsx.

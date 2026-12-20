@@ -157,6 +157,8 @@
     "qa:salud-diaria": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/salud-diaria.mjs",
     "qa:destinos-plantillas": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/destinos-plantillas.mjs",
     "qa:aviso-tasa": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/aviso-tasa.mjs",
+    "qa:supplier-invoices": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/supplier-invoices.mjs",
+    "qa:supplier-invoices-db": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/supplier-invoices-db.mjs",
     "qa:ai-reading": "node --experimental-strip-types --no-warnings qa/ai-reading.mjs",
     "qa:spreadsheet-import": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/spreadsheet-import.mjs",
     "qa:costo-congelado": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/costo-congelado.mjs",

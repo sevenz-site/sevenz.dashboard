@@ -44,6 +44,7 @@ export function AppHeader({ children }: { children: React.ReactNode }) {
     pathname.startsWith("/clients/") ||
     pathname.startsWith("/malas-pagas") ||
     pathname.startsWith("/papelera") ||
+    pathname.startsWith("/proveedores") ||
     // Catálogo, desde el 2026-10-10. Se añadió tarde: la pantalla salió el día
     // anterior con `ScreenHeader` y SIN tocar esta lista, así que pintaba las
     // dos barras — exactamente lo que el comentario de abajo cuenta que le

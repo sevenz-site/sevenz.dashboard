@@ -1,0 +1,73 @@
+// NO DATABASE, NO MODEL. The rules of a supplier's invoice (CT-197): what is kept of a reading, how
+// two photos of one invoice become one, and what a correction may write.
+//
+// WHY A SUITE: none of these fails out loud. A second page that overwrites a correction, or a «no»
+// where the paper says nothing, is found the day he claims a warranty.
+//
+// Run: npm run qa:supplier-invoices
+
+import { normalizeReading, productReadingPrompt, supplierRecordOf } from "../lib/products/ai-reading.ts";
+import { ALL_FIELDS, documentKeyOf, invoiceTitle, mergeInvoice, readCorrection, supplierKeyOrNull } from "../lib/suppliers/invoice.ts";
+import { invoiceBack, supplierHref, isSupplierInvoiceRoute } from "../lib/suppliers/routes.ts";
+import { parseMoneyInput } from "../lib/products/price.ts";
+
+const filas = [];
+function check(nombre, pasa, detalle) {
+  filas.push(pasa);
+  console.log(`${pasa ? "PASS" : "FAIL"}  ${nombre}${detalle !== undefined && !pasa ? `  — ${JSON.stringify(detalle)}` : ""}`);
+}
+let n = 0;
+const ids = () => `l${++n}`;
+const leer = (x) => supplierRecordOf(normalizeReading(x, ids));
+
+const nevera = {
+  tipo: "factura",
+  comprobante: { numero: "00123", fecha: "2026-03-14", moneda: "USD", total: 522 },
+  proveedor: { nombre: "Distribuidora Andina, C.A.", telefono: "0414-1234567" },
+  compra: {
+    cajero: "Luis", metodo_de_pago: "Tarjeta 4111 1111 1111 1234", comprador: "Marta Pérez", identificacion_comprador: "V-12345678",
+    factura_fiscal: true, iva: "con_iva", monto_iva: 72, subtotal: 500, descuentos: "10% por pago de contado", monto_descuento: 50,
+    garantia: "6 días", plazo_devoluciones: "15 días", politicas: ["No se realiza devolución de dinero", "Los productos refrigerados no tienen cambios"],
+  },
+  productos: [{ nombre: "Nevera 12 pies", texto_crudo: "NEVERA 12P", cantidad: 1, costo_unitario: 500, costo_total: 500, confianza: "alta" }],
+};
+const f = leer(nevera);
+check("1a. los 13 datos que pidió el dueño van a su columna", f.cashier === "Luis" && f.buyer_name === "Marta Pérez" && f.buyer_tax_id === "V-12345678" && f.is_fiscal === true && f.tax_treatment === "taxed" && f.tax_amount === 72 && f.document_subtotal === 500 && f.discounts === "10% por pago de contado" && f.discount_amount === 50 && f.warranty === "6 días" && f.return_deadline === "15 días" && f.document_total === 522, f);
+check("1b. cada política en su línea", f.policies === "No se realiza devolución de dinero\nLos productos refrigerados no tienen cambios", f.policies);
+check("1c. de una tarjeta solo quedan los 4 últimos", f.payment_method === "Tarjeta •••• 1234", f.payment_method);
+check("1d. un teléfono de pago móvil no se tapa", leer({ ...nevera, compra: { metodo_de_pago: "Pago móvil 0414-1234567" } }).payment_method === "Pago móvil 0414-1234567");
+check("1e. guarda los productos como están en el papel", f.lines.length === 1 && f.lines[0].raw === "NEVERA 12P" && f.lines[0].total === 500);
+
+const callada = leer({ tipo: "ticket", comprobante: { total: 10 }, proveedor: {}, productos: [] });
+check("2a. lo que el papel no dice queda vacío, nunca «no» ni cero", callada.is_fiscal === null && callada.tax_treatment === null && callada.tax_amount === null && callada.warranty === null && callada.policies === null, callada);
+check("2b. un ticket sin proveedor también se guarda, sin clave", callada.supplier_key === null && callada.document_total === 10);
+check("2c. un valor inventado de IVA o de fiscal se descarta", (() => { const x = leer({ ...nevera, compra: { iva: "quizás", factura_fiscal: "sí" } }); return x.tax_treatment === null && x.is_fiscal === null; })());
+check("2d. la foto de un producto, y una ilegible, no son facturas", leer({ tipo: "producto", productos: [{ nombre: "Nike" }] }) === null && leer({ tipo: "otro", productos: [] }) === null && leer({ tipo: "factura", productos: [] }) === null);
+check("2e. cada campo del guardado cabe en su columna", (() => { const largo = "x".repeat(9000); const x = leer({ tipo: "factura", proveedor: {}, compra: { cajero: largo, metodo_de_pago: largo, comprador: largo, identificacion_comprador: largo, descuentos: largo, garantia: largo, plazo_devoluciones: largo, politicas: [largo] }, productos: [] }); return ALL_FIELDS.every((d) => !d.max || x[d.key] == null || x[d.key].length <= d.max); })());
+check("2f. las instrucciones a la AI piden los datos nuevos", ["cajero", "comprador", "factura_fiscal", "garantia", "plazo_devoluciones", "politicas"].every((k) => productReadingPrompt().includes(`"${k}"`)));
+
+const guardada = { ...f, photo_paths: ["b/facturas/1.jpg"], corrected_fields: [] };
+const reverso = leer({ tipo: "factura", comprobante: { numero: "123" }, proveedor: { nombre: "Distribuidora Andina" }, compra: { garantia: "6 meses" }, productos: [{ nombre: "Cable", texto_crudo: "CABLE", cantidad: 2, costo_unitario: 11, costo_total: 22 }] });
+check("3a. la segunda hoja no pisa lo guardado", !("warranty" in mergeInvoice(guardada, reverso, "b/facturas/2.jpg")));
+check("3b. y sí añade su foto y sus productos", (() => { const m = mergeInvoice(guardada, reverso, "b/facturas/2.jpg"); return m.photo_paths.length === 2 && m.lines.length === 2; })());
+check("3c. rellena lo que faltaba", mergeInvoice({ ...guardada, warranty: null }, reverso, null).warranty === "6 meses");
+check("3d. un campo que el dueño vació no se rellena", !("warranty" in mergeInvoice({ ...guardada, warranty: null, corrected_fields: ["warranty"] }, reverso, null)));
+check("3e. la misma foto otra vez no cambia nada", Object.keys(mergeInvoice(guardada, f, "b/facturas/1.jpg")).length === 0, mergeInvoice(guardada, f, "b/facturas/1.jpg"));
+
+const corregir = (x) => readCorrection(x, f, parseMoneyInput);
+check("4a. corrige la garantía y solo eso", (() => { const r = corregir({ warranty: "6 meses", cashier: "Luis" }); return r.ok && Object.keys(r.changed).join() === "warranty"; })());
+check("4b. un monto escrito con miles y coma", corregir({ document_total: "1.522,50" }).changed?.document_total === 1522.5);
+check("4c. vacío es «no lo dice»", corregir({ is_fiscal: "", tax_amount: "" }).changed?.is_fiscal === null && corregir({ tax_amount: "" }).changed?.tax_amount === null);
+check("4d. «No es fiscal» se guarda como no", corregir({ is_fiscal: "false" }).changed?.is_fiscal === false);
+check("4e. rechaza un monto con letras, una fecha imposible y opciones inventadas", [{ document_total: "abc" }, { document_total: "-5" }, { document_date: "2026-02-31" }, { document_currency: "XXX" }, { tax_treatment: "toString" }, { is_fiscal: "1" }].every((x) => !corregir(x).ok));
+check("4f. un campo que no es de la factura se ignora", (() => { const r = corregir({ owner_id: "otro", photo_paths: "x", id: "y" }); return r.ok && Object.keys(r.changed).length === 0; })());
+check("4g. rechaza un texto que no cabe", !corregir({ cashier: "x".repeat(201) }).ok);
+
+check("5a. las claves salen del dato corregido", documentKeyOf("N° 00-123") === "n00123" && supplierKeyOrNull("Distribuidora Andina C.A.") === "distribuidora andina" && supplierKeyOrNull(" ") === null);
+check("5b. «N°» no sale dos veces en el título", invoiceTitle({ document_kind: "factura", document_number: "N° 123" }) === "Factura N° 123" && invoiceTitle({ document_kind: "ticket", document_number: null }) === "Ticket sin número");
+check("5c. volver regresa a donde se entró", invoiceBack("reportes", "makro").href === "/reportes?tab=proveedores&abrir=proveedor-makro" && invoiceBack("https://otro.com", "makro").href === "/proveedores/makro" && invoiceBack(undefined, null).href === "/proveedores/sin-proveedor");
+check("5d. la lista conserva la barra y la factura no", !isSupplierInvoiceRoute("/proveedores") && !isSupplierInvoiceRoute(supplierHref("facturas")) && isSupplierInvoiceRoute("/proveedores/facturas/x"));
+
+const malas = filas.filter((x) => !x).length;
+console.log(`\n${filas.length - malas}/${filas.length}`);
+process.exit(malas ? 1 : 0);

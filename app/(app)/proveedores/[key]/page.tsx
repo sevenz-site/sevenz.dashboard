@@ -1,0 +1,47 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { getRequestClient } from "@/lib/supabase/current-user";
+import { requirePageContext } from "@/lib/auth/session-context";
+import { loadSuppliers } from "@/lib/suppliers/load";
+import { NO_SUPPLIER, SUPPLIERS_ROUTE } from "@/lib/suppliers/routes";
+import { loadSupplierDetails } from "@/lib/reports/supplier-details";
+import { SupplierDetailsCard } from "@/components/dashboard/supplier-details-card";
+import { InvoiceRows } from "@/components/suppliers/invoice-rows";
+import { EmptyState } from "@/components/dashboard/empty-state";
+import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
+import { ScreenTitle } from "@/components/dashboard/screen-chrome";
+
+export const metadata: Metadata = { title: "Proveedor — Sevenz" };
+
+export default async function SupplierPage({ params }: { params: Promise<{ key: string }> }) {
+  const raw = (await params).key;
+  let asked: string;
+  try {
+    asked = decodeURIComponent(raw);
+  } catch {
+    notFound();
+  }
+  const supabase = await getRequestClient();
+  const ctx = await requirePageContext();
+  const [suppliers, details] = await Promise.all([loadSuppliers(supabase, ctx.ownerId), loadSupplierDetails(supabase, ctx.ownerId)]);
+  const key = asked === NO_SUPPLIER ? null : asked;
+  const supplier = suppliers.find((s) => s.key === key);
+  if (!supplier) notFound();
+  const d = key ? details[key] : undefined;
+
+  return (
+    <div className="flex flex-1 flex-col gap-4 md:mx-auto md:w-full md:max-w-[560px]">
+      <ScreenBackRow href={SUPPLIERS_ROUTE} label="Volver a Proveedores" soloEnTelefono={false} />
+      <ScreenTitle>{supplier.name}</ScreenTitle>
+      {d ? <SupplierDetailsCard d={d} scrolls={false} /> : null}
+      <section className="flex flex-col gap-3">
+        <h2 className="text-base font-semibold">Facturas{supplier.invoices.length > 0 ? ` (${supplier.invoices.length})` : ""}</h2>
+        {supplier.invoices.length > 0 ? (
+          <InvoiceRows invoices={supplier.invoices} />
+        ) : (
+          <EmptyState title="Sin facturas" subtitle="Cuando subas la foto de una factura de este proveedor, la verás aquí con todos sus datos." />
+        )}
+      </section>
+    </div>
+  );
+}

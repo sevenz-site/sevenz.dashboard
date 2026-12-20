@@ -9,6 +9,9 @@ import { cn } from "@/lib/utils";
 import type { ProveedorEnReporte } from "@/lib/reports/proveedores";
 import { supplierKeyOf, type SupplierDetails } from "@/lib/reports/supplier-details";
 import { SupplierDetailsCard } from "@/components/dashboard/supplier-details-card";
+import { InvoiceRows } from "@/components/suppliers/invoice-rows";
+import { reportSheetKey } from "@/lib/suppliers/routes";
+import type { InvoiceRow } from "@/lib/suppliers/load";
 
 // ═══════════════════════════════════════════════════════════════════════
 // LA PESTAÑA «PROVEEDORES» — frame `1749:14583`
@@ -48,7 +51,10 @@ export function ReportesProveedores({
   tasas,
   umbral,
   datos = {},
+  facturas = {},
 }: {
+  /** The invoices kept of each supplier (CT-197), newest first, by `supplierKeyOf`. */
+  facturas?: Record<string, InvoiceRow[]>;
   /** What the newest invoice read with «Crear con AI» says about each supplier, by `supplierKeyOf`. */
   datos?: Record<string, SupplierDetails>;
   filas: ProveedorEnReporte[];
@@ -99,9 +105,22 @@ export function ReportesProveedores({
             <ReportesProductosSheet
               umbral={umbral}
               titulo={f.nombre}
+              claveDeUrl={f.clave === "__sin__" ? undefined : reportSheetKey(supplierKeyOf(f.nombre))}
               arriba={(() => {
                 const d = f.clave === "__sin__" ? undefined : datos[supplierKeyOf(f.nombre)];
-                return d ? <SupplierDetailsCard d={d} /> : null;
+                const suyas = f.clave === "__sin__" ? [] : (facturas[supplierKeyOf(f.nombre)] ?? []);
+                return d || suyas.length > 0 ? (
+                  <>
+                    {d ? <SupplierDetailsCard d={d} /> : null}
+                    {suyas.length > 0 ? (
+                      // Its own scroll, for the card's reason: the products are below.
+                      <section className="flex max-h-[30svh] shrink-0 flex-col gap-2 overflow-y-auto">
+                        <h3 className="text-base font-semibold">Facturas ({suyas.length})</h3>
+                        <InvoiceRows invoices={suyas} fromReports />
+                      </section>
+                    ) : null}
+                  </>
+                ) : null;
               })()}
               filas={[]}
               productos={f.lista}

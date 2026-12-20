@@ -6,13 +6,13 @@ import {
   normalizeReading,
   similarProduct,
   productReadingPrompt,
-  supplierRecordOf,
   type AiReading,
   type CatalogProduct,
 } from "@/lib/products/ai-reading";
 import { SESSION_EXPIRED, actionContext, trackAs } from "@/lib/auth/action-context";
 import { readAllPages } from "@/lib/supabase/read-all";
-import { getSessionContext } from "@/lib/auth/session-context";
+import { saveInvoice } from "@/lib/suppliers/save-invoice";
+import { puedeEscribir } from "@/lib/cuenta-pausada-server";
 
 // «CREAR CON AI»: ONE PHOTO IN, WHAT IT SAYS OUT (owner's request of 2026-12-13).
 //
@@ -37,6 +37,9 @@ export type ReadingResponse = {
   receiptKey: string | null;
   // When this receipt's stock was already added, the ISO date it happened; else null.
   alreadyAddedAt: string | null;
+  // Whether the invoice was kept with its photo (CT-197); null when it is not an invoice, or the
+  // account is paused.
+  invoice: "saved" | "failed" | null;
 };
 
 export async function POST(request: Request) {
@@ -96,31 +99,15 @@ export async function POST(request: Request) {
     alreadyAddedAt = data?.created_at ?? null;
   }
 
-  // ── THE SUPPLIER, KEPT APART (migration 272, owner's request of 2026-12-17) ──
+  // ── THE INVOICE, KEPT WITH ITS PHOTO (CT-197; migrations 272 and 285) ──
   //
-  // Everything the receipt says about who sold it, one column per field plus the plain text, for
-  // the supplier card in Reportes and a future marketplace. Written here and not when a product
-  // is created, so a receipt whose lines are never created still feeds it. The owner_id is the
-  // session's business, never one from the browser (CLAUDE.md, «Explicit ownership checks»).
-  // `ignoreDuplicates` on the partial unique index keeps one row per supplier and invoice number.
-  // A failure is logged and swallowed: the owner waited for his reading, not for this.
-  const record = supplierRecordOf(reading);
-  if (record) {
-    try {
-      const ctx = await getSessionContext();
-      if (ctx) {
-        const { error } = await supabase
-          .from("supplier_records")
-          .upsert(
-            { ...record, owner_id: ctx.ownerId, created_by: ctx.userId },
-            { onConflict: "owner_id,supplier_key,document_key", ignoreDuplicates: true },
-          );
-        if (error) console.error("[extract-productos] no se pudo guardar el proveedor:", error);
-      }
-    } catch (error) {
-      console.error("[extract-productos] no se pudo guardar el proveedor:", error);
-    }
-  }
+  // Owner's answer of 2026-12-20: «Guardar todas». Written here and not when a product is created,
+  // so an invoice whose lines are never used is kept too. A paused account reads what it has and
+  // adds nothing, as everywhere else.
+  const kept = (await puedeEscribir(supabase, ctx.ownerId))
+    ? await saveInvoice({ ownerId: ctx.ownerId, userId: ctx.userId, reading, image: dataUrl })
+    : null;
+  const invoice = kept === null ? null : "id" in kept ? "saved" : "failed";
 
   // ── «PRODUCT PHOTO READ», ONE PER PHOTO ──
   //
@@ -144,8 +131,9 @@ export async function POST(request: Request) {
       lines_matched: Object.keys(matches).length,
       currency_seen: reading.comprobante.moneda != null,
       already_added: alreadyAddedAt != null,
+      ...(invoice ? { invoice } : {}),
     },
   );
 
-  return NextResponse.json({ reading, matches, receiptKey, alreadyAddedAt } satisfies ReadingResponse);
+  return NextResponse.json({ reading, matches, receiptKey, alreadyAddedAt, invoice } satisfies ReadingResponse);
 }
