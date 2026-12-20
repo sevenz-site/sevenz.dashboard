@@ -40,6 +40,7 @@ import { redirect } from "next/navigation";
 import { ALIAS_DE_SECCION, SECCIONES, type Seccion } from "@/lib/reports/secciones";
 import { cargarProveedores } from "@/lib/reports/proveedores";
 import { loadSupplierDetails } from "@/lib/reports/supplier-details";
+import { loadInvoiceRows, type InvoiceRow } from "@/lib/suppliers/load";
 import { loadLowStockThreshold } from "@/lib/products/low-stock-threshold";
 import { ReportesProveedores } from "@/components/dashboard/reportes-proveedores";
 import { getOwnerRateContext } from "@/lib/exchange-rate/owner-rate";
@@ -366,6 +367,15 @@ export default async function ReportesPage({
   // «Datos del proveedor» for each sheet (migration 272), only on this tab.
   const datosDeProveedores =
     apartado === "proveedores" ? await loadSupplierDetails(supabase, ctx.ownerId) : {};
+  // Their invoices (CT-197). A failed read costs the list, never the tab.
+  const facturasDeProveedores: Record<string, InvoiceRow[]> = {};
+  if (apartado === "proveedores") {
+    const filas = await loadInvoiceRows(supabase, ctx.ownerId).catch((e: unknown) => {
+      console.error("[reportes] facturas de proveedores:", e instanceof Error ? e.message : e);
+      return [];
+    });
+    for (const i of filas) if (i.supplier_key) (facturasDeProveedores[i.supplier_key] ??= []).push(i);
+  }
   const proveedores = proveedor
     ? (proveedoresTodos ?? []).filter((f) => f.clave === proveedor)
     : proveedoresTodos;
@@ -557,6 +567,7 @@ export default async function ReportesPage({
           tasas={tasas}
           umbral={umbralDeStock}
           datos={datosDeProveedores}
+          facturas={facturasDeProveedores}
         />
       ) : null}
     </div>

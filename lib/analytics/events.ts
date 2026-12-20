@@ -480,7 +480,14 @@ export type EventProps = {
     lines_matched?: number;
     currency_seen?: boolean;
     already_added?: boolean;
+    // Whether the invoice was kept with its photo (CT-197). Absent: it is not one, or the account is paused.
+    invoice?: "saved" | "failed";
   };
+  // Its comment is in `components/suppliers/invoice-detail.tsx`; the other three, in `app/(app)/proveedores/actions.ts`.
+  "Supplier Invoice Opened": { entry_point: "suppliers" | "reports" };
+  "Supplier Invoice Corrected": { fields: string[] };
+  "Supplier Invoice Deleted": { had_photo: boolean };
+  "Supplier Invoice Rejected": { action: "correct" | "delete"; reason: "account_paused" | "not_found" | "invalid_value" | "duplicate_number" | "system_error" };
   // Its comment, with the question it answers, is above `createProductsFromSheet`.
   "Product Excel Used": FlowContext & {
     action: "file_read" | "file_rejected" | "products_saved" | "save_rejected";

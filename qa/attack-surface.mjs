@@ -715,6 +715,9 @@ export const MANIFEST = {
     "app/(app)/productos/actions.ts#updateProductFromSheet": "atacada",
     // «Crear con AI» (CT-195): adds to the stock of a product id from the browser. Needs 268.
     "app/(app)/productos/crear-con-ai/actions.ts#addStockFromReading": "atacada",
+    // CT-197: both take an invoice's id from the browser. Need 285.
+    "app/(app)/proveedores/actions.ts#correctInvoice": "atacada",
+    "app/(app)/proveedores/actions.ts#deleteInvoice": "atacada",
     // 2026-12-19: takes nothing from the browser, answers only the caller's own catalogue.
     "app/(app)/productos/crear-con-ai/actions.ts#catalogueForReadings": "atacada",
     // 184: takes only a name and writes it for auth.uid(); no id of anyone's travels

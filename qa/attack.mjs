@@ -234,6 +234,9 @@ try {
     ["fiado en un cliente de B", () => A.db.from("movements").insert({ client_id: cB.id, type: "charge", amount: 999, currency: "USD", source: "manual" }).select("id")],
     ["renombrar cliente de B", () => A.db.from("clients").update({ name: "HACKED" }).eq("id", cB.id).select("id")],
     ["borrar fiado de B", () => A.db.from("movements").update({ deleted_at: new Date().toISOString() }).eq("id", mB.id).select("id")],
+    // CT-197 (285): the owner may now correct and delete his own invoices through REST.
+    ["corregir la factura de B", () => A.db.from("supplier_records").update({ supplier_name: "HACKED" }).eq("owner_id", B.id).select("id")],
+    ["borrar la factura de B", () => A.db.from("supplier_records").delete().eq("owner_id", B.id).select("id")],
     ["bajar el precio de B", () => A.db.from("products").update({ price_retail: 0.01 }).eq("id", pB.id).select("id")],
     ["descartar el pedido de B", () => A.db.from("catalog_orders").update({ status: "discarded" }).eq("id", oB.id).select("id")],
     ["cliente a nombre de B", () => A.db.from("clients").insert({ owner_id: B.id, name: "falso" }).select("id")],

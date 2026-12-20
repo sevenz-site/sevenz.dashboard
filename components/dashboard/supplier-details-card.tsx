@@ -1,3 +1,5 @@
+import { cn } from "@/lib/utils";
+import { invoiceDate } from "@/lib/suppliers/invoice";
 import type { SupplierDetails } from "@/lib/reports/supplier-details";
 
 // «DATOS DEL PROVEEDOR», at the top of a supplier's sheet in Reportes > Proveedores (owner's
@@ -11,18 +13,13 @@ import type { SupplierDetails } from "@/lib/reports/supplier-details";
 // read as «this supplier has none».
 //
 // ITS OWN SCROLL, capped at 40% of the screen: the products below are what the sheet is for, and
-// a supplier with ten data and a long footer must not push them out of a phone.
+// a supplier with ten data and a long footer must not push them out of a phone. The supplier's own
+// page (CT-197) scrolls whole, so there it goes without it.
 
 const KIND: Record<string, string> = { factura: "factura", nota_entrega: "nota de entrega", ticket: "ticket" };
 
-function dateOf(iso: string): string {
-  // A plain calendar date: read at noon UTC so no time zone moves it a day.
-  return new Intl.DateTimeFormat("es-VE", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" })
-    .format(new Date(`${iso}T12:00:00Z`))
-    .replace(".", "");
-}
 
-export function SupplierDetailsCard({ d }: { d: SupplierDetails }) {
+export function SupplierDetailsCard({ d, scrolls = true }: { d: SupplierDetails; scrolls?: boolean }) {
   const place = [d.city, d.stateRegion, d.country].filter(Boolean).join(", ");
   const rows: [string, string | null][] = [
     ["RIF o cédula", d.taxId],
@@ -41,7 +38,7 @@ export function SupplierDetailsCard({ d }: { d: SupplierDetails }) {
   const source = [
     d.documentKind ? KIND[d.documentKind] ?? d.documentKind : "factura",
     d.documentNumber ? `N° ${d.documentNumber.replace(/^n[°º.]?\s*/i, "")}` : null,
-    d.documentDate ? `del ${dateOf(d.documentDate)}` : null,
+    d.documentDate ? `del ${invoiceDate(d.documentDate)}` : null,
   ]
     .filter(Boolean)
     .join(" ");
@@ -49,7 +46,7 @@ export function SupplierDetailsCard({ d }: { d: SupplierDetails }) {
   return (
     <section
       aria-label="Datos del proveedor"
-      className="flex max-h-[40svh] shrink-0 flex-col gap-2 overflow-y-auto rounded-[10px] border p-4"
+      className={cn("flex shrink-0 flex-col gap-2 rounded-[10px] border p-4", scrolls && "max-h-[40svh] overflow-y-auto")}
     >
       <div className="flex flex-col gap-0.5">
         <h3 className="text-base font-semibold">Datos del proveedor</h3>

@@ -3,6 +3,7 @@
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { IMPORT_SHEET_ROUTE, isCatalogBrandingRoute, isProductIntakeRoute, isProductDetailRoute, isPromotionsRoute } from "@/lib/products/routes";
+import { isSupplierInvoiceRoute } from "@/lib/suppliers/routes";
 import { useRevisionEnCurso } from "@/components/import/revision-en-curso";
 
 // Wraps <main> purely so the bottom padding can follow whether MobileNav
@@ -76,6 +77,7 @@ export function AppMain({ children }: { children: React.ReactNode }) {
     isCatalogBrandingRoute(pathname) ||
     // Promociones (CT-184), since 2026-11-27: full screens with their buttons pinned at the bottom.
     isPromotionsRoute(pathname) ||
+    isSupplierInvoiceRoute(pathname) ||
     // A layaway's detail and its abono receipt (CT-186, stage 4, 2026-12-04): frames 3 to 21 draw
     // neither the bar nor the floating «Registrar», and the detail ends in its own Abonar /
     // Entregar buttons. Must match `enAsistenteDeVenta` in mobile-nav.tsx.
@@ -162,6 +164,7 @@ export function AppMain({ children }: { children: React.ReactNode }) {
     isCatalogBrandingRoute(pathname) ||
     // Promociones (CT-184), since 2026-11-27: full screens with their buttons pinned at the bottom.
     isPromotionsRoute(pathname) ||
+    (isSupplierInvoiceRoute(pathname) && pathname.endsWith("/editar")) ||
     // EL DETALLE DE UNA TRANSACCIÓN, desde el 2026-10-21: sus botones
     // «Compartir» y «Pagar» pasaron a `StickyActions` por instrucción del
     // dueño —*«siempre visibles en la parte inferior»*— y esa barra trae sus
@@ -230,7 +233,7 @@ export function AppMain({ children }: { children: React.ReactNode }) {
   // regla pide, y por buenas razones-- la da por limpia. El barrido al bajar
   // sí lo marcó y yo lo descarté como ruido de la cabecera pegajosa. La
   // lección es que una pantalla LARGA necesita las dos medidas, no una.
-  const conFilaQueSeToca = pathname === "/productos" || pathname === "/reportes";
+  const conFilaQueSeToca = pathname === "/productos" || pathname === "/reportes" || (pathname.startsWith("/proveedores") && !isSupplierInvoiceRoute(pathname));
 
   return (
     <main

@@ -32,6 +32,24 @@ export type ReadLine = {
   observaciones: string[];
 };
 
+// Null always means «the document does not say it», never «no».
+export type PurchaseReading = {
+  cajero: string | null;
+  metodo_de_pago: string | null;
+  comprador: string | null;
+  identificacion_comprador: string | null;
+  factura_fiscal: boolean | null;
+  iva: TaxTreatment | null;
+  monto_iva: number | null;
+  subtotal: number | null;
+  descuentos: string | null;
+  monto_descuento: number | null;
+  garantia: string | null;
+  plazo_devoluciones: string | null;
+  politicas: string | null;
+};
+export type TaxTreatment = "taxed" | "exempt" | "mixed";
+
 export type AiReading = {
   tipo: ReadingKind;
   comprobante: {
@@ -61,6 +79,8 @@ export type AiReading = {
     // Every supplier text on the document, verbatim, line breaks kept: the owner's «texto plano».
     texto_completo: string | null;
   };
+  // What the document says about the PURCHASE (CT-197, owner's request of 2026-12-20).
+  compra: PurchaseReading;
   productos: ReadLine[];
   // Every legible text on a label or packaging, verbatim (product photos mostly).
   textos_visibles: string[];
@@ -120,6 +140,14 @@ function clockTime(v: unknown): string | null {
 }
 
 const CURRENCIES: readonly ReadCurrency[] = ["USD", "EUR", "VES", "COP"];
+const TAX: Record<string, TaxTreatment> = { con_iva: "taxed", exento: "exempt", mixto: "mixed" };
+
+// A till slip can print the buyer's card. The prompt asks for the last four digits only; this is
+// for the day the model copies it whole.
+function maskLongNumbers(v: string | null): string | null {
+  return v?.replace(/\b\d(?:[ -]?\d){12,18}\b/g, (m) => `•••• ${m.replace(/\D/g, "").slice(-4)}`) ?? null;
+}
+
 const KINDS: readonly ReadingKind[] = ["factura", "nota_entrega", "ticket", "producto", "otro"];
 
 // A name that reads like shorthand the owner would never type into his catalogue: a word
@@ -140,6 +168,8 @@ export function normalizeReading(raw: unknown, ids: () => string = () => crypto.
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const c = (r.comprobante && typeof r.comprobante === "object" ? r.comprobante : {}) as Record<string, unknown>;
   const p = (r.proveedor && typeof r.proveedor === "object" ? r.proveedor : {}) as Record<string, unknown>;
+
+  const b = (r.compra && typeof r.compra === "object" ? r.compra : {}) as Record<string, unknown>;
 
   const kind = KINDS.includes(r.tipo as ReadingKind) ? (r.tipo as ReadingKind) : "otro";
   const rawCurrency = cleanText(c.moneda)?.toUpperCase() ?? null;
@@ -222,6 +252,22 @@ export function normalizeReading(raw: unknown, ids: () => string = () => crypto.
       condiciones_de_pago: cleanText(p.condiciones_de_pago),
       otros_datos: cleanText(p.otros_datos),
       texto_completo: cleanBlock(p.texto_completo),
+    },
+    compra: {
+      cajero: cleanText(b.cajero),
+      metodo_de_pago: maskLongNumbers(cleanText(b.metodo_de_pago)),
+      comprador: cleanText(b.comprador),
+      identificacion_comprador: cleanText(b.identificacion_comprador),
+      factura_fiscal: typeof b.factura_fiscal === "boolean" ? b.factura_fiscal : null,
+      iva: TAX[cleanText(b.iva)?.toLowerCase() ?? ""] ?? null,
+      monto_iva: toNumber(b.monto_iva),
+      subtotal: toNumber(b.subtotal),
+      descuentos: cleanText(b.descuentos),
+      monto_descuento: toNumber(b.monto_descuento),
+      garantia: cleanText(b.garantia),
+      plazo_devoluciones: cleanText(b.plazo_devoluciones),
+      // One policy per line: a list on paper is read as a list on screen.
+      politicas: cleanBlock(Array.isArray(b.politicas) ? b.politicas.filter((x) => typeof x === "string").join("\n") : b.politicas),
     },
     productos: lines,
     textos_visibles: (Array.isArray(r.textos_visibles) ? r.textos_visibles : [])
@@ -336,6 +382,7 @@ Devuelve ÚNICAMENTE un objeto JSON válido, sin texto adicional, con esta forma
   "tipo": "factura" | "nota_entrega" | "ticket" | "producto" | "otro",
   "comprobante": {"numero": null, "fecha": null, "hora": null, "moneda": null, "total": null},
   "proveedor": {"nombre": null, "rif_o_identificacion": null, "telefono": null, "correo": null, "direccion": null, "ciudad": null, "estado": null, "pais": null, "sitio_web": null, "redes_sociales": null, "vendedor": null, "datos_bancarios": null, "condiciones_de_pago": null, "otros_datos": null, "texto_completo": null},
+  "compra": {"cajero": null, "metodo_de_pago": null, "comprador": null, "identificacion_comprador": null, "factura_fiscal": null, "iva": null, "monto_iva": null, "subtotal": null, "descuentos": null, "monto_descuento": null, "garantia": null, "plazo_devoluciones": null, "politicas": []},
   "productos": [{"nombre": "...", "texto_crudo": "...", "cantidad": null, "costo_unitario": null, "costo_total": null, "confianza": "alta", "observacion": null}],
   "textos_visibles": [],
   "observaciones": []
@@ -355,6 +402,16 @@ Reglas por campo:
   el vendedor que atendió, cuentas bancarias o pago móvil, condiciones de pago o crédito. Lo que no encaje en ninguno va en
   "otros_datos". En "texto_completo" copia, tal cual y con sus saltos de línea, todo el texto del comprobante que hable del
   proveedor (encabezado, pie, sellos), sin los productos. En la FOTO DE UN PRODUCTO, todo "proveedor" va en null.
+- compra: lo que el comprobante diga de la compra. Lo que no aparezca va en null: NO lo deduzcas.
+  cajero: quien cobró. metodo_de_pago: como está escrito ("Pago móvil", "Tarjeta débito"); de una tarjeta, solo los 4 últimos dígitos.
+  comprador: el nombre del cliente que compra, NUNCA el del proveedor; identificacion_comprador: su RIF o cédula.
+  factura_fiscal: true solo si dice que es factura fiscal o trae número de control o de máquina fiscal; false solo si dice que NO es fiscal
+  ("sin valor fiscal", "nota de entrega no fiscal"); si no lo dice, null.
+  iva: "con_iva" si cobra IVA, "exento" si dice exento o (E), "mixto" si trae productos de los dos; si no lo dice, null. monto_iva: solo el monto.
+  descuentos: como está escrito ("10% por pago de contado"); monto_descuento: lo que se restó.
+  garantia: tiempo y condiciones, tal cual ("6 meses solo por defectos de fábrica en productos electrónicos").
+  plazo_devoluciones: el plazo, tal cual. politicas: cada política escrita en el comprobante, tal cual, una por elemento
+  ("No se realiza devolución de dinero").
 - productos[].cantidad: unidades compradas. Si dice bultos, cajas o docenas, pon la cantidad de bultos tal cual y explica en "observacion"
   ("2 bultos; no se ve cuántas unidades trae cada uno").
 - productos[].confianza: "alta" SOLO si nombre, cantidad y costo se leen sin ninguna duda. Si no, "baja".
@@ -399,6 +456,29 @@ export type SupplierRecordInsert = {
   document_date: string | null;
   document_currency: string | null;
   document_total: number | null;
+  cashier: string | null;
+  payment_method: string | null;
+  buyer_name: string | null;
+  buyer_tax_id: string | null;
+  is_fiscal: boolean | null;
+  tax_treatment: TaxTreatment | null;
+  tax_amount: number | null;
+  document_subtotal: number | null;
+  discounts: string | null;
+  discount_amount: number | null;
+  warranty: string | null;
+  return_deadline: string | null;
+  policies: string | null;
+  lines: InvoiceLine[];
+};
+
+/** A product of the invoice, as printed. Amounts in the invoice's own currency. */
+export type InvoiceLine = {
+  name: string | null;
+  raw: string | null;
+  quantity: number | null;
+  unit_cost: number | null;
+  total: number | null;
 };
 
 // THE KEY THAT TIES AN INVOICE TO THE OWNER'S SUPPLIER NAME. `normalizeName`, and then the
@@ -423,13 +503,15 @@ export function supplierKey(name: string): string {
 const cut = (v: string | null, max: number) => (v == null ? null : v.slice(0, max));
 
 /**
- * The row to store, or null when there is nothing to store: a product photo (no supplier by
- * definition), an unreadable photo, or a receipt where not one supplier datum was legible.
+ * The row to store, or null when there is nothing to store: a product photo, an unreadable photo,
+ * or a receipt with neither a legible datum nor a product. A receipt that names nobody IS kept
+ * since 2026-12-20 (owner: «Guardar todas»); the list shows it under «Sin proveedor».
  */
 export function supplierRecordOf(r: AiReading): SupplierRecordInsert | null {
   if (r.tipo !== "factura" && r.tipo !== "nota_entrega" && r.tipo !== "ticket") return null;
   const p = r.proveedor;
-  const anything = [
+  const b = r.compra;
+  const anything = r.productos.length > 0 || r.comprobante.numero != null || r.comprobante.total != null || Object.values(b).some((v) => v != null) || [
     p.nombre, p.rif, p.telefono, p.correo, p.direccion, p.ciudad, p.estado, p.pais, p.sitio_web,
     p.redes, p.vendedor, p.datos_bancarios, p.condiciones_de_pago, p.otros_datos, p.texto_completo,
   ].some((v) => v != null);
@@ -460,5 +542,25 @@ export function supplierRecordOf(r: AiReading): SupplierRecordInsert | null {
     document_date: r.comprobante.fecha,
     document_currency: r.comprobante.moneda,
     document_total: r.comprobante.total,
+    cashier: cut(b.cajero, 200),
+    payment_method: cut(b.metodo_de_pago, 300),
+    buyer_name: cut(b.comprador, 300),
+    buyer_tax_id: cut(b.identificacion_comprador, 100),
+    is_fiscal: b.factura_fiscal,
+    tax_treatment: b.iva,
+    tax_amount: b.monto_iva,
+    document_subtotal: b.subtotal,
+    discounts: cut(b.descuentos, 1000),
+    discount_amount: b.monto_descuento,
+    warranty: cut(b.garantia, 1000),
+    return_deadline: cut(b.plazo_devoluciones, 500),
+    policies: cut(b.politicas, 4000),
+    lines: r.productos.slice(0, 300).map((x) => ({
+      name: cut(x.nombre, 300),
+      raw: cut(x.texto_crudo, 500),
+      quantity: x.cantidad,
+      unit_cost: x.costo_unitario,
+      total: x.costo_total,
+    })),
   };
 }
