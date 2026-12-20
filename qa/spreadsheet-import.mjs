@@ -148,6 +148,15 @@ check("7d. pesos sin tasa, en su moneda", priceWithMargin(costo(1000, "COP"), 50
   check("7z5. «Notes» es la descripción", csv("Product;Price;Notes\nCable;3.50;Un metro\n").products[0].description === "Un metro");
 }
 
+// ── 7y. Section titles ─────────────────────────────────────────────
+{
+  const conTitulos = csv("Nombre;Precio;Cantidad\nVÍVERES;;\nArroz;1,50;4\nPASTA;2,00;\nLÁCTEOS;;\nQueso blanco;;\nSAL;;\n");
+  check("7y1. salta «VÍVERES» y «LÁCTEOS» y los nombra", conTitulos.sections.join() === "VÍVERES,LÁCTEOS", conTitulos.sections);
+  check("7y2. se quedan: en mayúsculas con precio, en minúsculas sin precio, y la última fila", conTitulos.products.map((p) => p.name).join() === "Arroz,PASTA,Queso blanco,SAL", conTitulos.products.map((p) => p.name));
+  const soloNombres = csv("Nombre;Precio\nARROZ;\nPASTA;\nSAL;\nQUESO;3,00\n");
+  check("7y3. una lista casi toda de nombres en mayúsculas no pierde ninguno", soloNombres.products.length === 4 && soloNombres.sections.length === 0, soloNombres);
+}
+
 // ── 8. Files that cannot be read say what to do ─────────────────────────
 check("8a. un .xls antiguo o con contraseña", fails(Uint8Array.from([0xd0, 0xcf, 0x11, 0xe0, 1, 2]))?.includes(".xlsx"));
 check("8b. un PDF", fails(utf8("%PDF-1.7"))?.includes("PDF"));

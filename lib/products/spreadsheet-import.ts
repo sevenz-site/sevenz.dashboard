@@ -320,12 +320,28 @@ const MAX_STOCK = 1e11;
 
 const show = new Intl.NumberFormat("es-VE", { maximumFractionDigits: 4 });
 
+// SECTION TITLES («VÍVERES», «LÁCTEOS»): a row with its name in capitals and nothing else. Owner's
+// decision of 2026-12-20: skip them. They came out as products without a price, one per section.
+//
+// A REAL PRODUCT WRITTEN THE SAME WAY is the worst case, so: a list that is mostly such rows is a
+// list of names and none is skipped; the last row titles nothing; and the screen names every one.
+function sectionTitles(body: SheetCell[][], nameAt: number): Set<number> {
+  const none = new Set<number>();
+  if (nameAt < 0) return none;
+  const named = body.flatMap((r, i) => (text(r[nameAt]) !== "" ? [i] : []));
+  const alone = named.filter((i) => {
+    const t = text(body[i][nameAt]);
+    return hasLetters(t) && t === t.toLocaleUpperCase("es") && body[i].every((c, k) => k === nameAt || text(c) === "") && i !== named[named.length - 1];
+  });
+  return alone.length * 2 > named.length ? none : new Set(alone);
+}
+
 export function readRows(
   { rows, lines }: Pick<SheetData, "rows" | "lines">,
   m: Mapping,
   home: PriceCurrency,
   ids: () => string = () => crypto.randomUUID(),
-): { products: ImportRow[]; skipped: number } {
+): { products: ImportRow[]; skipped: number; sections: string[] } {
   const body = rows.slice(m.headerRow + 1);
   const at = (f: ImportField) => m.fields.indexOf(f);
   const col = { name: at("name"), price: at("price"), wholesale: at("wholesale"), cost: at("cost"), stock: at("stock"), barcode: at("barcode"), supplier: at("supplier"), category: at("category"), description: at("description") };
@@ -337,6 +353,8 @@ export function readRows(
   const seenNames = new Map<string, number>();
   const seenCodes = new Map<string, number>();
   let skipped = 0;
+  const titles = sectionTitles(body, col.name);
+  const sections: string[] = [];
 
   body.forEach((row, i) => {
     const line = lines[m.headerRow + 1 + i];
@@ -344,6 +362,10 @@ export function readRows(
     // The file's own sums and the rows with no name are not products.
     if (base === "" || /^(sub)?total(es)?\b/.test(normalizeName(base))) {
       skipped++;
+      return;
+    }
+    if (titles.has(i)) {
+      sections.push(base);
       return;
     }
     const notes: string[] = [];
@@ -442,7 +464,7 @@ export function readRows(
       notes,
     });
   });
-  return { products, skipped };
+  return { products, skipped, sections };
 }
 
 // ── WHAT HE ALREADY HAS ───────────────────────────────────────────────

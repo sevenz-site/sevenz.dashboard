@@ -200,6 +200,9 @@ export function ImportReviewStep({ catalogue, categories, rates, home, onBack }:
       <p className="-mt-2 break-words text-sm text-muted-foreground">
         {plural(rows.length, "producto", "productos")} en {state.fileName}.
         {state.skipped > 0 ? ` No tomamos en cuenta ${plural(state.skipped, "fila", "filas")} sin nombre o de totales.` : ""}
+        {state.sections.length > 0
+          ? ` Saltamos ${plural(state.sections.length, "título de sección", "títulos de sección")}: ${state.sections.slice(0, 8).join(", ")}${state.sections.length > 8 ? ` y ${qty(state.sections.length - 8)} más` : ""}. Si es un producto, escríbele su precio en el archivo.`
+          : ""}
       </p>
 
       {withCost.length > 0 ? (

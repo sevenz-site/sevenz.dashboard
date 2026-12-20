@@ -197,14 +197,14 @@ function ColumnsStep({ home, lastCostCurrency, mapping, checking }: ImportFlowPr
   function review() {
     const key = JSON.stringify([state.sheetIndex, mapping]);
     if (key !== state.readWith || state.rows.length === 0) {
-      const { products, skipped } = readRows(sheet, mapping, home);
+      const { products, skipped, sections } = readRows(sheet, mapping, home);
       if (products.length === 0) {
         toast.error("No encontramos productos con esas columnas. Revisa cuál es el nombre.");
         return;
       }
       const proposed = suggestMapping(sheet.rows, home, lastCostCurrency).fields;
       const columnsCorrected = mapping.fields.filter((f, i) => f !== proposed[i]).length;
-      patch({ columnsCorrected, rows: products, skipped, readWith: key, outcomes: {}, errors: {}, reviewed: {}, separate: {}, byMargin: {} });
+      patch({ columnsCorrected, rows: products, skipped, sections, readWith: key, outcomes: {}, errors: {}, reviewed: {}, separate: {}, byMargin: {} });
     }
     goTo("productos");
   }

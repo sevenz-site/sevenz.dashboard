@@ -25,6 +25,8 @@ export type ImportState = {
   readWith: string;
   rows: ImportRow[];
   skipped: number;
+  // The section titles left out, by name: one could be a product of his.
+  sections: string[];
   outcomes: Record<string, RowOutcome>;
   // How many columns he set differently from what the app proposed. For the events.
   columnsCorrected: number;
@@ -49,6 +51,7 @@ const EMPTY: ImportState = {
   readWith: "",
   rows: [],
   skipped: 0,
+  sections: [],
   outcomes: {},
   columnsCorrected: 0,
   errors: {},
