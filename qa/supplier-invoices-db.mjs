@@ -84,7 +84,7 @@ try {
 
   // An employee who may create products but not see suppliers: he reads invoices, never opens one.
   const email = `zz-facturas-emp-${Date.now()}@sevenz-qa.test`;
-  const fila = bien(await svc.from("business_members").insert({ owner_id: A.id, first_name: "ZZ", last_name: "Emp", email, whatsapp: "584141112288", permissions: ["catalog.view", "catalog.create"], status: "invited", invited_by: A.id, invite_expires_at: new Date(Date.now() + 864e5).toISOString() }).select("id, invite_key").single());
+  const fila = bien(await svc.from("business_members").insert({ owner_id: A.id, first_name: "ZZ", last_name: "Emp", email, whatsapp: "584141112288", permissions: ["catalog.view", "catalog.create"], status: "invited", invite_expires_at: new Date(Date.now() + 864e5).toISOString() }).select("id, invite_key").single());
   const inv = bien(await svc.auth.admin.generateLink({ type: "invite", email, options: { data: { sevenz_invite_key: fila.invite_key } } }));
   users.unshift(inv.user.id);
   bien(await svc.auth.admin.updateUserById(inv.user.id, { email_confirm: true }));

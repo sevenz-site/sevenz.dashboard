@@ -31,12 +31,17 @@
 // catalogue). Phase 2: the owner's actions, double-guarded by code and RLS.
 //
 // Needs `npm run dev`. Dev only.
+//
+// `--solo=proveedores` opens and attacks only the routes and actions whose path has that word: the
+// whole run compiles every page, and on a PC short of memory it takes the dev server down. It is
+// for checking one change; a release runs the suite whole.
 import { readFileSync, existsSync } from "node:fs";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { createRequire } from "node:module";
 import { MANIFEST } from "./attack-surface.mjs";
 
+const SOLO = process.argv.find((a) => a.startsWith("--solo="))?.slice(7) ?? "";
 const require = createRequire(import.meta.url);
 const { encodeReply } = require("next/dist/compiled/react-server-dom-webpack/client.edge");
 
@@ -351,7 +356,7 @@ try {
     ["/profile/equipo", A.cookie], ["/profile/equipo/nuevo", A.cookie], [`/profile/equipo/${ctx.memA.id}`, A.cookie],
     ["/profile/equipo/elegir", A.cookie], ["/equipo/entrar?t=zz", null], ["/equipo/perfil", ctx.empA.cookie],
   ];
-  for (const [ruta, cookie] of rutas) await fetch(BASE + ruta, { headers: cookie ? { cookie } : {} }).catch(() => null);
+  for (const [ruta, cookie] of rutas.filter(([x]) => x.includes(SOLO))) await fetch(BASE + ruta, { headers: cookie ? { cookie } : {} }).catch(() => null);
   await dormir(1500);
   const crudo = leerManifiesto();
 
@@ -359,7 +364,7 @@ try {
   const rellenar = (pagina) =>
     pagina.replace(/^app/, "").replace(/\/page$/, "").replace(/\/\([^)]+\)/g, "")
       .replace(/\/s\/\[token\]/, `/s/${ctx.tokB}`).replace(/\/c\/\[token\]/, `/c/${ctx.linkB}`)
-      .replace(/\/clients\/\[id\]/, `/clients/${ctx.cA}`).replace(/\/productos\/ordenes\/\[id\]/, `/productos/ordenes/${ctx.oA}`)
+      .replace(/\/proveedores\/facturas\/\[id\]/, `/proveedores/facturas/${ctx.fA}`).replace(/\/clients\/\[id\]/, `/clients/${ctx.cA}`).replace(/\/productos\/ordenes\/\[id\]/, `/productos/ordenes/${ctx.oA}`)
       .replace(/\/productos\/promociones\/\[id\]/, `/productos/promociones/${ctx.promoA}`).replace(/\/productos\/\[id\]/, `/productos/${ctx.pA}`).replace(/\[movementId\]/, ctx.mA).replace(/\[ownerId\]/, A.id)
       .replace(/\[saleId\]/, ctx.sA).replace(/\[moneda\]/, "usd").replace(/\[itemId\]/, ctx.lA ?? "x").replace(/\[productId\]/, ctx.pB).replace(/\[memberId\]/, ctx.memA.id) || "/";
   for (const [clave, v] of Object.entries(crudo)) {
@@ -733,7 +738,7 @@ try {
     return (controles[t.clave] = bien ? true : `control falló: ${r.status} ${r.valor instanceof Error ? r.valor.message : JSON.stringify(r.valor)?.slice(0, 90)}`);
   };
   for (const fase of [1, 2]) {
-    for (const t of T.filter((x) => x.fase === fase).sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0))) {
+    for (const t of T.filter((x) => x.fase === fase && x.clave.includes(SOLO)).sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0))) {
       const nombre = t.clave.split("#")[1];
       if (!acciones[t.clave]) {
         // No page imports it, so it has no HTTP route at all: the safest
@@ -768,6 +773,7 @@ try {
 
   // Every action in the code must be attacked here or covered elsewhere.
   for (const [clave, como] of Object.entries(MANIFEST.actions)) {
+    if (!clave.includes(SOLO)) continue;
     if (como.startsWith("cubierta:")) rec(2, clave.split("#")[1], "cubierta por otra suite", "CUBIERTA", como.slice(9).trim());
     else if (como.startsWith("excluida:")) rec(2, clave.split("#")[1], "fuera del ataque, a propósito", "EXCLUIDA", como.slice(9).trim());
     else if (!T.find((t) => t.clave === clave)) rec(2, clave.split("#")[1], "clasificada como atacada pero sin ataque en esta suite", "SIN PROBAR");
