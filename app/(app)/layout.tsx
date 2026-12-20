@@ -16,14 +16,14 @@ import { MobileNav } from "@/components/dashboard/mobile-nav";
 import { AppMain } from "@/components/dashboard/app-main";
 import { AppHeader } from "@/components/dashboard/app-header";
 import { ImportProvider } from "@/components/import/import-provider";
+import { CreateWithAiProvider } from "@/components/ai-products/create-with-ai-provider";
+import { SpreadsheetImportProvider } from "@/components/spreadsheet-import/spreadsheet-import-provider";
 import { SearchFocusProvider } from "@/components/dashboard/search-focus-context";
 import { RevisionEnCursoProvider } from "@/components/import/revision-en-curso";
 import { UnsavedChangesProvider } from "@/components/unsaved-changes-context";
 import { CuentaPausadaProvider } from "@/components/dashboard/cuenta-pausada";
 import { PushCashSound } from "@/components/push-cash-sound";
 import { motivoDeBloqueo } from "@/lib/cuenta-pausada-server";
-import { mustResetPassword } from "@/lib/security/new-device";
-import { ResetRequired } from "@/components/reset-required";
 import { cookies } from "next/headers";
 import { countUnreadNotifications } from "@/lib/notifications/unread-count";
 import { refreshStockAlerts } from "@/lib/stock-alerts";
@@ -52,7 +52,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const stockAlertsDue =
     (await cookies()).get(STOCK_ALERTS_DAY_COOKIE)?.value !== stockAlertsDayValue(user.id);
 
-  const [{ data: owner }, unreadCount, importUsage, motivo, mustReset, barcodes, reportUnread, usdEur] = await Promise.all([
+  const [{ data: owner }, unreadCount, importUsage, motivo, barcodes, reportUnread, usdEur] = await Promise.all([
     // Shared with the page and the rate helpers through React cache(): one
     // `owners` read per request instead of one per caller.
     getOwnerShellRow(supabase, user.id),
@@ -70,10 +70,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     // el aviso tiene que salir se entre por donde se entre, y porque desde
     // aqui lo ve cualquier pantalla que rechace una escritura.
     motivoDeBloqueo(supabase, user.id),
-    // After «No fui yo» (C2 of PL-22): the whole app is replaced by one screen until the
-    // password changes. In the layout and not a redirect because /login bounces a signed-in
-    // visitor back to /dashboard. A read of one boolean, through `my_security_state`.
-    mustResetPassword(supabase),
     // CT-182: whether the scan button, the code field and the gun's sheets are on.
     getBarcodeSettings(supabase, user.id),
     // The red dot on «Reportes» (2026-11-25): two one-row reads. See
@@ -83,15 +79,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ownerUsdEurDecimals(supabase, user.id),
   ]);
 
-  if (mustReset) {
-    return <ResetRequired email={user.email ?? null} />;
-  }
-
   return (
     <ZonaDelNegocioProvider country={owner?.country ?? null}>
     <MoneyDecimalsProvider value={usdEur}>
     <CuentaPausadaProvider pausada={motivo !== null} motivo={motivo} correo={user.email ?? null}>
     <ImportProvider initialUsage={importUsage}>
+    <CreateWithAiProvider>
+    <SpreadsheetImportProvider>
     <SearchFocusProvider>
     <RevisionEnCursoProvider>
       <MixpanelIdentify ownerId={user.id} email={user.email ?? ""} plan={owner?.plan ?? "free"} />
@@ -169,6 +163,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </TourProvider>
     </RevisionEnCursoProvider>
     </SearchFocusProvider>
+    </SpreadsheetImportProvider>
+    </CreateWithAiProvider>
     </ImportProvider>
     </CuentaPausadaProvider>
     </MoneyDecimalsProvider>

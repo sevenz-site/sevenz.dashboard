@@ -1424,6 +1424,36 @@ escríbelo como regla»*.
 con `history.back()` paso a paso hasta salir. Una pantalla nueva con pasos en `useState` nace con
 el fallo, porque para el navegador es una sola página.
 
+**Un flujo nuevo con pasos en `useState` monta `useStepHistory`** (`hooks/use-step-history.ts`), y
+una hoja abierta cuenta como un paso: atrás la cierra. El fallo salió pantalla por pantalla: la
+venta el 2026-12-11, el producto el 2026-12-13, «Nuevo cliente» y «Crear promoción» el 2026-12-19.
+Su recorrido va en `steps`, dentro de `qa/back-after-finish-flows.mjs`.
+
+### Un registro terminado NUNCA se reabre con «<»
+
+**Regla del dueño, 2026-12-19**: *«cuando el usuario termina un registro (Venta, cliente, abono o
+creación de producto), y luego presiona el botón "<" (regresar) desde el widget nativo, el sistema
+vuelve a abrir en la última pantalla el flujo que acaba de finalizar en usuario, eso está mal, es
+grave, eso nunca debe pasar (agregar a la regla que nunca debe reabrirse un flujo de registro o
+creación al regresar con el botón "<" del widget nativo)»*.
+
+**La regla**: guardado un registro o una creación, atrás va a la pantalla desde la que se entró al
+flujo. Nunca a uno de sus pasos, ni vacío, ni por un instante. Mientras el flujo está abierto no
+cambia nada: atrás sigue retrocediendo un paso, que es la mitad 2 de arriba.
+
+**Cómo se cumple en un flujo nuevo, y son dos líneas**: sus rutas en
+`FLOW_ROUTES` (`lib/navigation/finished-flows.ts`), y `finishFlow("<tipo>", destino)`
+justo antes del `router.push` que sale al guardar. Y su recorrido en
+`qa/back-after-finish-flows.mjs`. **`router.replace` no basta**: quita una entrada del historial, y
+una venta deja hasta cinco.
+
+**Se comprueba con `npm run qa:atras-tras-registrar`**, que termina cada flujo en un navegador de
+verdad y pulsa atrás hasta el principio, a 375 y a 1280.
+
+**Por qué es grave y no una molestia.** Sin esto, de «Abono registrado» se volvía a la pantalla de
+cobrar ese mismo fiado. Pedro abona $20, el tendero toca atrás, la ve abierta otra vez, cree que no
+se guardó y lo registra otra vez: a Pedro se le descuentan $40 y nada avisa.
+
 **Por qué merece regla propia.** Un atrás que lleva a otro sitio no da error: el tendero aterriza
 en una pantalla que funciona, solo que no es la suya, y en un flujo pierde el carrito y los pagos
 que ya había anotado con el cliente delante.

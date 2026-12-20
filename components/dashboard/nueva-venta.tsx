@@ -18,6 +18,7 @@ import {
 import { productoParaEdicionRapida, type EdicionRapida } from "@/app/(app)/productos/actions";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
+import { finishFlow } from "@/lib/navigation/finished-flows";
 import {
   Banknote,
   CalendarClock,
@@ -805,6 +806,7 @@ export function NuevaVenta({
     // THE LAYAWAY'S SCREEN, with «Ver venta» when a sale was written too (owner's decision of
     // 2026-12-04, «A · La del apartado»): what the shopkeeper has to tell the client right now is
     // how much is left and until when.
+    finishFlow("sale");
     router.push(`/ventas/apartado/${r.layawayId}${saleId ? `?venta=${saleId}` : ""}`);
   }
 
@@ -972,6 +974,10 @@ export function NuevaVenta({
     // `push` y no `replace`: el resumen es el final del camino y el botón de
     // atrás tiene que poder volver a él, que es lo que pasa en cuanto el
     // tendero toca algo de la barra de abajo y se arrepiente.
+    //
+    // BACK FROM IT GOES TO WHERE THE SALE WAS OPENED, never into the sale again: `finishFlow`
+    // closes the steps this flow left in the history (owner's rule of 2026-12-19).
+    finishFlow("sale");
     router.push(`/ventas/${resultado.saleId}`);
   }
 
@@ -2633,10 +2639,11 @@ function PasoPago({
                     </span>
                     {rates ? (
                       <span className="text-xs tabular-nums text-muted-foreground">
-                        {formatPriceAmount(
-                          (debeEstaVenta + (antigua ?? 0)) *
-                            (c.currency === "EUR" ? rates.eur : rates.usd),
-                          "VES", usdEur,
+                        {conHoy(
+                          formatPriceAmount(
+                            (debeEstaVenta + (antigua ?? 0)) * (c.currency === "EUR" ? rates.eur : rates.usd),
+                            "VES", usdEur,
+                          ),
                         )}
                       </span>
                     ) : null}

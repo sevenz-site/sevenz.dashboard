@@ -33,20 +33,38 @@ const sinLaPalabra = (linea) =>
 // see. In this codebase that spelling is only ever an equivalence: a typed or sealed bolivar
 // goes through `formatBs`, by its own rule. So a `formatPriceAmount(…, "VES")` without
 // `conHoy` is a bolivar of today written without saying so.
-const vesSinPalabra = (linea) =>
-  /formatPriceAmount\([^;]*,\s*"VES"\)/.test(linea) && !/(formatBsHoy|conHoy)\(/.test(linea);
+//
+// READ CALL BY CALL SINCE 2026-12-19, not line by line. The business's decimals gave the function a
+// third argument, `"VES", usdEur`, and the old pattern wanted `"VES")`: it matched nothing in the
+// whole app and passed, while the sale's «Deuda total» had no «hoy». That call is also spread over
+// several lines, which no line pattern can see.
+const vesSinPalabra = (codigo) => {
+  const halladas = [];
+  for (const m of codigo.matchAll(/formatPriceAmount\(/g)) {
+    let hondo = 0, i = m.index + m[0].length - 1;
+    for (; i < codigo.length; i++) {
+      if (codigo[i] === "(") hondo++;
+      else if (codigo[i] === ")" && --hondo === 0) break;
+    }
+    if (!/,\s*"VES"\s*[,)]/.test(codigo.slice(m.index, i + 1))) continue;
+    if (/(formatBsHoy|conHoy)\(\s*$/.test(codigo.slice(0, m.index))) continue;
+    halladas.push(codigo.slice(0, m.index).split("\n").length);
+  }
+  return halladas;
+};
 
 const aMano = [];
 const sinPalabra = [];
 const vesSinHoy = [];
 for (const ruta of [...archivos("app"), ...archivos("components"), ...archivos("lib")]) {
   if (ruta.replaceAll("\\", "/").endsWith("lib/exchange-rate/format.ts")) continue;
-  readFileSync(ruta, "utf8").split(/\r?\n/).forEach((linea, i) => {
+  const codigo = readFileSync(ruta, "utf8");
+  vesSinPalabra(codigo).forEach((n) => vesSinHoy.push(`${ruta}:${n}`));
+  codigo.split(/\r?\n/).forEach((linea, i) => {
     const t = linea.trim();
     if (t.startsWith("//") || t.startsWith("*") || t.startsWith("/*") || t.startsWith("{/*")) return;
     if (escritaAMano(linea)) aMano.push(`${ruta}:${i + 1}`);
     if (sinLaPalabra(linea)) sinPalabra.push(`${ruta}:${i + 1}`);
-    if (vesSinPalabra(linea)) vesSinHoy.push(`${ruta}:${i + 1}`);
   });
 }
 
@@ -73,7 +91,9 @@ const falsos = buenas.filter((l) => escritaAMano(l));
 check(
   "0. los patrones cazan las líneas malas de ejemplo y dejan pasar las buenas",
   ciegos.length === 0 && falsos.length === 0 && !sinLaPalabra("{formatBsHoy(a * tasa)}") && sinLaPalabra("{formatBs(a * tasa)}")
-    && vesSinPalabra('{formatPriceAmount(bs, "VES")}') && !vesSinPalabra('{conHoy(formatPriceAmount(bs, "VES"))}'),
+    && vesSinPalabra('{formatPriceAmount(bs, "VES")}').length === 1 && vesSinPalabra('{conHoy(formatPriceAmount(bs, "VES"))}').length === 0
+    && vesSinPalabra('{formatPriceAmount(\n  (a + b) * tasa,\n  "VES", usdEur,\n)}').length === 1
+    && vesSinPalabra('{conHoy(\n  formatPriceAmount(bs, "VES", usdEur),\n)}').length === 0,
   `no cazan: ${ciegos.join(" · ") || "—"}; cazan de más: ${falsos.join(" · ") || "—"}`,
 );
 check("1. nadie escribe «hoy» ni «al día del pago» a mano junto a una cifra", aMano.length === 0, aMano.join(", "));

@@ -17,6 +17,7 @@ import { useCallback,
   useTransition,
 } from "react";
 import { useRouter } from "next/navigation";
+import { finishFlow } from "@/lib/navigation/finished-flows";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -855,7 +856,9 @@ export function AbonoReparto({
       // `1524:10289`, y lee el grupo entero: enseña el total del billete y no
       // la línea por la que se entra. Sin movimiento devuelto —no debería
       // pasar— la ficha sigue siendo una salida honesta.
-      router.push(r.movementId ? `/abonos/${r.movementId}` : `/clients/${clienteId}`);
+      const landing = r.movementId ? `/abonos/${r.movementId}` : `/clients/${clienteId}`;
+      finishFlow("payment", landing);
+      router.push(landing);
     });
   };
 

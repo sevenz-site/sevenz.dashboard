@@ -5,6 +5,7 @@ import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { track } from "@/lib/mixpanel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { finishFlow } from "@/lib/navigation/finished-flows";
 import { useKeyboardOpen } from "@/hooks/use-keyboard-open";
 import { Upload, X, Loader2, RotateCw, TriangleAlert, Sparkles, Camera, CircleAlert } from "lucide-react";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
@@ -1738,6 +1739,7 @@ export function ImportFlow({
     );
     cerrarRevision();
     clearJobs();
+    finishFlow("notebook_import", "/dashboard");
     router.push("/dashboard");
   }
 

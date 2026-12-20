@@ -7,7 +7,8 @@ import { conHoy } from "@/lib/exchange-rate/format";
 import { newFlowId } from "@/lib/analytics/flow-client";
 import { useEffect, useRef, useState, useTransition, type Dispatch, type SetStateAction } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, Minus, Plus, Trash2 } from "lucide-react";
+import { finishFlow } from "@/lib/navigation/finished-flows";
+import { Loader2, Minus, Plus, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
 import { Button } from "@/components/ui/button";
@@ -72,11 +73,14 @@ import { changedChoices, groupOf, initialChoices, verifyLine, type NewProductPro
 import { BolivarHint } from "@/components/dashboard/bolivar-hint";
 import { useBarcodeScanner } from "@/components/barcode/scanner-provider";
 import type { ProductRow } from "@/lib/products/catalog";
+import { CREATE_WITH_AI_LABEL, CREATE_WITH_AI_ROUTE } from "@/lib/products/routes";
+import { isFixedByReload } from "@/lib/stale-deployment";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { DescriptionField } from "@/components/dashboard/description-field";
 import { DescriptionText } from "@/components/description-text";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { StickyActions } from "@/components/dashboard/sticky-actions";
+import { useCreateWithAi } from "@/components/ai-products/create-with-ai-provider";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -150,6 +154,21 @@ const COST_LABEL: Record<string, string> = {
 //
 // NO HAY CAMPOS NI PATRONES NUEVOS, que fue su condición: el formulario es el
 // mismo, repartido. Lo único que no existía es el 4/4, que relee lo tecleado.
+// What «Crear con AI» hands the form (see the `prefill` prop). Amounts are numbers, as read.
+export type ProductPrefill = {
+  name: string | null;
+  stock: number | null;
+  cost: number | null;
+  costCurrency: CostCurrency | null;
+  supplier: string | null;
+  photoPath: string | null;
+  // «Importar excel» (2026-12-18): a file brings these too. Absent from a photo's reading.
+  price?: number | null;
+  wholesale?: number | null;
+  description?: string | null;
+  categoryId?: string | null;
+};
+
 export function ProductoFlujo({
   product,
   rates,
@@ -163,7 +182,27 @@ export function ProductoFlujo({
   extraPhotos = [],
   photoCap,
   initialCodes = [],
+  prefill,
+  exitHref = "/productos",
+  exitLabel = "Volver al catálogo",
+  onCreated,
+  source = "wizard",
 }: {
+  // Which door opened it, for the events («Product Created»): `photo` and `excel` are the forms
+  // opened from a line that was read.
+  source?: "wizard" | "photo" | "excel";
+  // «CREAR CON AI» (2026-12-13): a line read from an invoice or a product photo opens this
+  // form already filled. Creating only, and every field stays editable: it is a suggestion.
+  // A value the reading did not have arrives as null and the field stays EMPTY -- never the
+  // form's own default «1» for the quantity, which would read as if the photo said 1.
+  prefill?: ProductPrefill;
+  // Where the back arrow and a successful save go. The catalogue, unless the form was opened
+  // from the «Crear con AI» list, which is where it must come back to (CLAUDE.md, «VOLVER
+  // REGRESA A DONDE SE ENTRÓ»).
+  exitHref?: string;
+  exitLabel?: string;
+  // Called with the new product's id after a successful create, before leaving.
+  onCreated?: (productId: string | null) => void;
   // How many photos this business's plan allows per product (migration 235).
   photoCap: number;
   product: ProductRow | null;
@@ -272,7 +311,8 @@ export function ProductoFlujo({
 
   // ADÓNDE SE VA AL SALIR. Al catálogo, que es de donde se entra por las dos
   // puertas --el botón flotante y el del estado vacío--.
-  const salir = () => router.push("/productos");
+  const { setBackHref: setAiBackHref } = useCreateWithAi();
+  const salir = () => router.push(exitHref);
 
   // ── THE PHONE'S BACK BUTTON GOES BACK ONE STEP, AND STAYS IN THE FLOW ───────────────────────
   //
@@ -415,7 +455,7 @@ export function ProductoFlujo({
 
   const editing = product != null;
 
-  const [name, setName] = useState(product?.name ?? "");
+  const [name, setName] = useState(product?.name ?? prefill?.name ?? "");
 
   // UN PRODUCTO NUEVO ARRANCA CON 1 EN EL INVENTARIO. Frame 1192:4185,
   // 2026-10-14. Hasta hoy arrancaba vacío.
@@ -427,7 +467,13 @@ export function ProductoFlujo({
   // propósito, y abrirlo para corregir el precio no puede inventarle un 1.
   // Por eso se mira `product` y no `stock`.
   const [stock, setStock] = useState(
-    product != null ? formatAmountForInput(product.stock_opening) : "1",
+    product != null
+      ? formatAmountForInput(product.stock_opening)
+      : // A line read with no quantity (a product photo, an illegible ticket) keeps the
+        // plain form's 1 instead of an empty field that shows as 0.
+        prefill?.stock != null
+        ? formatAmountForInput(prefill.stock)
+        : "1",
   );
   // SE PASO DEL TOPE AL TECLEAR. No es lo mismo que «el valor es demasiado
   // grande»: con el tope puesto, el valor NUNCA llega a serlo, porque la tecla
@@ -444,11 +490,11 @@ export function ProductoFlujo({
     setStock(valor);
   };
 
-  const [cost, setCost] = useState(formatAmountForInput(product?.cost, { miles: true }));
+  const [cost, setCost] = useState(formatAmountForInput(product?.cost ?? prefill?.cost, { miles: true }));
 
   // DÓNDE LO COMPRÓ. Migración 103, frame 1192:4185.
-  const [supplier, setSupplier] = useState(product?.supplier ?? "");
-  const [categoryId, setCategoryId] = useState<string | null>(product?.category_id ?? null);
+  const [supplier, setSupplier] = useState(product?.supplier ?? prefill?.supplier ?? "");
+  const [categoryId, setCategoryId] = useState<string | null>(product?.category_id ?? prefill?.categoryId ?? null);
   const [categorias, setCategorias] = useState<CategoriaConConteo[]>(categoriasIniciales);
 
   // LA MONEDA DEL COSTO DEL ÚLTIMO PRODUCTO QUE CREÓ ESTE NEGOCIO.
@@ -476,7 +522,7 @@ export function ProductoFlujo({
   // cuenta nueva. No hay historial del que tirar, y el país es lo único que se
   // sabe de ese negocio.
   const [costCurrency, setCostCurrency] = useState<CostCurrency>(
-    (product?.cost_currency as CostCurrency | null) ?? lastCostCurrency ?? defaultCurrency,
+    (product?.cost_currency as CostCurrency | null) ?? prefill?.costCurrency ?? lastCostCurrency ?? defaultCurrency,
   );
   // «OTRO» SE QUEDA EN «OTRO», Y NO SE PREGUNTA CUAL. Decisión del dueño el
   // 2026-10-10. Lo que se escribía ahí no servía para nada — no tenemos tasa
@@ -507,12 +553,24 @@ export function ProductoFlujo({
   // un producto puede escribir su detal en dólares y su mayor en euros.
   const baseDe = (tier: PriceTier) => currencies[tier][0] ?? defaultCurrency;
 
-  const [priceRetail, setPriceRetail] = useState(
-    formatAmountForInput(product?.price_retail, { miles: true }),
-  );
-  const [priceWholesale, setPriceWholesale] = useState(
-    formatAmountForInput(product?.price_wholesale, { miles: true }),
-  );
+  // A COST THAT ARRIVES ALREADY WRITTEN PRICES THE PRODUCT, the same as typing it. The price was
+  // only worked out by `handleCost`, so opening a line of «Crear desde foto (AI)» (or a row of
+  // «Importar excel» with a cost and no price) showed «Margen 30 %» over an EMPTY price: cost
+  // $1,10 read from the invoice, and no $1,43. Found on 2026-12-19 taking the captures.
+  //
+  // Only for a new product, and only the tier that brings no price of its own: a price written in
+  // the file is the shopkeeper's figure and is never replaced. The wholesale one is worked out too,
+  // as typing does, although its switch starts off: it is not saved until somebody turns it on.
+  const initialPrice = (tier: PriceTier): string => {
+    const saved = tier === "retail" ? product?.price_retail : product?.price_wholesale;
+    const given = tier === "retail" ? prefill?.price : prefill?.wholesale;
+    if (product == null && given == null && prefill?.cost != null) {
+      return priceTextFromCost(cost, costCurrency, DEFAULT_MARGIN[tier], baseDe(tier)) ?? "";
+    }
+    return formatAmountForInput(saved ?? given, { miles: true });
+  };
+  const [priceRetail, setPriceRetail] = useState(() => initialPrice("retail"));
+  const [priceWholesale, setPriceWholesale] = useState(() => initialPrice("wholesale"));
   // EL MARGEN GUARDADO MANDA SOBRE EL VALOR POR DEFECTO al abrir una ficha que
   // ya existe. Si no, corregir el costo de un producto con 20 % de margen se
   // lo subiría a 30 % sin que nadie lo pidiera — ver `handleCost`.
@@ -553,10 +611,10 @@ export function ProductoFlujo({
   // al mayor» con la columna en null, o al revés. Apagar el interruptor manda
   // `null` en ese precio; encenderlo deja escribirlo.
   const [ventaRetail, setVentaRetail] = useState(
-    product == null ? true : product.price_retail != null,
+    product == null ? !(prefill?.wholesale != null && prefill.price == null) : product.price_retail != null,
   );
   const [ventaWholesale, setVentaWholesale] = useState(
-    product == null ? false : product.price_wholesale != null,
+    product == null ? prefill?.wholesale != null : product.price_wholesale != null,
   );
 
   // The currency whose price was typed last, per tier: the margin is read from it. See
@@ -615,9 +673,11 @@ export function ProductoFlujo({
 
   // THE PHOTOS, COVER FIRST (CT-171). One list on screen; on save, the first one is the
   // cover (`photoPath`) and the rest are `extraPhotoPaths`.
-  const [photos, setPhotos] = useState<string[]>(() => photosInOrder(product?.photo_path, extraPhotos));
+  const [photos, setPhotos] = useState<string[]>(() =>
+    product == null && prefill?.photoPath ? [prefill.photoPath] : photosInOrder(product?.photo_path, extraPhotos),
+  );
   const photoPath = photos[0] ?? null;
-  const [description, setDescription] = useState(product?.description ?? "");
+  const [description, setDescription] = useState(product?.description ?? prefill?.description ?? "");
 
   // `parseTypedAmount` Y NO `parseAmount` en todo lo que lee un campo de
   // DINERO de esta pantalla, desde el 2026-10-24, que es cuando el costo y los
@@ -691,10 +751,22 @@ export function ProductoFlujo({
     recalcularDesdeCosto(next, costCurrency);
   }
 
-  function recalcularDesdeCosto(texto: string, moneda: CostCurrency) {
+  // The price a cost gives at a margin, as the field writes it. Null when it cannot be worked out: no
+  // cost, a currency without a rate, or a business without rates. One function for the cost that is
+  // typed and the one that arrives written (`initialPrice`), so the two cannot disagree.
+  function priceTextFromCost(
+    texto: string,
+    moneda: CostCurrency,
+    margen: string,
+    base: PriceCurrency,
+  ): string | null {
     const c = parseTypedAmount(texto);
-    if (c == null || c <= 0 || moneda === "OTHER" || !rates) return;
+    if (c == null || c <= 0 || moneda === "OTHER" || !rates) return null;
+    const p = priceFromCost(c, moneda, Number(margen), base, rates, usdEur);
+    return p != null ? formatAmountForInput(p, { miles: true }) : null;
+  }
 
+  function recalcularDesdeCosto(texto: string, moneda: CostCurrency) {
     // RECALCULA SIEMPRE, no solo los precios vacíos. Lo pidió el dueño el
     // 2026-10-10 tras ver la pantalla: con el costo en 50 y un 6,5 viejo en el
     // precio, el margen salía como «Otro» y la cifra se quedaba ahí sin que
@@ -727,8 +799,8 @@ export function ProductoFlujo({
         (x) => x !== suBase && estaDesvinculada(fijos, x),
       );
       if (hayFijos) return;
-      const p = priceFromCost(c, moneda, Number(margen), suBase, rates, usdEur);
-      if (p != null) set(formatAmountForInput(p, { miles: true }));
+      const p = priceTextFromCost(texto, moneda, margen, suBase);
+      if (p != null) set(p);
     };
     recalcular("retail", marginRetail, fixed.retail, setPriceRetail);
     recalcular("wholesale", marginWholesale, fixed.wholesale, setPriceWholesale);
@@ -879,6 +951,15 @@ export function ProductoFlujo({
   // when creating: the owner asked for «cuando se crea un producto repetido».
   const [repetido, setRepetido] = useState(false);
 
+  // THE CONNECTION DROPPED WHILE TALKING TO THE SERVER (2026-12-19). Without this the error screen
+  // replaced the form and what he had typed was gone. A page older than the server is left to that
+  // screen, which reloads it.
+  function conexionCaida(e: unknown, message: string) {
+    if (isFixedByReload(e)) throw e;
+    console.error("[ProductoFlujo] save:", e);
+    setError(message);
+  }
+
   function save() {
     if (editing) {
       revisarCostoYGuardar();
@@ -886,7 +967,14 @@ export function ProductoFlujo({
     }
     setError(null);
     startTransition(async () => {
-      if (await productNameTaken(name)) {
+      let taken: boolean;
+      try {
+        taken = await productNameTaken(name);
+      } catch (e) {
+        conexionCaida(e, "No se guardó: revisa tu conexión e intenta de nuevo.");
+        return;
+      }
+      if (taken) {
         setRepetido(true);
         return;
       }
@@ -945,12 +1033,28 @@ export function ProductoFlujo({
   function guardar() {
     setError(null);
     startTransition(async () => {
-      const conFlujo = { ...input, analitica: { flowId: flujo, source: "wizard" as const } };
-      const result = editing
-        ? await updateProduct(product!.id, conFlujo)
-        : await createProduct(conFlujo);
+      const conFlujo = { ...input, analitica: { flowId: flujo, source } };
+      let result: Awaited<ReturnType<typeof createProduct>>;
+      try {
+        result = editing ? await updateProduct(product!.id, conFlujo) : await createProduct(conFlujo);
+      } catch (e) {
+        // THE ANSWER WAS LOST, NOT NECESSARILY THE SAVE. Trying again does not duplicate in silence:
+        // `save` checks the name first and asks.
+        conexionCaida(
+          e,
+          editing
+            ? "No pudimos confirmar que se guardó. Revisa tu conexión y guarda de nuevo."
+            : "No pudimos confirmar que se guardó. Revisa tu conexión e intenta de nuevo: si ya está en tu catálogo, te lo decimos antes de repetirlo.",
+        );
+        return;
+      }
 
-      if (result.error) {
+      // AN ERROR WITH AN ID IS A PRODUCT THAT EXISTS: it was saved and only its currencies, prices per
+      // currency or codes failed («Guardamos el producto, pero…»). Staying on the form left «Crear
+      // producto» ready to duplicate it, and the list it came from still offering to create it. Out,
+      // like any save, with what failed said (2026-12-19).
+      const incomplete = !editing && result.id ? result.error : null;
+      if (result.error && !incomplete) {
         if (avisarCuentaPausada(result.error)) return;
         setError(result.error);
         return;
@@ -961,9 +1065,12 @@ export function ProductoFlujo({
       // «guardó» de «se arrepintió» y limpiara el formulario solo en el
       // primer caso. Con una pantalla propia ese problema desaparece: salir
       // la desmonta, y volver a entrar la monta vacía.
+      if (!editing) onCreated?.(result.id ?? null);
+      finishFlow("product", exitHref);
       salir();
       router.refresh();
-      toast.success(editing ? "Producto actualizado." : "Producto creado.");
+      if (incomplete) toast.warning(incomplete, { description: "Ya está en tu catálogo: ábrelo para corregirlo.", duration: 10000 });
+      else toast.success(editing ? "Producto actualizado." : "Producto creado.");
     });
   }
 
@@ -996,7 +1103,7 @@ export function ProductoFlujo({
           y lo que el tendero ya aprendió registrando una venta. */}
       <ScreenBackRow
         onClick={() => (paso === 1 ? salir() : setPaso((p) => (p - 1) as 1 | 2 | 3))}
-        label={paso === 1 ? "Volver al catálogo" : "Volver al paso anterior"}
+        label={paso === 1 ? exitLabel : "Volver al paso anterior"}
         soloEnTelefono={false}
         acciones={
           <Button
@@ -1037,6 +1144,27 @@ export function ProductoFlujo({
             of 2026-11-03), and that is untouched. Same action as before -- back to 1/4. */}
         <div className="flex items-center justify-between gap-3">
           <ScreenTitle>{editing ? "Editar producto" : "Crear producto"}</ScreenTitle>
+          {/* «CREAR CON AI», owner's request of 2026-12-13: «Debajo del header alineado a la
+              derecha del título "Crear producto" agrega botón outlined "Crear con AI"». Step 1/4
+              and creating only: 4/4 holds «Editar» in this same spot, and editing has nothing to
+              read. Same size as «Editar» so the row does not jump between steps. Phone and web
+              alike, owner's answer of the same day («Igual que en teléfono»). */}
+          {paso === 1 && !editing ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-8 shrink-0 px-3 text-sm font-semibold"
+              disabled={saving}
+              onClick={() => {
+                // Its back arrow returns here, not to the Catálogo's sheet, its other door.
+                setAiBackHref("/productos/nuevo");
+                router.push(CREATE_WITH_AI_ROUTE);
+              }}
+            >
+              <Sparkles className="size-4" />
+              {CREATE_WITH_AI_LABEL}
+            </Button>
+          ) : null}
           {paso === 4 && !editing ? (
             <Button
               type="button"

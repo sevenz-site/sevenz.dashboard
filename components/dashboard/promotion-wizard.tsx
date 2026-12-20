@@ -5,6 +5,8 @@ import { useMemo, useRef, useState, useTransition } from "react";
 import { forgivingFilter } from "@/lib/search/forgiving";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import { finishFlow } from "@/lib/navigation/finished-flows";
+import { useStepHistory } from "@/hooks/use-step-history";
 import { toast } from "sonner";
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -127,6 +129,18 @@ export function PromotionWizard({ ownerId, today, country, initial, products, ca
   const [picker, setPicker] = useState<{ key: string } | null>(null);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState<string | null>(null);
+  // The phone's «<» goes back one step instead of leaving with everything typed (owner's «Sí,
+  // arréglalo», 2026-12-19). The product list counts as a step: «<» over it closes the list.
+  useStepHistory<number | string>(picker ? picker.key : step, (to) => {
+    setError(null);
+    if (typeof to === "string") {
+      setStep(2);
+      setPicker({ key: to });
+    } else {
+      setPicker(null);
+      setStep(to);
+    }
+  });
 
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const num = (s: string) => {
@@ -262,6 +276,7 @@ export function PromotionWizard({ ownerId, today, country, initial, products, ca
         return;
       }
       toast.success(initial ? "Promoción guardada." : startsOn > today ? "Promoción programada." : "Promoción activada.");
+      finishFlow("promotion", `/productos/promociones/${r.id}`);
       router.push(`/productos/promociones/${r.id}`);
     });
   }
