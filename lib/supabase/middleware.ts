@@ -23,6 +23,7 @@ import {
   SIGNED_IN_COOKIE,
   signedInCookieOptions,
 } from "@/lib/auth/session-closed-notice";
+import { NEW_PASSWORD_PATH, lockedResponse, mustResetPassword } from "@/lib/security/reset-lock";
 import { AUTH_COOKIE_OPTIONS, sessionCookieWriteOptions } from "@/lib/supabase/cookie-options";
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
@@ -168,9 +169,19 @@ export async function updateSession(request: NextRequest) {
     },
   );
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // The second question is the lock after «No fui yo»: see lib/security/reset-lock.ts. Not asked on
+  // the sign-in screens, nor on the screen the lock itself sends to.
+  const [
+    {
+      data: { user },
+    },
+    locked,
+  ] = await Promise.all([
+    supabase.auth.getUser(),
+    !isAuthRoute && request.nextUrl.pathname !== NEW_PASSWORD_PATH && hasSessionCookie(request)
+      ? mustResetPassword(supabase)
+      : false,
+  ]);
 
   if (!user && !isAuthRoute && !isPublicRoute) {
     const url = request.nextUrl.clone();
@@ -195,6 +206,8 @@ export async function updateSession(request: NextRequest) {
     }
     return done(response);
   }
+
+  if (user && locked) return done(lockedResponse(request));
 
   // THE SIGN-IN FORM'S OWN SUBMISSION IS NEVER REDIRECTED (2026-12-09, owner's «Sí, arréglala»).
   // With Strict cookies the sign-in screen can show while the session is alive: the app's launch

@@ -9,6 +9,7 @@
     "lint": "eslint",
     "metrics:credit-score": "node --experimental-strip-types --import ./analytics/register-hooks.mjs analytics/credit-score-average.mjs",
     "metrics": "node --experimental-strip-types --import ./analytics/register-hooks.mjs analytics/report.mjs",
+    "qa:cierre-no-fui-yo": "node qa/not-me-lock.mjs",
     "qa:atras-tras-registrar": "node qa/back-after-finish.mjs",
     "qa:papelera:fixture": "node qa/papelera-fixture.mjs",
     "qa:papelera": "node qa/papelera-verify.mjs",

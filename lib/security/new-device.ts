@@ -153,16 +153,7 @@ export async function recordLoginDevice(user: { id: string; email: string | null
   }
 }
 
-/** Whether this account must set a new password before using the app (after «No fui yo»). */
-export async function mustResetPassword(supabase: { rpc: (fn: string) => PromiseLike<{ data: unknown; error: unknown }> }): Promise<boolean> {
-  try {
-    const { data, error } = await supabase.rpc("my_security_state");
-    if (error) return false;
-    return data === true;
-  } catch {
-    return false;
-  }
-}
+export { mustResetPassword } from "@/lib/security/reset-lock";
 
 export function hashNotMeToken(token: string): string | null {
   if (!/^[A-Za-z0-9_-]{24,64}$/.test(token)) return null;

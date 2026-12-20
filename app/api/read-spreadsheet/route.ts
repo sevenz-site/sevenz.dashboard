@@ -10,6 +10,9 @@ import { MAX_SHEET_FILE_BYTES, SheetError, readSpreadsheet, type SheetData } fro
 //
 // The raw bytes as the body and not a form: the file's name travels nowhere it is needed.
 export const runtime = "nodejs";
+// A real list is read in well under a second. The ceiling is for a file built to keep the server
+// busy: see `elements` in `spreadsheet-read.ts`. Without it the platform's own limit applies.
+export const maxDuration = 15;
 
 export type SpreadsheetResponse = { sheets: SheetData[] };
 
