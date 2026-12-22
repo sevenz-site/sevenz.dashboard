@@ -581,6 +581,11 @@ try {
       control: [A.cookie, () => [ctx.epA]], exito: (r) => funciono(r) && r.valor?.deviceOn === true },
     { clave: P("profile/push-actions.ts#unsubscribePush"), fase: 2, ataques: [["apaga los avisos del teléfono de B", A.cookie, () => [ctx.epB]], ["un anónimo los apaga", null, () => [ctx.epB]]],
       juzgar: dispositivoDeBVivo, control: null, hermana: P("profile/push-actions.ts#readPushSettings"), sinControl: "manda «Push Disabled» a Mixpanel al salir bien; su control es readPushSettings (misma sesión)" },
+    // 291: the stock switch. The verdict is B's device row: its stock notices still on. A's
+    // control would send «Push Stock Alerts Changed» to Mixpanel, so it borrows readPushSettings.
+    { clave: P("profile/push-actions.ts#setStockAlerts"), fase: 2, ataques: [["apaga los avisos de inventario del teléfono de B", A.cookie, () => [ctx.epB, false]], ["un anónimo los apaga", null, () => [ctx.epB, false]]],
+      juzgar: async () => (await svc.from("push_subscriptions").select("stock_alerts").eq("endpoint", ctx.epB).single()).data?.stock_alerts === true,
+      control: null, hermana: P("profile/push-actions.ts#readPushSettings"), sinControl: "manda «Push Stock Alerts Changed» a Mixpanel al salir bien; su control es readPushSettings (misma sesión)" },
     { clave: P("profile/push-actions.ts#subscribePush"), fase: 2, ataques: [["un anónimo se queda con el teléfono de B", null, () => [{ endpoint: ctx.epB, keys: { p256dh: "zz", auth: "zz" } }, "web", "settings"]]],
       juzgar: async () => (await dispositivoDeBVivo()) && (await svc.from("push_subscriptions").select("owner_id").eq("endpoint", ctx.epB).single()).data?.owner_id === B.id,
       control: null, hermana: P("profile/push-actions.ts#readPushSettings"), sinControl: "manda «Push Enabled» a Mixpanel al salir bien; su control es readPushSettings (misma sesión)" },

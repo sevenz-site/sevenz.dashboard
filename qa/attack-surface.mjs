@@ -292,6 +292,10 @@ export const MANIFEST = {
     // session, filtered by `owner_id = user.id`.
     push_subscriptions: { via: "none" },
     push_sends: { via: "none" },
+    // 291 (MS-5): the queue of stock pushes, filled by triggers on products and owners and drained
+    // by /api/cron/push-stock. Server only: RLS on, no policy, all revoked from anon and
+    // authenticated. The owner never reads it; he reads the push on his phone.
+    push_stock_events: { via: "none" },
     client_summary: { via: "owner" },
     client_summary_all: { via: "owner" },
   },
@@ -353,6 +357,11 @@ export const MANIFEST = {
     // 269 (MS-5): every business with a live push device and its morning figures. Only the
     // morning-summary cron calls it, with no owner session; a session gets 42501.
     push_morning_targets: "service",
+    // 291 (MS-5): the stock queue's claim and close, and who gets the 3 p.m. open-orders reminder.
+    // Only the two crons call them, with no owner session; anon and an owner get 42501.
+    push_stock_claim: "service",
+    push_stock_done: "service",
+    push_open_orders_targets: "service",
     // 200: who gets `account_ready`. Only the sign-in and the cron call them.
     account_ready_target: "service",
     account_ready_pending: "service",
@@ -757,6 +766,9 @@ export const MANIFEST = {
     "app/(app)/profile/push-actions.ts#readPushSettings": "atacada",
     "app/(app)/profile/push-actions.ts#subscribePush": "atacada",
     "app/(app)/profile/push-actions.ts#unsubscribePush": "atacada",
+    // 291: the «Avisos de inventario» switch of one device, by an endpoint from the browser.
+    // Attacked by turning off the stock notices of B's phone, with a session and without one.
+    "app/(app)/profile/push-actions.ts#setStockAlerts": "atacada",
     "app/(app)/profile/actions.ts#changePassword": "atacada",
     "app/(app)/profile/actions.ts#deletePaymentMethod": "atacada",
     "app/(app)/profile/actions.ts#updatePaymentMethod": "atacada",
