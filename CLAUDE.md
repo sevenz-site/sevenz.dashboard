@@ -1476,6 +1476,17 @@ primero la caché y luego yendo al servidor para actualizar»*.
    (`catalogoParaVenta`). La pide `SaleCatalogPrefetch` al abrir la app, sin esperar a que se
    abra la venta, y otra vez al entrar en la venta y al volver a la app. Un producto creado desde
    la venta entra en la copia en el acto (`addToSaleCatalog`) y después se le pregunta al servidor.
+2b. **La venta entera se precarga al abrir la app y se mantiene mientras esté abierta**, no solo su
+   código: `router.prefetch("/ventas/nueva", { kind: "full" })` en `SaleCatalogPrefetch`, renovado
+   con `onInvalidate`, en cada cambio de pantalla (al entrar, Next cambia la copia por una que
+   caduca en 0 s, y la segunda venta volvía a esperar) y cada 30 segundos con la app en pantalla
+   (`onInvalidate` no avisa cuando caduca a los 5 minutos; con la copia fresca esa llamada no sale
+   a la red, así que cuesta un render de la venta cada 5 minutos). Pedido por el dueño el mismo día, al ver que «Venta» seguía enseñando la
+   pantalla de carga: *«debes cargar el flujo completo al abrir la aplicación y mantenerlo hasta
+   cerrarla»*. Un `router.prefetch` normal se para en `loading.tsx`, así que la venta seguía
+   esperando al servidor (negocio, tasa, promoción y todos los clientes): medido en DEV, 1.321 ms
+   con esqueleto antes y 107 ms directa después, a 375 px. Se vigila en `qa:catalogo-en-el-telefono`
+   (con `--esperar-caducidad` también pasados los 5 minutos que vive la precarga).
 3. **En la vista del cliente**, el catálogo llega entero con la página (`get_shared_catalog`) y
    `catalog-search-grid.tsx` lo filtra en el navegador. Ya era así; no se cambia.
 4. **Un precio cambiado en otro aparato se actualiza y SE AVISA** (decisión del dueño del
