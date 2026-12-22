@@ -8,7 +8,7 @@
 //   3. A price changed on another device reaches the cart and is SAID, and a trashed product too.
 //   4. A shared phone keeps one business's copy; signing out leaves none.
 //
-//   npm run qa:catalogo-en-el-telefono [-- --ancho=375]
+//   npm run qa:catalogo-en-el-telefono [-- --ancho=375] [--esperar-caducidad]   (the last one adds 5½ minutes per width)
 // DEV BRANCH ONLY (vzqppwrwnmlbrxizskdh) -- reads .env.local. IT WRITES: a throwaway business of
 // its own, deleted at the end even if a check throws.
 //
@@ -178,15 +178,37 @@ async function visit(href) {
 
 const FLOW = /^\/ventas\/nueva/;
 let actions = [];
+let saleRenders = 0;
 function onRequest(p) {
   const h = p.request?.headers ?? {};
   const action = h["Next-Action"] ?? h["next-action"];
   if (action && p.request.method === "POST") actions.push({ at: Date.now(), url: p.request.url });
+  // A render of the sale asked by the router (prefetch or navigation), not its static files.
+  if (/\/ventas\/nueva(\?|$)/.test(p.request.url) && (h.RSC ?? h.rsc)) saleRenders += 1;
 }
 const KEY = (owner) => `sevenz:catalogo-venta:v1:${owner}`;
 const stored = (owner) => evaluate(`(() => { try { const v = JSON.parse(localStorage.getItem(${JSON.stringify(KEY(owner))}) || "null"); return v ? { bytes: localStorage.getItem(${JSON.stringify(KEY(owner))}).length, n: v.productos.length, names: v.productos.map((p) => p.name), price: Object.fromEntries(v.productos.map((p) => [p.name, p.producto.retail?.base ?? null])) } : null; } catch { return null; } })()`);
 const rowsOnScreen = () => evaluate(`[...document.querySelectorAll('button[aria-label^="Agregar "]')].filter((e) => e.getClientRects().length).map((e) => e.getAttribute('aria-label').slice(8))`);
 const searchBox = 'input[placeholder="Buscar producto"]';
+// Taps into the sale and watches it frame by frame: was a loading screen drawn after the tap, and
+// when did the first product row land.
+async function enterSale() {
+  await evaluate(`(() => {
+    document.querySelectorAll('[aria-busy="true"]').forEach((e) => e.setAttribute('data-qa-antes', '1'));
+    window.__qa = { skeleton: false, t0: performance.now(), rows: null };
+    const look = () => {
+      if (document.querySelector('[aria-busy="true"]:not([data-qa-antes])')) window.__qa.skeleton = true;
+      if (location.pathname === '/ventas/nueva' && document.querySelector('button[aria-label^="Agregar "]')) window.__qa.rows = Math.round(performance.now() - window.__qa.t0);
+      else requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+    return true;
+  })()`);
+  await visit("/ventas/nueva");
+  await until("las filas de productos", `document.querySelectorAll('button[aria-label^="Agregar "]').length > 0`, 15000);
+  await sleep(300);
+  return evaluate("window.__qa");
+}
 
 // A STATIC CHECK FIRST: no server action searches products for the sale any more.
 {
@@ -210,6 +232,7 @@ try {
   const flour = must(await admin.from("products").insert({ ...base, name: "ZZ Harina PAN", price_retail: 2, category_id: cat }).select("id").single(), "harina").id;
   const rice = must(await admin.from("products").insert({ ...base, name: "ZZ Arroz Mary", price_retail: 1.5, category_id: cat }).select("id").single(), "arroz").id;
   must(await admin.from("products").insert({ ...base, name: "ZZ Pasta Primor", price_retail: 1.2, category_id: cat }), "pasta");
+  must(await admin.from("clients").insert({ owner_id: u.id, name: "ZZ Pedro", document_id: "12345679", document_type: "V", whatsapp: "584121110001" }), "cliente");
 
   const link = must(await admin.auth.admin.generateLink({ type: "magiclink", email }), "generateLink");
   const { session } = must(await anon.auth.verifyOtp({ type: "magiclink", token_hash: link.properties.hashed_token }), "verifyOtp");
@@ -240,10 +263,13 @@ try {
       check(`${width}px · un teléfono compartido no guarda la copia de otro negocio`, foreign === null);
 
       // ── 2. The sale draws at once and searches on the phone ──
-      const t1 = Date.now();
-      await visit("/ventas/nueva");
-      await until("las filas de productos", `document.querySelectorAll('button[aria-label^="Agregar "]').length > 0`, 15000);
-      check(`${width}px · la venta dibuja sus productos al entrar`, true, `${Date.now() - t1} ms desde el toque`);
+      // The sale opens WHOLE, with no loading screen (owner, 2026-12-22: «debes cargar el flujo
+      // completo al abrir la aplicación y mantenerlo hasta cerrarla»). A frame-by-frame watcher
+      // notes any loading screen that appears after the tap, and when the first row lands.
+      await sleep(4000);
+      const entrada = await enterSale();
+      check(`${width}px · la venta dibuja sus productos al entrar`, entrada?.rows != null, `${entrada?.rows} ms desde el toque hasta la primera fila`);
+      check(`${width}px · la venta abre sin pantalla de carga`, entrada && !entrada.skeleton, entrada?.skeleton ? "salió el esqueleto de carga" : "directa");
       await sleep(3000);
       actions = [];
       const page1 = await rowsOnScreen();
@@ -300,6 +326,40 @@ try {
       check(`${width}px · un producto que salió del catálogo se avisa`, /ZZ Arroz Mary ya no está en tu catálogo/.test(gone), gone.slice(0, 200));
       const cart = await evaluate("document.querySelector('main')?.innerText ?? ''");
       check(`${width}px · la línea del carrito ya enseña el precio nuevo`, /2,50/.test(cart), (cart.match(/ZZ Harina PAN[\s\S]{0,80}/) ?? [""])[0].replace(/\s+/g, " "));
+
+      // ── KEPT WHILE THE APP IS OPEN: leaving the sale and coming back is still direct, and with
+      // `--esperar-caducidad` also after the five minutes a full prefetch lives (staleTimes.static).
+      for (const [cuando, espera] of [["al volver a entrar", 4000], ...(process.argv.includes("--esperar-caducidad") ? [["pasados los 5 minutos de la precarga", 330000]] : [])]) {
+        await visit("/clients");
+        await sleep(1500);
+        saleRenders = 0;
+        await sleep(espera);
+        const asked = saleRenders;
+        const otra = await enterSale();
+        check(`${width}px · la venta abre sin pantalla de carga ${cuando}`, otra && !otra.skeleton && otra.rows != null, `${otra?.skeleton ? "salió el esqueleto de carga" : `${otra?.rows} ms hasta la primera fila`}; la venta se pidió ${asked} ${asked === 1 ? "vez" : "veces"} al servidor durante la espera`);
+        // Keeping it alive must not cost a render every 30 seconds: one per 5 minutes is the price.
+        if (espera > 60000) check(`${width}px · mantenerla viva no la pide al servidor de más`, asked <= 3, `${asked} en ${Math.round(espera / 1000)} s`);
+      }
+
+      // ── AND AFTER SAVING A SALE: the save calls `revalidatePath`, which drops the prefetched
+      // sale; the next one has to open direct too, because that is when the next customer is waiting.
+      await tap(`document.querySelector('button[aria-label="Agregar ZZ Harina PAN"]')`, "agregar harina");
+      await until("el carrito", `/Ir a pago/.test(document.body.innerText)`);
+      await click("Ir a pago");
+      await click("De contado");
+      await tap(`document.querySelector("#pago-metodo-USD")`, "método de pago");
+      await sleep(300);
+      await click("Efectivo");
+      await sleep(300);
+      await click("Continuar");
+      await until("el cliente", `document.body.innerText.includes("Información del cliente")`);
+      await type("input[placeholder^='Buscar']", "ZZ Pedro");
+      await click("ZZ Pedro");
+      await click("Finalizar");
+      await until("la venta guardada", `/^\\/ventas\\/[0-9a-f-]{36}/.test(location.pathname)`, 25000);
+      await sleep(4000);
+      const tras = await enterSale();
+      check(`${width}px · después de guardar una venta, la siguiente abre sin pantalla de carga`, tras && !tras.skeleton && tras.rows != null, tras?.skeleton ? "salió el esqueleto de carga" : `${tras?.rows} ms hasta la primera fila`);
     } catch (e) {
       check(`${width}px · se pudo recorrer`, false, e.message);
     }
@@ -323,6 +383,8 @@ try {
 } finally {
   chrome?.kill();
   for (const id of owners) {
+    const cids = (must(await admin.from("clients").select("id").eq("owner_id", id), "clients") ?? []).map((c) => c.id);
+    if (cids.length) await admin.from("movements").delete().in("client_id", cids);
     await admin.from("sales").delete().eq("owner_id", id);
     await admin.from("products").delete().eq("owner_id", id);
     await admin.from("product_categories").delete().eq("owner_id", id);
