@@ -27,6 +27,10 @@ export type PushMessage = {
   url: string;
   // Same tag on the device = the new one replaces the old one instead of piling up.
   tag?: string;
+  // Only the Monday and Thursday push (migration 291): the WhatsApp template whose content and
+  // weekly slot it takes, and that week's key. The WhatsApp side reads both to know the slot went.
+  template?: string;
+  periodKey?: string;
 };
 
 export type PushResult = { sent: number; failed: number; gone: number; skipped?: "no_devices" | "no_keys" };
@@ -56,11 +60,16 @@ export async function sendPushToOwner(ownerId: string, message: PushMessage): Pr
 
     // No per-kind switch: since 2026-12-12 every kind goes to every live device of the owner,
     // and the one switch per device (Mi negocio) is what decides. See lib/push/groups.ts.
-    const { data: devices, error } = await supabase
+    //
+    // THE ONE EXCEPTION is stock (owner's decision of 2026-12-22, «tiene su propio interruptor»):
+    // those go only to the devices whose own stock switch is on (migration 291).
+    let query = supabase
       .from("push_subscriptions")
       .select("id, endpoint, p256dh, auth")
       .eq("owner_id", ownerId)
       .is("disabled_at", null);
+    if (message.group === "stock") query = query.eq("stock_alerts", true);
+    const { data: devices, error } = await query;
     if (error) {
       console.error("[push] push_subscriptions:", error.message);
       return result;
@@ -79,6 +88,10 @@ export async function sendPushToOwner(ownerId: string, message: PushMessage): Pr
             title: message.title,
             body: message.body,
             url: message.url,
+            // Only when set, never as nulls: before migration 291 these columns do not exist, and
+            // naming them would make the log of EVERY push fail, the morning summary's «once a
+            // day» with it.
+            ...(message.template ? { template: message.template, period_key: message.periodKey ?? null } : {}),
             status: "sent",
           })
           .select("id")

@@ -157,7 +157,7 @@ async function runBatch(
       result.enviados += 1;
       result.porPlantilla[plan.template] = (result.porPlantilla[plan.template] ?? 0) + 1;
       sentByPhone.set(t.whatsapp, sentOnPhone + 1);
-      if (day === "thursday") await remember(t.owner_id, periodo);
+      if (day === "thursday") await rememberAttention(t.owner_id, periodo);
     } else if (r.estado === "omitido") {
       result.omitidos += 1;
     } else {
@@ -263,7 +263,7 @@ async function sendMonthlyClose(
 // Who was overdue in the Thursday message that just went out, so next Thursday can say how
 // many are new. A failure here costs one «(N clientes nuevos)» next week and nothing more,
 // so it is logged and never thrown.
-async function remember(ownerId: string, period: string): Promise<void> {
+export async function rememberAttention(ownerId: string, period: string): Promise<void> {
   const { error } = await createServiceClient().rpc("whatsapp_attention_remember", {
     p_owner_id: ownerId,
     p_period: period,

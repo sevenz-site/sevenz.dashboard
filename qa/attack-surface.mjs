@@ -836,6 +836,9 @@ export const MANIFEST = {
     "/api/cron/push-morning": "cron",
     // The close notices (MS-5), same secret as the morning summary.
     "/api/cron/push-closes": "cron",
+    // The stock pushes and the 3 p.m. open-orders reminder (MS-5, migration 291), same secret.
+    "/api/cron/push-orders": "cron",
+    "/api/cron/push-stock": "cron",
     "/api/cron/rate-health": "cron",
     "/api/cron/storage-cleanup": "cron",
     "/api/cron/whatsapp": "cron",

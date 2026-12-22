@@ -677,6 +677,9 @@ export type EventProps = {
   "Push Opened": { kind: string; push_group: string };
   "Push Enabled": { source: "web" | "play"; entry_point: "prompt_modal" | "settings" | "auto" };
   "Push Disabled": { entry_point: "settings" };
+  // The stock switch of one device (migration 291, owner's decision of 2026-12-22). Business
+  // question in app/(app)/profile/push-actions.ts.
+  "Push Stock Alerts Changed": { enabled: boolean };
   "Push Prompt Answered": { answer: "activate" | "not_now" | "understood"; permission: "granted" | "denied" | "default" | "not_asked" };
   "Install Banner Shown": { mode: "prompt" | "steps" };
   "Install Prompt Result": { outcome: "accepted" | "dismissed" };
