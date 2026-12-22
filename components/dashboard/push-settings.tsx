@@ -5,7 +5,7 @@ import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-import { readPushSettings, subscribePush, unsubscribePush, type PushSettings } from "@/app/(app)/profile/push-actions";
+import { readPushSettings, setStockAlerts, subscribePush, unsubscribePush, type PushSettings } from "@/app/(app)/profile/push-actions";
 import {
   currentEndpoint,
   pushCapability,
@@ -85,7 +85,8 @@ export function PushSettingsSection({ onStateChange }: { onStateChange?: (on: bo
         setPushOffHere(false);
         setCapability("granted");
         setEndpoint(r.device.endpoint);
-        setSettings((s) => (s ? { ...s, deviceOn: true } : s));
+        // A device that subscribes starts with the stock notices on (migration 291's default).
+        setSettings((s) => (s ? { ...s, deviceOn: true, stockOn: true } : s));
         toast.success("Listo, te llegarán avisos en este teléfono.");
       } else {
         const gone = (await unsubscribeThisDevice()) ?? endpoint;
@@ -103,6 +104,21 @@ export function PushSettingsSection({ onStateChange }: { onStateChange?: (on: bo
         setSettings((s) => (s ? { ...s, deviceOn: false } : s));
         toast.success("Avisos en este teléfono desactivados.");
       }
+    });
+  }
+
+  // THE STOCK SWITCH, under the device switch and only while it is on: with the device off nothing
+  // reaches this phone, stock included, so a second switch there would promise something false.
+  function toggleStock(next: boolean) {
+    if (!endpoint) return;
+    start(async () => {
+      const saved = await setStockAlerts(endpoint, next);
+      if (saved.error) {
+        toast.error(saved.error);
+        return;
+      }
+      setSettings((s) => (s ? { ...s, stockOn: next } : s));
+      toast.success(next ? "Te avisaremos de tu inventario en este teléfono." : "Avisos de inventario desactivados en este teléfono.");
     });
   }
 
@@ -128,6 +144,26 @@ export function PushSettingsSection({ onStateChange }: { onStateChange?: (on: bo
         Te llegan a este teléfono aunque no tengas Sevenz abierto. Cada teléfono o computadora se
         activa por separado.
       </p>
+
+      {deviceOn && endpoint ? (
+        <div className="flex flex-col gap-2 pt-1">
+          <div className="flex items-start justify-between gap-4">
+            <Label htmlFor="avisos-inventario" className="text-sm font-normal">
+              Avisos de inventario
+            </Label>
+            <Switch
+              id="avisos-inventario"
+              checked={settings.stockOn !== false}
+              onCheckedChange={toggleStock}
+              disabled={busy}
+            />
+          </div>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Te avisa en el momento en que un producto se agota o queda por agotarse, según el número
+            que pusiste en Reportes.
+          </p>
+        </div>
+      ) : null}
 
       {blocked ? (
         <p className="rounded-md bg-amber-50 px-2.5 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-400">
