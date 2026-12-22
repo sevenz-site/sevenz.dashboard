@@ -1458,6 +1458,45 @@ se guardó y lo registra otra vez: a Pedro se le descuentan $40 y nada avisa.
 en una pantalla que funciona, solo que no es la suya, y en un flujo pierde el carrito y los pagos
 que ya había anotado con el cliente delante.
 
+## LA BÚSQUEDA DE PRODUCTOS SE HACE EN EL TELÉFONO, NUNCA EN EL SERVIDOR
+
+**Regla dura del dueño, 2026-12-22**, a la vista de una venta lenta: *«La búsqueda de productos
+en el search bar en todo el flujo de ventas tanto dueño de negocio como cliente del negocio no
+debe ser en el servidor sino del lado del cliente/fronted»*, y *«Al cargar el app por primera vez
+se debe cargar el flujo de ventas en segundo plano incluso si el usuario no lo abre, se deben
+guardar en caché los productos cargados, cada nuevo producto debe actualizar la caché revisando
+primero la caché y luego yendo al servidor para actualizar»*.
+
+**La regla, para todo buscador de productos, del dueño y del cliente:**
+
+1. **Escribir, cambiar de página o tocar una categoría no va al servidor.** La lista entera ya está
+   en el teléfono y se filtra ahí, con `lib/search/forgiving.ts`, la misma búsqueda en las dos caras.
+2. **En la app del dueño, los productos vienen de `lib/products/sale-catalog.ts`**: la copia
+   guardada se dibuja al instante y una lectura del servidor la reemplaza por detrás
+   (`catalogoParaVenta`). La pide `SaleCatalogPrefetch` al abrir la app, sin esperar a que se
+   abra la venta, y otra vez al entrar en la venta y al volver a la app. Un producto creado desde
+   la venta entra en la copia en el acto (`addToSaleCatalog`) y después se le pregunta al servidor.
+3. **En la vista del cliente**, el catálogo llega entero con la página (`get_shared_catalog`) y
+   `catalog-search-grid.tsx` lo filtra en el navegador. Ya era así; no se cambia.
+4. **Un precio cambiado en otro aparato se actualiza y SE AVISA** (decisión del dueño del
+   2026-12-22, *«Actualiza y avisa»*): al llegar la copia nueva, cada línea del carrito toma su
+   producto nuevo y sale «El precio de Arroz cambió a $2,50». La decisión vive en
+   `lib/products/price-changes.ts`.
+5. **La tasa guardada vale hasta que llega la nueva** (decisión del dueño del 2026-12-22, *«La
+   última que haya»*), sabiendo que sin señal un lunes los bolívares en pantalla son los del viernes.
+6. **El precio del teléfono nunca cobra.** `registrarVenta` y `create_catalog_order` vuelven a
+   leer cada precio al guardar. La copia es una comodidad: iOS puede borrarla y la app sigue
+   funcionando, solo que la primera lista tarda lo que tarda el servidor.
+
+**Un buscador nuevo de productos** filtra la copia del teléfono. Nunca una acción de servidor por
+letra. `buscarProductosParaVenta`, la que hacía eso, se quitó ese día, y su comentario en
+`app/(app)/ventas/actions.ts` dice por qué.
+
+**Por qué merece regla propia.** Cada letra de la venta esperaba 250 ms y luego un viaje al servidor,
+que además leía todos los nombres del negocio para ordenarlos. Con buena señal no se nota. Con la
+de una bodega, cada letra es una pausa con el cliente delante, y el tendero lo vive como «la app es
+lenta», no como un buscador mal hecho.
+
 ## NUNCA añadas la cabecera de la app a una pantalla nueva
 
 **La barra oscura con el menú y el logo de Sevenz NO se pone nunca en una

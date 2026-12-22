@@ -440,7 +440,9 @@ try {
     // and the absence of a product id, not the leak filter.
     { clave: P("productos/actions.ts#productoPorCodigo"), fase: 2, ataques: [["escanea el código de barras del producto de B", A.cookie, () => [CODE_B]]], juzgar: (r) => r.valor?.status === "not_found" && !r.valor?.productId, control: [A.cookie, () => [CODE_A]], exito: (r) => funciono(r) && r.valor?.status === "found" && r.valor?.productId === ctx.pA },
     { clave: P("productos/actions.ts#codigosDelProducto"), fase: 2, ataques: [["pide los códigos del producto de B", A.cookie, () => [ctx.pB]], ["un anónimo los pide", null, () => [ctx.pB]]], juzgar: (r) => r.valor === null || r.valor instanceof Error || r.status !== 200, control: [A.cookie, () => [ctx.pA]], exito: (r) => funciono(r) && JSON.stringify(r.valor) === JSON.stringify([CODE_A]) },
-    { clave: P("ventas/actions.ts#buscarProductosParaVenta"), fase: 2, ataques: [["busca el producto de B por su nombre", A.cookie, () => ["Producto de B"]]], control: [A.cookie, () => ["Producto de A"]], exito: (r) => funciono(r) && JSON.stringify(r.valor).includes("Producto de A") },
+    // 2026-12-22: the whole catalogue for the phone to search. No argument: whatever A sends, it
+    // must come back with A's products and never B's.
+    { clave: P("ventas/actions.ts#catalogoParaVenta"), fase: 2, ataques: [["pide el catálogo entero y busca el producto de B", A.cookie, () => []]], juzgar: (r) => !JSON.stringify(r.valor ?? "").includes("Producto de B"), control: [A.cookie, () => []], exito: (r) => funciono(r) && JSON.stringify(r.valor).includes("Producto de A") },
 
     // ── FASE 2: writes by id ──
     ...[["clients/[id]/actions.ts#unflagClient", "cB", "cA"], ["clients/[id]/actions.ts#trashClient", "cB", "cA"], ["clients/[id]/actions.ts#restoreClient", "cB", "cA"], ["clients/[id]/actions.ts#hideClientPermanently", "cB", null],

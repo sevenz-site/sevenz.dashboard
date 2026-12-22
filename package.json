@@ -183,7 +183,8 @@
     "qa:permisos-clientes": "node qa/permisos-clientes.mjs",
     "qa:permisos-registrar": "node qa/permisos-registrar.mjs",
     "qa:permisos-pedidos-apartados": "node qa/permisos-pedidos-apartados.mjs",
-    "qa:permisos-catalogo": "node --experimental-strip-types --import ./analytics/register-hooks.mjs qa/permisos-catalogo.mjs"
+    "qa:permisos-catalogo": "node --experimental-strip-types --import ./analytics/register-hooks.mjs qa/permisos-catalogo.mjs",
+    "qa:catalogo-en-el-telefono": "node qa/sale-catalog-cache.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.4",

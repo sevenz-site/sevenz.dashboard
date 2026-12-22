@@ -34,7 +34,8 @@ import { getBarcodeSettings } from "@/lib/barcodes/setting-server";
 import { BarcodeScannerProvider } from "@/components/barcode/scanner-provider";
 import { hasUnreadAssistantNote } from "@/lib/reports/assistant/unread";
 import { UnreadReportProvider } from "@/components/dashboard/unread-report-context";
-import { requirePageContext } from "@/lib/auth/session-context";
+import { can, requirePageContext } from "@/lib/auth/session-context";
+import { SaleCatalogPrefetch } from "@/components/dashboard/sale-catalog-prefetch";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   if (!isSupabaseConfigured()) {
@@ -94,6 +95,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <SearchFocusProvider>
     <RevisionEnCursoProvider>
       <MixpanelIdentify ownerId={ctx.ownerId} email={user.email ?? ""} plan={owner?.plan ?? "free"} />
+      <SaleCatalogPrefetch ownerId={ctx.ownerId} enabled={can(ctx, "catalog.view")} />
       {/* MS-5: the till sound when a new-order push arrives with the app on screen. */}
       <PushCashSound />
       <TourProvider active={!owner?.onboarding_completed_at}>

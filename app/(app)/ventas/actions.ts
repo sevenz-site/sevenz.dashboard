@@ -63,10 +63,8 @@ import { cuotaDaysError } from "@/lib/cuotas-dates";
 import { telefonoLegible } from "@/lib/phone";
 import { mensajeDeError } from "@/lib/errores-legibles";
 import type { ClientSummary, LedgerCurrency, Movement } from "@/lib/types";
-import { forgivingSearch } from "@/lib/search/forgiving";
-import { PRODUCTS_PER_PAGE, clampPage, pageCount } from "@/lib/products/pagination";
 import type { CategoriaConProductos } from "@/components/category-chips";
-import { readAllPages } from "@/lib/supabase/read-all";
+import { readAllByIds, readAllPages } from "@/lib/supabase/read-all";
 
 // LOS PRODUCTOS QUE EL TENDERO PUEDE VENDER, con sus precios ya resueltos.
 //
@@ -99,6 +97,8 @@ export type ProductoParaVenta = {
   photoPath: string | null;
   description: string | null;
   stock: number | null;
+  // For the category chips, which the phone now filters by itself (`catalogoParaVenta`).
+  categoryId?: string | null;
   producto: ProductoPublico;
 };
 
@@ -129,6 +129,11 @@ export type ProductosParaVenta = {
   // when asked for (`withCategories`), because they do not change while typing.
   categorias?: CategoriaConProductos[];
   totalProductos?: number;
+  // THE WHOLE LIVE CATALOGUE, read by `catalogoParaVenta`: the phone searches, filters and pages
+  // it by itself. Absent on the one-product reads.
+  completo?: true;
+  // When the server read it (ms). The phone keeps the newest copy.
+  leidoEn?: number;
 };
 
 // LA MISMA LISTA DE COLUMNAS PARA LAS DOS CONSULTAS, y no por ahorrar letras:
@@ -137,7 +142,7 @@ export type ProductosParaVenta = {
 // a una sola hace que el servidor cobre con datos distintos de los que el
 // tendero vio, y la diferencia no se nota hasta que un precio no cuadra.
 const COLUMNAS_PRODUCTO =
-  "id, name, unit, photo_path, description, stock_opening, price_retail, price_wholesale, base_currency, base_currency_retail, base_currency_wholesale, wholesale_min_quantity";
+  "id, name, unit, photo_path, description, category_id, stock_opening, price_retail, price_wholesale, base_currency, base_currency_retail, base_currency_wholesale, wholesale_min_quantity";
 
 type FilaDeProducto = {
   id: string;
@@ -145,6 +150,7 @@ type FilaDeProducto = {
   unit: string | null;
   photo_path: string | null;
   description: string | null;
+  category_id: string | null;
   // `stock_opening` y no `stock`, y el nombre dice por qué: es el asiento de
   // APERTURA que el tendero escribió al crear el producto. Nadie lo mueve —
   // fiar no descuenta— hasta que exista la máquina de eventos (migración 084).
@@ -233,11 +239,15 @@ async function armarProductos(
   const ids = filas.map((p) => p.id);
   if (ids.length === 0) return [];
 
-  const [{ data: overrides }, { data: activas }] = await Promise.all([
-    // bounded: the prices of a search page (`.limit(12)`) or of ONE sale's products.
-    supabase.from("product_price_overrides").select("product_id, tier, currency, amount").in("product_id", ids),
-    // bounded: the currencies of a search page (`.limit(12)`) or of ONE sale's products.
-    supabase.from("product_currencies").select("product_id, tier, currency").in("product_id", ids),
+  // IN BATCHES OF IDS, EACH READ TO ITS END: since 2026-12-22 this also builds the whole
+  // catalogue (`catalogoParaVenta`), thousands of ids, past what one `.in()` and one page hold.
+  const [overrides, activas] = await Promise.all([
+    readAllByIds<{ product_id: string; tier: string; currency: string; amount: number | string }>(ids, (batch, from, to) =>
+      supabase.from("product_price_overrides").select("product_id, tier, currency, amount").in("product_id", batch).range(from, to),
+    ),
+    readAllByIds<{ product_id: string; tier: string; currency: string }>(ids, (batch, from, to) =>
+      supabase.from("product_currencies").select("product_id, tier, currency").in("product_id", batch).range(from, to),
+    ),
   ]);
 
   const fijados = new Map<string, Partial<Record<PriceCurrency, number>>>();
@@ -271,6 +281,7 @@ async function armarProductos(
     unit: p.unit,
     photoPath: p.photo_path,
     description: p.description,
+    categoryId: p.category_id,
     stock: p.stock_opening == null ? null : Number(p.stock_opening),
     producto: {
       // `bloqueDesdeRpc` es la misma traducción que hace el catálogo público,
@@ -283,180 +294,61 @@ async function armarProductos(
   }));
 }
 
-// PAGES OF TEN, WITH A CATEGORY FILTER — owner's request of 2026-11-15 («paginado de 10
-// productos, agrega también los filtros por categoría»), numbered pages by his choice.
-// Until then this returned the first twelve by name and nothing else, so a product past
-// the twelfth could only be reached by typing its name (CT-173 was the same limit biting
-// the quick-create path).
-export async function buscarProductosParaVenta(
-  query: string,
-  options: { page?: number; categoryId?: string | null; withCategories?: boolean } = {},
-): Promise<ProductosParaVenta> {
+// THE WHOLE CATALOGUE, ONCE, FOR THE PHONE TO SEARCH BY ITSELF — owner's rule of 2026-12-22:
+// «La búsqueda de productos en el search bar en todo el flujo de ventas tanto dueño de negocio
+// como cliente del negocio no debe ser en el servidor sino del lado del cliente/fronted», and the
+// list «se deben guardar en caché». Until then every letter typed and every page of the sale was
+// one round trip, and that round trip read every name of the shop anyway to rank them.
+//
+// The phone keeps this in `lib/products/sale-catalog.ts`, asks for it in the background when
+// the app opens, and asks again on entering a sale, so a price changed on another device arrives
+// while the cached copy is already on screen. The price is still never taken from the phone:
+// `registrarVenta` reads it again from the database when the sale is saved.
+export async function catalogoParaVenta(): Promise<ProductosParaVenta> {
   const a = await actionContext("catalog.view");
   if (!a.ok) return { productos: [], rates: null, monedasDelLibro: [], prevista: null };
   const { supabase, ctx } = a;
-
-  const texto = query.trim();
-  const page = Math.max(1, Math.floor(options.page ?? 1) || 1);
-  const pageQuery = (n: number) => {
-    let consulta = supabase
-      .from("products")
-      .select(COLUMNAS_PRODUCTO, { count: "exact" })
-      // EL `owner_id` SALE DE LA SESIÓN Y NUNCA DEL NAVEGADOR. Es la misma
-      // comprobación explícita que pide `CLAUDE.md` para toda acción que lea una
-      // fila por un id que llegó de fuera -- aquí ni siquiera llega, y aun así se
-      // filtra, porque la RLS es el respaldo y no la única defensa.
-      .eq("owner_id", ctx.ownerId)
-      .is("trashed_at", null)
-      // `id` breaks ties between equal names, so a product cannot show on two pages.
-      .order("name", { ascending: true })
-      .order("id", { ascending: true })
-      .range((n - 1) * PRODUCTS_PER_PAGE, n * PRODUCTS_PER_PAGE - 1);
-    // No text filter here since 2026-12-17: a typed search takes the forgiving path below.
-    // It keeps the old rule (accent-insensitive text inside the name, migration 172) as
-    // its first and strongest match, in `lib/search/forgiving.ts`.
-    // The category id comes from the browser; the `owner_id` filter above is what keeps
-    // it to this shop's products, whatever id is sent.
-    if (options.categoryId) consulta = consulta.eq("category_id", options.categoryId);
-    return consulta;
-  };
-
-  // A TYPED SEARCH FORGIVES TYPOS (owner's request of 2026-12-17, `lib/search/forgiving.ts`).
-  // That cannot be an `ilike`, so with text the shop's live names are read whole, ranked
-  // here, and only the page on screen is read in full. Without text the database pages it,
-  // as before.
-  if (texto !== "") {
-    const [contexto, nombres, chips] = await Promise.all([
-      contextoDeVenta(supabase, ctx.ownerId),
-      // One shop's live catalogue, id and name only, read to its end (`readAllPages`).
-      readAllPages<{ id: string; name: string }>((from, to) => {
-        let consulta = supabase
-          .from("products")
-          .select("id, name", { count: "exact" })
-          .eq("owner_id", ctx.ownerId)
-          .is("trashed_at", null)
-          .order("name", { ascending: true })
-          .order("id", { ascending: true })
-          .range(from, to);
-        if (options.categoryId) consulta = consulta.eq("category_id", options.categoryId);
-        return consulta;
-      }).catch((e: unknown) => {
-        console.error("buscarProductosParaVenta (nombres):", e instanceof Error ? e.message : e);
-        return null;
-      }),
-      options.withCategories ? categoriasConProductos(supabase, ctx.ownerId) : Promise.resolve(null),
-    ]);
-    if (!contexto.ok) return { productos: [], rates: null, monedasDelLibro: [], prevista: null };
-    const { rates, monedasDelLibro, prevista } = contexto;
-    if (nombres === null) return { productos: [], rates, monedasDelLibro, prevista };
-
-    const encontrados = forgivingSearch(texto, nombres, (p) => p.name);
-    const served = clampPage(page, pageCount(encontrados.length));
-    const ids = encontrados
-      .slice((served - 1) * PRODUCTS_PER_PAGE, served * PRODUCTS_PER_PAGE)
-      .map((p) => p.id);
-    let filas: FilaDeProducto[] = [];
-    if (ids.length > 0) {
-      // bounded: the ids of ONE page of results (PRODUCTS_PER_PAGE at most).
-      const { data, error } = await supabase
+  const leidoEn = Date.now();
+  const [contexto, filas, categorias] = await Promise.all([
+    contextoDeVenta(supabase, ctx.ownerId),
+    // One shop's live catalogue, read to its end.
+    readAllPages<FilaDeProducto>((from, to) =>
+      supabase
         .from("products")
-        .select(COLUMNAS_PRODUCTO)
-        // The ids came from this owner's own list a moment ago; the filter stays anyway.
+        .select(COLUMNAS_PRODUCTO, { count: "exact" })
         .eq("owner_id", ctx.ownerId)
         .is("trashed_at", null)
-        .in("id", ids);
-      if (error) {
-        console.error("buscarProductosParaVenta:", error.message);
-        return { productos: [], rates, monedasDelLibro, prevista };
-      }
-      // Back into the ranking's order: `.in()` returns them in any order.
-      const porId = new Map(((data ?? []) as FilaDeProducto[]).map((f) => [f.id, f]));
-      filas = ids.map((id) => porId.get(id)).filter((f): f is FilaDeProducto => f !== undefined);
-    }
-    return {
-      rates,
-      monedasDelLibro,
-      prevista,
-      total: encontrados.length,
-      page: served,
-      ...(chips ?? {}),
-      productos: await armarProductos(supabase, filas),
-    };
-  }
-
-  // THE PRODUCTS DO NOT DEPEND ON THE RATES, so both are asked for at once. They used to
-  // wait one after the other, which on a weak signal is one more round of waiting per
-  // keystroke.
-  const [contexto, primera, chips] = await Promise.all([
-    contextoDeVenta(supabase, ctx.ownerId),
-    pageQuery(page),
-    options.withCategories ? categoriasConProductos(supabase, ctx.ownerId) : Promise.resolve(null),
+        .order("name", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to),
+    ),
+    // bounded: one shop's categories, a handful (each one is a chip on a phone).
+    supabase.from("product_categories").select("id, name").eq("owner_id", ctx.ownerId),
   ]);
-  if (!contexto.ok) return { productos: [], rates: null, monedasDelLibro: [], prevista: null };
-  const { rates, monedasDelLibro, prevista } = contexto;
-
-  // A PAGE PAST THE END (the list shrank under it: a filter, a product sent to the
-  // bin on another device) falls back to the last page instead of an empty grid.
-  let { data, error, count } = primera;
-  const total = count ?? 0;
-  const pages = pageCount(total);
-  let served = page;
-  if (!error && (data ?? []).length === 0 && total > 0 && page > pages) {
-    served = clampPage(page, pages);
-    ({ data, error, count } = await pageQuery(served));
-  }
-  if (error) {
-    console.error("buscarProductosParaVenta:", error.message);
-    return { productos: [], rates, monedasDelLibro, prevista };
-  }
-
+  if (!contexto.ok) throw new Error(contexto.error);
+  if (categorias.error) throw new Error(categorias.error.message);
+  const productos = await armarProductos(supabase, filas);
+  const conteo = new Map<string, number>();
+  for (const p of productos) if (p.categoryId) conteo.set(p.categoryId, (conteo.get(p.categoryId) ?? 0) + 1);
   return {
-    rates,
-    monedasDelLibro,
-    prevista,
-    total: count ?? total,
-    page: served,
-    ...(chips ?? {}),
-    productos: await armarProductos(supabase, (data ?? []) as FilaDeProducto[]),
+    rates: contexto.rates,
+    monedasDelLibro: contexto.monedasDelLibro,
+    prevista: contexto.prevista,
+    productos,
+    total: productos.length,
+    categorias: (categorias.data ?? [])
+      .map((c) => ({ id: c.id as string, name: c.name as string, productos: conteo.get(c.id as string) ?? 0 }))
+      .filter((c) => c.productos > 0),
+    totalProductos: productos.length,
+    completo: true,
+    leidoEn,
   };
 }
 
-// THE CHIPS FOR THE SALE: only categories holding at least one live product. Unlike the
-// owner's catalogue (which shows empty ones on purpose, so he sees what has nothing), here
-// an empty chip would lead to an empty grid with a customer waiting. «Todas» counts every
-// live product.
-async function categoriasConProductos(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  ownerId: string,
-): Promise<{ categorias: CategoriaConProductos[]; totalProductos: number } | null> {
-  try {
-    const [{ data: categorias, error }, filas] = await Promise.all([
-      // bounded: one shop's categories, a handful (each one is a chip on a phone).
-      supabase.from("product_categories").select("id, name").eq("owner_id", ownerId),
-      readAllPages<{ category_id: string | null }>((from, to) =>
-        supabase
-          .from("products")
-          .select("category_id", { count: "exact" })
-          .eq("owner_id", ownerId)
-          .is("trashed_at", null)
-          .range(from, to),
-      ),
-    ]);
-    if (error) throw new Error(error.message);
-    const conteo = new Map<string, number>();
-    for (const f of filas) if (f.category_id) conteo.set(f.category_id, (conteo.get(f.category_id) ?? 0) + 1);
-    return {
-      categorias: (categorias ?? [])
-        .map((c) => ({ id: c.id as string, name: c.name as string, productos: conteo.get(c.id as string) ?? 0 }))
-        .filter((c) => c.productos > 0),
-      totalProductos: filas.length,
-    };
-  } catch (e) {
-    // The chips are a convenience: without them the sale still works by search.
-    console.error("categoriasConProductos:", e);
-    return null;
-  }
-}
+// THE SEARCH ON THE SERVER IS GONE (2026-12-22). `buscarProductosParaVenta` searched, paged and
+// counted the chips here, one round trip per letter; the phone does all three now with
+// `catalogoParaVenta` (owner's rule, CLAUDE.md «LA BÚSQUEDA DE PRODUCTOS SE HACE EN EL TELÉFONO»).
+// Do not bring a product search back to the server.
 
 // ONE PRODUCT, BY ITS ID, IN THE SHAPE THE CUSTOMER SEES.
 //

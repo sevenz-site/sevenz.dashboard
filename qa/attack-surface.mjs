@@ -782,7 +782,7 @@ export const MANIFEST = {
     // `.eq("owner_id", user.id)` before `create_layaway`, which refuses a client that is not
     // the caller's.
     "app/(app)/ventas/actions.ts#crearApartado": "cubierta: qa:apartados, fila 6c («ni crear uno con un cliente que no es suyo»)",
-    "app/(app)/ventas/actions.ts#buscarProductosParaVenta": "atacada",
+    "app/(app)/ventas/actions.ts#catalogoParaVenta": "atacada",
     // v0.13.0: the currencies and rates of the caller's own business. No argument.
     "app/(app)/ventas/actions.ts#contextoParaMonto": "atacada",
     "app/(app)/ventas/actions.ts#monedasDelNegocio": "atacada",

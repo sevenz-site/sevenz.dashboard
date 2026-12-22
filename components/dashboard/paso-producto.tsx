@@ -1,7 +1,7 @@
 "use client";
 
 import { useUsdEurDecimals } from "@/components/money-decimals";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { ImageOff, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -15,12 +15,13 @@ import { BolivarEquivalent } from "@/components/dashboard/bolivar-equivalent";
 import { CurrencySheet } from "@/components/dashboard/currency-sheet";
 import { StockBadge } from "@/components/stock-badge";
 import { ProductThumbnail } from "@/components/product-thumbnail";
-import { CategoryChips, type CategoriaConProductos } from "@/components/category-chips";
+import { CategoryChips } from "@/components/category-chips";
 import { NumberedPagination } from "@/components/numbered-pagination";
 import { EmptyState } from "@/components/dashboard/empty-state";
-import { pageCount } from "@/lib/products/pagination";
+import { PRODUCTS_PER_PAGE, clampPage, pageCount } from "@/lib/products/pagination";
+import { forgivingSearch } from "@/lib/search/forgiving";
+import { addToSaleCatalog, useSaleCatalog } from "@/lib/products/sale-catalog";
 import {
-  buscarProductosParaVenta,
   productoParaVentaPorId,
   type ProductoParaVenta,
   type ProductosParaVenta,
@@ -152,21 +153,9 @@ export function PasoProducto({
   // WHICH CURRENCIES A ROW AND THE CURRENCY QUESTION MAY OFFER. The ledger's, or the
   // order block's alone; a product with no price in it shows «Sin precio» and
   // cannot be picked, exactly like a product with no price at the counter.
-  const monedasOfrecidas: PriceCurrency[] = monedaFija
-    ? (catalogo?.monedasDelLibro ?? []).filter((m) => m === monedaFija)
-    : (catalogo?.monedasDelLibro ?? []);
-  // `total`, not the page's length: since the list pages by ten (2026-11-15) the rows on
-  // screen are at most ten, and the search event asks how many products MATCHED. Until
-  // that day the figure was capped at twelve, the old page size; the series changes there.
-  useSearchEvent(pantalla, query, catalogo?.total ?? catalogo?.productos.length ?? 0);
-  const [cargando, setCargando] = useState(false);
-  const [buscado, setBuscado] = useState(false);
+  const delLibro = catalogo?.monedasDelLibro ?? [];
+  const monedasOfrecidas: PriceCurrency[] = monedaFija ? delLibro.filter((m) => m === monedaFija) : delLibro;
   const [creando, setCreando] = useState(false);
-  // Bumped when a product is created; the search effect below watches it, so the list is
-  // asked for again without touching `query` and the new product shows where it sorts.
-  const [recarga, setRecarga] = useState(0);
-  // The last product search failed to reach the server.
-  const [sinConexion, setSinConexion] = useState(false);
   // THE PRODUCT WAITING FOR ITS CURRENCY, with the choices and the one marked. Starts on the
   // currency the row shows, so «Continuar» without touching anything adds what was on screen.
   const [eligiendo, setEligiendo] = useState<{
@@ -175,12 +164,9 @@ export function PasoProducto({
   } | null>(null);
   // PAGES OF TEN AND A CATEGORY FILTER (owner's request of 2026-11-15). Both reset the
   // page to 1 when the search or the chip changes, in the handlers below and not in an
-  // effect, so a new filter never asks the server for page 4 of a shorter list.
+  // effect.
   const [pagina, setPagina] = useState(1);
   const [categoryId, setCategoryId] = useState<string | null>(null);
-  const [chips, setChips] = useState<{ categorias: CategoriaConProductos[]; total: number } | null>(null);
-  // The chips are asked for once per visit to this step: they do not change while typing.
-  const chipsPedidos = useRef(false);
   const arribaDeLaLista = useRef<HTMLDivElement>(null);
   // A search typed in the sale's header arrives as a prop: the page goes back to 1 the render it
   // changes, as it does when this step's own box is typed in.
@@ -212,58 +198,37 @@ export function PasoProducto({
     arribaDeLaLista.current?.scrollIntoView({ block: "start", behavior: "smooth" });
   };
 
-  // SE BUSCA AL ESCRIBIR, con el mismo retardo que el resto de los buscadores
-  // de la app. La primera carga trae los primeros por orden alfabético para
-  // que la pantalla no empiece vacía: el tendero suele vender lo mismo.
-  // (Since 2026-11-15 it is pages of ten with numbered pages, see `pagina`.)
-  //
-  // `useEffect` Y NO `useMemo`. La primera versión de esto usaba `useMemo`
-  // devolviendo una función de limpieza, y `useMemo` NO LAS EJECUTA: cada
-  // tecla dejaba vivo su `setTimeout` y su petición, así que la respuesta más
-  // lenta podía pisar a la más reciente y la lista acababa enseñando lo que
-  // se buscó hace tres letras.
-  //
-  // Y `setCargando` VA DENTRO DEL TEMPORIZADOR, no en el cuerpo del efecto:
-  // `react-hooks/set-state-in-effect` lo prohíbe con razón, y encima mejora
-  // lo que se ve — encender «cargando» en cada tecla hacía parpadear la lista
-  // durante los 250 ms de espera, cuando todavía no se había pedido nada.
+  // THE SEARCH RUNS ON THE PHONE — owner's rule of 2026-12-22 (CLAUDE.md, «LA BÚSQUEDA DE
+  // PRODUCTOS SE HACE EN EL TELÉFONO»). Until then every letter and every page asked the server,
+  // after a 250 ms wait, and a weak signal made each of them a pause with the customer waiting.
+  // Now the whole catalogue is on the phone (`lib/products/sale-catalog.ts`): the copy at hand
+  // draws at once and a fresh one replaces it when it arrives. The same forgiving search as both
+  // catalogues (`lib/search/forgiving.ts`), the same pages of ten and the same chips.
+  // `refresh: false`: a fresh read only if the last one is over a minute old. The sale already
+  // asks on entering, and step 1 mounts again on every return to it.
+  const { data: completo, status, reload } = useSaleCatalog(ownerId, { refresh: false });
   useEffect(() => {
-    let vivo = true;
-    const t = setTimeout(async () => {
-      setCargando(true);
-      setSinConexion(false);
-      try {
-        const withCategories = !chipsPedidos.current;
-        const r = await buscarProductosParaVenta(query, { page: pagina, categoryId, withCategories });
-        if (!vivo) return;
-        onCatalogo(r);
-        if (withCategories && r.categorias) {
-          chipsPedidos.current = true;
-          setChips({ categorias: r.categorias, total: r.totalProductos ?? 0 });
-        }
-        // The server may have served an earlier page (the list shrank under this one).
-        if (r.page && r.page !== pagina) setPagina(r.page);
-        setBuscado(true);
-      } catch (e) {
-        // A DROPPED REQUEST ON A WEAK SIGNAL used to leave this promise rejected
-        // with nobody catching it: «cargando» stayed on and the list stayed empty
-        // with no way out but reloading the page, which throws away the cart.
-        console.error("[PasoProducto] search:", e);
-        if (vivo) setSinConexion(true);
-      } finally {
-        if (vivo) setCargando(false);
-      }
-    }, 250);
-    return () => {
-      vivo = false;
-      clearTimeout(t);
-    };
+    if (completo) onCatalogo(completo);
+    // `onCatalogo` is the parent's setter; only a new copy matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, recarga, pagina, categoryId]);
+  }, [completo]);
+  const encontrados = useMemo(() => {
+    const todos = completo?.productos ?? [];
+    const enCategoria = categoryId ? todos.filter((p) => p.categoryId === categoryId) : todos;
+    return query.trim() ? forgivingSearch(query, enCategoria, (p) => p.name) : enCategoria;
+  }, [completo, categoryId, query]);
+  const paginas = pageCount(encontrados.length);
+  // A page past the end (the list shrank under it: a filter, a fresh copy without a product)
+  // shows the last page instead of an empty list.
+  const servida = clampPage(pagina, paginas);
+  const visibles = encontrados.slice((servida - 1) * PRODUCTS_PER_PAGE, servida * PRODUCTS_PER_PAGE);
+  const chips = completo?.categorias ? { categorias: completo.categorias, total: completo.totalProductos ?? 0 } : null;
+  const sinConexion = !completo && status === "error";
+  // `encontrados`, not the page's length: the event asks how many products MATCHED.
+  useSearchEvent(pantalla, query, encontrados.length);
 
   const enElCarrito = lineas.reduce((n, l) => n + l.quantity, 0);
-  const paginas = pageCount(catalogo?.total ?? 0);
-  const rates = catalogo?.rates ?? null;
+  const rates = completo?.rates ?? catalogo?.rates ?? null;
 
   // A TAP ON A ROW. The line is built here with the rules the sheet used to apply (minimum,
   // tier, currency), and either added at once or held while its currency is asked.
@@ -321,7 +286,7 @@ export function PasoProducto({
       {sinConexion ? (
         <div className="flex items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-sm">
           <span className="text-muted-foreground">No pudimos cargar tus productos. Revisa tu conexión.</span>
-          <Button type="button" variant="outline" size="sm" onClick={() => setRecarga((n) => n + 1)}>
+          <Button type="button" variant="outline" size="sm" onClick={() => void reload()}>
             Reintentar
           </Button>
         </div>
@@ -335,7 +300,7 @@ export function PasoProducto({
 
       <div ref={arribaDeLaLista} className="scroll-mt-20" aria-hidden="true" />
 
-      {catalogo && catalogo.productos.length === 0 && buscado && !cargando ? (
+      {completo && visibles.length === 0 ? (
         <EmptyState
           title={
             query.trim() !== ""
@@ -348,7 +313,7 @@ export function PasoProducto({
       ) : null}
 
       <ul className="flex flex-col gap-4">
-        {(catalogo?.productos ?? []).map((p) => (
+        {visibles.map((p) => (
           <FilaDeProducto
             key={p.id}
             producto={p}
@@ -364,7 +329,7 @@ export function PasoProducto({
 
       {/* «‹ Anterior · 1 [2] 3 · Siguiente ›», as it was under the grid (owner, 2026-12-17:
           «se debe incluir tal cuál está hoy con botones "Anterior" y "Siguiente"»). */}
-      <NumberedPagination page={pagina} pages={paginas} onChange={irAPagina} />
+      <NumberedPagination page={servida} pages={paginas} onChange={irAPagina} />
 
       {/* THE CART PILL, ONLY WITH SOMETHING IN THE CART. A tap on a row already lands on the
           cart, so the pill is only seen after coming back to this step with products in it;
@@ -396,7 +361,7 @@ export function PasoProducto({
           monedas={catalogo?.monedasDelLibro ?? []}
           monedaFija={monedaFija}
           onCerrar={() => setCreando(false)}
-          onCreado={() => setRecarga((n) => n + 1)}
+          onCreado={() => void reload()}
           onAgregar={(l) => onAgregar(l, "quick_create")}
         />
       ) : null}
@@ -505,7 +470,10 @@ export function CrearProductoParaVenta({
         };
         for (let intento = 0; intento < 2; intento++) {
           try {
-            const linea = lineaNueva(await productoParaVentaPorId(productId));
+            const leido = await productoParaVentaPorId(productId);
+            // Into the phone's copy at once, then the server behind it (`addToSaleCatalog`).
+            if (leido.productos[0]) addToSaleCatalog(ownerId, leido.productos[0]);
+            const linea = lineaNueva(leido);
             if (linea) {
               onAgregar(linea);
               return;
@@ -572,7 +540,7 @@ function FilaDeProducto({
   const bloque = escalon === "wholesale" ? producto.producto.wholesale : producto.producto.retail;
   // SOLO LAS MONEDAS QUE EL LIBRO SABE GUARDAR. `monedasDelBloque` devuelve
   // también bolívares y USDT para un negocio venezolano; ninguna de las dos
-  // es un libro (ver `buscarProductosParaVenta`).
+  // es un libro (ver `catalogoParaVenta`).
   const monedas = monedasDelBloque(bloque, rates, usdEur).filter((c) => monedasDelLibro.includes(c));
   // FROM AN ORDER THE CURRENCY IS THE BLOCK'S, enabled on the product or not:
   // the owner's approved frame converts a euro-only product to dollars, and

@@ -84,6 +84,8 @@ import {
 } from "@/lib/whatsapp-opt-in";
 import { ProductThumbnail } from "@/components/product-thumbnail";
 import { toast } from "sonner";
+import { useSaleCatalog } from "@/lib/products/sale-catalog";
+import { aplicarCatalogoFresco } from "@/lib/products/price-changes";
 import {
   contextoParaMonto,
   crearApartado,
@@ -298,6 +300,32 @@ export function NuevaVenta({
   const [cliente, setCliente] = useState<Elegido | null>(inicial);
   const [lineas, setLineas] = useState<LineaVenta[]>([]);
   const [catalogo, setCatalogo] = useState<ProductosParaVenta | null>(null);
+
+  // THE CATALOGUE KEPT ON THE PHONE, and a fresh read on entering the sale (owner's rule of
+  // 2026-12-22, `lib/products/sale-catalog.ts`). Read up here and not only in step 1, so a fresh
+  // copy that lands while the shopkeeper is on the cart or the payment still reaches the lines.
+  //
+  // «ACTUALIZA Y AVISA» (owner's decision of 2026-12-22): when the server's copy arrives, every
+  // line in the cart takes its product's new data and each price that moved is said out loud.
+  // `version` moves only when the server answered, so the copy at hand never warns about itself.
+  const { data: catalogoGuardado, version: versionDelCatalogo } = useSaleCatalog(ownerId);
+  // The phone's copy wins; `catalogo` is what step 1 reported, kept for its own prop.
+  const catalogoVigente = catalogoGuardado ?? catalogo;
+  const lineasAlDia = useRef<LineaVenta[]>([]);
+  useEffect(() => {
+    lineasAlDia.current = lineas;
+  });
+  useEffect(() => {
+    if (!versionDelCatalogo || !catalogoGuardado || lineasAlDia.current.length === 0) return;
+    const frescos = new Map(catalogoGuardado.productos.map((p) => [p.id, p]));
+    const { lineas: nuevas, cambios } = aplicarCatalogoFresco(lineasAlDia.current, frescos, catalogoGuardado.rates, usdEur);
+    if (cambios.length === 0) return;
+    setLineas(nuevas);
+    for (const c of cambios) toast.warning(c.text, { duration: 8000 });
+    // Only a new server read decides: the lines are read through the ref.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [versionDelCatalogo]);
+
   // THE HEADER'S «BUSCAR PRODUCTO», on steps 1/4 and 2/4 (frames `2703:22670` and `2703:23105`,
   // 2026-12-17). The text belongs to the step it was typed on: moving to another step, by any door
   // (a tap on a product, the arrow, the phone's back button), starts that step with the box empty.
@@ -362,7 +390,7 @@ export function NuevaVenta({
   const [montosTecleados, setMontosTecleados] = useState<MontoTecleado[]>([]);
   const [descripcionVenta, setDescripcionVenta] = useState("");
   const [leyendoContexto, setLeyendoContexto] = useState(false);
-  const monedasDelLibro = catalogo?.monedasDelLibro ?? delEscaner?.monedasDelLibro ?? [];
+  const monedasDelLibro = catalogoVigente?.monedasDelLibro ?? delEscaner?.monedasDelLibro ?? [];
   // UNTIL SOMETHING IS TYPED, one field in the ledger's first currency. Not stored: the currencies
   // may arrive after the screen does.
   const montos: MontoTecleado[] =
@@ -396,7 +424,7 @@ export function NuevaVenta({
   // bolívares belongs to the ledger it is saved in, and Bs. 10.000 and Bs. 10.001 can both be
   // $10,63 while the payment recorded the first as typed.
   function cambiarMontos(siguientes: MontoTecleado[]) {
-    const r = catalogo?.rates ?? delEscaner?.rates ?? null;
+    const r = catalogoVigente?.rates ?? delEscaner?.rates ?? null;
     const firma = (m: MontoTecleado | undefined) =>
       m ? `${montoEnLibro(m, r, usdEur)}|${m.currency === "VES" ? montoValido(m.text, usdEur, "VES") : ""}` : "";
     const distintas = new Set<PriceCurrency>();
@@ -434,13 +462,13 @@ export function NuevaVenta({
         ? montosTecleados.flatMap((m) => {
             // Typed in bolívares: the ledger keeps the conversion, and only once it is chosen.
             const currency = libroDelMonto(m);
-            const amount = montoEnLibro(m, catalogo?.rates ?? delEscaner?.rates ?? null, usdEur);
+            const amount = montoEnLibro(m, catalogoVigente?.rates ?? delEscaner?.rates ?? null, usdEur);
             return amount == null || currency == null
               ? []
               : [{ currency, amount, amountCredit: amount, amountLayaway: amount, listTotal: amount, aviso: null }];
           })
-        : totalesPorMoneda(lineas, catalogo?.rates ?? delEscaner?.rates ?? null, promocion, usdEur),
-    [sinProducto, montosTecleados, lineas, catalogo, delEscaner, promocion, usdEur],
+        : totalesPorMoneda(lineas, catalogoVigente?.rates ?? delEscaner?.rates ?? null, promocion, usdEur),
+    [sinProducto, montosTecleados, lineas, catalogoVigente, delEscaner, promocion, usdEur],
   );
   // THE BOLÍVARES TYPED FOR EACH LEDGER of a sale with no product: sent so the server keeps them,
   // and handed to the pay step so it opens on them instead of a reconversion.
@@ -457,7 +485,7 @@ export function NuevaVenta({
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [duplicado, setDuplicado] = useState<{ id: string; name: string } | null>(null);
-  const rates = catalogo?.rates ?? delEscaner?.rates ?? null;
+  const rates = catalogoVigente?.rates ?? delEscaner?.rates ?? null;
 
   // ── THE LAYAWAY («APARTADO» / «PLAN SEPARE», CT-186, stage 3) ───────────
   //
@@ -1184,7 +1212,7 @@ export function NuevaVenta({
         closedMessage={sinProducto ? "Para agregar productos, vuelve al paso 1." : undefined}
         lineas={lineas}
         ownerId={ownerId}
-        monedas={catalogo?.monedasDelLibro ?? delEscaner?.monedasDelLibro ?? []}
+        monedas={catalogoVigente?.monedasDelLibro ?? delEscaner?.monedasDelLibro ?? []}
         onLinea={(l) => {
           track("Sale Product Added", { ...contexto, added_via: "scan", cart_lines: agregar(lineas, l).length });
           volverAProductos();
@@ -1304,8 +1332,8 @@ export function NuevaVenta({
           lineas={lineas}
           resaltado={resaltado?.productId ?? null}
           ownerId={ownerId}
-          rates={catalogo?.rates ?? delEscaner?.rates ?? null}
-          monedasDelLibro={catalogo?.monedasDelLibro ?? delEscaner?.monedasDelLibro ?? []}
+          rates={catalogoVigente?.rates ?? delEscaner?.rates ?? null}
+          monedasDelLibro={catalogoVigente?.monedasDelLibro ?? delEscaner?.monedasDelLibro ?? []}
           onCambiar={setLineas}
           promocion={promocion}
           onSeguirComprando={() => setPaso(1)}
@@ -1345,7 +1373,7 @@ export function NuevaVenta({
           guardando={guardando}
           error={error}
           rates={rates}
-          prevista={catalogo?.prevista ?? delEscaner?.prevista ?? null}
+          prevista={catalogoVigente?.prevista ?? delEscaner?.prevista ?? null}
           ownerId={ownerId}
           onContinuar={() => {
             track("Sale Client Step Viewed", contexto);
