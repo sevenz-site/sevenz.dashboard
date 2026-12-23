@@ -44,6 +44,9 @@ type Objetivo = {
   amount: number;
   currency: "USD" | "EUR" | null;
   new_balance: number;
+  // Migration 293: what the client still owes in his OTHER ledgers, only those above zero.
+  // Absent before 293 runs, and then the receipt names the paid ledger alone, as before.
+  other_balances?: { currency: "USD" | "EUR"; balance: number }[];
   business_display: string;
   share_token: string | null;
 };
@@ -53,6 +56,33 @@ type Objetivo = {
 function formatear(monto: number, currency: "USD" | "EUR" | null, usdEur: UsdEurDecimals): string {
   if (currency === null) return formatCurrency(monto);
   return formatDisplayCurrency(monto, currency, widenDecimals(usdEur, [monto]));
+}
+
+// «TE QUEDA POR PAGAR», EVERY LEDGER THE CLIENT STILL OWES IN.
+//
+// Owner's decision of 2026-12-23: «Opción A: el recibo dice «$0,00 y €30,00». María ve todo lo
+// que debe.» María owes $20 and €30 and pays the $20: the paid ledger alone said «$0,00», which
+// reads as if she owed nothing.
+//
+// The paid ledger always goes first (it is what this payment changed), then the others that
+// still have something to pay, dollars before euros, as migration 293 returns them. A ledger at
+// zero or in credit is not listed: there is nothing to pay there, and a credit written after
+// «Te queda por pagar» would read as debt. One ledger (Colombia, or a client who only owes in
+// the paid one) gives exactly the old text.
+export function remainingToPay(
+  paid: { balance: number; currency: "USD" | "EUR" | null },
+  others: { currency: "USD" | "EUR"; balance: number }[] | undefined,
+  usdEur: UsdEurDecimals,
+): string {
+  const parts = [formatear(Math.max(0, paid.balance), paid.currency, usdEur)];
+  if (paid.currency !== null) {
+    for (const o of others ?? []) {
+      const balance = Number(o.balance);
+      if (o.currency === paid.currency || !(balance > 0)) continue;
+      parts.push(formatear(balance, o.currency, usdEur));
+    }
+  }
+  return parts.join(" y ");
 }
 
 // EL INTERRUPTOR, Y NO ES PARANOIA.
@@ -202,7 +232,14 @@ async function enviarRecibo(
       texto: formatear(grupo ? grupo.total : Number(objetivo.amount), objetivo.currency, usdEur),
     },
     { nombre: "business_display", texto: objetivo.business_display },
-    { nombre: "new_balance", texto: formatear(saldo, objetivo.currency, usdEur) },
+    {
+      nombre: "new_balance",
+      texto: remainingToPay(
+        { balance: saldo, currency: objetivo.currency },
+        objetivo.other_balances,
+        usdEur,
+      ),
+    },
   ];
 
   // MS-56: the marker that tells the bell this client opened his balance from THIS receipt.
