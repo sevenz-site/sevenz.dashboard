@@ -8,7 +8,6 @@ import { StockBadge } from "@/components/stock-badge";
 import Image from "next/image";
 import Link from "next/link";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
-import { ImageOff } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { getBolivarRates } from "@/lib/products/catalog";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
@@ -35,6 +34,7 @@ import {
   type PriceCurrency,
   type PriceTier,
 } from "@/lib/products/price";
+import { ProductInitials } from "@/components/product-initials";
 
 // EL CATALOGO PUBLICO. Lo abre un cliente final, sin cuenta y sin sesion.
 //
@@ -638,10 +638,7 @@ export default async function CatalogoPublicoPage({
                             sizes="(min-width: 640px) 33vw, 50vw"
                           />
                         ) : (
-                          <div className="flex h-full flex-col items-center justify-center gap-1 text-muted-foreground">
-                            <ImageOff className="size-6" aria-hidden="true" />
-                            <span className="text-[11px]">Sin foto</span>
-                          </div>
+                          <ProductInitials name={p.name} className="text-2xl" />
                         )}
                       </div>
                       <div className="flex flex-col gap-0.5 p-3">

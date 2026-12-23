@@ -12,7 +12,6 @@ import Link from "next/link";
 import {
   ArrowLeft,
   CheckCircle2,
-  ImageOff,
   Loader2,
   Minus,
   Plus,
@@ -62,6 +61,7 @@ import { productosDelCarrito, crearOrden } from "@/app/c/[token]/actions";
 import { TEXTO_PERMISO_ORDEN, mensajeDeLaOrden } from "@/lib/cart/mensaje";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { EmptyState } from "@/components/dashboard/empty-state";
+import { ProductInitials } from "@/components/product-initials";
 
 // «TU CARRITO», del frame `1190:5793`.
 //
@@ -312,9 +312,7 @@ export function CartScreen({
                           fit="list"
                         />
                       ) : (
-                        <div className="flex h-full items-center justify-center text-muted-foreground">
-                          <ImageOff className="size-5" aria-hidden="true" />
-                        </div>
+                        <ProductInitials name={p?.name ?? "Producto"} className="text-base" />
                       )}
                     </div>
 

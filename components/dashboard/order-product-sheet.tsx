@@ -4,7 +4,7 @@ import { useUsdEurDecimals } from "@/components/money-decimals";
 import { costoDeLaFicha } from "@/lib/products/margin-price";
 import { conHoy } from "@/lib/exchange-rate/format";
 import { forwardRef } from "react";
-import { ChevronRight, ImageOff } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import {
   Sheet,
   SheetContent,
@@ -29,6 +29,7 @@ import type { OrderProductRow } from "@/lib/orders/catalog-orders";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { DescriptionText } from "@/components/description-text";
 import { PromoChip, PromoPrice } from "@/components/public/promo-price";
+import { ProductInitials } from "@/components/product-initials";
 
 // WHAT THEY ASKED FOR, IN DETAIL — frame 1371:7229, the owner's request of
 // 2026-10-17. A line of an order opens and shows the product.
@@ -171,9 +172,8 @@ export function OrderProductSheet({
           // El hueco dibujado en vez de nada, igual que en la ficha de un
           // movimiento sin foto: dice que aquí cabe una foto y este producto
           // no la tiene.
-          <div className={`flex ${PRODUCT_PHOTO_BOX} flex-col items-center justify-center gap-1.5 rounded-[10px] border border-dashed bg-muted/40 text-muted-foreground`}>
-            <ImageOff className="size-5" aria-hidden />
-            <span className="text-xs">Sin foto</span>
+          <div className={`${PRODUCT_PHOTO_BOX} rounded-[10px] border border-dashed bg-muted/40`}>
+            <ProductInitials name={nombreEnElPedido} className="text-4xl" />
           </div>
         )}
 
@@ -335,8 +335,8 @@ export const OrderProductRowButton = forwardRef<
             className="size-10 shrink-0 rounded border"
           />
         ) : (
-          <span className="flex size-10 shrink-0 items-center justify-center rounded bg-muted text-muted-foreground">
-            <ImageOff className="size-4" aria-hidden />
+          <span className="size-10 shrink-0 rounded bg-muted">
+            <ProductInitials name={nombre} className="text-sm" />
           </span>
         )}
         <span className="flex min-w-0 flex-1 flex-col gap-1">

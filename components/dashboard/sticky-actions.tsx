@@ -51,6 +51,11 @@ export function StickyActions({ children }: { children: React.ReactNode }) {
   // así que quitarla acorta la columna por abajo y el formulario se queda
   // donde está. Y mientras el teclado ocupa media pantalla, el botón que
   // cierra la venta no es lo que el tendero está buscando — está escribiendo.
+  //
+  // IT UNMOUNTS ITS CHILDREN, IT DOES NOT HIDE THEM. A child that owns an open sheet loses it the
+  // moment that sheet opens the keyboard: «Agregar al pedido» closed on its own search field
+  // until 2026-12-22. Keep the sheet's state outside and let the button only open it -- see
+  // `OrderAddProductProvider` and DESIGN-SYSTEM.md.
   const tecladoAbierto = useKeyboardOpen();
   if (tecladoAbierto) return null;
 

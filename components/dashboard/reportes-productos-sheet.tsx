@@ -6,7 +6,7 @@ import { useHojaDesdeLaUrl } from "@/components/dashboard/use-hoja-desde-la-url"
 import { track } from "@/lib/mixpanel";
 import { useSearchEvent } from "@/lib/analytics/use-search-event";
 import Link from "next/link";
-import { ChevronRight, ImageOff } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import {
   Sheet,
   SheetContent,
@@ -24,6 +24,7 @@ import { formatCantidad } from "@/lib/products/cantidad";
 import type { DineroDeProducto, ProductoDeHoja } from "@/lib/reports/inventario";
 import { esMonedaConocida, formatDinero, type Dinero } from "@/lib/reports/ganancia";
 import { forgivingFilter } from "@/lib/search/forgiving";
+import { ProductInitials } from "@/components/product-initials";
 
 // ═══════════════════════════════════════════════════════════════════════
 // LA HOJA DE UNA TARJETA DE INVENTARIO — frames `1673:22429`,
@@ -448,7 +449,7 @@ function FilaDeProducto({
         {foto ? (
           <ProductThumbnail path={foto} alt="" width={48} height={48} fit="list" className="size-12" />
         ) : (
-          <ImageOff className="size-5 text-muted-foreground" aria-hidden />
+          <ProductInitials name={p.nombre} className="text-base" />
         )}
       </span>
 

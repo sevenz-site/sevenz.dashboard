@@ -294,8 +294,11 @@ same rows, the same filters and sorting above them, switched with CSS.
 
 ### La excepción: un catálogo con fotos es una rejilla, no una tabla
 
-**Alcance: solo `/productos` y `/c/[token]`.** La siguiente lista de registros
-que se escriba sigue siendo tarjetas y tabla.
+**Alcance: solo `/c/[token]`**, el catálogo del cliente. El del tendero, `/productos`, fue
+rejilla del 2026-10-09 al 2026-12-22 y desde ese día es una lista con las filas de la venta:
+una columna en el teléfono y dos desde `md`. Pedido del dueño: *«rediseña las cards para que
+sean las mismas del flujo de ventas»*, y para la web, *«Lista 2 columnas»*. La siguiente lista
+de registros que se escriba sigue siendo tarjetas y tabla.
 
 Esa regla es para **listas de registros** —clientes, movimientos— donde cada
 fila es un puñado de campos y la tabla los alinea en columnas que se comparan
@@ -325,6 +328,26 @@ nombre y el precio es el `<button>` que abre el registro; y el control vive
 FUERA de él, en su propia fila al pie, separado por un borde. Los dos toques
 son inconfundibles y ninguno dispara el otro.
 
+## UN PRODUCTO SIN FOTO ENSEÑA SUS INICIALES
+
+**Decisión del dueño, 2026-12-22**: *«productos sin foto muestra las dos primeras iniciales del
+nombre donde va la foto, ejemplo "Harina maíz" "HM"»*, y su alcance ese mismo día: *«En las dos,
+también en las vistas del cliente en su perfil donde ve su saldo pendiente y en el catálogo y
+detalle del producto»*.
+
+**La regla**: donde iría la foto de un producto que no tiene, van sus iniciales, en gris y en
+negrita, dentro del mismo recuadro. En las dos caras y en todos los tamaños, del cuadrito de 40px
+a la foto grande de la página del producto. Sustituyen al icono de imagen tachada y al rótulo
+«Sin foto», que estuvieron ahí desde el 2026-10-18.
+
+- **Se dibujan con `ProductInitials`** (`components/product-initials.tsx`) y las letras salen de
+  `productInitials` (`lib/products/initials.ts`). Una pantalla nueva los importa: el recuadro, el
+  fondo y el redondeo son suyos, y solo pasa el tamaño de letra.
+- **Las letras**: la primera de cada una de las dos primeras palabras («Harina maíz PAN» → «HM»);
+  con una sola palabra, sus dos primeras letras («Arroz» → «AR»).
+- **No son para las fotos de un pago o un comprobante** («Sin foto adjunta»): ahí no hay nombre
+  que abreviar, y siguen con su icono.
+
 ## UNA FOTO PEQUEÑA LLENA SU RECUADRO; LA GRANDE ENSEÑA EL PRODUCTO ENTERO
 
 **Regla del dueño, 2026-12-13**, a la segunda vez que pidió lo mismo. El 2026-12-09, para las
@@ -340,8 +363,8 @@ misma foto del mismo producto.
 
 | Dónde sale la foto | Cómo | Con qué |
 |---|---|---|
-| La tarjeta de una rejilla: la venta, el pedido, el catálogo del tendero y el del cliente, la tira del enlace de saldo | Llena | `ProductThumbnail fit="card"` |
-| El cuadrito de una lista: filas del pedido, línea de la venta, productos de una transacción o un apartado, Reportes, escáner, promoción, carrito del cliente | Llena | `ProductThumbnail fit="list"` |
+| La tarjeta de una rejilla: el catálogo del cliente y la tira del enlace de saldo | Llena | `ProductThumbnail fit="card"` |
+| El cuadrito de una lista: filas del catálogo del tendero y de la venta, filas del pedido, línea de la venta, productos de una transacción o un apartado, Reportes, escáner, promoción, carrito del cliente | Llena | `ProductThumbnail fit="list"` |
 | La foto grande: la página del producto, su hoja en la venta y en el pedido, el paso «verificar» del formulario | Entera | `ProductPhoto` o `ProductThumbnail` sin `fit` |
 | Las vistas previas del campo de fotos al crear o editar un producto | Entera | `ProductThumbnail` sin `fit` |
 
@@ -1417,6 +1440,18 @@ veces:
    detalle), no por un cambio de paso, y esa diferencia fue justo la que
    rompió el detector.
 
+### Lo que va dentro de `StickyActions` no puede ser dueño de una hoja
+
+`StickyActions` **desmonta** a sus hijos con el teclado arriba (`return null`), no los esconde.
+Así que un botón de ahí dentro que guarde en su estado una hoja abierta, y la dibuje, la pierde
+en cuanto algo de esa hoja abre el teclado: un buscador, el formulario de «Crear».
+
+Pasó el 2026-12-22 en «Agregar al pedido» (`order-add-product.tsx`): el dueño tocaba «Buscar
+producto» o «Crear» y la hoja se cerraba antes de escribir nada. **La forma que funciona** es la
+de la barra de navegación con «Registrar»: el estado y la hoja viven en un componente de fuera
+(`OrderAddProductProvider`, que envuelve la barra), y el botón de dentro solo la abre. Un aviso
+sin campos (un `AlertDialog` de confirmar) no sufre esto, porque no abre el teclado.
+
 ### El detector mira DOS señales, y no es redundancia
 
 `useKeyboardOpen` combina:
@@ -1700,8 +1735,9 @@ Tres decisiones del dueño el mismo día, preguntadas antes de construir:
 - **El «· al mayor» se va**: el escalón se ve entero en el detalle, con su
   cantidad mínima al lado, y ahí sí significa algo.
 
-Y el recuadro gris sin foto lleva el icono de imagen tachada, no se queda liso:
-un gris plano se lee como una imagen que todavía está cargando.
+Y el recuadro gris sin foto lleva las iniciales del producto, no se queda liso:
+un gris plano se lee como una imagen que todavía está cargando. Ver «UN PRODUCTO
+SIN FOTO ENSEÑA SUS INICIALES».
 
 ### Un `startsWith` de ruta alcanza a las pantallas que todavía no existen
 

@@ -24,6 +24,7 @@ import { OrderLineCard } from "@/components/dashboard/order-line-card";
 import {
   OrderAddedLines,
   OrderAddProductButton,
+  OrderAddProductProvider,
 } from "@/components/dashboard/order-add-product";
 import { OrderScanner } from "@/components/barcode/order-scanner";
 
@@ -339,6 +340,20 @@ export default async function ConfirmarBloquePage({
       {/* CT-182: the floating scan button and the gun, adding to this block (owner's
           request of 2026-11-23). Outside `StickyActions` on purpose: it is fixed on its
           own, and inside a transformed container `fixed` would stop meaning the screen. */}
+      {/* The add-product sheet lives in this provider and not in its button, which
+          `StickyActions` unmounts with the keyboard up (see `OrderAddProductProvider`). */}
+      <OrderAddProductProvider
+        pedidoId={pedido.id}
+        moneda={bloque.moneda}
+        ownerId={ownerId}
+        umbralDeStock={umbralDeStock}
+        lineasDelBloque={bloque.lineas.map((l) => ({
+          id: l.id,
+          productId: l.productId,
+          cantidadPedida: l.cantidadPedida,
+        }))}
+        lineasDelPedido={lineasDelPedido}
+      >
       <OrderScanner
         pedidoId={pedido.id}
         moneda={bloque.moneda}
@@ -366,20 +381,10 @@ export default async function ConfirmarBloquePage({
               Confirmar y continuar
             </Link>
           </Button>
-          <OrderAddProductButton
-            pedidoId={pedido.id}
-            moneda={bloque.moneda}
-            ownerId={ownerId}
-            umbralDeStock={umbralDeStock}
-            lineasDelBloque={bloque.lineas.map((l) => ({
-              id: l.id,
-              productId: l.productId,
-              cantidadPedida: l.cantidadPedida,
-            }))}
-            lineasDelPedido={lineasDelPedido}
-          />
+          <OrderAddProductButton />
         </div>
       </StickyActions>
+      </OrderAddProductProvider>
     </div>
   );
 }

@@ -1,5 +1,4 @@
 import { notFound, redirect } from "next/navigation";
-import { ImageOff } from "lucide-react";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { OrderLineEditForm } from "@/components/dashboard/order-line-edit-form";
@@ -17,6 +16,7 @@ import {
   type CatalogOrderItemRow,
 } from "@/lib/orders/catalog-orders";
 import { requirePageContext } from "@/lib/auth/session-context";
+import { ProductInitials } from "@/components/product-initials";
 
 // «1/2 EDITA PRODUCTO» — frame `1566:13300`, reached from «Editar» on an order
 // line. Its own arrow in the sitemap, labelled «Selecicona "Editar"».
@@ -137,9 +137,7 @@ export default async function EditarLineaPage({
             className="size-full"
           />
         ) : (
-          <div className="flex size-full items-center justify-center text-muted-foreground">
-            <ImageOff className="size-8" aria-hidden />
-          </div>
+          <ProductInitials name={producto.name} className="text-4xl" />
         )}
       </div>
 

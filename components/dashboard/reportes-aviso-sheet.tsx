@@ -4,7 +4,7 @@ import { useUsdEurDecimals } from "@/components/money-decimals";
 import { track } from "@/lib/mixpanel";
 import { useState } from "react";
 import Link from "next/link";
-import { ChevronRight, ImageOff } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import {
   Sheet,
   SheetContent,
@@ -15,6 +15,7 @@ import {
 import { ProductThumbnail } from "@/components/product-thumbnail";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import type { ProductoEnAviso } from "@/lib/reports/inventario";
+import { ProductInitials } from "@/components/product-initials";
 
 // ═══════════════════════════════════════════════════════════════════════
 // LA HOJA QUE ABRE UN AVISO DE INVENTARIO
@@ -134,7 +135,7 @@ export function ReportesAvisoSheet({
                           className="size-12"
                         />
                       ) : (
-                        <ImageOff className="size-5 text-muted-foreground" aria-hidden />
+                        <ProductInitials name={p.nombre} className="text-base" />
                       )}
                     </span>
                     <span className="flex min-w-0 flex-1 flex-col">

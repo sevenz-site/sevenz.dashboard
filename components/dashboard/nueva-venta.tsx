@@ -23,7 +23,6 @@ import {
   Banknote,
   CalendarClock,
   ChevronRight,
-  ImageOff,
   Minus,
   MoreVertical,
   Plus,
@@ -159,6 +158,7 @@ import {
 import { layawayWords, type LayawayWords } from "@/lib/layaways/naming";
 import { percentLabel } from "@/lib/layaways/percent";
 import { addDays, businessToday, dayLabel } from "@/lib/promotions/rules";
+import { ProductInitials } from "@/components/product-initials";
 
 // EL ASISTENTE DE UNA VENTA — sitemap `1269:6051`, encargo del dueño del
 // 2026-10-17.
@@ -1936,9 +1936,7 @@ function TarjetaDeLinea({
                 {foto ? (
                   <ProductThumbnail path={foto} alt="" fill sizes="48px" fit="list" />
                 ) : (
-                  <span className="flex h-full items-center justify-center">
-                    <ImageOff className="size-4 text-muted-foreground" aria-hidden="true" />
-                  </span>
+                  <ProductInitials name={linea.name} className="text-sm" />
                 )}
               </span>
               <span className="flex min-w-0 flex-1 flex-col">

@@ -3,20 +3,25 @@
 import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ImageOff, Pencil, Share2, Trash2 } from "lucide-react";
+import { MoreVertical, Pencil, Share2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import { useCatalogFilters } from "@/components/dashboard/catalog-filters";
+import { useBarcodeScanner } from "@/components/barcode/scanner-provider";
 import { setProductPublished } from "@/app/(app)/productos/actions";
 import { formatPriceAmount } from "@/lib/products/price";
 import { ProductThumbnail } from "@/components/product-thumbnail";
+import { ProductInitials } from "@/components/product-initials";
+import { StockBadge } from "@/components/stock-badge";
+import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
+import type { BolivarRates } from "@/lib/products/price";
+import { BolivarEquivalent } from "@/components/dashboard/bolivar-equivalent";
 import { CreateFirstProductButton, CreateProductMenu } from "@/components/dashboard/create-product-sheet";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { ListPagination, PAGE_SIZE } from "@/components/dashboard/list-pagination";
 import { marcarPantallaVacia } from "@/components/dashboard/pantalla-vacia";
-import { ProductShareButton, useProductShare } from "@/components/dashboard/product-share-button";
+import { useProductShare } from "@/components/dashboard/product-share-button";
 import { LongPressMenu, useLongPressMenu } from "@/components/dashboard/long-press-menu";
 import { TrashProductDialog } from "@/components/dashboard/trash-product-dialog";
 import {
@@ -32,43 +37,29 @@ import {
   type ProductRow,
 } from "@/lib/products/catalog";
 
-// LA REJILLA DEL CATALOGO, segun el frame 1175:5881.
+// THE CATALOGUE AS A LIST OF ROWS, since 2026-12-22.
 //
-// ─────────────────────────────────────────────────────────────────────────
-// REJILLA Y NO LISTA, Y ESO SE APARTA DE UNA REGLA ESCRITA
+// It was a grid of square photo cards from 2026-10-09 (frame 1175:5881) until the owner asked
+// for the sale's rows here: «rediseña las cards para que sean las mismas del flujo de ventas»,
+// and for the web, «Lista 2 columnas». So: one column on a phone, two from `md` up. The grid's
+// reasoning (a photo is how a product is recognised) still holds at 48px, which is the size
+// the sale has always recognised products by.
 //
-// El DESIGN-SYSTEM dice: tarjetas por debajo de `md`, tabla desde `md`. Esa
-// regla es para LISTAS DE REGISTROS —clientes, movimientos— donde cada fila es
-// un puñado de campos y la tabla los alinea en columnas que se comparan.
-//
-// Un catalogo no es eso desde que lleva foto. La foto es el dato por el que un
-// producto se reconoce, y una foto dentro de una celda de tabla es una foto
-// pequeña al lado de texto: ni se compara ni se reconoce. Asi que esta
-// pantalla es una rejilla en todos los tamaños, de 2 columnas en telefono a 4
-// en escritorio.
-//
-// Apuntado en DESIGN-SYSTEM.md como excepcion con su alcance, no como permiso
-// general: la siguiente lista de registros sigue siendo tarjetas y tabla.
-//
-// ─────────────────────────────────────────────────────────────────────────
-// LA TARJETA NO ES UN BOTON, AUNQUE LA REGLA DIGA QUE LO SEA
-//
-// «La tarjeta entera es un botón» no se puede cumplir aqui: el frame pone un
-// interruptor DENTRO de la tarjeta («Toggle publica u oculta el producto»), y
-// un control dentro de un `<button>` es HTML invalido — el navegador lo
-// reconstruye como quiera, y en la practica el toque del interruptor burbujea
-// y abre tambien la ficha.
-//
-// Asi que la tarjeta es un `div`: la zona de la foto, el nombre y el precio es
-// el boton que abre la ficha, y el interruptor vive FUERA de el, en su propia
-// fila al pie. Los dos toques son inconfundibles y ninguno dispara el otro.
+// THE ROW IS NOT ONE BUTTON. It holds two controls -- the part that opens the product page,
+// and ⋮ -- and a control inside a `<button>` is invalid HTML: the browser rebuilds the tree as
+// it likes and the inner tap bubbles to the outer one. So the `<li>` carries the border and
+// the two buttons sit side by side. Until 2026-12-22 the second control was the «Publicar»
+// switch, in its own footer, for the same reason.
 // OCHO PROPS MENOS DESDE EL 2026-10-20. `overrides`, `currencies`,
 // `supplierSuggestions`, las dos monedas del último producto, `rates`,
 // `defaultCurrency` y `ownerId` llegaban hasta aquí SOLO para alimentar los
 // dos diálogos que esta lista montaba. Con el alta y la edición en sus
 // propias rutas, cada una pide lo suyo al servidor y esta tabla vuelve a ser
 // lo que su nombre dice: la rejilla.
-export function CatalogTable({ loadFailed, sharePriceLines, catalogToken, promoPercents = {} }: {
+export function CatalogTable({ loadFailed, sharePriceLines, catalogToken, promoPercents = {}, rates, lowStockThreshold }: {
+  // For each row's bolívares line and stock chip, the same two the sale row takes (2026-12-22).
+  rates: BolivarRates | null;
+  lowStockThreshold: number;
   // CT-184 (frame 31, approved 2026-11-28): each product's % in the active promotion, by tier.
   // The owner sees the chip and the struck price on his own cards whatever channels the
   // promotion has -- even without the catalogue's, when his customers see nothing.
@@ -88,6 +79,7 @@ export function CatalogTable({ loadFailed, sharePriceLines, catalogToken, promoP
   catalogToken: string | null;
 }) {
   const router = useRouter();
+  const escaner = useBarcodeScanner();
   const { visible, total, query, sortBy, status, minAmount, maxAmount, categoryId } = useCatalogFilters();
   // ── PAGINADO, LA MISMA REGLA QUE CLIENTES ────────────────────────────
   //
@@ -229,7 +221,7 @@ export function CatalogTable({ loadFailed, sharePriceLines, catalogToken, promoP
         </p>
       ) : (
         <>
-          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          <ul className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {pagina.map((p) => (
               <ProductCard
                 key={p.id}
@@ -237,6 +229,8 @@ export function CatalogTable({ loadFailed, sharePriceLines, catalogToken, promoP
                 sharePriceLine={sharePriceLines[p.id] ?? null}
                 promoPercent={promoPercents[p.id] ?? null}
                 catalogToken={catalogToken}
+                rates={rates}
+                lowStockThreshold={lowStockThreshold}
                 // ── A LA FICHA, NO AL EDITOR, DESDE EL 2026-10-26 ──────
                 // La tarjeta abría `/productos/<id>/editar` directamente, y la
                 // anotación del frame del catálogo (`1175:6069`) lo respalda:
@@ -254,6 +248,12 @@ export function CatalogTable({ loadFailed, sharePriceLines, catalogToken, promoP
           <ListPagination page={paginaSegura} pageCount={paginas} onPage={setPage} />
         </>
       )}
+      {/* ROOM FOR THE SCAN BUTTON, phone only. `AppMain` reserves 5.5rem under this screen for
+          «Crear producto»; the scan button floats 0.75rem above it and is 3.5rem tall, and that
+          reserve did not count it. Measured 2026-12-22 at 375 with the page scrolled to the end:
+          the scan button sat on the last row's ⋮ (it sat on the old card's «Publicar» switch
+          before, in the owner's own screenshot). Only when the button is drawn. */}
+      {escaner.enabled ? <div aria-hidden="true" className="h-[4.25rem] md:hidden" /> : null}
 
     </div>
   );
@@ -265,7 +265,11 @@ function ProductCard({
   catalogToken,
   onEdit,
   promoPercent = null,
+  rates,
+  lowStockThreshold,
 }: {
+  rates: BolivarRates | null;
+  lowStockThreshold: number;
   promoPercent?: { retail: number | null; wholesale: number | null } | null;
   product: ProductRow;
   // Los dos solo existen para el botón «Compartir», que arma el mensaje y la
@@ -367,114 +371,97 @@ function ProductCard({
   const price = listPrice(product);
   const pct = promoPercent?.[price.tier] ?? null;
   const conPromo = pct ? applyPromotion(price.amount, pct, product.base_currency, usdEur) : null;
+  const etiquetaDelPrecio = [price.tier === "wholesale" ? "al mayor" : null, product.unit?.trim() || null]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <>
-    <li className="relative flex flex-col overflow-hidden rounded-xl border bg-background" {...menu.triggerProps}>
-      {/* ── «COMPARTIR», SOBRE LA FOTO — frame `1175:5758` ──────────────
-          Encargo del dueño el 2026-10-27.
+    {/* ── THE ROW OF THE SALE, SINCE 2026-12-22 ─────────────────────────────
+        Owner's request that day: «rediseña las cards para que sean las mismas del flujo de
+        ventas sin el toggle de publicar en catálogo, pasa esa opción de publicar en catálogo
+        al menú que se abre al dejar presionado el card y agrega botón "more" para mostrar
+        también ese menú (botón more solo en estas cards de catálogo)». Of three mock-ups he
+        chose the plain sale row plus ⋮ («Opción 1»), the «Oculto» chip only on hidden
+        products, and «Foto alineada hacia arriba con el título, no en el centro de la card».
 
-          VA AQUÍ, HERMANO DEL BOTÓN DE LA TARJETA, Y NO DENTRO. Lo primero
-          que escribí fue meterlo dentro --queda sobre la foto, que es donde
-          el frame lo dibuja-- y eso es un `<button>` dentro de otro
-          `<button>`: HTML inválido, y React lo rechaza con un error de
-          hidratación que repinta la lista entera. Lo cazó la consola del
-          navegador en la primera pasada.
+        THE SAME PIECES AS `FilaDeProducto` (paso-producto.tsx): a 48px square, the name in two
+        lines, `StockBadge`, and on the right `PromoChip`, `PromoPrice` with its flag and
+        `BolivarEquivalent`. That row is one `<button>` (tap = add to the sale); this one holds
+        TWO controls, open and ⋮, so the `<li>` carries the border and the two buttons sit side
+        by side -- a button inside a button is invalid HTML (see the header of this file).
 
-          Colgado del `<li>`, que ahora es `relative`, cae en el mismo sitio:
-          la foto ocupa la parte de arriba de la tarjeta. Y su
-          `stopPropagation` sigue haciendo falta, porque el toque burbujea
-          hasta el botón de al lado. */}
-      <ProductShareButton
-        productId={product.id}
-        productName={product.name}
-        priceLine={sharePriceLine}
-        initialToken={catalogToken}
-      />
+        WHAT WENT WHERE, so nothing the old card did is lost (CLAUDE.md, «NUNCA SE ELIMINA
+        UNA FUNCIÓN»):
+        - The «Publicar» switch → the menu's «Publicar en catálogo», with the same
+          `cambiarPublicado`; the «Oculto» chip says the state without opening it.
+        - The share disc over the photo → the menu's «Compartir», which was already there.
+        - «al detal / al mayor · unidad» under the price → kept only when it says something:
+          the row shows the LOWEST of the two prices (`listPrice`, decided 2026-10-10), so a
+          wholesale price without its label is read out as the retail one. A retail price
+          with no unit carries nothing, which is the row the owner chose. */}
+    <li
+      className="flex min-w-0 items-start gap-1 rounded-[10px] border bg-background p-2.5 pr-1"
+      {...menu.triggerProps}
+    >
       {/* «Abrir» Y NO «Editar» desde el 2026-10-26: la tarjeta lleva a la
-          ficha, no al editor. Un lector de pantalla anunciaba «Editar QA
-          Harina» y lo que se abría era una pantalla de leer -- era el único
-          sitio de la app donde ese nombre seguía siendo el de antes. */}
+          ficha, no al editor. */}
       <button
         type="button"
         onClick={onEdit}
-        className="flex flex-col text-left transition-colors active:bg-accent"
+        className="flex min-w-0 flex-1 items-start gap-2 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
         aria-label={`Abrir ${product.name}`}
       >
-        {/* Cuadrada y no de alto libre: en una rejilla de dos columnas, dos
-            fotos de proporciones distintas dejan las tarjetas de alturas
-            distintas y la rejilla deja de leerse como una rejilla. */}
-        <div className="relative aspect-square w-full bg-muted">
+        <span className="relative size-12 shrink-0 overflow-hidden bg-muted">
           {product.photo_path ? (
-            <ProductThumbnail
-              path={product.photo_path}
-              alt=""
-              fill
-              fit="card"
-              sizes="(min-width: 1024px) 25vw, (min-width: 640px) 33vw, 50vw"
-            />
+            <ProductThumbnail path={product.photo_path} alt="" fill sizes="48px" fit="list" />
           ) : (
-            // Un hueco dicho, no un hueco gris. Sin esto, una tarjeta sin
-            // foto parece una foto que no cargo.
-            <div className="flex h-full flex-col items-center justify-center gap-1 text-muted-foreground">
-              <ImageOff className="size-6" aria-hidden="true" />
-              <span className="text-[11px]">Sin foto</span>
-            </div>
+            <ProductInitials name={product.name} className="text-base" />
           )}
-          {/* Top left: «Compartir» holds the top right corner. */}
-          {pct ? <PromoChip percent={pct} className="absolute top-2 left-2" /> : null}
-        </div>
+        </span>
 
-        <div className="flex flex-col gap-0.5 p-3">
-          <span className="line-clamp-2 text-sm font-medium">{product.name}</span>
-          <PromoPrice
-            before={conPromo != null ? formatPriceAmount(price.amount, product.base_currency, usdEur) : null}
-            className="text-sm tabular-nums"
-          >
-            {formatPriceAmount(conPromo ?? price.amount, product.base_currency, usdEur)}
-          </PromoPrice>
-          {/* DICE SIEMPRE DE QUE PRECIO SE TRATA, y desde el 2026-10-10 hace
-              mas falta: la tarjeta ensena el MAS BAJO de los dos, asi que en
-              un producto con los dos precios lo normal es que sea el de mayor.
-              Un numero sin etiqueta al lado de otro que resulta ser el de
-              mayor es exactamente como se canta el precio equivocado leyendo
-              la propia pantalla.
-
-              La unidad se queda detras en vez de desaparecer: antes se perdia
-              en cuanto el escalon era "al mayor". */}
-          <span className="truncate text-xs text-muted-foreground">
-            {price.tier === "wholesale" ? "al mayor" : "al detal"}
-            {product.unit ? ` · ${product.unit}` : ""}
+        <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+          <span className="line-clamp-2 text-base leading-6 font-semibold">{product.name}</span>
+          <span className="flex flex-wrap gap-1">
+            <StockBadge quantity={product.stock_opening} threshold={lowStockThreshold} />
+            {/* Only when hidden: a «Publicado» on every row is noise, and a product nobody
+                can see in the catalogue is the case worth catching at a glance. */}
+            {published ? null : (
+              <span className="inline-flex items-center rounded-full border bg-muted px-2 py-0.5 text-xs leading-4 text-muted-foreground">
+                Oculto
+              </span>
+            )}
           </span>
-        </div>
+        </span>
+
+        <span className="flex shrink-0 flex-col items-end gap-1">
+          {pct ? <PromoChip percent={pct} /> : null}
+          <span className="flex items-center gap-1 text-sm">
+            <PromoPrice before={conPromo != null ? formatPriceAmount(price.amount, product.base_currency, usdEur) : null}>
+              {formatPriceAmount(conPromo ?? price.amount, product.base_currency, usdEur)}
+            </PromoPrice>
+            <CurrencyFlagIcon currency={product.base_currency} className="size-4 shrink-0" />
+          </span>
+          {etiquetaDelPrecio ? (
+            <span className="text-xs text-muted-foreground">{etiquetaDelPrecio}</span>
+          ) : null}
+          <BolivarEquivalent amount={conPromo ?? price.amount} currency={product.base_currency} rates={rates} />
+        </span>
       </button>
 
-      {/* FUERA DEL BOTON, a proposito. Ver la cabecera del archivo. */}
-      <label className="flex items-center justify-between gap-2 border-t px-3 py-2 text-xs">
-        <span className="text-muted-foreground">Publicar</span>
-        {/* SIN `disabled`, Y ESO ES EL ARREGLO. Medido el 2026-10-14 tras
-            reportarlo el dueño: «se queda pegado cuando se apaga y hay que
-            seleccionarlo varias veces para que se active de nuevo».
-
-            Llevaba `disabled={pending}`, y `pending` no cubría solo la
-            escritura: dentro de la misma transición va un `router.refresh()`
-            que recarga la pantalla entera. Cronometrado en esta rejilla,
-            **4,4 segundos** desde el toque hasta que el control volvía a
-            aceptar otro. El interruptor se apagaba a los 0,28s, así que lo que
-            el tendero ve es un control que ya cambió y no responde — y toca
-            otra vez, y otra.
-
-            No hace falta bloquearlo: `optimista` ya enseña el valor del último
-            toque, un fallo del servidor lo revierte con su aviso, y dos toques
-            seguidos mandan dos escrituras de las que gana la última, que es
-            justo la que el tendero quiso. */}
-        <Switch
-          checked={published}
-          aria-label={`Publicar ${product.name} en el catálogo`}
-          onCheckedChange={cambiarPublicado}
-        />
-      </label>
-
+      {/* ⋮ OPENS THE SAME MENU AS HOLDING THE ROW, at the button. Only on the catalogue's
+          rows, at the owner's word. 40px square: the app's smallest tap target. */}
+      <button
+        type="button"
+        aria-label={`Más opciones de ${product.name}`}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          menu.openAt(r.right, r.bottom);
+        }}
+        className="flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <MoreVertical className="size-5" aria-hidden="true" />
+      </button>
     </li>
 
     <LongPressMenu state={menu} label={product.name}>
@@ -482,8 +469,8 @@ function ProductCard({
         <Share2 />
         Compartir
       </DropdownMenuItem>
-      {/* A check, not two wordings: it reads like the card's «Publicar» switch, and says
-          which state it is in before it is tapped. */}
+      {/* A check, not two wordings: it says which state it is in before it is tapped. Since
+          2026-12-22 it is the only «Publicar» on the catalogue: the row's switch moved here. */}
       <DropdownMenuCheckboxItem checked={published} onCheckedChange={(v) => cambiarPublicado(v === true)}>
         Publicar en catálogo
       </DropdownMenuCheckboxItem>

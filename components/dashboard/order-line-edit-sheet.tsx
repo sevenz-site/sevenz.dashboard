@@ -4,7 +4,7 @@ import { useState } from "react";
 import { StockBadge } from "@/components/stock-badge";
 import { useRouter } from "next/navigation";
 import { PRODUCT_PHOTO_BOX, ProductPhoto } from "@/components/product-photo";
-import { ChevronRight, ImageOff } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import {
   Sheet,
   SheetContent,
@@ -16,6 +16,7 @@ import { useBorrador } from "@/components/dashboard/order-registration-summary";
 import { edicionDeLinea } from "@/lib/orders/borrador-de-registro";
 import type { ProductoPublico } from "@/lib/products/public-pricing";
 import type { BolivarRates, PriceCurrency } from "@/lib/products/price";
+import { ProductInitials } from "@/components/product-initials";
 
 // «EDITAR PEDIDO» ABRE UNA HOJA — frame `1652:13588` («Nuevo registro -
 // detalle producto»), leído con el puente de escritorio el 2026-10-25.
@@ -146,9 +147,7 @@ export function OrderLineEditSheet({
                 className="size-full"
               />
             ) : (
-              <div className="flex size-full items-center justify-center text-muted-foreground">
-                <ImageOff className="size-8" aria-hidden />
-              </div>
+              <ProductInitials name={nombre} className="text-4xl" />
             )}
           </div>
 

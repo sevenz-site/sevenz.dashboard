@@ -29,9 +29,9 @@ export const PRODUCT_PHOTO_FIT = "object-contain bg-muted";
 // Asked with the 2026-11-15 decision above in front of him, he chose «Llena solo en
 // tarjetas» and «Igual en las dos caras».
 //
-// WHERE: only the cards of the four grids, through `ProductThumbnail fit="card"` --
-//   - the sale's and the order's product step (`paso-producto.tsx`),
-//   - the shopkeeper's catalogue (`catalog-table.tsx`),
+// WHERE: only the cards of the customer's two grids, through `ProductThumbnail fit="card"` --
+//   (the sale's product step became rows on 2026-12-17 and the shopkeeper's catalogue on
+//   2026-12-22; both moved to `fit="list"`)
 //   - the customer's catalogue (`app/c/[token]/page.tsx`),
 //   - the product strip of the customer's balance link (`catalog-strip.tsx`).
 // Everything else keeps `PRODUCT_PHOTO_FIT`: the large photo of a product (its page, its

@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { ImageOff } from "lucide-react";
 import { ProductThumbnail } from "@/components/product-thumbnail";
 import { StockBadge } from "@/components/stock-badge";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
+import { ProductInitials } from "@/components/product-initials";
 
 // LA FOTO DEL PRODUCTO EN UNA LÍNEA DE LA FICHA, y la hoja que abre.
 //
@@ -48,8 +48,8 @@ function Cuadrado({ photoPath, alt }: { photoPath: string | null; alt: string })
     // foto de un movimiento: un vacío se lee como que la pantalla se rompió, y
     // el recuadro dice «este producto no tiene foto».
     return (
-      <span className={`${LADO} flex items-center justify-center text-muted-foreground`}>
-        <ImageOff className="size-4" aria-hidden />
+      <span className={LADO}>
+        <ProductInitials name={alt} className="text-sm" />
       </span>
     );
   }

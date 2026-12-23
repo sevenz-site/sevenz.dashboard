@@ -3,7 +3,7 @@
 import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { ImageOff, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { toast } from "sonner";
 import { track } from "@/lib/mixpanel";
 import { useSearchEvent } from "@/lib/analytics/use-search-event";
@@ -43,6 +43,7 @@ import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 import { priceToday, type OwnerPromotion } from "@/lib/promotions/owner";
 import { roundMoney } from "@/lib/money/decimals";
 import { useRouter } from "next/navigation";
+import { ProductInitials } from "@/components/product-initials";
 
 const QuickProductSheet = dynamic(
   () => import("@/components/dashboard/quick-product-sheet").then((m) => m.QuickProductSheet),
@@ -567,18 +568,20 @@ function FilaDeProducto({
         disabled={sinPrecio}
         aria-label={`Agregar ${producto.name}`}
         onClick={() => !sinPrecio && onElegir(producto)}
-        className="flex w-full items-center gap-2 rounded-[10px] border p-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+        className="flex w-full items-start gap-2 rounded-[10px] border p-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
       >
+        {/* TOP-ALIGNED, like the catalogue row (owner, 2026-12-22: «Foto alineada hacia arriba con
+            el título, no en el centro de la card», and «súbelas» for this list the same day). A
+            two-line name used to leave the photo floating halfway down the row. */}
         {/* A 48px SQUARE, filled by the photo like every list thumbnail (DESIGN-SYSTEM, «UNA FOTO
             PEQUEÑA LLENA SU RECUADRO»). Without a photo the same grey box keeps the rows aligned,
-            with the crossed-out picture that says there is none (owner, 2026-10-18). */}
+            with the product's initials in it (owner, 2026-12-22, `lib/products/initials.ts`); a
+            crossed-out picture stood there from 2026-10-18 until then. */}
         <span className="relative size-12 shrink-0 overflow-hidden bg-muted">
           {foto ? (
             <ProductThumbnail path={foto} alt="" fill sizes="48px" fit="list" />
           ) : (
-            <span className="flex h-full items-center justify-center">
-              <ImageOff className="size-4 text-muted-foreground" aria-hidden="true" />
-            </span>
+            <ProductInitials name={producto.name} className="text-base" />
           )}
         </span>
 

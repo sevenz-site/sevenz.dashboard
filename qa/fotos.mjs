@@ -519,16 +519,17 @@ try {
   // photo fills only the cards of these grids. A screen passing `fit="card"` that is not one of
   // them would crop a photo the owner chose to keep whole, so the list is exact, not a minimum.
   // Three since 2026-12-17: the sale's «1/4 Producto» became a list of rows (frame `2703:22670`)
-  // and its photo moved to `fit="list"`, below.
+  // and its photo moved to `fit="list"`, below. Two since 2026-12-22: the shopkeeper's catalogue
+  // took the sale's rows (owner: «rediseña las cards para que sean las mismas del flujo de
+  // ventas») and went to `fit="list"` with them.
   const tarjetas = [
     "app/c/[token]/page.tsx",
-    "components/dashboard/catalog-table.tsx",
     "components/public/catalog-strip.tsx",
   ];
   const conTarjeta = fuentes.filter((f) => codigo(f).includes('fit="card"')).sort();
   const ajusteTarjeta = codigo("components/product-photo.tsx").match(/PRODUCT_CARD_FIT = "([^"]*)"/)?.[1] ?? "";
   check(
-    "8e. la foto llena el cuadro solo en las tarjetas de las tres cuadrículas, en las dos caras",
+    "8e. la foto llena el cuadro solo en las tarjetas de las dos cuadrículas del cliente",
     JSON.stringify(conTarjeta) === JSON.stringify(tarjetas) && /\bobject-cover\b/.test(ajusteTarjeta),
     `con fit="card": ${conTarjeta.join(", ") || "ninguna"} · ajuste «${ajusteTarjeta}»`,
   );
@@ -537,6 +538,7 @@ try {
   // what must stay whole, and a list that drops it would show bands beside the others.
   const listas = [
     "components/barcode/scanner-provider.tsx",
+    "components/dashboard/catalog-table.tsx",
     "components/dashboard/foto-de-la-linea.tsx",
     "components/dashboard/nueva-venta.tsx",
     "components/dashboard/order-product-card.tsx",

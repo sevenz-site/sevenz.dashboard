@@ -2,12 +2,13 @@
 
 import { useUsdEurDecimals } from "@/components/money-decimals";
 import Link from "next/link";
-import { ChevronRight, ImageOff } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ProductThumbnail } from "@/components/product-thumbnail";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { CLAVE_VOLVER_AL_SALDO } from "@/components/public/back-to-balance";
 import { applyPromotion } from "@/lib/promotions/pricing";
+import { ProductInitials } from "@/components/product-initials";
 
 export type CatalogStripProduct = {
   id: string;
@@ -217,8 +218,8 @@ export function CatalogStrip({
                    por lo que casi se escapa. El relleno inferior deja el
                    icono centrado en la parte de arriba, que es donde iría la
                    foto si la hubiera. */
-                <div className="absolute inset-0 flex items-center justify-center bg-brand-primary/90 pb-12">
-                  <ImageOff className="size-6 text-brand-muted" aria-hidden="true" />
+                <div className="absolute inset-0 bg-brand-primary/90 pb-12">
+                  <ProductInitials name={p.name} className="text-2xl text-brand-muted" />
                 </div>
               )}
 

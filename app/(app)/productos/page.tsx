@@ -28,6 +28,7 @@ import {
 } from "@/lib/products/catalog";
 import { ownerPreviewPriceInput, previewPriceLine } from "@/lib/products/preview-price";
 import type { BolivarRates, PriceCurrency } from "@/lib/products/price";
+import { DEFAULT_LOW_STOCK_THRESHOLD } from "@/lib/products/availability";
 import { readAllByIds, readAllPages } from "@/lib/supabase/read-all";
 import { loadOwnerPromotion, ownerPercent } from "@/lib/promotions/owner";
 import { requirePageContext } from "@/lib/auth/session-context";
@@ -111,7 +112,8 @@ export default async function ProductosPage() {
       // Migration 184: the owner's categories, for the «Categorías» section.
       supabase.from("product_categories").select("id, name").eq("owner_id", ctx.ownerId),
       // The logo's file, so the shared link changes with it (lib/catalog/link-version.ts).
-      supabase.from("owners").select("logo_path").eq("id", ctx.ownerId).maybeSingle(),
+      // `low_stock_threshold` rides along for the rows' stock chip (2026-12-22).
+      supabase.from("owners").select("logo_path, low_stock_threshold").eq("id", ctx.ownerId).maybeSingle(),
       // The «Promociones» card's count (2026-12-11).
       countRunningPromotions(supabase, ctx.ownerId),
     ]);
@@ -280,6 +282,8 @@ export default async function ProductosPage() {
                 sharePriceLines={sharePriceLines}
                 promoPercents={promoPercents}
                 catalogToken={catalogLink?.token ?? null}
+                rates={rates}
+                lowStockThreshold={Number(logo?.low_stock_threshold ?? DEFAULT_LOW_STOCK_THRESHOLD)}
               />
       </CatalogFilterProvider>
     </div>

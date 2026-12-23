@@ -1,7 +1,7 @@
 "use client";
 
 import { useUsdEurDecimals } from "@/components/money-decimals";
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -55,7 +55,17 @@ import {
 
 type LineaDelBloque = { id: string; productId: string | null; cantidadPedida: number };
 
-export function OrderAddProductButton({
+// THE SHEET LIVES HERE, OUTSIDE `StickyActions`, AND THE BUTTON ONLY OPENS IT. Until
+// 2026-12-22 the button held the sheet's state and drew it, and the button sits inside
+// `StickyActions` -- which returns null the moment the keyboard opens (CLAUDE.md, «CON EL
+// TECLADO ARRIBA NO QUEDA NADA PEGADO AL BORDE DE ABAJO»). So tapping «Buscar producto»
+// opened the keyboard, unmounted the button and closed the sheet with it, before a letter was
+// typed. Reported by the owner that day with a screenshot. The provider wraps the bottom bar
+// from the page and keeps `abierta` alive while the bar comes and goes.
+const AddProductContext = createContext<(() => void) | null>(null);
+
+export function OrderAddProductProvider({
+  children,
   pedidoId,
   moneda,
   ownerId,
@@ -63,6 +73,7 @@ export function OrderAddProductButton({
   lineasDelBloque,
   lineasDelPedido,
 }: {
+  children: React.ReactNode;
   pedidoId: string;
   moneda: PriceCurrency;
   ownerId: string;
@@ -79,19 +90,8 @@ export function OrderAddProductButton({
   const [catalogo, setCatalogo] = useState<ProductosParaVenta | null>(null);
 
   return (
-    <>
-      {/* OUTLINE, 40 TALL, FULL WIDTH — `Botón outline · Agregar producto` in
-          frame `2210:22299`. */}
-      <Button
-        type="button"
-        variant="outline"
-        className="h-10 w-full"
-        onClick={() => setAbierta(true)}
-      >
-        <Plus className="size-5" aria-hidden="true" />
-        Agregar producto
-      </Button>
-
+    <AddProductContext.Provider value={() => setAbierta(true)}>
+      {children}
       {/* FULL WIDTH ON THE WEB, like every bottom sheet in the app. No frame
           draws this sheet on the web; asked on 2026-11-19, the owner kept it
           («Déjalo así»).
@@ -154,6 +154,28 @@ export function OrderAddProductButton({
           </SheetContent>
         </Sheet>
       ) : null}
+    </AddProductContext.Provider>
+  );
+}
+
+// The «Agregar producto» button, inside `StickyActions`. It owns nothing: it may be
+// unmounted by the keyboard at any moment, and the sheet it opened has to survive that.
+export function OrderAddProductButton() {
+  const abrir = useContext(AddProductContext);
+  return (
+    <>
+      {/* OUTLINE, 40 TALL, FULL WIDTH — `Botón outline · Agregar producto` in
+          frame `2210:22299`. */}
+      <Button
+        type="button"
+        variant="outline"
+        className="h-10 w-full"
+        onClick={() => abrir?.()}
+      >
+        <Plus className="size-5" aria-hidden="true" />
+        Agregar producto
+      </Button>
+
     </>
   );
 }
