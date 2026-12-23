@@ -1,6 +1,6 @@
 // SOLO LA RAMA DEV (vzqppwrwnmlbrxizskdh) — lee .env.local.
 //
-// El recibo del cliente: `abono_confirmation_v3`.
+// El recibo del cliente: `abono_confirmation_v4` (v3 until 2026-12-22).
 //
 // NADA SALE A KAPSO. `fetch` se intercepta antes y se afirma que salieron
 // cero. Lo que se inspecciona es lo que Kapso HABRÍA recibido: los cuatro
@@ -100,7 +100,7 @@ const { enviarReciboAlCliente, enviarReciboDeGrupo } = await import("../lib/what
 const apagado = await enviarReciboAlCliente("00000000-0000-4000-8000-000000000000", 2);
 process.env.WHATSAPP_CLIENT_NOTICES = "on";
 
-const ESPERADO = PLANTILLAS_ESPERADAS.abono_confirmation_v3.cuerpo;
+const ESPERADO = PLANTILLAS_ESPERADAS.abono_confirmation_v4.cuerpo;
 
 const filas = [];
 function check(nombre, pasa, detalle) {
@@ -109,7 +109,7 @@ function check(nombre, pasa, detalle) {
 }
 
 const TEL = "584129900101";
-const PLANTILLA = "abono_confirmation_v3";
+const PLANTILLA = "abono_confirmation_v4";
 let clienteId = null;
 
 try {

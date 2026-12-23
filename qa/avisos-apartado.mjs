@@ -505,7 +505,7 @@ try {
 
   // The fiado's notice this week holds it (T-tope).
   const { data: previo } = await admin.from("whatsapp_sends").insert({
-    owner_id: dueño.id, template: "installment_due_soon", period_key: `qa:apartado:${ap4}`, audience: "client", recipient: `${TEL}1`,
+    owner_id: dueño.id, template: "installment_due_soon_v2", period_key: `qa:apartado:${ap4}`, audience: "client", recipient: `${TEL}1`,
     client_id: conPermiso, reminder: true, ok: true, sent_at: new Date(Date.now() - 2 * 864e5).toISOString(),
   }).select("id").single();
   if (previo) sendIds.push(previo.id);
@@ -521,11 +521,11 @@ try {
   const resumen = await N.sendLayawayInstallmentNotices(new Date());
   const m4 = interceptados.slice(antesCron).find((m) => m.to === `${TEL}1`);
   const p4 = cuerpoDe(m4);
-  check("B24. la pasada del cron manda T4 a este cliente", m4?.template?.name === "layaway_installment_due", JSON.stringify(resumen));
+  check("B24. la pasada del cron manda T4 a este cliente", m4?.template?.name === "layaway_installment_due_v2", JSON.stringify(resumen));
   check(
     "B25. T4: orden aprobado y botón",
-    JSON.stringify(p4.map((p) => p.parameter_name)) === JSON.stringify(PLANTILLAS_ESPERADAS.layaway_installment_due.cuerpo) &&
-      problemaDelBoton("layaway_installment_due", botonDe(m4)) === null,
+    JSON.stringify(p4.map((p) => p.parameter_name)) === JSON.stringify(PLANTILLAS_ESPERADAS.layaway_installment_due_v2.cuerpo) &&
+      problemaDelBoton("layaway_installment_due_v2", botonDe(m4)) === null,
     p4.map((p) => `${p.parameter_name}=${p.text}`).join(" | "),
   );
   const { data: fila4 } = await admin.from("whatsapp_sends").select("reminder").eq("period_key", `apartado:${ap4}:cuota:${addDays(hoy, 1)}`).maybeSingle();
@@ -582,7 +582,7 @@ try {
     .from("whatsapp_sends")
     .select("id")
     .gte("sent_at", inicio)
-    .in("template", ["layaway_created", "layaway_ready_for_pickup", "layaway_installment_due"]);
+    .in("template", ["layaway_created", "layaway_ready_for_pickup", "layaway_installment_due", "layaway_installment_due_v2"]);
   for (const s of [...(escritos ?? []), ...sendIds.map((id) => ({ id }))]) await admin.from("whatsapp_sends").delete().eq("id", s.id);
   // A delivery's sale first: it points at its layaway (`sales.layaway_id`).
   for (const id of saleIds) {
