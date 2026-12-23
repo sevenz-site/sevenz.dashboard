@@ -57,6 +57,14 @@ const ALLOWED_TABLES = new Set([
   "business_members",
   "business_job_titles",
   "business_member_invite_links",
+  // Supplier invoices (CT-197, 2026-12-20). Unlike the tables above, owner sessions do read this
+  // one; the exception is only the save of an invoice read from a photo (lib/suppliers/save-invoice.ts),
+  // which runs for whoever read it, an employee included, and has to find the business's row to
+  // merge a second photo into it. 272 and 285 both grant it to service_role explicitly, and 285
+  // runs in production before this code ships, so the grant does not depend on production's
+  // history. Every read in that file filters by the owner id the server resolved, never one from
+  // the browser.
+  "supplier_records",
 ]);
 
 function* walk(dir) {
