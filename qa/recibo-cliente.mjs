@@ -96,7 +96,8 @@ globalThis.fetch = async (url, init) => {
 
 // EL INTERRUPTOR SE PRUEBA EN SUS DOS POSICIONES, y se enciende aqui a mano
 // --no en .env.local-- para que correr esta suite nunca pueda dejarlo puesto.
-const { enviarReciboAlCliente, enviarReciboDeGrupo } = await import("../lib/whatsapp/recibo-cliente.ts");
+const { enviarReciboAlCliente, enviarReciboDeGrupo, remainingToPay } = await import("../lib/whatsapp/recibo-cliente.ts");
+const { clientNoticeSummary } = await import("../lib/notifications/client-notice-text.ts");
 const apagado = await enviarReciboAlCliente("00000000-0000-4000-8000-000000000000", 2);
 process.env.WHATSAPP_CLIENT_NOTICES = "on";
 
@@ -369,6 +370,95 @@ try {
       "8c. repetir el grupo mixto no abre una segunda ráfaga",
       interceptados.length === antesDeRepetir,
       `${interceptados.length - antesDeRepetir} mensaje(s) de más · ${JSON.stringify(repetido)}`,
+    );
+  }
+
+  // ── 9. «TE QUEDA POR PAGAR» NAMES EVERY LEDGER STILL OWED ──────────────
+  //
+  // Owner's decision of 2026-12-23: «Opción A: el recibo dice «$0,00 y €30,00». María ve todo lo
+  // que debe.» Needs migration 293 (`other_balances`). Without it 9b and 9c fail and 9a still
+  // passes, which is how to tell the two apart.
+  {
+    const comunes = { ...base, type: "payment", source: "manual" };
+    const saldoDe = async () => {
+      const { data } = await admin
+        .from("client_summary_all")
+        .select("balance_usd, balance_eur")
+        .eq("client_id", clienteId)
+        .single();
+      return data;
+    };
+    // Plain two-decimal formatting with a decimal comma; every figure here is below 1.000.
+    const usd = (n) => `$${Number(n).toFixed(2).replace(".", ",")}`;
+    const eur = (n) => `€${Number(n).toFixed(2).replace(".", ",")}`;
+    const saldoDelRecibo = async (currency) => {
+      const { data: mv } = await admin
+        .from("movements")
+        .insert({ ...comunes, amount: 1, currency })
+        .select("id")
+        .single();
+      const r = await enviarReciboAlCliente(mv.id, 2);
+      const texto = (interceptados.at(-1)?.template?.components ?? [])
+        .filter((x) => x.type === "body")
+        .flatMap((x) => x.parameters.map((p) => p.text))
+        .at(3);
+      return { r, texto };
+    };
+
+    // 9a. Case 8 left the euro ledger IN CREDIT (a €11 payment, no euro debt). A credit has
+    // nothing to pay, so it is not listed, and never with a minus.
+    const antes9 = await saldoDe();
+    const a = await saldoDelRecibo("USD");
+    check(
+      "9a. un libro A FAVOR no sale en «te queda por pagar»",
+      a.r.estado === "enviado" && Number(antes9.balance_eur) < 0 && !a.texto?.includes("€") && !a.texto?.includes("-"),
+      `${a.texto} (euros: ${antes9.balance_eur})`,
+    );
+
+    // 9b. Now the client owes in BOTH ledgers (the earlier cases left the dollars in credit too):
+    // the dollar receipt names both, dollars first.
+    await admin.from("movements").insert({ ...base, type: "charge", amount: 100, currency: "USD", source: "manual" });
+    await admin.from("movements").insert({ ...base, type: "charge", amount: 30, currency: "EUR", source: "manual" });
+    const b = await saldoDelRecibo("USD");
+    const tras9b = await saldoDe();
+    check(
+      "9b. pagó dólares y debe euros: «$… y €…», el libro pagado primero",
+      b.texto === `${usd(tras9b.balance_usd)} y ${eur(tras9b.balance_eur)}`,
+      `visto «${b.texto}» · esperado «${usd(tras9b.balance_usd)} y ${eur(tras9b.balance_eur)}»`,
+    );
+
+    // 9c. A euro payment puts euros first: the paid ledger is what the message is about.
+    const c = await saldoDelRecibo("EUR");
+    const tras9c = await saldoDe();
+    check(
+      "9c. pagó euros: «€… y $…», el pagado primero, y cada cifra es la de su tarjeta",
+      c.texto === `${eur(tras9c.balance_eur)} y ${usd(tras9c.balance_usd)}`,
+      `visto «${c.texto}» · esperado «${eur(tras9c.balance_eur)} y ${usd(tras9c.balance_usd)}»`,
+    );
+
+    // 9d. The bell repeats what went to Meta, read back from the stored row.
+    const { data: guardada } = await admin
+      .from("whatsapp_sends")
+      .select("body_params")
+      .eq("template", PLANTILLA)
+      .order("sent_at", { ascending: false })
+      .limit(1)
+      .single();
+    const campana = clientNoticeSummary(PLANTILLA, guardada?.body_params ?? null);
+    check(
+      "9d. la campana del tendero dice lo mismo que el recibo",
+      campana.endsWith(`Le queda ${c.texto}`),
+      campana,
+    );
+
+    // 9e. The pure rule, for what this client cannot show: a Colombian business (one ledger,
+    // currency null) and another ledger at exactly zero.
+    const co = remainingToPay({ balance: 12000, currency: null }, [{ currency: "USD", balance: 5 }], 2);
+    const cero = remainingToPay({ balance: 4, currency: "USD" }, [{ currency: "EUR", balance: 0 }], 2);
+    check(
+      "9e. negocio colombiano y libro en cero: sale una sola cifra",
+      !co.includes(" y ") && cero === "$4,00",
+      `${co} · ${cero}`,
     );
   }
 
