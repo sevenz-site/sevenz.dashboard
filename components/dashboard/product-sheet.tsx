@@ -2,13 +2,13 @@
 
 import { Button } from "@/components/ui/button";
 import { StockBadge } from "@/components/stock-badge";
-import { ImageOff } from "lucide-react";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { ProductDetail } from "@/components/public/product-detail";
 import { PRODUCT_PHOTO_BOX, ProductPhoto } from "@/components/product-photo";
 import type { ProductoPublico } from "@/lib/products/public-pricing";
 import type { BolivarRates, PriceCurrency } from "@/lib/products/price";
 import { IconoVolver } from "@/components/dashboard/screen-chrome";
+import { ProductInitials } from "@/components/product-initials";
 
 // EL DETALLE DE UN PRODUCTO, DENTRO DE UNA VENTA — frame `1389:8949`.
 //
@@ -98,10 +98,7 @@ export function ProductSheet({
           {foto ? (
             <ProductPhoto path={foto} alt="" fill sizes="100vw" />
           ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-2 text-muted-foreground">
-              <ImageOff className="size-8" aria-hidden="true" />
-              <span className="text-xs">Sin foto</span>
-            </div>
+            <ProductInitials name={producto.name} className="text-4xl" />
           )}
           {/* CIERRA LA HOJA, no navega. Es la misma flecha que en la pantalla
               del cliente vuelve al catálogo; aquí el catálogo está justo

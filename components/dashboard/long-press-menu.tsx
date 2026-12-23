@@ -65,6 +65,9 @@ export type LongPressMenuState = {
   armed: boolean;
   point: { x: number; y: number };
   setOpen: (open: boolean) => void;
+  // Opens the menu at a point on the screen without a press: the catalogue rows' ⋮ button
+  // (2026-12-22) opens the same menu as holding the row, anchored at the button.
+  openAt: (x: number, y: number) => void;
 };
 
 export function useLongPressMenu(active = true): LongPressMenuState {
@@ -135,7 +138,7 @@ export function useLongPressMenu(active = true): LongPressMenuState {
     },
   };
 
-  return { triggerProps, open, armed, point, setOpen };
+  return { triggerProps, open, armed, point, setOpen, openAt };
 }
 
 export function LongPressMenu({

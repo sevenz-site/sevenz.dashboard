@@ -1,9 +1,10 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, ImageOff } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ProductPhoto } from "@/components/product-photo";
+import { ProductInitials } from "@/components/product-initials";
 
 // A PRODUCT'S PHOTOS, SWIPED. One component for the shopkeeper's product page and the
 // customer's (CT-171, frames `2119:21783`, `2119:21828` and `2119:21879`, approved by the
@@ -22,7 +23,6 @@ export function ProductGallery({
   alt,
   className,
   sizes,
-  emptyIconClassName = "size-6",
   children,
 }: {
   paths: string[];
@@ -30,9 +30,6 @@ export function ProductGallery({
   // The box: its size and background. The gallery fills it.
   className?: string;
   sizes: string;
-  // The two pages drew the «Sin foto» icon at different sizes before this component;
-  // each keeps its own.
-  emptyIconClassName?: string;
   // Whatever floats on top of the photo -- the back and share buttons.
   children?: React.ReactNode;
 }) {
@@ -50,12 +47,11 @@ export function ProductGallery({
   return (
     <div className={cn("relative overflow-hidden bg-muted", className)}>
       {paths.length === 0 ? (
-        // The drawn gap instead of nothing: it says a photo fits here and this product
-        // has none. A plain grey box reads as an image that failed to load.
-        <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-muted-foreground">
-          <ImageOff className={emptyIconClassName} aria-hidden="true" />
-          <span className="text-xs">Sin foto</span>
-        </div>
+        // The product's initials instead of nothing (2026-12-22, `lib/products/initials.ts`):
+        // a plain grey box reads as an image that failed to load. Both product pages, the
+        // owner's and the customer's, draw them the same size; until that day each passed its
+        // own icon size, and that prop went with the icon.
+        <ProductInitials name={alt} className="text-5xl" />
       ) : (
         <div
           ref={ref}
