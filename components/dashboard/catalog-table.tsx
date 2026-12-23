@@ -3,7 +3,7 @@
 import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { MoreVertical, Pencil, Share2, Trash2 } from "lucide-react";
+import { MoreVertical, Package, Pencil, Share2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
 import { Button } from "@/components/ui/button";
@@ -24,8 +24,8 @@ import { marcarPantallaVacia } from "@/components/dashboard/pantalla-vacia";
 import { useProductShare } from "@/components/dashboard/product-share-button";
 import { LongPressMenu, useLongPressMenu } from "@/components/dashboard/long-press-menu";
 import { TrashProductDialog } from "@/components/dashboard/trash-product-dialog";
+import { CatalogVisibilityChip } from "@/components/dashboard/catalog-visibility-chip";
 import {
-  DropdownMenuCheckboxItem,
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
@@ -427,9 +427,7 @@ function ProductCard({
             {/* Only when hidden: a «Publicado» on every row is noise, and a product nobody
                 can see in the catalogue is the case worth catching at a glance. */}
             {published ? null : (
-              <span className="inline-flex items-center rounded-full border bg-muted px-2 py-0.5 text-xs leading-4 text-muted-foreground">
-                Oculto
-              </span>
+              <CatalogVisibilityChip published={false} />
             )}
           </span>
         </span>
@@ -471,9 +469,15 @@ function ProductCard({
       </DropdownMenuItem>
       {/* A check, not two wordings: it says which state it is in before it is tapped. Since
           2026-12-22 it is the only «Publicar» on the catalogue: the row's switch moved here. */}
-      <DropdownMenuCheckboxItem checked={published} onCheckedChange={(v) => cambiarPublicado(v === true)}>
+      {/* ICON LEFT, STATE CHIP RIGHT (owner, 2026-12-23). It replaced a checkbox item, whose
+          tick was the only sign of the state. The label stays «Publicar en catálogo» in both
+          states, as he named it: the chip says where the product is, and tapping flips it,
+          exactly what the checkbox did. The icon is the Catálogo tab's own `Package`. */}
+      <DropdownMenuItem onSelect={() => cambiarPublicado(!published)}>
+        <Package />
         Publicar en catálogo
-      </DropdownMenuCheckboxItem>
+        <CatalogVisibilityChip published={published} className="ml-auto" />
+      </DropdownMenuItem>
       <DropdownMenuItem onSelect={() => router.push(`/productos/${product.id}/editar`)}>
         <Pencil />
         Editar

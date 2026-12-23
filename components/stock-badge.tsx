@@ -61,7 +61,10 @@ import { cn } from "@/lib/utils";
 // `whitespace-nowrap` is not decoration: «Sin cantidad anotada» wraps inside
 // the pill in a narrow column and a split pill reads as a broken screen, not
 // as long text. Same lesson as `chip-de-estado.tsx`.
-const BASE =
+// Exported so the other small status pills next to it (`CatalogVisibilityChip`) share the
+// exact shape instead of copying it: side by side on a catalogue row, two pills of
+// different heights read as two different kinds of thing.
+export const BASE =
   "inline-flex w-fit shrink-0 items-center whitespace-nowrap rounded-full border px-1.5 py-px text-xs leading-4";
 
 export function StockBadge({
