@@ -251,7 +251,14 @@ export const PLANTILLAS_ESPERADAS = {
   // Sevenz client has ever actually received -- the 46 before it were rejected
   // whole. `payment_due_date_v2` is NOT confirmed yet: it has never fired in
   // production, and the first chance is the 13:00 UTC cron.
-  abono_confirmation_v3: {
+  //
+  // v3 -> v4 ON 2026-12-22, read from Meta through Kapso that day (APPROVED, UTILITY, es, NAMED):
+  // the body says «Te queda por pagar {{new_balance}}.», the same four variables in the same
+  // order, the antifraud footer, «Ver mi saldo» with a dynamic https://app.sevenz.site/s/{{1}}.
+  // The same day installment_due_soon_v2, overdue_debt_warning_v2 and layaway_installment_due_v2
+  // were read and compared the same way. The four previous names are out of this table on
+  // purpose: the code no longer sends them, and a send under one of them must fail here.
+  abono_confirmation_v4: {
     cuerpo: ["client_name", "payment_amount", "business_display", "new_balance"],
     boton: "url_suffix",
   },
@@ -259,11 +266,11 @@ export const PLANTILLAS_ESPERADAS = {
   // owner sent the approved bodies from Kapso; Kapso's own curl gave the parameter order and the
   // dynamic button). They replaced `payment_due_date_v2` the same day, which is why that one is
   // no longer here: if anybody sends it again, this table not knowing it is the warning.
-  installment_due_soon: {
+  installment_due_soon_v2: {
     cuerpo: ["client_name", "installment", "business_name", "due_date", "installment_due", "amount_due"],
     boton: "url_suffix",
   },
-  overdue_debt_warning: {
+  overdue_debt_warning_v2: {
     cuerpo: ["client_name", "installment", "business_name", "days_overdue", "installment_due", "amount_due"],
     boton: "url_suffix",
   },
@@ -281,7 +288,7 @@ export const PLANTILLAS_ESPERADAS = {
     cuerpo: ["client_name", "layaway_name", "business_name", "payment_amount", "paid", "products"],
     boton: "url_suffix",
   },
-  layaway_installment_due: {
+  layaway_installment_due_v2: {
     cuerpo: ["client_name", "installment", "layaway_name", "business_name", "due_date", "installment_due", "remaining"],
     boton: "url_suffix",
   },

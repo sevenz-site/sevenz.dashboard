@@ -6,7 +6,11 @@ import { enviarPlantilla } from "@/lib/whatsapp/kapso";
 import { pushFailedClientNotice } from "@/lib/push/notices";
 import { buttonSuffix, stampClientNotice } from "@/lib/whatsapp/client-notice-marker";
 
-// EL RECIBO DEL CLIENTE: `abono_confirmation_v3`.
+// EL RECIBO DEL CLIENTE: `abono_confirmation_v4`.
+//
+// v4 since 2026-12-22 (approved by Meta that day): «Te queda por pagar {{new_balance}}.» instead
+// of «Tu saldo ahora es {{new_balance}}.», same four variables, same button. One constant, so the
+// reservation and the send can never name different templates.
 //
 // Sale cuando el tendero registra un abono. Es el PRIMER mensaje que Sevenz le
 // manda a un cliente final, y se eligió a propósito que fuera este y no un
@@ -20,6 +24,8 @@ import { buttonSuffix, stampClientNotice } from "@/lib/whatsapp/client-notice-ma
 // es la fuente única de verdad —MS-7, el permiso, el número, la papelera— y la
 // puerta lo comprueba otra vez. Esta función no toma ni una sola decisión sobre
 // si el mensaje debe salir: solo compone y manda.
+
+export const RECEIPT_TEMPLATE = "abono_confirmation_v4";
 
 type ResultadoRecibo =
   | { estado: "enviado"; messageId: string | null }
@@ -160,7 +166,7 @@ async function enviarRecibo(
   // los dos vuelve a chocar con la suya.
   const { data: reserva, error: errorReserva } = await supabase.rpc("whatsapp_send_begin", {
     p_owner_id: objetivo.owner_id,
-    p_template: "abono_confirmation_v3",
+    p_template: RECEIPT_TEMPLATE,
     p_period_key: grupo ? (grupo.clave ?? grupo.groupId) : objetivo.movement_id,
     p_audience: "client",
     p_recipient: objetivo.phone,
@@ -206,7 +212,7 @@ async function enviarRecibo(
     audience: "client",
     ownerId: objetivo.owner_id,
     to: objetivo.phone,
-    plantilla: "abono_confirmation_v3",
+    plantilla: RECEIPT_TEMPLATE,
     parametrosCuerpo: cuerpo,
     parametroBoton: { nombre: "share_token", texto: buttonSuffix(token, marca) },
   });
@@ -262,7 +268,7 @@ export async function enviarReciboAlCliente(movementId: string, usdEur: UsdEurDe
 // UN REPARTO: UN SOLO RECIBO, POR EL TOTAL.
 //
 // Es la mitad de `CT-128` que protege al cliente, y sin ella la migración `137`
-// no sirve de nada: `abono_confirmation_v3` sale por fila, así que un billete
+// no sirve de nada: `abono_confirmation_v4` sale por fila, así que un billete
 // repartido en tres le manda TRES WhatsApp por un solo pago y le enseña tres
 // abonos donde hizo uno. A alguien que ya recibe mensajes sobre su deuda desde
 // un número de EE. UU. (`MS-17`), eso lo acerca justo a lo que Sevenz intenta
@@ -311,7 +317,7 @@ export async function enviarReciboDeGrupo(groupId: string, usdEur: UsdEurDecimal
   // Decisión del dueño el 2026-10-23, elegida entre las dos que la migración
   // `141` dejó abiertas: *«Un mensaje por moneda (dos como mucho)»*.
   //
-  // POR QUÉ NO UNO SOLO: `abono_confirmation_v3` lleva UN importe. Un grupo
+  // POR QUÉ NO UNO SOLO: `abono_confirmation_v4` lleva UN importe. Un grupo
   // de dos libros no tiene un total que quepa ahí —«abonaste 150» por unos
   // bolívares que fueron 100 euros y 50 dólares es falso en las dos monedas—
   // y por eso `payment_group_summary` se niega a dar uno. La alternativa era

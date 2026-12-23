@@ -24,17 +24,22 @@ function all(p: ClientNoticeParams, keys: string[]): boolean {
 export function clientNoticeSummary(template: string, p: ClientNoticeParams | null): string {
   const params = p ?? {};
   switch (template) {
+    // Each pair is the version in use and the one before it: a row keeps the name it was sent
+    // with, so the old names stay for the notices stored before the switch (2026-12-22).
     case "abono_confirmation_v3":
+    case "abono_confirmation_v4":
       if (all(params, ["payment_amount", "new_balance"])) {
         return `Recibo de su abono de ${params.payment_amount} · Le queda ${params.new_balance}`;
       }
       return "Recibo de su abono";
     case "installment_due_soon":
+    case "installment_due_soon_v2":
       if (all(params, ["installment", "installment_due", "due_date"])) {
         return `${capitalize(params.installment)} (${params.installment_due}) vence el ${params.due_date}`;
       }
       return "Recordatorio de una cuota por vencer";
     case "overdue_debt_warning":
+    case "overdue_debt_warning_v2":
       if (all(params, ["installment", "installment_due", "days_overdue"])) {
         const days = params.days_overdue === "1" ? "1 día" : `${params.days_overdue} días`;
         // «pago» when the fiado has a single payment, «cuota N de M» otherwise: the adjective
@@ -54,6 +59,7 @@ export function clientNoticeSummary(template: string, p: ClientNoticeParams | nu
       }
       return "Su apartado está listo para retirar";
     case "layaway_installment_due":
+    case "layaway_installment_due_v2":
       if (all(params, ["installment", "layaway_name", "installment_due", "due_date"])) {
         return `${capitalize(params.installment)} del ${params.layaway_name} (${params.installment_due}) vence el ${params.due_date}`;
       }

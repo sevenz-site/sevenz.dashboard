@@ -413,7 +413,7 @@ try {
     // pair, as the positive control: if THAT does not mark, the attack proved nothing.
     {
       const codigoB = randomBytes(9).toString("base64url");
-      const { data: envio, error: envioError } = await svc.from("whatsapp_sends").insert({ owner_id: B.id, template: "installment_due_soon", period_key: `qa-attack:${stamp}`, audience: "client", recipient: "584121112233", client_id: cB.id, reminder: true, ok: true, open_code: codigoB }).select("id").single();
+      const { data: envio, error: envioError } = await svc.from("whatsapp_sends").insert({ owner_id: B.id, template: "installment_due_soon_v2", period_key: `qa-attack:${stamp}`, audience: "client", recipient: "584121112233", client_id: cB.id, reminder: true, ok: true, open_code: codigoB }).select("id").single();
       if (envioError) rec("http · aviso", "no se pudo preparar el envío de B", "SIN PROBAR", envioError.message);
       else {
         const tokAjeno = `zzattack${Math.random().toString(16).slice(2, 14)}`;

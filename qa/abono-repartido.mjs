@@ -320,7 +320,7 @@ try {
 
     // ── EL RECIBO DE UN GRUPO MIXTO ───────────────────────────────────
     //
-    // `abono_confirmation_v3` lleva UN importe, así que un grupo de dos libros
+    // `abono_confirmation_v4` lleva UN importe, así que un grupo de dos libros
     // no tiene un total que quepa en él. La función se niega a dar uno, y el
     // emisor ya trata `ok:false` como «omitido»: no manda recibo en vez de
     // mandar uno con un número que es falso en las dos monedas.

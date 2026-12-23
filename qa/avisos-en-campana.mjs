@@ -64,7 +64,7 @@ async function insertSend(ownerId, clientId, phone, ok) {
     .from("whatsapp_sends")
     .insert({
       owner_id: ownerId,
-      template: "installment_due_soon",
+      template: "installment_due_soon_v2",
       period_key: `qa-avisos-campana:${randomBytes(6).toString("hex")}`,
       audience: "client",
       recipient: phone,
