@@ -8,7 +8,7 @@
 //   3. A price changed on another device reaches the cart and is SAID, and a trashed product too.
 //   4. A shared phone keeps one business's copy; signing out leaves none.
 //
-//   npm run qa:catalogo-en-el-telefono [-- --ancho=375] [--esperar-caducidad]   (the last one adds 5½ minutes per width)
+//   npm run qa:catalogo-en-el-telefono [-- --ancho=375] [--esperar-caducidad] [--latencia=300]   (caducidad adds 5½ minutes per width)
 // DEV BRANCH ONLY (vzqppwrwnmlbrxizskdh) -- reads .env.local. IT WRITES: a throwaway business of
 // its own, deleted at the end even if a check throws.
 //
@@ -98,6 +98,9 @@ async function openBrowser() {
   await send("Page.enable");
   await send("Runtime.enable");
   await send("Network.enable");
+  // --latencia=<ms>: every request waits this long each way, like a 4 Mbps line with a slow round trip to
+  // Vercel. Without it, localhost answers in a few ms and a slow screen looks fast.
+  if (arg("latencia")) await send("Network.emulateNetworkConditions", { offline: false, latency: Number(arg("latencia")), downloadThroughput: 4e6 / 8, uploadThroughput: 1e6 / 8 });
 }
 const evaluate = async (expr, retries = 5) => {
   for (let tries = 0; ; tries++) {
