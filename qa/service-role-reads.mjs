@@ -51,6 +51,13 @@ const ALLOWED_TABLES = new Set([
   "storage_cleanup_log",
   "push_subscriptions",
   "push_sends",
+  // Supplier invoices (CT-197, 2026-12-20). Owner sessions read this table; the exception is only
+  // the save of an invoice read from a photo (lib/suppliers/save-invoice.ts), which has to find the
+  // business's row to merge a second photo into it. 272 and 285 both grant it to service_role
+  // explicitly, and 285 runs in production before this code ships, so the grant does not depend on
+  // production's history. Every read in that file filters by the owner id the server resolved,
+  // never one from the browser.
+  "supplier_records",
 ]);
 
 function* walk(dir) {
