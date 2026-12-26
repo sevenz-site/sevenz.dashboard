@@ -949,6 +949,7 @@ export async function createProductsFromSheet(
 
   // The ones a previous try already saved. The owner filter is what makes an id from the browser
   // mean nothing outside his own catalogue.
+  // bounded: at most IMPORT_CHUNK ids, refused above when the chunk is larger.
   const { data: saved, error: eSaved } = await supabase
     .from("products")
     .select("id")
