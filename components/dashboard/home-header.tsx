@@ -7,7 +7,8 @@ import { ImportarCartera } from "@/components/dashboard/importar-cartera";
 import { NotificationsButton } from "@/components/dashboard/notifications-button";
 import { SidebarMenuTrigger } from "@/components/dashboard/sidebar-menu-trigger";
 import { useUnreadNotifications } from "@/components/dashboard/unread-notifications-context";
-import { useSearchResultsOpen } from "@/components/dashboard/client-filter-context";
+import { useRef } from "react";
+import { useSearchHoldsHeader } from "@/hooks/use-search-holds-header";
 import { useCollapseOnScroll } from "@/hooks/use-collapse-on-scroll";
 import { BADGE_MAX } from "@/lib/types";
 
@@ -55,11 +56,14 @@ export function HomeHeader({
   // match list and the cartera at the bottom have to filter by the same thing.
   children: React.ReactNode;
 }) {
-  // The same `focused` that decides whether the dropdown is drawn. It freezes
-  // the collapse while the owner types — see `useCollapseOnScroll` for why that
-  // matters on iOS, and for the other two guards the collapse needs.
-  const { focused } = useSearchResultsOpen();
-  const { collapsed, collapsibleRef } = useCollapseOnScroll(focused);
+  // COLLAPSED WHILE THE SEARCH IS IN USE (owner, 2026-12-22): focused, or holding text, the
+  // same rule as every other dark header. See `useSearchHoldsHeader`; the scroll's rule, and
+  // why it is frozen meanwhile, is in `useCollapseOnScroll`.
+  const searchRef = useRef<HTMLDivElement>(null);
+  const searching = useSearchHoldsHeader(searchRef);
+  const held = searching.focused || searching.hasText;
+  const { collapsed: byScroll, collapsibleRef } = useCollapseOnScroll(held);
+  const collapsed = held || byScroll;
 
   return (
     // `-mx-4 -mt-4` against `AppMain`'s `p-4`: the header runs edge to edge. It
@@ -179,7 +183,7 @@ export function HomeHeader({
       {/* 24 below and 16 above, from the spec. The gap under the field is the
           one that is deliberately bigger: it is what separates the dark block
           from the page, and the collapsed header leans on it too. */}
-      <div className="px-4 pt-4 pb-6">{children}</div>
+      <div ref={searchRef} className="px-4 pt-4 pb-6">{children}</div>
     </header>
   );
 }

@@ -79,11 +79,20 @@ export function useCollapseOnScroll(frozen: boolean) {
   }, []);
 
   useEffect(() => {
-    // FROZEN WHILE THE OWNER IS TYPING. On iOS, opening the keyboard resizes
-    // the window and scrolls the page to bring the field into view — that is,
-    // it fires a scroll the owner never made. Without this, tapping the search
-    // field collapses the header and moves the field at the exact moment the
-    // finger has just landed on it.
+    // FROZEN WHILE THE SEARCH HOLDS THE HEADER. On iOS, opening the keyboard
+    // resizes the window and scrolls the page to bring the field into view —
+    // a scroll the owner never made — and a decision taken on it would move the
+    // header under the finger.
+    //
+    // Until 2026-12-22 that was the whole point of `frozen`: the header stayed
+    // as it was, expanded or not, while the owner typed. That day the owner
+    // asked for the opposite — «el header debe pasar a su variante contraída
+    // como cuando se hace scroll y el input focused» — so the callers now
+    // collapse it themselves while the field is focused or holds text
+    // (`useSearchHoldsHeader`), and pass that as `frozen`. The guard still
+    // matters: it is what keeps this hook from reopening the header on the
+    // keyboard's scroll. Once released, the effect re-runs and decides once from
+    // where the page is.
     if (frozen) return;
 
     let frame = 0;

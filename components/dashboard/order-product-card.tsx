@@ -1,7 +1,7 @@
 import { useUsdEurDecimals } from "@/components/money-decimals";
 import Link from "next/link";
 import { forwardRef } from "react";
-import { ChevronRight, ImageOff, PackageX } from "lucide-react";
+import { ChevronRight, PackageX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { formatBsHoy } from "@/lib/exchange-rate/format";
@@ -14,6 +14,7 @@ import {
   type PriceTier,
 } from "@/lib/products/price";
 import { roundMoney } from "@/lib/money/decimals";
+import { ProductInitials } from "@/components/product-initials";
 
 // ONE LINE OF THE ORDER, AS A CARD — frame `1518:10873`, block «Pedido».
 //
@@ -182,8 +183,8 @@ export const OrderProductRowButton = forwardRef<
           className="size-10 shrink-0 rounded border"
         />
       ) : (
-        <span className="flex size-10 shrink-0 items-center justify-center rounded bg-muted text-muted-foreground">
-          <ImageOff className="size-4" aria-hidden />
+        <span className="size-10 shrink-0 rounded bg-muted">
+          <ProductInitials name={nombre} className="text-sm" />
         </span>
       )}
       <span className="min-w-0 flex-1 truncate text-base font-semibold">{nombre}</span>

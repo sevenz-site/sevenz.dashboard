@@ -36,7 +36,9 @@ import { buttonSuffix, stampClientNotice } from "@/lib/whatsapp/client-notice-ma
 
 export const TEMPLATE_LAYAWAY_CREATED = "layaway_created";
 export const TEMPLATE_LAYAWAY_READY = "layaway_ready_for_pickup";
-export const TEMPLATE_LAYAWAY_INSTALLMENT_DUE = "layaway_installment_due";
+// _v2 since 2026-12-22: «• Monto a pagar:» instead of «• Cuota:», same variables (migration 292
+// counts both names in the weekly cap).
+export const TEMPLATE_LAYAWAY_INSTALLMENT_DUE = "layaway_installment_due_v2";
 
 export type LayawayNoticeResult =
   | { estado: "enviado"; messageId: string | null }

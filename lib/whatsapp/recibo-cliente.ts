@@ -6,7 +6,11 @@ import { enviarPlantilla } from "@/lib/whatsapp/kapso";
 import { pushFailedClientNotice } from "@/lib/push/notices";
 import { buttonSuffix, stampClientNotice } from "@/lib/whatsapp/client-notice-marker";
 
-// EL RECIBO DEL CLIENTE: `abono_confirmation_v3`.
+// EL RECIBO DEL CLIENTE: `abono_confirmation_v4`.
+//
+// v4 since 2026-12-22 (approved by Meta that day): «Te queda por pagar {{new_balance}}.» instead
+// of «Tu saldo ahora es {{new_balance}}.», same four variables, same button. One constant, so the
+// reservation and the send can never name different templates.
 //
 // Sale cuando el tendero registra un abono. Es el PRIMER mensaje que Sevenz le
 // manda a un cliente final, y se eligió a propósito que fuera este y no un
@@ -20,6 +24,8 @@ import { buttonSuffix, stampClientNotice } from "@/lib/whatsapp/client-notice-ma
 // es la fuente única de verdad —MS-7, el permiso, el número, la papelera— y la
 // puerta lo comprueba otra vez. Esta función no toma ni una sola decisión sobre
 // si el mensaje debe salir: solo compone y manda.
+
+export const RECEIPT_TEMPLATE = "abono_confirmation_v4";
 
 type ResultadoRecibo =
   | { estado: "enviado"; messageId: string | null }
@@ -38,6 +44,9 @@ type Objetivo = {
   amount: number;
   currency: "USD" | "EUR" | null;
   new_balance: number;
+  // Migration 293: what the client still owes in his OTHER ledgers, only those above zero.
+  // Absent before 293 runs, and then the receipt names the paid ledger alone, as before.
+  other_balances?: { currency: "USD" | "EUR"; balance: number }[];
   business_display: string;
   share_token: string | null;
 };
@@ -47,6 +56,33 @@ type Objetivo = {
 function formatear(monto: number, currency: "USD" | "EUR" | null, usdEur: UsdEurDecimals): string {
   if (currency === null) return formatCurrency(monto);
   return formatDisplayCurrency(monto, currency, widenDecimals(usdEur, [monto]));
+}
+
+// «TE QUEDA POR PAGAR», EVERY LEDGER THE CLIENT STILL OWES IN.
+//
+// Owner's decision of 2026-12-23: «Opción A: el recibo dice «$0,00 y €30,00». María ve todo lo
+// que debe.» María owes $20 and €30 and pays the $20: the paid ledger alone said «$0,00», which
+// reads as if she owed nothing.
+//
+// The paid ledger always goes first (it is what this payment changed), then the others that
+// still have something to pay, dollars before euros, as migration 293 returns them. A ledger at
+// zero or in credit is not listed: there is nothing to pay there, and a credit written after
+// «Te queda por pagar» would read as debt. One ledger (Colombia, or a client who only owes in
+// the paid one) gives exactly the old text.
+export function remainingToPay(
+  paid: { balance: number; currency: "USD" | "EUR" | null },
+  others: { currency: "USD" | "EUR"; balance: number }[] | undefined,
+  usdEur: UsdEurDecimals,
+): string {
+  const parts = [formatear(Math.max(0, paid.balance), paid.currency, usdEur)];
+  if (paid.currency !== null) {
+    for (const o of others ?? []) {
+      const balance = Number(o.balance);
+      if (o.currency === paid.currency || !(balance > 0)) continue;
+      parts.push(formatear(balance, o.currency, usdEur));
+    }
+  }
+  return parts.join(" y ");
 }
 
 // EL INTERRUPTOR, Y NO ES PARANOIA.
@@ -160,7 +196,7 @@ async function enviarRecibo(
   // los dos vuelve a chocar con la suya.
   const { data: reserva, error: errorReserva } = await supabase.rpc("whatsapp_send_begin", {
     p_owner_id: objetivo.owner_id,
-    p_template: "abono_confirmation_v3",
+    p_template: RECEIPT_TEMPLATE,
     p_period_key: grupo ? (grupo.clave ?? grupo.groupId) : objetivo.movement_id,
     p_audience: "client",
     p_recipient: objetivo.phone,
@@ -196,7 +232,14 @@ async function enviarRecibo(
       texto: formatear(grupo ? grupo.total : Number(objetivo.amount), objetivo.currency, usdEur),
     },
     { nombre: "business_display", texto: objetivo.business_display },
-    { nombre: "new_balance", texto: formatear(saldo, objetivo.currency, usdEur) },
+    {
+      nombre: "new_balance",
+      texto: remainingToPay(
+        { balance: saldo, currency: objetivo.currency },
+        objetivo.other_balances,
+        usdEur,
+      ),
+    },
   ];
 
   // MS-56: the marker that tells the bell this client opened his balance from THIS receipt.
@@ -206,7 +249,7 @@ async function enviarRecibo(
     audience: "client",
     ownerId: objetivo.owner_id,
     to: objetivo.phone,
-    plantilla: "abono_confirmation_v3",
+    plantilla: RECEIPT_TEMPLATE,
     parametrosCuerpo: cuerpo,
     parametroBoton: { nombre: "share_token", texto: buttonSuffix(token, marca) },
   });
@@ -262,7 +305,7 @@ export async function enviarReciboAlCliente(movementId: string, usdEur: UsdEurDe
 // UN REPARTO: UN SOLO RECIBO, POR EL TOTAL.
 //
 // Es la mitad de `CT-128` que protege al cliente, y sin ella la migración `137`
-// no sirve de nada: `abono_confirmation_v3` sale por fila, así que un billete
+// no sirve de nada: `abono_confirmation_v4` sale por fila, así que un billete
 // repartido en tres le manda TRES WhatsApp por un solo pago y le enseña tres
 // abonos donde hizo uno. A alguien que ya recibe mensajes sobre su deuda desde
 // un número de EE. UU. (`MS-17`), eso lo acerca justo a lo que Sevenz intenta
@@ -311,7 +354,7 @@ export async function enviarReciboDeGrupo(groupId: string, usdEur: UsdEurDecimal
   // Decisión del dueño el 2026-10-23, elegida entre las dos que la migración
   // `141` dejó abiertas: *«Un mensaje por moneda (dos como mucho)»*.
   //
-  // POR QUÉ NO UNO SOLO: `abono_confirmation_v3` lleva UN importe. Un grupo
+  // POR QUÉ NO UNO SOLO: `abono_confirmation_v4` lleva UN importe. Un grupo
   // de dos libros no tiene un total que quepa ahí —«abonaste 150» por unos
   // bolívares que fueron 100 euros y 50 dólares es falso en las dos monedas—
   // y por eso `payment_group_summary` se niega a dar uno. La alternativa era

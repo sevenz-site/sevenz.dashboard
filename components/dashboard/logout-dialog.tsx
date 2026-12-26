@@ -11,6 +11,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { clearSaleCatalogs } from "@/lib/products/sale-catalog";
 import { logout } from "@/app/(app)/actions";
 
 // Owner's decision on 2026-11-02: «Cerrar sesión» asks where. There is no
@@ -39,6 +40,9 @@ export function LogoutDialog({
   const signOut = (scope: "local" | "global") => {
     setError(null);
     setPending(scope);
+    // No business's products stay on the phone after signing out (`lib/products/sale-catalog.ts`).
+    // Before the call: on success the action redirects and this code never runs again.
+    clearSaleCatalogs();
     startTransition(async () => {
       // On success the action redirects to /login and this component goes
       // away with the page. Only a failure comes back here.

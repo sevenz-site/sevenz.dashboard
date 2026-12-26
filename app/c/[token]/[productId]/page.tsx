@@ -365,7 +365,6 @@ export default async function ProductoPublicoPage({
         paths={photosInOrder(detalle.photo_path, fotosExtra)}
         alt={detalle.name}
         sizes="(min-width: 640px) 640px, 100vw"
-        emptyIconClassName="size-8"
         className="aspect-square w-full"
       >
         <Link

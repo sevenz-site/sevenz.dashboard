@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-import { useSearchResultsOpen } from "@/components/dashboard/client-filter-context";
+import { useRef } from "react";
+import { useSearchHoldsHeader } from "@/hooks/use-search-holds-header";
 import { useCollapseOnScroll } from "@/hooks/use-collapse-on-scroll";
 
 // THE DARK HEADER OF CLIENTES, MALAS PAGAS AND PAPELERA
@@ -80,11 +81,18 @@ export function ScreenHeader({
   // cómo acaban contradiciéndose.
   backLabel?: string;
 }) {
-  // Frozen while the owner types, same as Inicio. The context is the page's
-  // `ClientFilterProvider`; the default value is `focused: false`, so a screen
-  // that has not mounted one simply never freezes.
-  const { focused } = useSearchResultsOpen();
-  const { collapsed, collapsibleRef } = useCollapseOnScroll(focused);
+  // Until 2026-12-22 the collapse froze while the owner typed, and only on the screens that
+  // mount a `ClientFilterProvider` (Clientes): the catalogue, orders and the rest never froze,
+  // which is how its header could collapse or reopen under the finger. Reading the field
+  // itself covers every screen that passes a `search`.
+  // COLLAPSED WHILE THE SEARCH IS IN USE (owner, 2026-12-22): focused, or holding text. The
+  // scroll's rule is frozen meanwhile and decides again from the current position once the
+  // field is empty and unfocused. See `useSearchHoldsHeader` and `useCollapseOnScroll`.
+  const searchRef = useRef<HTMLDivElement>(null);
+  const searching = useSearchHoldsHeader(searchRef);
+  const held = searching.focused || searching.hasText;
+  const { collapsed: byScroll, collapsibleRef } = useCollapseOnScroll(held);
+  const collapsed = held || byScroll;
 
   return (
     // One sticky element, not four. A `sticky` child only sticks inside its
@@ -144,7 +152,7 @@ export function ScreenHeader({
 
           The screens that pass real nodes render exactly as before: this
           only decides whether the wrapper exists at all. */}
-      {search ? <div className="px-4 py-4">{search}</div> : null}
+      {search ? <div ref={searchRef} className="px-4 py-4">{search}</div> : null}
       {/* ── 16px BAJO EL SUBTÍTULO, HAYA BUSCADOR O NO ──────────────────
           Este envoltorio llevaba `pb-4` y NADA arriba, porque daba por hecho
           que encima iba el buscador con sus `py-4`. En una pantalla sin

@@ -715,7 +715,11 @@ export function AbonoMonto({
             EL RECIBO QUE SALE DE AQUÍ VIAJA CON `abono_confirmation_v3`,
             confirmada en producción el 2026-10-16. La `v2` fue la que se aprobó
             con el botón de URL estático y tumbó 12 de 12 envíos (`MS-39`); si
-            alguien lee esa ficha y cree que el recibo no funciona, es esa. */}
+            alguien lee esa ficha y cree que el recibo no funciona, es esa.
+
+            Since 2026-12-22 the receipt is `abono_confirmation_v4` (same
+            variables, clearer balance line): `RECEIPT_TEMPLATE` in
+            lib/whatsapp/recibo-cliente.ts. */}
         {/* EN UN REPARTO, LA CASILLA NO VA AQUÍ. Decisión del dueño del
             2026-10-22: sube a «1/2 fiados», junto a «Pagar y finalizar».
             Pedir permiso para mandar en una pantalla que no manda nada es

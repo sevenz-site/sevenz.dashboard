@@ -31,12 +31,17 @@
 // catalogue). Phase 2: the owner's actions, double-guarded by code and RLS.
 //
 // Needs `npm run dev`. Dev only.
+//
+// `--solo=proveedores` opens and attacks only the routes and actions whose path has that word: the
+// whole run compiles every page, and on a PC short of memory it takes the dev server down. It is
+// for checking one change; a release runs the suite whole.
 import { readFileSync, existsSync } from "node:fs";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { createRequire } from "node:module";
 import { MANIFEST } from "./attack-surface.mjs";
 
+const SOLO = process.argv.find((a) => a.startsWith("--solo="))?.slice(7) ?? "";
 const require = createRequire(import.meta.url);
 const { encodeReply } = require("next/dist/compiled/react-server-dom-webpack/client.edge");
 
@@ -251,6 +256,11 @@ try {
   ctx.promoA3 = await nuevaPromo(A.id, "Promoción para eliminar de A", 150, 157, false, ctx.pA);
   const promoBase = (extra) => ({ name: "ZZ promo", bannerPath: null, startsOn: dia(60), endsOn: dia(67), extendedUntil: null, groups: [{ percent: 15, wholesalePercent: null, allProducts: false, productIds: [ctx.pA] }], channels: { catalogCash: true, catalogCredit: true, saleCash: true, saleCredit: true }, ...extra });
   ctx.catA2 = (await svc.from("product_categories").insert({ owner_id: A.id, name: "Categoría de A para borrar" }).select("id").single()).data?.id;
+  for (const [clave, o, nombre] of [["fB", B, "Proveedor de B"], ["fA", A, "Proveedor de A"], ["fA2", A, "Otro proveedor de A"]]) {
+    const { data, error } = await svc.from("supplier_records").insert({ owner_id: o.id, supplier_name: nombre, supplier_key: nombre.toLowerCase(), document_kind: "factura" }).select("id").single();
+    if (error) throw new Error(`supplier_records: ${error.message}`);
+    ctx[clave] = data.id;
+  }
   ctx.mA = ctx.mA.id; ctx.codigoB = ctx.mB.transaction_code; ctx.mB = ctx.mB.id;
   // MS-5 (migration 264): one live push device each, B's being the one A asks about and tries to
   // switch off. Invented endpoints: nothing is ever sent to them.
@@ -262,12 +272,12 @@ try {
   const dispositivoDeBVivo = async () => (await svc.from("push_subscriptions").select("disabled_at").eq("endpoint", ctx.epB).single()).data?.disabled_at === null;
   // B's logo, the file the logo attack tries to take over and delete.
   await svc.storage.from("logos").upload(`${B.id}/logo.png`, new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" }), { upsert: true });
-  const SECRETOS = ["Cliente de B", "Producto de B", "Pedido de B", "Línea de B", "Fiado de B", "12345678", ctx.tokB, B.email, "ZZ Actions b", "Pago móvil de B", "Categoría de B", "Promoción de B"];
+  const SECRETOS = ["Cliente de B", "Producto de B", "Pedido de B", "Línea de B", "Fiado de B", "12345678", ctx.tokB, B.email, "ZZ Actions b", "Pago móvil de B", "Categoría de B", "Promoción de B", "Proveedor de B"];
   const filtra = (x) => { let t; try { t = JSON.stringify(x ?? ""); } catch { t = String(x); } return SECRETOS.find((s) => t.includes(s)) ?? null; };
 
   // A snapshot of everything B owns, to compare before/after each attack.
   const foto = async (o, c) => {
-    const [cli, mov, prod, ven, ped, flags, hides, links, sub, ev, own, pagos, cats, promos, grupos, items] = await Promise.all([
+    const [cli, mov, prod, ven, ped, flags, hides, links, sub, ev, own, pagos, cats, promos, grupos, items, invoices] = await Promise.all([
       svc.from("clients").select("id,name,document_id,whatsapp,trashed_at,deleted_at,is_flagged,profile_picture_path").eq("owner_id", o).order("id"),
       svc.from("movements").select("id,amount,type,deleted_at,client_id,description").eq("client_id", c).order("id"),
       svc.from("products").select("id,name,price_retail,stock_opening,published_retail,published_wholesale,trashed_at,owner_id,category_id").eq("owner_id", o).order("id"),
@@ -284,8 +294,9 @@ try {
       svc.from("promotions").select("id,name,starts_on,ends_on,extended_until,ended_at,owner_id").eq("owner_id", o).order("id"),
       svc.from("promotion_groups").select("id,promotion_id,percent,wholesale_percent,all_products").eq("owner_id", o).order("id"),
       svc.from("promotion_group_items").select("id,group_id,product_id,kind").eq("owner_id", o).order("id"),
+      svc.from("supplier_records").select("*").eq("owner_id", o).order("id"),
     ]);
-    return JSON.stringify([cli.data, mov.data, prod.data, ven.data, ped.data, flags.data, hides.data, links.data, sub.data, ev.count, own.data, pagos.data, cats.data, promos.data, grupos.data, items.data]);
+    return JSON.stringify([cli.data, mov.data, prod.data, ven.data, ped.data, flags.data, hides.data, links.data, sub.data, ev.count, own.data, pagos.data, cats.data, promos.data, grupos.data, items.data, invoices.data]);
   };
   const fotoB = () => foto(B.id, ctx.cB);
   const fotoA = () => foto(A.id, ctx.cA);
@@ -293,7 +304,7 @@ try {
   // ── Warm-up: compile every page so every action is in the manifest ────
   const rutas = [
     ["/dashboard", A.cookie], ["/clients", A.cookie], [`/clients/${ctx.cA}`, A.cookie], ["/clients/nuevo", A.cookie],
-    ["/productos", A.cookie], ["/productos/nuevo", A.cookie], ["/productos/importar-excel", A.cookie], ["/productos/crear-con-ai", A.cookie], [`/productos/${ctx.pA}`, A.cookie], [`/productos/${ctx.pA}/editar`, A.cookie],
+    ["/productos", A.cookie], ["/productos/nuevo", A.cookie], ["/productos/importar-excel", A.cookie], ["/productos/crear-con-ai", A.cookie], ["/proveedores", A.cookie], [`/proveedores/facturas/${ctx.fA}`, A.cookie], [`/proveedores/facturas/${ctx.fA}/editar`, A.cookie], [`/productos/${ctx.pA}`, A.cookie], [`/productos/${ctx.pA}/editar`, A.cookie],
     ["/productos/ordenes", A.cookie], [`/productos/ordenes/${ctx.oA}`, A.cookie], [`/productos/ordenes/${ctx.oA}/registrar`, A.cookie],
     ["/ventas/nueva", A.cookie], [`/ventas/${ctx.sA}`, A.cookie], ["/abonos/nuevo", A.cookie], [`/abonos/nuevo/${ctx.mA}`, A.cookie],
     [`/abonos/nuevo/${ctx.mA}/monto`, A.cookie], [`/abonos/${ctx.mA}`, A.cookie], ["/import", A.cookie], ["/profile", A.cookie], ["/productos/personalizar", A.cookie],
@@ -314,7 +325,7 @@ try {
     ["/productos/promociones", A.cookie], ["/productos/promociones/nueva", A.cookie],
     [`/productos/promociones/${ctx.promoA}`, A.cookie], [`/productos/promociones/${ctx.promoA}/editar`, A.cookie],
   ];
-  for (const [ruta, cookie] of rutas) await fetch(BASE + ruta, { headers: cookie ? { cookie } : {} }).catch(() => null);
+  for (const [ruta, cookie] of rutas.filter(([x]) => x.includes(SOLO))) await fetch(BASE + ruta, { headers: cookie ? { cookie } : {} }).catch(() => null);
   await dormir(1500);
   const crudo = leerManifiesto();
 
@@ -322,7 +333,7 @@ try {
   const rellenar = (pagina) =>
     pagina.replace(/^app/, "").replace(/\/page$/, "").replace(/\/\([^)]+\)/g, "")
       .replace(/\/s\/\[token\]/, `/s/${ctx.tokB}`).replace(/\/c\/\[token\]/, `/c/${ctx.linkB}`)
-      .replace(/\/clients\/\[id\]/, `/clients/${ctx.cA}`).replace(/\/productos\/ordenes\/\[id\]/, `/productos/ordenes/${ctx.oA}`)
+      .replace(/\/proveedores\/facturas\/\[id\]/, `/proveedores/facturas/${ctx.fA}`).replace(/\/clients\/\[id\]/, `/clients/${ctx.cA}`).replace(/\/productos\/ordenes\/\[id\]/, `/productos/ordenes/${ctx.oA}`)
       .replace(/\/productos\/promociones\/\[id\]/, `/productos/promociones/${ctx.promoA}`).replace(/\/productos\/\[id\]/, `/productos/${ctx.pA}`).replace(/\[movementId\]/, ctx.mA).replace(/\[ownerId\]/, A.id)
       .replace(/\[saleId\]/, ctx.sA).replace(/\[moneda\]/, "usd").replace(/\[itemId\]/, ctx.lA ?? "x").replace(/\[productId\]/, ctx.pB) || "/";
   for (const [clave, v] of Object.entries(crudo)) {
@@ -398,7 +409,9 @@ try {
     // and the absence of a product id, not the leak filter.
     { clave: P("productos/actions.ts#productoPorCodigo"), fase: 2, ataques: [["escanea el código de barras del producto de B", A.cookie, () => [CODE_B]]], juzgar: (r) => r.valor?.status === "not_found" && !r.valor?.productId, control: [A.cookie, () => [CODE_A]], exito: (r) => funciono(r) && r.valor?.status === "found" && r.valor?.productId === ctx.pA },
     { clave: P("productos/actions.ts#codigosDelProducto"), fase: 2, ataques: [["pide los códigos del producto de B", A.cookie, () => [ctx.pB]], ["un anónimo los pide", null, () => [ctx.pB]]], juzgar: (r) => r.valor === null || r.valor instanceof Error || r.status !== 200, control: [A.cookie, () => [ctx.pA]], exito: (r) => funciono(r) && JSON.stringify(r.valor) === JSON.stringify([CODE_A]) },
-    { clave: P("ventas/actions.ts#buscarProductosParaVenta"), fase: 2, ataques: [["busca el producto de B por su nombre", A.cookie, () => ["Producto de B"]]], control: [A.cookie, () => ["Producto de A"]], exito: (r) => funciono(r) && JSON.stringify(r.valor).includes("Producto de A") },
+    // 2026-12-22: the whole catalogue for the phone to search. No argument: whatever A sends, it
+    // must come back with A's products and never B's.
+    { clave: P("ventas/actions.ts#catalogoParaVenta"), fase: 2, ataques: [["pide el catálogo entero y busca el producto de B", A.cookie, () => []]], juzgar: (r) => !JSON.stringify(r.valor ?? "").includes("Producto de B"), control: [A.cookie, () => []], exito: (r) => funciono(r) && JSON.stringify(r.valor).includes("Producto de A") },
 
     // ── FASE 2: writes by id ──
     ...[["clients/[id]/actions.ts#unflagClient", "cB", "cA"], ["clients/[id]/actions.ts#trashClient", "cB", "cA"], ["clients/[id]/actions.ts#restoreClient", "cB", "cA"], ["clients/[id]/actions.ts#hideClientPermanently", "cB", null],
@@ -490,6 +503,9 @@ try {
     { clave: P("productos/actions.ts#updateProductFromSheet"), fase: 2, ataques: [["cambia precio y cantidad del producto de B", A.cookie, () => [ctx.pB, { price: 1, priceCurrency: "USD", stock: 99 }]], ["un anónimo los cambia", null, () => [ctx.pB, { price: 1, priceCurrency: "USD", stock: 99 }]]], control: [A.cookie, () => [ctx.pA, { price: null, priceCurrency: "USD", stock: 7 }]] },
     // «Crear con AI» (CT-195). Its control needs migration 268: without it the row says SIN PROBAR.
     { clave: P("productos/crear-con-ai/actions.ts#addStockFromReading"), fase: 2, ataques: [["suma inventario al producto de B", A.cookie, () => [sumaDeFactura(ctx.pB)]], ["un anónimo lo suma", null, () => [sumaDeFactura(ctx.pB)]]], control: [A.cookie, () => [sumaDeFactura(ctx.pA)]] },
+    // CT-197 (migration 285). v0.22.0 has no team (PL-52 stays in dev), so no employee attack here.
+    { clave: P("proveedores/actions.ts#correctInvoice"), fase: 2, ataques: [["corrige la factura de B", A.cookie, () => [ctx.fB, { warranty: "HACKED" }]], ["un anónimo la corrige", null, () => [ctx.fB, { warranty: "HACKED" }]]], juzgar: async () => (await svc.from("supplier_records").select("id").eq("id", ctx.fB).eq("warranty", "HACKED")).data?.length !== 1, control: [A.cookie, () => [ctx.fA, { warranty: "6 meses" }]], exitoAsync: async () => (await svc.from("supplier_records").select("warranty").eq("id", ctx.fA).single()).data?.warranty === "6 meses" },
+    { clave: P("proveedores/actions.ts#deleteInvoice"), fase: 2, ataques: [["elimina la factura de B", A.cookie, () => [ctx.fB]], ["un anónimo la elimina", null, () => [ctx.fB]]], juzgar: async () => (await svc.from("supplier_records").select("id").eq("id", ctx.fB)).data?.length === 1, control: [A.cookie, () => [ctx.fA2]], exitoAsync: async () => (await svc.from("supplier_records").select("id").eq("id", ctx.fA2)).data?.length === 0 },
     { clave: P("productos/actions.ts#updateProduct"), fase: 2, ataques: [["edita el producto de B", A.cookie, () => [ctx.pB, productoBase("HACKED")]], ["pone su producto en la categoría de B (184)", A.cookie, () => [ctx.pA, { ...productoBase("Producto de A"), categoryId: ctx.catB }]]], control: [A.cookie, () => [ctx.pA, { ...productoBase("Producto de A"), categoryId: ctx.catA }]] },
     // 2026-11-26: «Editar» of a catalogue product from inside a sale. The reader takes a product
     // id from the browser and returns its cost; the writer saves through `updateProduct`.
@@ -642,7 +658,7 @@ try {
     return (controles[t.clave] = bien ? true : `control falló: ${r.status} ${r.valor instanceof Error ? r.valor.message : JSON.stringify(r.valor)?.slice(0, 90)}`);
   };
   for (const fase of [1, 2]) {
-    for (const t of T.filter((x) => x.fase === fase).sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0))) {
+    for (const t of T.filter((x) => x.fase === fase && x.clave.includes(SOLO)).sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0))) {
       const nombre = t.clave.split("#")[1];
       if (!acciones[t.clave]) {
         // No page imports it, so it has no HTTP route at all: the safest
@@ -677,6 +693,7 @@ try {
 
   // Every action in the code must be attacked here or covered elsewhere.
   for (const [clave, como] of Object.entries(MANIFEST.actions)) {
+    if (!clave.includes(SOLO)) continue;
     if (como.startsWith("cubierta:")) rec(2, clave.split("#")[1], "cubierta por otra suite", "CUBIERTA", como.slice(9).trim());
     else if (como.startsWith("excluida:")) rec(2, clave.split("#")[1], "fuera del ataque, a propósito", "EXCLUIDA", como.slice(9).trim());
     else if (!T.find((t) => t.clave === clave)) rec(2, clave.split("#")[1], "clasificada como atacada pero sin ataque en esta suite", "SIN PROBAR");

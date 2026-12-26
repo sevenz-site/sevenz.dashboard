@@ -9,7 +9,7 @@ import { enviarPlantilla } from "@/lib/whatsapp/kapso";
 import { pushFailedClientNotice } from "@/lib/push/notices";
 import { buttonSuffix, stampClientNotice } from "@/lib/whatsapp/client-notice-marker";
 
-// THE CLIENT'S NOTICES PER CUOTA: `installment_due_soon` and `overdue_debt_warning`.
+// THE CLIENT'S NOTICES PER CUOTA: `installment_due_soon_v2` and `overdue_debt_warning_v2`.
 //
 // Owner's request of 2026-11-19: *«que las notificaciones de whatsapp de plazo vencido salgan no
 // del plazo vencido total sino de las cuotas»*. Both templates approved by Meta and compared with
@@ -59,8 +59,12 @@ import { buttonSuffix, stampClientNotice } from "@/lib/whatsapp/client-notice-ma
 // IT IS A REMINDER FOR THE SEND GATE: `p_reminder: true`, so the cap of 20 per business per day
 // applies and a fiado that came from a libreta photo is NOT held back (MS-27, MS-7).
 
-export const TEMPLATE_DUE_SOON = "installment_due_soon";
-export const TEMPLATE_OVERDUE = "overdue_debt_warning";
+// The _v2 pair since 2026-12-22 (approved by Meta that day): same variables, the bullets say
+// «Monto a pagar» / «Monto pendiente» and «Total por pagar al negocio» instead of «Pendiente» and
+// «Saldo total». Migration 292 counts both names in the weekly cap, so the switch night cannot
+// send a client the same notice twice.
+export const TEMPLATE_DUE_SOON = "installment_due_soon_v2";
+export const TEMPLATE_OVERDUE = "overdue_debt_warning_v2";
 
 const OVERDUE_DAYS = [7, 15] as const;
 const DAY_MS = 86_400_000;

@@ -126,7 +126,7 @@ const longDate = (d, tz) => new Intl.DateTimeFormat("es-CO", { day: "numeric", m
   let p = plan([fila({ plazo: 28, cuotas: 4, created_at: due(addDays(today, 2), 28, 4, 1) })]);
   let n = p.notices[0];
   check("A2. cuota 1 de 4 que vence en 2 días: aviso previo, con su cuota y su fecha",
-    p.notices.length === 1 && n.template === "installment_due_soon" && n.params.installment === "cuota 1 de 4" &&
+    p.notices.length === 1 && n.template === "installment_due_soon_v2" && n.params.installment === "cuota 1 de 4" &&
       n.params.installment_due === "$25,00" && n.params.due_date === "3 de diciembre",
     JSON.stringify(n?.params));
 
@@ -150,11 +150,11 @@ const longDate = (d, tz) => new Intl.DateTimeFormat("es-CO", { day: "numeric", m
   p = plan([fila({ plazo: 10, created_at: due(addDays(today, -7), 10, 1, 1) }), fila({ plazo: 10, created_at: due(addDays(today, -15), 10, 1, 1) }), fila({ plazo: 10, created_at: due(addDays(today, -8), 10, 1, 1) })]);
   const dias = p.notices.map((x) => x.params.days_overdue).sort();
   check("A7. el firme sale a los 7 y a los 15 días, y a los 8 no",
-    JSON.stringify(dias) === JSON.stringify(["15", "7"]) && p.notices.every((x) => x.template === "overdue_debt_warning"), JSON.stringify(dias));
+    JSON.stringify(dias) === JSON.stringify(["15", "7"]) && p.notices.every((x) => x.template === "overdue_debt_warning_v2"), JSON.stringify(dias));
 
   p = plan([fila({ plazo: 10, flagged: true, created_at: due(addDays(today, -7), 10, 1, 1) }), fila({ plazo: 8, flagged: true, created_at: due(addDays(today, 2), 8, 1, 1) })]);
   check("A8. a un cliente marcado como mala paga no le sale el firme, y el previo sí",
-    p.notices.length === 1 && p.notices[0].template === "installment_due_soon" && p.heldByFlag === 1, `${p.notices.length} avisos · ${p.heldByFlag} retenidos`);
+    p.notices.length === 1 && p.notices[0].template === "installment_due_soon_v2" && p.heldByFlag === 1, `${p.notices.length} avisos · ${p.heldByFlag} retenidos`);
 
   p = plan([fila({ client: "c-x", plazo: 18, cuotas: 2, created_at: due(addDays(today, -7), 18, 2, 1) })]);
   check("A9. el mismo cliente con firme de la cuota 1 y previo de la 2 el mismo día: sale UNO, el firme de la 1",
@@ -271,7 +271,9 @@ try {
     { n: "vencida 15", c: "VE", plazo: 10, k: 1, off: -15 },
     { n: "mala paga 7", c: "VE", plazo: 10, k: 1, off: -7, flagged: true },
     { n: "firme gana", c: "VE", plazo: 18, cuotas: 2, k: 1, off: -7 },
-    { n: "tope semanal", c: "VE", plazo: 8, k: 1, off: 2, avisado: true },
+    // The prior notice under the OLD name: the release night of the _v2 switch (2026-12-22),
+    // when a client warned at 7:00 under installment_due_soon must not get the v2 one too.
+    { n: "tope semanal", c: "VE", plazo: 8, k: 1, off: 2, avisado: true, avisadoPlantilla: "installment_due_soon" },
     { n: "dos monedas", c: "VE", plazo: 8, k: 1, off: 2, eur: 30 },
     { n: "sin permiso", c: "VE", plazo: 8, k: 1, off: 2, sinPermiso: true },
     { n: "de foto", c: "VE", plazo: 8, k: 1, off: 2, source: "photo_import" },
@@ -287,6 +289,8 @@ try {
     // One phone, two businesses: each sends its own.
     { n: "dos bodegas ve", c: "VE", plazo: 8, k: 1, off: 2, tel: TEL + "92" },
     { n: "dos bodegas co", c: "CO", plazo: 8, k: 1, off: 2, cop: true, tel: TEL + "92" },
+    // Same as «tope semanal», with the prior notice under the name the code sends today.
+    { n: "tope semanal v2", c: "VE", plazo: 8, k: 1, off: 2, avisado: true },
   ];
 
   for (const [i, x] of casos.entries()) {
@@ -324,7 +328,7 @@ try {
     }
     if (x.avisado) {
       const { error: eW } = await admin.from("whatsapp_sends").insert({
-        owner_id: owner, template: "installment_due_soon", period_key: `qa:${cl.id}`, audience: "client", recipient: tel,
+        owner_id: owner, template: x.avisadoPlantilla ?? "installment_due_soon_v2", period_key: `qa:${cl.id}`, audience: "client", recipient: tel,
         client_id: cl.id, reminder: true, ok: true, sent_at: new Date(Date.now() - (x.avisadoDias ?? 3) * 864e5).toISOString(),
       });
       if (eW) throw new Error(`aviso previo ${x.n}: ${eW.message}`);
@@ -339,13 +343,13 @@ try {
 
   const a = uno("pronto 1 de 4");
   check("B2. cuota 1 de 4 que vence en 2 días: sale installment_due_soon con su cuota, su fecha y $25,00",
-    a?.template?.name === "installment_due_soon" && params(a).installment === "cuota 1 de 4" && params(a).installment_due === "$25,00" &&
+    a?.template?.name === "installment_due_soon_v2" && params(a).installment === "cuota 1 de 4" && params(a).installment_due === "$25,00" &&
       params(a).due_date === longDate(casos[0].vence, TZ.VE) && params(a).business_name === ve.business_name && params(a).client_name === PREFIJO + "pronto 1 de 4",
     JSON.stringify(params(a)));
   check("B3. los seis parámetros del previo, con su nombre y en el orden aprobado",
-    JSON.stringify(nombres(a)) === JSON.stringify(PLANTILLAS_ESPERADAS.installment_due_soon.cuerpo), JSON.stringify(nombres(a)));
+    JSON.stringify(nombres(a)) === JSON.stringify(PLANTILLAS_ESPERADAS.installment_due_soon_v2.cuerpo), JSON.stringify(nombres(a)));
   const boton = (a?.template?.components ?? []).find((c) => c.type === "button");
-  const problema = problemaDelBoton("installment_due_soon", boton);
+  const problema = problemaDelBoton("installment_due_soon_v2", boton);
   check("B4. el botón lleva el token del enlace, posicional, como Meta lo aceptó", problema === null, problema ?? "ok");
   check("B5. sale por el número de CLIENTES", a?.__url.includes(PHONE_ID_CLIENTS) && !a?.__url.includes(PHONE_ID_OWNERS), a?.__url);
 
@@ -356,16 +360,17 @@ try {
 
   const v7 = uno("vencida 7");
   check("B9. a los 7 días sale overdue_debt_warning con «7» y sus seis parámetros en orden",
-    v7?.template?.name === "overdue_debt_warning" && params(v7).days_overdue === "7" &&
-      JSON.stringify(nombres(v7)) === JSON.stringify(PLANTILLAS_ESPERADAS.overdue_debt_warning.cuerpo) &&
-      problemaDelBoton("overdue_debt_warning", (v7?.template?.components ?? []).find((c) => c.type === "button")) === null,
+    v7?.template?.name === "overdue_debt_warning_v2" && params(v7).days_overdue === "7" &&
+      JSON.stringify(nombres(v7)) === JSON.stringify(PLANTILLAS_ESPERADAS.overdue_debt_warning_v2.cuerpo) &&
+      problemaDelBoton("overdue_debt_warning_v2", (v7?.template?.components ?? []).find((c) => c.type === "button")) === null,
     JSON.stringify(params(v7)));
   check("B10. a los 15 días sale con «15»", params(uno("vencida 15")).days_overdue === "15", params(uno("vencida 15")).days_overdue);
   check("B11. a un cliente marcado como mala paga no le sale el firme", mios("mala paga 7").length === 0, `${mios("mala paga 7").length}`);
   const fg = mios("firme gana");
   check("B12. firme de la cuota 1 y previo de la 2 el mismo día: sale solo el firme de la 1",
-    fg.length === 1 && fg[0].template.name === "overdue_debt_warning" && params(fg[0]).installment === "cuota 1 de 2", JSON.stringify(fg.map((m) => [m.template.name, params(m).installment])));
-  check("B13. con un aviso de cuota hace 3 días, el tope semanal lo retiene", mios("tope semanal").length === 0 && (resumen.omitidos.tope_semanal ?? 0) >= 1, JSON.stringify(resumen.omitidos));
+    fg.length === 1 && fg[0].template.name === "overdue_debt_warning_v2" && params(fg[0]).installment === "cuota 1 de 2", JSON.stringify(fg.map((m) => [m.template.name, params(m).installment])));
+  check("B13. con un aviso de cuota hace 3 días con el nombre VIEJO (installment_due_soon), el tope semanal lo retiene", mios("tope semanal").length === 0 && (resumen.omitidos.tope_semanal ?? 0) >= 1, JSON.stringify(resumen.omitidos));
+  check("B13b. y con el nombre NUEVO (installment_due_soon_v2), también", mios("tope semanal v2").length === 0 && (resumen.omitidos.tope_semanal ?? 0) >= 2, JSON.stringify(resumen.omitidos));
   check("B14. debe en dólares y en euros: «Saldo total» $100,00 y €30,00", params(uno("dos monedas")).amount_due === "$100,00 y €30,00", params(uno("dos monedas")).amount_due);
   check("B15. sin permiso de WhatsApp no sale", mios("sin permiso").length === 0, `${mios("sin permiso").length}`);
   check("B16. un fiado venido de una FOTO sí recibe su aviso (MS-27)", mios("de foto").length === 1, `${mios("de foto").length}`);
