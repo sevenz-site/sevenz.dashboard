@@ -11,6 +11,7 @@
 import { asUsdEurDecimals, recordDecimals, type UsdEurDecimals } from "@/lib/money/decimals";
 import { layawayBook, layawayRound, layawayStatus, type LayawayBookRow, type LayawayStatus } from "@/lib/layaways/book";
 import { installmentStatuses, type InstallmentRowStatus } from "@/lib/layaways/installment-status";
+import type { OrderedLine } from "@/lib/layaways/promo-not-applied";
 
 type Currency = "USD" | "EUR" | "COP";
 
@@ -29,6 +30,9 @@ export type SharedLayawayLine = {
   // The product's photo (migration 265). `undefined` while 265 has not run, so the square is not
   // drawn rather than drawn empty for every line; `null` when the product has none or was deleted.
   photoPath?: string | null;
+  // What the customer ordered this line at, when the layaway comes from a catalogue order
+  // (migration 297). Null for a direct sale or while 297 has not run.
+  ordered: OrderedLine | null;
 };
 
 export type SharedLayawayPayment = {
@@ -79,6 +83,14 @@ const list = (v: unknown) => (Array.isArray(v) ? (v as Raw[]) : []);
  * `null` in, `null` out: an unknown token or a failed read. An empty list is an answer (this
  * client never set anything aside); `null` is not, and the page draws no section for it.
  */
+function orderedOf(v: unknown): OrderedLine | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const unitPrice = Number(o.unit_price);
+  if (!Number.isFinite(unitPrice)) return null;
+  return { unitPrice, promoPercent: o.promo_percent == null ? null : Number(o.promo_percent), currency: String(o.currency ?? "") };
+}
+
 export function parseSharedLayaways(data: unknown, today: string): SharedLayaway[] | null {
   if (!Array.isArray(data)) return null;
   return (data as Raw[]).map((l) => {
@@ -95,6 +107,7 @@ export function parseSharedLayaways(data: unknown, today: string): SharedLayaway
       releasedAt: sOrNull(x.released_at),
       chargedAmount: nOrNull(x.charged_amount),
       photoPath: "photo_path" in x ? sOrNull(x.photo_path) : undefined,
+      ordered: orderedOf(x.ordered),
     }));
     const payments: SharedLayawayPayment[] = list(l.payments).map((p) => ({
       id: String(p.id),
