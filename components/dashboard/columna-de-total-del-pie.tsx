@@ -1,5 +1,6 @@
 import { useUsdEurDecimals } from "@/components/money-decimals";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
+import { PromoPrice } from "@/components/public/promo-price";
 import { conHoy, formatBs } from "@/lib/exchange-rate/format";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { cn } from "@/lib/utils";
@@ -21,6 +22,12 @@ import { cn } from "@/lib/utils";
 //
 // `dineroQueEntra`: the figure in green, for «Paga ahora» (owner's frames `2737:24466`, same day).
 // The same green as «Equivalencia», the same money a little above on that screen.
+//
+// `antes` and `nota` came with the layaway's footer (2026-12-27, owner: «donde está el botón
+// "Continuar" debe verse el monto total y lo que abona»). `antes` is the price before a discount,
+// struck, as the layaway's total card drew it until then (rule «Todo descuento se ve»). `nota` is a
+// line under the bolívares: «33 % del total», the rule «En el apartado, todo monto va con su
+// porcentaje».
 export function ColumnaDeTotalDelPie({
   etiqueta,
   totales,
@@ -28,7 +35,14 @@ export function ColumnaDeTotalDelPie({
   className,
 }: {
   etiqueta?: string;
-  totales: { currency: PriceCurrency; amount: number; bolivares?: number | null; bsSinHoy?: boolean }[];
+  totales: {
+    currency: PriceCurrency;
+    amount: number;
+    bolivares?: number | null;
+    bsSinHoy?: boolean;
+    antes?: string | null;
+    nota?: string | null;
+  }[];
   dineroQueEntra?: boolean;
   className?: string;
 }) {
@@ -48,15 +62,18 @@ export function ColumnaDeTotalDelPie({
             )}
           >
             <CurrencyFlagIcon currency={t.currency} className="size-4 shrink-0" />
-            <span className={dineroQueEntra ? "text-green-700" : undefined}>
-              {formatPriceAmount(t.amount, t.currency, usdEur)}
-            </span>
+            <PromoPrice before={t.antes ?? null}>
+              <span className={dineroQueEntra ? "text-green-700" : undefined}>
+                {formatPriceAmount(t.amount, t.currency, usdEur)}
+              </span>
+            </PromoPrice>
           </span>
           {t.bolivares != null ? (
             <span className="text-xs text-muted-foreground tabular-nums">
               {t.bsSinHoy ? formatBs(t.bolivares) : conHoy(formatBs(t.bolivares))}
             </span>
           ) : null}
+          {t.nota ? <span className="text-xs text-muted-foreground tabular-nums">{t.nota}</span> : null}
         </span>
       ))}
     </div>
