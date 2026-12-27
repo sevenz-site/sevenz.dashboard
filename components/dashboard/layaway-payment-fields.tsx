@@ -455,7 +455,13 @@ export function LayawayPaymentFields({
 
       <div className="flex flex-col gap-3 rounded-[10px] border p-4">
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="apartado-abono">Abono inicial (opcional)</Label>
+          {/* «Abono inicial», in the weight of the sale's «Monto» / «Abono» (owner's request of
+              2026-12-27: «cambiar por "Abono inicial" y debe tener el mismo estilo de letra que
+              "Monto"»). It said «(opcional)» until then; the line under the field still says it
+              can be left empty. */}
+          <Label htmlFor="apartado-abono" className="text-base leading-6 font-semibold">
+            Abono inicial
+          </Label>
           <div className="flex items-start gap-1">
             <div className="relative min-w-0 flex-1">
               <Input

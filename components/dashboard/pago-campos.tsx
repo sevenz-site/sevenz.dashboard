@@ -698,8 +698,12 @@ export function PagoCampos({
       <div className="flex flex-col gap-4">
         <div className="flex flex-col gap-2 rounded-[10px] border p-4">
           <div className="flex flex-col gap-1">
+            {/* «ABONO» WITH «FIADO O CRÉDITO» CHOSEN, «Monto» otherwise. Owner's request of
+                2026-12-27: «el label "Monto" en fiado o crédito cambiarlo por "Abono"». It is the
+                chip's own condition (`conCredito`), so the label and the lit chip never disagree:
+                typing the whole total flips both to «De contado». */}
             <Label htmlFor="pago-monto" className="text-base leading-6 font-semibold">
-              Monto
+              {conCredito ? "Abono" : "Monto"}
             </Label>
             <div className="flex items-start gap-1">
               {/* LA «X» PARA VACIARLO DE UN TOQUE, a petición del dueño el
