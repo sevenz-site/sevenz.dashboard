@@ -16,6 +16,7 @@ import {
   AttachmentMedia,
   AttachmentTitle,
 } from "@/components/ui/attachment";
+import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { MAX_AI_PHOTOS, useCreateWithAi, type AiJob, type AiJobStatus, type LineOutcome } from "@/components/ai-products/create-with-ai-provider";
@@ -525,6 +526,7 @@ function CostCurrencyQuestion({
         {options.map((o) => (
           <label key={o.currency} className={PILL}>
             <RadioGroupItem value={o.currency} />
+            <CurrencyFlagIcon currency={o.currency} className="size-4 shrink-0" />
             <span className="whitespace-nowrap">{CURRENCY_NAME[o.currency]}</span>
           </label>
         ))}

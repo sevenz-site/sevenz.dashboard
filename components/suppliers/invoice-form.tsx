@@ -9,13 +9,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { StickyActions } from "@/components/dashboard/sticky-actions";
 import { useUnsavedChangesGuard } from "@/components/unsaved-changes-context";
 import { correctInvoice } from "@/app/(app)/proveedores/actions";
 import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
-import { formatAmountForInput } from "@/lib/products/price";
+import { formatAmountForInput, type PriceCurrency } from "@/lib/products/price";
 import { ALL_FIELDS, PURCHASE_FIELDS, SUPPLIER_FIELDS, TAX_LABEL, TERMS_FIELDS, fieldLabel, type FieldDef, type SupplierInvoice } from "@/lib/suppliers/invoice";
 
 // «CORREGIR DATOS» (CT-197). Owner's answer of 2026-12-20, with the AI reading «6 meses» where the
@@ -80,6 +81,7 @@ export function InvoiceForm({ invoice, photos, backHref, country }: { invoice: S
             <SelectContent>
               {choices.map(([v, text]) => (
                 <SelectItem key={v} value={v}>
+                  {f.kind === "currency" && v !== NONE ? <CurrencyFlagIcon currency={v as PriceCurrency} className="size-4 shrink-0" /> : null}
                   {text}
                 </SelectItem>
               ))}
