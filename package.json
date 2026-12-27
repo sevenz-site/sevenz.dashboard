@@ -187,6 +187,7 @@
     "qa:permisos-pedidos-apartados": "node qa/permisos-pedidos-apartados.mjs",
     "qa:permisos-catalogo": "node --experimental-strip-types --import ./analytics/register-hooks.mjs qa/permisos-catalogo.mjs",
     "qa:catalogo-en-el-telefono": "node qa/sale-catalog-cache.mjs",
+    "qa:mostrador-ficha": "node qa/mostrador-ficha.mjs",
     "qa:datos-en-sesion": "node qa/datos-en-sesion.mjs"
   },
   "dependencies": {

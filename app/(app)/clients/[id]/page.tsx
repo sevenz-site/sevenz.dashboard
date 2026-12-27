@@ -391,6 +391,14 @@ export default async function ClientDetailPage({
         <ApartadosDelCliente clientId={id} ownerId={ctx.ownerId} country={ownerCountry} />
       </Suspense>
 
+      {/* NEITHER THE MALA PAGA CONTROL NOR THE CREDIT SCORE FOR THE MOSTRADOR. Owner's request of
+          2026-12-27: «Cliente Mostrador no debe poder marcarse como mala paga, mostrar puntaje de
+          crédito, editar o mover a papelera». It is nobody: there is no one to distrust, and it
+          never owes (a walk-in sale cannot be fiado), so a score would only ever say «excelente».
+          A Mostrador flagged BEFORE that day keeps the control, which then only offers to take the
+          mark off: hiding it would leave a «Mala paga» chip nobody can remove. flagClient refuses
+          the Mostrador in the server too. */}
+      {client.is_walk_in && !client.is_flagged ? null : (
       <div className="rounded-lg border bg-muted/30 px-3 py-2">
         <ClientFlagControl
           clientId={client.id}
@@ -399,7 +407,9 @@ export default async function ClientDetailPage({
           spread
         />
       </div>
+      )}
 
+      {client.is_walk_in ? null : (
       <Suspense fallback={<CreditScoreSkeleton />}>
         <CreditScoreSection
           clientId={id}
@@ -415,6 +425,7 @@ export default async function ClientDetailPage({
           isFlagged={client.is_flagged}
         />
       </Suspense>
+      )}
 
       <Suspense fallback={<MovementsSkeleton />}>
         <MovementHistory

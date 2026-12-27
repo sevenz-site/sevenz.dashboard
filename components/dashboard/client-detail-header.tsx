@@ -153,7 +153,9 @@ export function ClientDetailHeader({
               clientName={client.name}
               ownerId={ownerId}
               picturePath={client.profile_picture_path}
-              editable={!client.trashed_at}
+              // Changing the photo is editing the client, and the Mostrador is not edited (owner's
+              // request of 2026-12-27, «no debe poder … editar»).
+              editable={!client.trashed_at && !client.is_walk_in}
               onDark
             />
 

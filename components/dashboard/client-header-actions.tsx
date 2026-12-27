@@ -100,11 +100,18 @@ export function ClientHeaderActions({
   // Cuenta pausada: ni se abre la confirmacion.
   const guardia = useGuardiaDeCuentaPausada();
   const isTrashed = trashedAt !== null;
-  // The Mostrador keeps «Editar cliente» and «Mover a papelera», and loses every way of
-  // sending its balance and its notices. Owner's request of 2026-12-27: «el cliente mostrador no debe tener las opciones de
+  // The Mostrador loses every way of sending its balance and its notices. Owner's request of 2026-12-27: «el cliente mostrador no debe tener las opciones de
   // "Abonar", "Vender", compartir saldo vía whatsapp ni notificaciones», and, asked the same day,
   // the other two ways of sending its balance link go too («Quitarlas también»).
+  //
+  // AND IT HAS NO «MÁS» BUTTON AT ALL: nothing is left in it once editing and the papelera go.
+  // Owner's request of 2026-12-27, the same day as the first one: «Cliente Mostrador no debe poder marcarse como
+// mala paga, mostrar puntaje de crédito, editar o mover a papelera (desaparece botón "more" en la parte superior
+// derecha)». It DISPLACES that first decision, which had kept «Editar cliente» and «Mover a papelera» (f1dcf197).
+  // A Mostrador ALREADY in the papelera (possible before that day) keeps the menu, with
+  // «Restaurar cliente»: without it the only way out would be the next walk-in sale.
   const isWalkIn = client.is_walk_in === true;
+  const sinMenu = isWalkIn && !isTrashed;
 
   function resolveUrl(): Promise<string | null> {
     return new Promise((resolve) => {
@@ -220,6 +227,7 @@ export function ClientHeaderActions({
         </Button>
       )}
 
+      {sinMenu ? null : (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon" className={botonClase} disabled={pending} title="Más">
@@ -297,6 +305,7 @@ export function ClientHeaderActions({
           )}
         </DropdownMenuContent>
       </DropdownMenu>
+      )}
 
       <ClientNoticesDialog
         open={avisosAbierto}
