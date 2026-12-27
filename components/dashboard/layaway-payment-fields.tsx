@@ -58,7 +58,7 @@ import type { LayawayWords } from "@/lib/layaways/naming";
 import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import { RETENTION_PRESETS, isRetentionPercent, percentLabel, retentionAmountOfPercent } from "@/lib/layaways/percent";
 import type { PaymentMethod } from "@/lib/payments/methods";
-import { FALTA_METODO, mostrarCampoDeMetodo } from "@/lib/payments/required-method";
+import { FALTA_METODO, mostrarCampo } from "@/lib/payments/required-method";
 import {
   formatAmountForInput,
   formatPriceAmount,
@@ -333,21 +333,25 @@ export function LayawayPaymentFields({
   }
 
   function guardar() {
-    let bloqueado = false;
+    // THE SCREEN GOES TO THE FIRST FIELD MISSING, top to bottom (owner's report of 2026-12-27:
+    // with «Si el cliente cancela» empty, «Continuar» marked it in red below the fold and nothing
+    // moved, so the button looked broken). Only «Método de pago» scrolled before; every required
+    // field of this sheet does now, in the order the shopkeeper sees them.
+    let primero: string | null = null;
+    if (hayAbono && !metodo) {
+      setFaltaMetodo(true);
+      primero ??= "apartado-metodo";
+    }
     if (retencion === "") {
       setFaltaRetencion(true);
-      bloqueado = true;
+      primero ??= "apartado-retencion";
     }
     if (retencion === OTRO && !otroPctValido) {
       setFaltaOtro(true);
-      bloqueado = true;
+      primero ??= "apartado-retencion-otro";
     }
-    if (hayAbono && !metodo) {
-      setFaltaMetodo(true);
-      mostrarCampoDeMetodo("apartado-metodo");
-      bloqueado = true;
-    }
-    if (bloqueado || !plazoValido || abonoDeMas) return;
+    if (primero) mostrarCampo(primero);
+    if (primero || !plazoValido || abonoDeMas) return;
 
     const retencionEntrada: RetencionEntrada =
       retencion === "ninguna"
