@@ -27,6 +27,10 @@ export type PushMessage = {
   url: string;
   // Same tag on the device = the new one replaces the old one instead of piling up.
   tag?: string;
+  // The one that replaces another with the same tag rings again. Without it the phone swaps the
+  // text in silence, and «Quedan 4» over an undismissed «Quedan 5» would go unnoticed (stock,
+  // 2026-12-27).
+  renotify?: boolean;
   // Only the Monday and Thursday push (migration 291): the WhatsApp template whose content and
   // weekly slot it takes, and that week's key. The WhatsApp side reads both to know the slot went.
   template?: string;
@@ -103,6 +107,7 @@ export async function sendPushToOwner(ownerId: string, message: PushMessage): Pr
           body: message.body,
           url: message.url,
           tag: message.tag ?? message.kind,
+          renotify: message.renotify === true,
           // The open app rings the till on a new order (see components/push-cash-sound.tsx).
           kind: message.kind,
           // So the worker can report the tap against this exact row.
@@ -118,7 +123,8 @@ export async function sendPushToOwner(ownerId: string, message: PushMessage): Pr
           // the orders were `high` and the rest `normal`, and Android holds a `normal` push while
           // the phone rests: the 17:00 close and the 7:00 summary were accepted by Google on the
           // minute and the owner only saw them on opening the app. Cost: it wakes the phone, which
-          // is what a notice is for; at most two or three a day go out (plan §3 and §5).
+          // is what a notice is for; the scheduled ones are two or three a day (plan §3 and §5), and the
+          // stock ones, one per decrease since 2026-12-27, have their own switch per phone.
           // `qa:push-urgencia` watches it.
           await sendNotification({ endpoint: d.endpoint, keys: { p256dh: d.p256dh, auth: d.auth } }, payload, {
             TTL: 60 * 60 * 24,

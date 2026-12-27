@@ -4,8 +4,10 @@ import { sendPushToOwner } from "@/lib/push/send";
 import { formatCantidad } from "@/lib/products/cantidad";
 
 // THE STOCK PUSHES (MS-5, NOTIFICACIONES-PUSH-PLAN.md §12). Owner's decisions of 2026-12-22:
-// one push per product «al momento cada vez», only the first time it crosses (a restock arms it
-// again), its own switch per phone, and a tap opens the product. Asked as «¿Qué decisión cambia?»
+// one push per product «al momento cada vez», its own switch per phone, and a tap opens the
+// product. Since 2026-12-27 it goes out on EVERY decrease while the product is at or below the
+// owner's number («al quedar 5, 4, 3, 2, 1 y 0 con cada descuento del inventario», migration 295),
+// which displaces «solo la primera vez» of 2026-12-22. Asked as «¿Qué decisión cambia?»
 // the answer is the owner's own: he wants to know the moment something runs out, with the
 // customer in front of him, not the next morning.
 //
@@ -23,6 +25,8 @@ export type StockEvent = {
   product_id: string;
   kind: "low" | "out";
   quantity: number;
+  // What is left now (migration 295). Absent when the database only has the 291.
+  current_quantity?: number | null;
   product_name: string | null;
   current_kind: "low" | "out" | null;
   business_name: string | null;
@@ -48,7 +52,7 @@ export function stockNotice(e: StockEvent): StockNotice {
   }
   return {
     title: `${business} · Producto por agotarse`,
-    body: `Quedan ${formatCantidad(Number(e.quantity))} de ${product}.`,
+    body: `Quedan ${formatCantidad(Number(e.current_quantity ?? e.quantity))} de ${product}.`,
     url,
     tag,
   };
@@ -98,6 +102,7 @@ export async function sendStockNotices(): Promise<StockBatchResult> {
       body: notice.body,
       url: notice.url,
       tag: notice.tag,
+      renotify: true,
     });
     if (r.sent > 0) result.enviados += 1;
     else result.sin_dispositivos += 1;
