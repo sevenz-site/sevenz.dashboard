@@ -1,7 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { MoreVertical, Undo2 } from "lucide-react";
+import Link from "next/link";
+import { MoreVertical, Package, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -21,6 +22,21 @@ import type { LedgerCurrency } from "@/lib/types";
 // OWNER'S SCREEN ONLY: `detalle-de-transaccion.tsx` draws it when it is handed
 // a context, and the client's page never hands one.
 //
+// «VER PRODUCTO» -- encargo del dueño el 2026-12-27: *«Al seleccionar el botón
+// "more" en el producto desde el detalle de la transacción el menú muestra la
+// opción "Registrar devolución", debe mostrar también la opción "Ver producto"
+// y lleva a la ficha del producto»*.
+//
+// VA PRIMERO, Y NO ES ARBITRARIO: mirar no cambia nada y devolver sí, así que
+// el dedo que falla cae en la opción que no mueve dinero. Es el mismo orden que
+// la tarjeta del catálogo, donde «Eliminar» va al final tras un separador.
+//
+// LAS DOS OPCIONES SON INDEPENDIENTES, y por eso las dos props son opcionales:
+// una línea devuelta entera ya no admite devolución --y antes de esto el ⋮
+// desaparecía con ella-- pero su producto se sigue pudiendo abrir. Y una línea
+// escrita a mano, sin producto del catálogo, admite devolución y no tiene ficha
+// a la que ir. El menú no se dibuja cuando no queda ninguna.
+//
 // `modal={false}`, and the focus handed over by hand: the option opens a dialog
 // of its own, and a modal menu keeps its trap alive under it (DESIGN-SYSTEM.md).
 export type ReturnMenuContext = ReturnContext & {
@@ -28,7 +44,17 @@ export type ReturnMenuContext = ReturnContext & {
   ledger: LedgerDisplay | null;
 };
 
-export function ProductoMasMenu({ line, context }: { line: SaleLineRow; context: ReturnMenuContext }) {
+export function ProductoMasMenu({
+  line,
+  context,
+  verProductoHref = null,
+}: {
+  line: SaleLineRow;
+  /** `null` when there is nothing left to return on this line. */
+  context: ReturnMenuContext | null;
+  /** The product's sheet, carrying where it was opened from. `null` with no catalogue product. */
+  verProductoHref?: string | null;
+}) {
   const [open, setOpen] = useState(false);
   const opensDialog = useRef(false);
 
@@ -53,22 +79,33 @@ export function ProductoMasMenu({ line, context }: { line: SaleLineRow; context:
             opensDialog.current = false;
           }}
         >
-          <DropdownMenuItem
-            className="text-xs"
-            onSelect={() => {
-              opensDialog.current = true;
-              setOpen(true);
-            }}
-          >
-            <Undo2 className="size-5" aria-hidden="true" />
-            Registrar devolución
-          </DropdownMenuItem>
+          {verProductoHref ? (
+            <DropdownMenuItem className="text-xs" asChild>
+              <Link href={verProductoHref}>
+                <Package className="size-5" aria-hidden="true" />
+                Ver producto
+              </Link>
+            </DropdownMenuItem>
+          ) : null}
+
+          {context ? (
+            <DropdownMenuItem
+              className="text-xs"
+              onSelect={() => {
+                opensDialog.current = true;
+                setOpen(true);
+              }}
+            >
+              <Undo2 className="size-5" aria-hidden="true" />
+              Registrar devolución
+            </DropdownMenuItem>
+          ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
 
       {/* Mounted only while open: its quantity and choices start clean every
           time, with no reset to remember. */}
-      {open ? (
+      {open && context ? (
         <RegistrarDevolucionDialog
           open
           onOpenChange={setOpen}

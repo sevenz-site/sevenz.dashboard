@@ -69,11 +69,17 @@ export function FotoDeLaLinea({
   photoPath,
   nombre,
   producto = null,
+  hrefDeLaFicha = null,
 }: {
   photoPath: string | null;
   nombre: string;
   /** Solo la cara del dueño. `null` en la del cliente: el cuadrado no se pulsa. */
   producto?: ProductoDeLaLinea | null;
+  /**
+   * El enlace a la ficha, ya con `?volver=` puesto (`lib/product-origin.ts`), para
+   * que su flecha devuelva a esta transacción. Sin él, al catálogo.
+   */
+  hrefDeLaFicha?: string | null;
 }) {
   const [abierta, setAbierta] = useState(false);
 
@@ -156,7 +162,7 @@ export function FotoDeLaLinea({
                 botón, y entonces SÍ sale del detalle, que es lo que el dueño
                 pidió evitar en el caso corriente. */}
             <Button asChild variant="outline" className="h-10 w-full">
-              <Link href={`/productos/${producto.id}`}>Ver ficha del producto</Link>
+              <Link href={hrefDeLaFicha ?? `/productos/${producto.id}`}>Ver ficha del producto</Link>
             </Button>
           </div>
         </SheetContent>
