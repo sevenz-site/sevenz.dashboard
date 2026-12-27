@@ -2255,6 +2255,30 @@ confirmó omitirla. Sin esta nota, el siguiente que abra ese frame la va a
 volver a poner, con toda la razón del mundo y sin forma de saber que ya se
 decidió.
 
+## Toda opción de moneda lleva su bandera
+
+**Donde se elige una moneda, cada opción lleva la bandera de esa moneda delante del
+nombre.** Regla del dueño el 2026-12-27, con la captura de «¿En qué moneda guardas los
+costos de esta factura?»: *«Los chips de las monedas deben tener la bandera de cada
+moneda. Escríbelo como regla»*.
+
+- **Vale para cualquier control que ofrezca monedas**: chips, radios, pestañas,
+  desplegables y filtros. En un desplegable o un filtro, también cuando está cerrado con
+  una moneda elegida.
+- **El orden es** el círculo del radio, si lo hay, la bandera y el nombre.
+- **Siempre con `CurrencyFlagIcon`** (`className="size-4 shrink-0"`). Ya tiene bolívares,
+  dólares, euros, pesos y USDT. Nunca un emoji ni una imagen suelta.
+- **Las opciones que no son una moneda** («Todas», «No se ve») van sin nada.
+- **El nombre se queda**: la bandera lo acompaña, no lo sustituye.
+
+No cambia la regla de arriba: la línea gris que traduce una cifra a otra moneda sigue sin
+bandera. Allí se lee un importe; aquí se elige una moneda.
+
+**Qué faltaba ese día**, tras buscar en toda la app: esta pregunta, la moneda en
+«Corregir factura», la de los precios en «Importar excel» y el filtro «Moneda» del
+historial cuando está puesto. Las demás ya la llevaban, y por eso las cuatro parecían un
+olvido y no un criterio.
+
 ## Dos filtros, debajo del título, y solo uno nombra su campo
 
 **2026-10-23**: *«el filtro "Filtrar por" agreguemos un filtro por estado,

@@ -391,7 +391,11 @@ export function MovementCurrencyFilter({
 }) {
   const etiqueta = moneda === "todas" ? "Moneda" : nombreDeMoneda(moneda);
   return (
-    <FilterChip label={etiqueta} active={moneda !== "todas"}>
+    <FilterChip
+      label={etiqueta}
+      icon={moneda === "todas" ? null : <CurrencyFlagIcon currency={moneda} className="size-4 shrink-0" />}
+      active={moneda !== "todas"}
+    >
       {(close) => (
         <div className="flex flex-col gap-1">
           {(["todas", ...monedas] as const).map((opt) => (
