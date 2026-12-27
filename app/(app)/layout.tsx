@@ -37,6 +37,8 @@ import { hasUnreadAssistantNote } from "@/lib/reports/assistant/unread";
 import { UnreadReportProvider } from "@/components/dashboard/unread-report-context";
 import { can, requirePageContext } from "@/lib/auth/session-context";
 import { SaleCatalogPrefetch } from "@/components/dashboard/sale-catalog-prefetch";
+import { LiveSync } from "@/components/dashboard/live-sync";
+import { getChangeChannel } from "@/lib/live/channel-server";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   if (!isSupabaseConfigured()) {
@@ -59,7 +61,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const stockAlertsDue =
     (await cookies()).get(STOCK_ALERTS_DAY_COOKIE)?.value !== stockAlertsDayValue(ctx.ownerId);
 
-  const [{ data: owner }, unreadCount, importUsage, motivo, barcodes, reportUnread, usdEur] = await Promise.all([
+  const [{ data: owner }, unreadCount, importUsage, motivo, barcodes, reportUnread, usdEur, changeChannel] = await Promise.all([
     // Shared with the page and the rate helpers through React cache(): one
     // `owners` read per request instead of one per caller.
     getOwnerShellRow(supabase, ctx.ownerId),
@@ -84,6 +86,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     hasUnreadAssistantNote(supabase, ctx.ownerId),
     // Two or three decimals in dollars and euros, chosen in Mi negocio (2026-12-18).
     ownerUsdEurDecimals(supabase, ctx.ownerId),
+    getChangeChannel(supabase),
   ]);
 
   // THE WELCOME CAROUSEL (2026-12-20), only for an owner whose balloon tour is still pending: it
@@ -111,7 +114,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <SearchFocusProvider>
     <RevisionEnCursoProvider>
       <MixpanelIdentify ownerId={ctx.ownerId} email={user.email ?? ""} plan={owner?.plan ?? "free"} />
-      <SaleCatalogPrefetch ownerId={ctx.ownerId} enabled={can(ctx, "catalog.view")} />
+      <SaleCatalogPrefetch ownerId={ctx.ownerId} enabled={can(ctx, "catalog.view")} tabs={ctx.isOwner} />
+      {/* What another device saves shows here within a second or two (migration 294). */}
+      <LiveSync token={changeChannel.token} marker={changeChannel.marker} />
       {/* MS-5: the till sound when a new-order push arrives with the app on screen. */}
       <PushCashSound />
       {/* Outside the tour and the whole shell: until it ends, neither the balloons nor the menu

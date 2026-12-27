@@ -1480,8 +1480,9 @@ primero la caché y luego yendo al servidor para actualizar»*.
    código: `router.prefetch("/ventas/nueva", { kind: "full" })` en `SaleCatalogPrefetch`, renovado
    con `onInvalidate`, en cada cambio de pantalla (al entrar, Next cambia la copia por una que
    caduca en 0 s, y la segunda venta volvía a esperar) y cada 30 segundos con la app en pantalla
-   (`onInvalidate` no avisa cuando caduca a los 5 minutos; con la copia fresca esa llamada no sale
-   a la red, así que cuesta un render de la venta cada 5 minutos). Pedido por el dueño el mismo día, al ver que «Venta» seguía enseñando la
+   (`onInvalidate` no avisa cuando caduca; con la copia fresca esa llamada no sale a la red, así que
+   cuesta un render de la venta cada vez que caduca: 5 minutos hasta el 2026-12-27, 30 desde entonces,
+   ver «LAS PANTALLAS SE GUARDAN TODA LA SESIÓN»). Pedido por el dueño el mismo día, al ver que «Venta» seguía enseñando la
    pantalla de carga: *«debes cargar el flujo completo al abrir la aplicación y mantenerlo hasta
    cerrarla»*. Un `router.prefetch` normal se para en `loading.tsx`, así que la venta seguía
    esperando al servidor (negocio, tasa, promoción y todos los clientes): medido en DEV, 1.321 ms
@@ -1507,6 +1508,71 @@ letra. `buscarProductosParaVenta`, la que hacía eso, se quitó ese día, y su c
 que además leía todos los nombres del negocio para ordenarlos. Con buena señal no se nota. Con la
 de una bodega, cada letra es una pausa con el cliente delante, y el tendero lo vive como «la app es
 lenta», no como un buscador mal hecho.
+
+## LAS PANTALLAS SE GUARDAN TODA LA SESIÓN Y SE PONEN AL DÍA SOLAS
+
+**Regla del dueño, 2026-12-27**: *«cachea todos los elementos estáticos del app, los elementos
+dinámicos como montos, usuarios y sus datos deben cargarse al abrir el app y mantenerse durante la
+sesión sin reiniciarse al salir de la página respectiva»*, y lo que cambia en otro aparato: *«las
+cifras que cambian desde otro aparato deberían verse de inmediato sin sacrificar velocidad del
+sistema»*.
+
+**Cómo está hecho.** Los archivos fijos (el código de la app, los iconos) ya los guardaba el
+navegador un año (`/_next/static` sale con `immutable`, comprobado ese día en `app.sevenz.site`);
+no había nada que hacer ahí. Lo nuevo son tres piezas:
+
+1. **Cada pantalla se guarda 30 minutos** (`staleTimes` en `next.config.ts`). Inicio, Clientes,
+   Catálogo y Reportes se piden al abrir la app, en ese orden y Reportes la última
+   (`lib/live/tabs.ts`, `components/dashboard/sale-catalog-prefetch.tsx`). Medido en DEV ese día a
+   375 px y 300 ms: de 1,6 a 5,6 s con pantalla de carga antes; de 37 a 143 ms sin ella después.
+2. **Un guardado en cualquier aparato avisa a los demás** (migración `294`). Un disparador marca el
+   negocio una vez por transacción y lo anuncia por un canal de Realtime con nombre secreto; la app
+   abierta comprueba con `change_marker()` y pone al día la pantalla de delante, sin pantalla de
+   carga (`components/dashboard/live-sync.tsx`). Las otras pantallas guardadas quedan marcadas y se
+   ponen al día al abrirlas.
+3. **La nota del asistente del día se guarda en el teléfono** (`lib/reports/assistant/note-cache.ts`):
+   la primera visita del día la pide, las demás no.
+
+**Lo que cuesta romper, y nadie avisaría:**
+
+- **Una tabla nueva que el dueño ve en pantalla entra en la lista de la `294`.** Sin su disparador,
+  lo que se guarda en ella en la tablet no llega al teléfono hasta 30 minutos después. Se añade con
+  una migración que vuelva a correr el bloque de disparadores con la tabla en la lista, y su nombre
+  en `REQUIRED` de `qa/datos-en-sesion.mjs` si es de dinero.
+- **Dentro de un flujo (`FLOW_ROUTES`) la pantalla abierta no se refresca nunca** por un cambio de
+  otro aparato. Un flujo nuevo entra en `FLOW_ROUTES` (ya lo exige «VOLVER REGRESA A DONDE SE
+  ENTRÓ»), y eso lo protege también de esto.
+- **El navegador sigue sin sesión de Supabase** (decisión del 2026-12-08). El canal es secreto, no
+  firmado: por él solo viaja «cambió algo» con un número, nunca un monto ni un nombre, y la app no
+  refresca nada sin confirmarlo con `change_marker()`.
+
+**Se comprueba con `npm run qa:datos-en-sesion`** (con `--sin-socket` añade el caso del iPhone en
+segundo plano, que espera hasta 70 s).
+
+### En cada liberación, la cuenta de Supabase y de Vercel
+
+**Regla del dueño, 2026-12-27**: *«En cada release a producción audita los costos de supabase de
+este nuevo ajuste para que no nos tome por sorpresa el límite de las 500 conexiones y 5 millones
+(tenemos plan pro)»*.
+
+Es la sección 4k del `qa-regression-checklist`. En cada liberación, una fila con:
+
+| Qué | Límite del plan | Aviso |
+|---|---|---|
+| Conexiones de Realtime, pico del mes (Supabase → Organización → Uso) | 500 (Pro) | al 50 %: 250 |
+| Mensajes de Realtime del mes (mismo sitio) | 5 millones (Pro) | al 50 %: 2,5 millones, o si la proyección a fin de mes lo pasa |
+| Invocaciones y CPU activa de funciones del mes (Vercel → Uso) | las del plan Hobby | si la proyección a fin de mes pasa del 80 % |
+
+**Vercel entra aunque el dueño nombró solo Supabase**, porque es donde este ajuste cuesta más:
+cada guardado hace que los otros aparatos abiertos vuelvan a pintar su pantalla en el servidor, y
+el aparato que guarda vuelve a pedir sus pestañas guardadas al quedarse quieto 20 s. Dev y
+producción comparten el mismo proyecto Hobby de Vercel (ver la memoria sobre k6).
+
+**Las cifras las lee el dueño en los dos paneles**: desde aquí no hay acceso a ninguno. Se le piden
+con el enlace de cada uno y se escriben en la fila con su fecha. Si una pasa su aviso, se le dice
+con la cuenta de cuándo llegaría al límite y qué hace la app entonces: con las conexiones agotadas,
+los aparatos nuevos dejan de oír el canal y se ponen al día con la comprobación de cada minuto; con
+Vercel agotado, la app entera se para.
 
 ## NUNCA añadas la cabecera de la app a una pantalla nueva
 

@@ -178,6 +178,10 @@ export const MANIFEST = {
   tables: {
     applied_data_migrations: { via: "none" },
     bcv_exchange_rate_fetches: { via: "none", note: "public BCV rate; owners read it" },
+    // Migration 294: «this business changed» marks and each business's secret channel name. No
+    // grant to anon or authenticated at all; only the definer functions below touch them.
+    change_log: { via: "none", note: "ids and timestamps only; read through change_marker(token)" },
+    change_channels: { via: "none", note: "the secret channel tokens; handed out by my_change_channel()" },
     // 262 (PL-52): an owner's team and job titles. Read-only for sessions (the
     // owner reads the team, a member reads their own row); only the server writes.
     business_job_titles: { via: "owner" },
@@ -533,6 +537,13 @@ export const MANIFEST = {
     create_catalog_order: "public",
     // the client's link, by token
     get_shared_balance: "public",
+    // Migration 294: the newest change id of the business behind a secret channel token. A number,
+    // and null for a token that names nobody; qa:datos-en-sesion tries a made-up one.
+    change_marker: "public",
+    // 294: the caller's own business's channel token and newest change. No argument.
+    my_change_channel: "owner",
+    // 294: which tables carry the change trigger, for qa:datos-en-sesion.
+    change_log_coverage: "service",
     // Migration 278: 2 or 3, the decimals of the business behind a link. A number and nothing else.
     link_usd_eur_decimals: "public",
     // public catalogue, by token
