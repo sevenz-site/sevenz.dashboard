@@ -228,6 +228,13 @@ try {
   // ── the claim ──
   // Make the claim see what the product is now: harina is at 0 (out), so its «low» events are
   // no longer true and its last «out» is.
+  //
+  // Back to pending first: dev's real clock claims the queue every minute, and with one event per
+  // decrease this suite now crosses that minute with rows waiting (15a failed so on 2026-12-27,
+  // with 3 left of 9).
+  const { data: tomados } = await admin.from("push_stock_events").select("id").eq("owner_id", A).not("claimed_at", "is", null);
+  console.log(`      (el reloj de DEV ya había tomado ${tomados?.length ?? 0} avisos de este negocio; se devuelven a la cola)`);
+  await admin.from("push_stock_events").update({ claimed_at: null, sent_at: null }).eq("owner_id", A);
   const { data: claimed, error: ce } = await admin.rpc("push_stock_claim", { p_limit: 500 });
   if (ce) throw new Error(`push_stock_claim: ${ce.message}`);
   const mios = (claimed ?? []).filter((r) => r.owner_id === A);
@@ -247,7 +254,7 @@ try {
   // ── the stock switch ──
   const apagado = await aparato(A, "a2", { stock_alerts: false });
   const r1 = await sendPushToOwner(A, { kind: "stock_out", group: "stock", title: "ZZ", body: "ZZ", url: "/productos" });
-  const { data: s1 } = await admin.from("push_sends").select("subscription_id").eq("owner_id", A).eq("kind", "stock_out");
+  const { data: s1 } = await admin.from("push_sends").select("subscription_id").eq("owner_id", A).eq("kind", "stock_out").eq("title", "ZZ"); // dev's real clock may log its own
   check("16a. un aviso de inventario va solo al aparato con el interruptor encendido", s1?.length === 1 && s1[0].subscription_id === dev.id, JSON.stringify({ r1, s1 }));
   await sendPushToOwner(A, { kind: "catalog_order", group: "orders", title: "ZZ", body: "ZZ", url: "/productos/ordenes" });
   const { data: s2 } = await admin.from("push_sends").select("subscription_id").eq("owner_id", A).eq("kind", "catalog_order");
