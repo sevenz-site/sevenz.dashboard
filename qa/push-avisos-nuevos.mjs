@@ -53,7 +53,7 @@ const ev = (o = {}) => ({
 });
 const low = stockNotice(ev());
 check("1a. por agotarse: título, texto, destino y etiqueta", low?.title === "Bodega QA · Producto por agotarse" && low?.body === "Quedan 3 de Harina PAN."
-  && low?.url === "/productos/p1" && low?.tag === "stock-p1", JSON.stringify(low));
+  && low?.url === "/productos/p1?volver=p-notificaciones" && low?.tag === "stock-p1", JSON.stringify(low));
 const out = stockNotice(ev({ kind: "out", current_kind: "out", quantity: 0 }));
 check("1b. agotado", out?.title === "Bodega QA · Producto agotado" && out?.body === "Se agotó Harina PAN.", JSON.stringify(out));
 check("1c. por agotarse con decimales (1,5 kg)", stockNotice(ev({ quantity: 1.5 }))?.body === "Quedan 1,5 de Harina PAN.", stockNotice(ev({ quantity: 1.5 }))?.body);
