@@ -8,6 +8,7 @@ import {
 } from "@/lib/orders/borrador-de-registro";
 import type { PriceCurrency } from "@/lib/products/price";
 import {
+  avisoApartadoDeLasPartes,
   avisoDeLasPartes,
   partesDeLaLinea,
   totalesDeLasPartes,
@@ -205,6 +206,9 @@ export function totalesDelBloque(
   layaway: number;
   list: number;
   aviso: { pcts: number[]; nombres: string[] } | null;
+  // 2026-12-27: the lines that lose their discount as a layaway, and every discounted part's %.
+  avisoApartado: { pcts: number[]; nombres: string[] } | null;
+  pcts: number[];
 } {
   const porLinea: { nombre: string; partes: ParteDeLinea[] }[] = [];
   for (const l of lineas) {
@@ -245,7 +249,8 @@ export function totalesDelBloque(
     });
   }
   const t = totalesDeLasPartes(porLinea.flatMap((x) => x.partes), usdEur, moneda);
-  return { ...t, aviso: avisoDeLasPartes(porLinea) };
+  const pcts = porLinea.flatMap((x) => x.partes.flatMap((p) => (p.percent ? [p.percent] : [])));
+  return { ...t, aviso: avisoDeLasPartes(porLinea), avisoApartado: avisoApartadoDeLasPartes(porLinea), pcts };
 }
 
 // A BLOCK WITH NOTHING LEFT TO SELL. Every one of its products has gone from

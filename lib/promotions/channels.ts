@@ -162,6 +162,35 @@ export function onlyModeNote(mode: "cash" | "credit", percents: readonly number[
   return mode === "cash" ? `${what} aplica solo para pago de contado.` : `${what} aplica solo para ventas a fiado.`;
 }
 
+/**
+ * The layaway's counterpart of `onlyModeNote`: «El 50% de descuento no aplica al apartado».
+ *
+ * Owner's choice of 2026-12-27 («Avisar en pantalla»), after a $10 product read $5 de contado and
+ * a fiado and $10 as a layaway with nothing on screen saying why: the promotion «Navidad» did not
+ * reach «Ventas en apartado» (migration 238, decided 2026-12-03). The rule stays; the screen says
+ * it. Wording is ours, modelled on frames 28 and 29.
+ */
+export function layawayExcludedNote(percents: readonly number[], layawayLower = "apartado"): string {
+  const distinct = [...new Set(percents)];
+  const what = distinct.length === 1 ? `El ${distinct[0]}% de descuento` : "El descuento";
+  return `${what} no aplica al ${layawayLower}.`;
+}
+
+/**
+ * The «−X%» chip beside a struck TOTAL, or null when no single figure is true of it.
+ *
+ * A total mixes lines: one at −50% and one at full price make a total that is not −50%. So the
+ * chip is drawn only when every discounted line carries the same % AND the total itself comes
+ * out at that % off its list total (within half a point); otherwise the struck figure goes alone.
+ * Rule «Todo descuento se ve», owner, 2026-11-28, applied to the pay footers on 2026-12-27.
+ */
+export function totalPercentOff(total: number, listTotal: number, percents: readonly number[]): number | null {
+  const distinct = [...new Set(percents.filter((p) => p > 0))];
+  if (distinct.length !== 1 || listTotal <= 0 || total >= listTotal) return null;
+  const off = (1 - total / listTotal) * 100;
+  return Math.abs(off - distinct[0]) < 0.5 ? distinct[0] : null;
+}
+
 // At the currency's precision when the caller passes it (USD/EUR 3, COP 2, VES 4: owner's
 // decision of 2026-12-17). `currency` is optional only so a caller not yet threading it keeps
 // the old two-decimal behaviour instead of failing to compile; every caller that knows the

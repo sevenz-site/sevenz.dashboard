@@ -1,5 +1,6 @@
 "use client";
 
+import { moneyTolerance } from "@/lib/money/decimals";
 import { useUsdEurDecimals } from "@/components/money-decimals";
 import { leerUnaVezAlEntrar } from "@/lib/suscripcion-de-almacenamiento";
 import { useRouter } from "next/navigation";
@@ -412,7 +413,20 @@ export function OrderCurrencyPaymentForm({
           ownerId={ownerId}
           // THIS BLOCK ONLY: the layaway of this currency. Its total is the layaway one, with
           // the order's promotion only where it reaches «como apartado» (migration 238).
-          totales={[{ currency: moneda, amount: totales.layaway, listTotal: totales.list }]}
+          // With the note when a discount did not reach «como apartado» (owner, 2026-12-27).
+          totales={[
+            {
+              currency: moneda,
+              amount: totales.layaway,
+              listTotal: totales.list,
+              pcts: totales.pcts,
+              sinPromo:
+                totales.avisoApartado &&
+                totales.layaway > Math.min(totales.cash, totales.credit) + moneyTolerance(moneda)
+                  ? { ...totales.avisoApartado, desde: Math.min(totales.cash, totales.credit) }
+                  : null,
+            },
+          ]}
           rates={rates}
           prevista={prevista}
           today={businessToday(country)}

@@ -1,6 +1,6 @@
 import { useUsdEurDecimals } from "@/components/money-decimals";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
-import { PromoPrice } from "@/components/public/promo-price";
+import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 import { conHoy, formatBs } from "@/lib/exchange-rate/format";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { cn } from "@/lib/utils";
@@ -28,6 +28,10 @@ import { cn } from "@/lib/utils";
 // struck, as the layaway's total card drew it until then (rule «Todo descuento se ve»). `nota` is a
 // line under the bolívares: «33 % del total», the rule «En el apartado, todo monto va con su
 // porcentaje».
+//
+// `pct` is the «−X%» chip beside the struck total, added 2026-12-27 with the sale's own footer
+// (owner's choice «Avisar en pantalla»: «$10 tachado, "−50%" y $5»). The caller decides it with
+// `totalPercentOff`, which leaves it out when no single % is true of the whole total.
 export function ColumnaDeTotalDelPie({
   etiqueta,
   totales,
@@ -41,6 +45,7 @@ export function ColumnaDeTotalDelPie({
     bolivares?: number | null;
     bsSinHoy?: boolean;
     antes?: string | null;
+    pct?: number | null;
     nota?: string | null;
   }[];
   dineroQueEntra?: boolean;
@@ -57,7 +62,7 @@ export function ColumnaDeTotalDelPie({
         <span key={t.currency} className={cn("flex flex-col", i > 0 && "mt-2 border-t pt-2")}>
           <span
             className={cn(
-              "flex items-center gap-1 font-semibold tabular-nums",
+              "flex flex-wrap items-center gap-x-1 gap-y-0.5 font-semibold tabular-nums",
               variasMonedas ? "text-base" : "text-2xl leading-8",
             )}
           >
@@ -67,6 +72,7 @@ export function ColumnaDeTotalDelPie({
                 {formatPriceAmount(t.amount, t.currency, usdEur)}
               </span>
             </PromoPrice>
+            {t.antes && t.pct ? <PromoChip percent={t.pct} className="ml-0.5" /> : null}
           </span>
           {t.bolivares != null ? (
             <span className="text-xs text-muted-foreground tabular-nums">
