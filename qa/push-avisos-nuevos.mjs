@@ -1,14 +1,15 @@
 // THE NEW PUSH NOTICES OF 2026-12-22 (migration 291): stock, open orders, and the Monday and
 // Thursday push that takes the WhatsApp's place.
 //
-// DEV ONLY (vzqppwrwnmlbrxizskdh). Needs migration 291 in dev.
+// DEV ONLY (vzqppwrwnmlbrxizskdh). Needs migrations 291 and 295 in dev.
 //
 // Part 1 is pure: the words and the edges of `stockNotice`, `openOrdersDecision` and the weekly
 // branch of `morningDecision`.
 //
 // Part 2 builds throw-away businesses in dev with fake devices (an unreachable endpoint, so
 // nothing is delivered anywhere) and checks, against the database:
-//   - the stock triggers: crossing the number enqueues once, a restock re-arms, out→low on a
+//   - the stock triggers (rule of migration 295): every decrease at or below the number enqueues,
+//     an increase never does, out→low on a
 //     restock says nothing, a trashed or uncounted product says nothing, raising the number in
 //     Reportes enqueues each product that newly falls under it, lowering it enqueues nothing;
 //   - the claim: what it returns, and that a notice no longer true is dropped;
@@ -59,6 +60,7 @@ check("1c. por agotarse con decimales (1,5 kg)", stockNotice(ev({ quantity: 1.5 
 check("1d. ya no es verdad (lo repusieron antes del aviso): no sale", stockNotice(ev({ current_kind: null })) === null);
 check("1e. era «por agotarse» y ya se agotó: el de por agotarse no sale (sale el de agotado)", stockNotice(ev({ current_kind: "out" })) === null);
 check("1f. cuenta pausada: no sale", stockNotice(ev({ paused: true })) === null);
+check("1i. el texto dice lo que queda AHORA, no lo del descuento (bajó a 2 y repuso a 4 en el mismo minuto)", stockNotice(ev({ quantity: 2, current_quantity: 4 }))?.body === "Quedan 4 de Harina PAN.");
 const lp = latestPerProduct([{ id: 1, product_id: "a" }, { id: 2, product_id: "b" }, { id: 3, product_id: "a" }]);
 check("1h. un lote manda solo el último aviso de cada producto (agotado, repuesto y agotado otra vez en el mismo minuto: uno)",
   JSON.stringify(lp.keep.map((x) => x.id).sort()) === "[2,3]" && JSON.stringify(lp.drop.map((x) => x.id)) === "[1]", JSON.stringify(lp));
@@ -163,27 +165,44 @@ try {
   let e = await eventos(A);
   check("11c. cruzar el número (12 → 4): un aviso de por agotarse", e.length === 1 && e[0].kind === "low" && Number(e[0].quantity) === 4 && e[0].threshold === 5, JSON.stringify(e));
   await stockA(harina, 3);
-  check("11d. seguir bajando dentro (4 → 3): no repite", (await eventos(A)).length === 1);
+  await stockA(harina, 2);
+  await stockA(harina, 1);
+  e = await eventos(A);
+  check("11d. cada descuento dentro del número avisa (4 → 3 → 2 → 1)", e.map((x) => `${x.kind}${Number(x.quantity)}`).join() === "low4,low3,low2,low1", JSON.stringify(e.map((x) => [x.kind, x.quantity])));
   await stockA(harina, 0);
   e = await eventos(A);
-  check("11e. agotarse (3 → 0): un aviso de agotado", e.length === 2 && e[1].kind === "out", JSON.stringify(e.map((x) => x.kind)));
+  check("11e. agotarse (1 → 0): un aviso de agotado", e.length === 5 && e[4].kind === "out", JSON.stringify(e.map((x) => x.kind)));
   await stockA(harina, 2);
-  check("11f. reponer poco (0 → 2): no dice «por agotarse»", (await eventos(A)).length === 2);
+  check("11f. reponer poco (0 → 2): no dice «por agotarse»", (await eventos(A)).length === 5);
   await stockA(harina, 30);
   await stockA(harina, 5);
   e = await eventos(A);
-  check("11g. reponer de verdad y volver a bajar (30 → 5): avisa otra vez (se rearma)", e.length === 3 && e[2].kind === "low", JSON.stringify(e.map((x) => x.kind)));
+  check("11g. reponer de verdad y volver a bajar (30 → 5): avisa otra vez", e.length === 6 && e[5].kind === "low", JSON.stringify(e.map((x) => x.kind)));
   await stockA(harina, 30);
   await stockA(harina, 0);
   e = await eventos(A);
-  check("11h. de golpe de 30 a 0: solo agotado, no los dos", e.length === 4 && e[3].kind === "out", JSON.stringify(e.map((x) => x.kind)));
+  check("11h. de golpe de 30 a 0: solo agotado, no los dos", e.length === 7 && e[6].kind === "out", JSON.stringify(e.map((x) => x.kind)));
+
+  // Its own product: 5, 4, 3, 2, 1 and 0 as the owner wrote it, then two units at once, a
+  // restock inside the number and a price edit.
+  const pan = await producto(A, "pan", 6);
+  const dePan = async () => (await eventos(A)).filter((x) => x.product_id === pan).map((x) => `${x.kind}${Number(x.quantity)}`).join();
+  for (const q of [5, 4, 3, 2, 1, 0]) await stockA(pan, q);
+  check("11i. el caso del dueño: avisa al quedar 5, 4, 3, 2, 1 y 0", (await dePan()) === "low5,low4,low3,low2,low1,out0", await dePan());
+  await admin.from("push_stock_events").delete().eq("product_id", pan);
+  await stockA(pan, 5);
+  await stockA(pan, 3);
+  await stockA(pan, 4);
+  await admin.from("products").update({ price_retail: 3, stock_opening: 4 }).eq("id", pan);
+  check("11j. vender 2 de una vez (5 → 3) es un aviso; reponer a 4 y cambiar el precio, ninguno", (await dePan()) === "low3", await dePan());
+  await admin.from("products").delete().eq("id", pan);
 
   const arroz = await producto(A, "arroz", null);
   await stockA(arroz, 2);
-  check("12a. producto sin inventario que empieza a contarse en 2: no avisa", (await eventos(A)).length === 4);
+  check("12a. producto sin inventario que empieza a contarse en 2: no avisa", (await eventos(A)).length === 7);
   const azucar = await producto(A, "azucar", 10);
   await admin.from("products").update({ trashed_at: new Date().toISOString(), stock_opening: 0 }).eq("id", azucar);
-  check("12b. producto en la papelera: no avisa", (await eventos(A)).length === 4);
+  check("12b. producto en la papelera: no avisa", (await eventos(A)).length === 7);
 
   // Raising the number: one per product that newly falls under it. Lowering: nothing.
   const cafe = await producto(A, "cafe", 8);

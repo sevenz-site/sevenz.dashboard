@@ -97,6 +97,9 @@ self.addEventListener("push", (event) => {
         badge: "/push-badge-v1.png",
         // Same tag replaces instead of piling up: two morning summaries never sit side by side.
         tag: data.tag || undefined,
+        // Rings again when it replaces one still on screen. Only with a tag: without one the
+        // browser throws and nothing is shown.
+        renotify: Boolean(data.tag && data.renotify),
         data: { url: data.url || "/dashboard", sendId: data.sendId || null },
       }),
       // THE TILL SOUND (owner's request of 2026-12-12: «sonido de caja registradora ingresando

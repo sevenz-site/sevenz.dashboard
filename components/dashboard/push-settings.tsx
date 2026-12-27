@@ -159,8 +159,8 @@ export function PushSettingsSection({ onStateChange }: { onStateChange?: (on: bo
             />
           </div>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            Te avisa en el momento en que un producto se agota o queda por agotarse, según el número
-            que pusiste en Reportes.
+            Te avisa cuando un producto llega al número que pusiste en Reportes, cada vez que baja
+            más y cuando se agota.
           </p>
         </div>
       ) : null}
