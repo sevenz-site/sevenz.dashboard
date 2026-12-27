@@ -478,7 +478,7 @@ export default async function ReportesPage({
           SE CARGA SOLO. No recibe props ni espera a los cargadores de la
           página: pide su resumen al montarse. Es lo que mantiene a Reportes
           abriendo tan rápido como antes de que existiera. */}
-      <ReportesAsistente />
+      <ReportesAsistente ownerId={ctx.ownerId} />
 
       {/* CON UN CLIENTE ELEGIDO, LA PANTALLA LO DICE. Sin esto el informe de
           una persona se lee como el del negocio entero, que es la clase de

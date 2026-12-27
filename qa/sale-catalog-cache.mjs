@@ -226,7 +226,8 @@ try {
   const email = `zz-cache-${tag}@example.com`;
   const u = must(await admin.auth.admin.createUser({ email, email_confirm: true, user_metadata: { business_name: "ZZ QA caché", first_name: "Rosa", last_name: "QA", country: "VE", whatsapp: "584140000002" } }), "createUser").user;
   owners.push(u.id);
-  must(await admin.from("owners").update({ country: "VE" }).eq("id", u.id), "owners");
+  // The welcome carousel (b1c88f0c) covers every screen of a new owner until it is seen.
+  must(await admin.from("owners").update({ country: "VE", welcome_completed_at: new Date().toISOString() }).eq("id", u.id), "owners");
   must(await admin.from("owner_exchange_settings").upsert({ owner_id: u.id, rate_mode: "BCV_AUTO" }, { onConflict: "owner_id" }), "tasa");
   const cat = must(await admin.from("product_categories").insert({ owner_id: u.id, name: "ZZ Víveres" }).select("id").single(), "categoría").id;
   const base = { owner_id: u.id, base_currency: "USD", base_currency_retail: "USD", cost: 1, cost_currency: "USD", published_retail: true, published_wholesale: false, stock_opening: 500 };

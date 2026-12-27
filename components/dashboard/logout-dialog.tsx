@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { clearSaleCatalogs } from "@/lib/products/sale-catalog";
+import { clearAssistantNotes } from "@/lib/reports/assistant/note-cache";
 import { logout } from "@/app/(app)/actions";
 
 // Owner's decision on 2026-11-02: «Cerrar sesión» asks where. There is no
@@ -43,6 +44,8 @@ export function LogoutDialog({
     // No business's products stay on the phone after signing out (`lib/products/sale-catalog.ts`).
     // Before the call: on success the action redirects and this code never runs again.
     clearSaleCatalogs();
+    // Nor today's assistant note, which carries the business's figures (note-cache.ts).
+    clearAssistantNotes();
     startTransition(async () => {
       // On success the action redirects to /login and this component goes
       // away with the page. Only a failure comes back here.
