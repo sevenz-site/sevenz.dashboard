@@ -15,9 +15,10 @@
 //   3. The notifications screen, and 4. the bell's popover.
 //   5. The two Reportes sheets, back to the block they were opened from.
 //   6. The barcode scanner, back to the screen the scan started on.
-//   7. The stock push -- LEFT ON THE CATALOGUE ON PURPOSE: it is opened from outside the app, so
-//      there is no screen to return to, and its URL is stored in the row that was sent. Pending
-//      the owner's answer; an old row has no `?volver=` either way and falls back here.
+//   7. The stock push, back to Notificaciones. It is opened from outside the app, so there is no
+//      screen it came from: the owner chose the destination on 2026-12-27, «vuelve a
+//      notificaciones cuando entra desde la notificación push». Its URL is stored in the row that
+//      was sent, so notices already delivered keep the old one and fall back to the catalogue.
 //
 // THE SAME DESIGN AS `lib/transaction-origin.ts` AND `lib/client-origin.ts`, for their reasons:
 // a query parameter the server reads while rendering, so the right href is already in the HTML,

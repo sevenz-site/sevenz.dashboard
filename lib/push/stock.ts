@@ -1,4 +1,5 @@
 import "server-only";
+import { productHref } from "@/lib/product-origin";
 import { createServiceClient } from "@/lib/supabase/service";
 import { sendPushToOwner } from "@/lib/push/send";
 import { formatCantidad } from "@/lib/products/cantidad";
@@ -46,7 +47,14 @@ export function stockNotice(e: StockEvent): StockNotice {
   // The same tag for both kinds of the same product: «agotado» replaces «por agotarse» on the
   // phone instead of piling up two notices about one shelf.
   const tag = `stock-${e.product_id}`;
-  const url = `/productos/${e.product_id}`;
+  // THE ARROW GOES BACK TO NOTIFICACIONES, not to the catalogue: owner's decision of 2026-12-27,
+  // «vuelve a notificaciones cuando entra desde la notificación push». A push opens the phone on a
+  // screen with nothing behind it, so there is no history to walk back through and no screen this
+  // came from; he chose the place where the rest of his notices are over the catalogue.
+  //
+  // This URL is stored in the row that was sent, so notices already delivered keep the old one and
+  // fall back to the catalogue -- which is what they have always done.
+  const url = productHref(e.product_id, { kind: "pantalla", key: "notificaciones" });
   if (e.kind === "out") {
     return { title: `${business} · Producto agotado`, body: `Se agotó ${product}.`, url, tag };
   }
