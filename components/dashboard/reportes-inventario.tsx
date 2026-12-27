@@ -567,6 +567,7 @@ export function ReportesInventario({
       />
       <div className="flex flex-col gap-3">
         <ReportesProductosSheet
+          seccion="metricas-inventario"
           umbral={datos.umbral}
           titulo="Dinero en inventario"
           explicacion="Costo × unidades que te quedan hoy. La ganancia estimada le aplica a ese monto el margen que escribiste en la ficha de cada producto."
@@ -599,6 +600,7 @@ export function ReportesInventario({
               enseña. Cambiarla aquí haría que el chip de la tarjeta y la
               hoja que abre dijeran cifras distintas, que es peor. */}
           <ReportesProductosSheet
+            seccion="metricas-inventario"
             umbral={datos.umbral}
             titulo="Productos disponibles"
             // NO `encabezado` AND NO MONEY CARDS SINCE 2026-12-09: the band,
@@ -628,6 +630,7 @@ export function ReportesInventario({
           </ReportesProductosSheet>
 
           <ReportesProductosSheet
+            seccion="metricas-inventario"
             umbral={datos.umbral}
             titulo="Por agotarse"
             claveDeUrl="por-agotarse"
@@ -651,6 +654,7 @@ export function ReportesInventario({
         </div>
 
         <ReportesProductosSheet
+          seccion="metricas-inventario"
           umbral={datos.umbral}
           titulo="Referencias agotadas"
           claveDeUrl="agotadas"
@@ -736,6 +740,7 @@ export function ReportesInventario({
                   Encargo del dueño el 2026-10-28. Mandarlo al catálogo lo
                   obligaba a cotejar de memoria cuáles eran los cuatro. */}
               <ReportesAvisoSheet
+                seccion="metricas-inventario"
                 titulo="Sin cantidad en inventario"
                 descripcion="Escribe la cantidad en la ficha de cada uno y empezarán a contarse en «Por agotarse» y «Referencias agotadas»."
                 productos={datos.sinContarLista}
@@ -782,6 +787,7 @@ export function ReportesInventario({
                 <p>Deben tener ese dato para poder monitorear el margen.</p>
               </div>
               <ReportesAvisoSheet
+                seccion="metricas-inventario"
                 titulo="Sin costo especificado"
                 descripcion="Escribe el costo en la ficha de cada uno para poder monitorear su margen."
                 productos={datos.sinCostoLista}
@@ -824,6 +830,7 @@ export function ReportesInventario({
         accion={
           datos.margenLista.length ? (
             <ReportesProductosSheet
+              seccion="margen"
               umbral={datos.umbral}
               titulo="Margen por producto"
               filas={[]}
@@ -874,6 +881,7 @@ export function ReportesInventario({
             // SU FRAME --`1747:14327`-- NO LLEVA SUBTÍTULO NI TARJETAS DE
             // DINERO: solo el título, el buscador y la lista.
             <ReportesProductosSheet
+              seccion="mas-vendidos"
               umbral={datos.umbral}
               titulo="Más vendidos"
               filas={[]}
@@ -916,6 +924,7 @@ export function ReportesInventario({
         accion={
           datos.masDevueltosLista.length ? (
             <ReportesProductosSheet
+              seccion="mas-devueltos"
               umbral={datos.umbral}
               titulo="Más devueltos"
               explicacion="Lo que te devolvieron de cada producto en este periodo."
@@ -982,6 +991,7 @@ export function ReportesInventario({
               «busca su aviso» y no «está ahí» a propósito: esa lista trae los
               20 más recientes, así que un borrado viejo ya no aparece. */}
           <ReportesAvisoSheet
+            seccion="mas-devueltos"
             titulo="Ya no están en tu catálogo"
             descripcion="Sus ventas siguen contando en este ranking, pero están en la papelera. Para devolverlos al catálogo, busca su aviso en Notificaciones."
             productos={datos.fueraDelCatalogo}

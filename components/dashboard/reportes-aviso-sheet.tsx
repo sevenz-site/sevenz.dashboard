@@ -16,6 +16,8 @@ import { ProductThumbnail } from "@/components/product-thumbnail";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import type { ProductoEnAviso } from "@/lib/reports/inventario";
 import { ProductInitials } from "@/components/product-initials";
+import { productHref } from "@/lib/product-origin";
+import type { Seccion } from "@/lib/reports/secciones";
 
 // ═══════════════════════════════════════════════════════════════════════
 // LA HOJA QUE ABRE UN AVISO DE INVENTARIO
@@ -55,11 +57,17 @@ export function ReportesAvisoSheet({
   descripcion,
   productos,
   conFicha = true,
+  seccion,
   children,
 }: {
   titulo: string;
   descripcion: string;
   productos: ProductoEnAviso[];
+  /**
+   * The block of Reportes this sheet belongs to, so a product opened from it comes back HERE and
+   * not to the top of the screen (owner's request of 2026-12-27). Without it, to Reportes plain.
+   */
+  seccion?: Seccion;
   // ── ¿CADA TARJETA LLEVA A LA FICHA? ───────────────────────────────
   //
   // `false` para la hoja de los que están EN LA PAPELERA, y no es una
@@ -109,7 +117,7 @@ export function ReportesAvisoSheet({
               const foto = p.fotoPath || null;
               return (
                 <li key={p.id}>
-                  <Fila id={p.id} conFicha={conFicha}>
+                  <Fila id={p.id} conFicha={conFicha} seccion={seccion}>
                     {/* 48×48, como la del catálogo. Sin foto va el icono y no
                         un hueco: un cuadro vacío se lee como que la imagen no
                         cargó. */}
@@ -172,16 +180,22 @@ export function ReportesAvisoSheet({
 function Fila({
   id,
   conFicha,
+  seccion,
   children,
 }: {
   id: string;
   conFicha: boolean;
+  /** The block to come back to from the product's sheet. See `lib/product-origin.ts`. */
+  seccion?: Seccion;
   children: React.ReactNode;
 }) {
   const clases = "flex items-center gap-3 rounded-[10px] border p-2";
   if (!conFicha) return <div className={clases}>{children}</div>;
   return (
-    <Link href={`/productos/${id}`} className={`${clases} transition-colors active:bg-accent`}>
+    <Link
+      href={productHref(id, seccion ? { kind: "reportes", seccion } : { kind: "pantalla", key: "reportes" })}
+      className={`${clases} transition-colors active:bg-accent`}
+    >
       {children}
     </Link>
   );
