@@ -28,6 +28,14 @@ export type ReadLine = {
   cantidad: number | null;
   costo_unitario: number | null;
   costo_total: number | null;
+  // HOW IT WAS BOUGHT, when the line is a pack (owner's request of 2026-12-27, with the invoice of
+  // J & L: «1,00 BULTO MORTADELA PUNTA DEL MONTE 10X1KG» is 10 units, not 1). `cantidad` and the
+  // costs above stay AS PRINTED, per pack: they are what the invoice record keeps. What enters the
+  // stock is worked out in `lib/products/pack.ts` with the answer the owner gives on each card.
+  presentacion: string | null; // «bulto», «blíster», «saco»… null when sold loose
+  unidades_por_presentacion: number | null;
+  kilos_por_presentacion: number | null; // a sack: no units inside, only weight
+  nombre_unidad: string | null; // «Mortadela Punta del Monte 1 kg»
   requiere_revision: boolean;
   observaciones: string[];
 };
@@ -58,6 +66,9 @@ export type AiReading = {
     hora: string | null; // HH:MM
     moneda: ReadCurrency | null;
     total: number | null;
+    // BOLÍVARES PER DOLLAR ON THE PAPER ITSELF: the printed rate, or the total over its «REF» (the
+    // way Venezuelan shops print the total in dollars). Null when the invoice carries neither.
+    tasa: number | null;
   };
   proveedor: {
     nombre: string | null;
@@ -148,6 +159,35 @@ function maskLongNumbers(v: string | null): string | null {
   return v?.replace(/\b\d(?:[ -]?\d){12,18}\b/g, (m) => `•••• ${m.replace(/\D/g, "").slice(-4)}`) ?? null;
 }
 
+// ── PACKS ────────────────────────────────────────────────────────────────
+//
+// THE MODEL SAYS WHAT IT SAW AND THE TEXT IS READ AGAIN HERE. «20X900GR» is a pattern, so a model
+// that forgot the field (or read 20 as 2) is caught by the same characters it copied. A wrong
+// number here multiplies the stock and divides the cost at once, and both come out believable.
+const LOOSE = new Set(["und", "unds", "unid", "unidad", "unidades", "un", "u", "pza", "pieza", "piezas", "kg", "kgs", "kilo", "kilos", "g", "gr", "lt", "l", "litro", "litros"]);
+
+const MEASURE = "(?:kgs?|kilos?|grs?|g|gramos?|mls?|cc|lts?|l|litros?|onzas?|oz)";
+const COUNTED = "(?:cajetillas?|unidades|unids?|unds?|piezas?|pzas?|sobres?|latas?|botellas?|paquetes?)";
+
+/**
+ * Units per pack as a NAME spells them («10X1KG», «10CAJETILLA»), or null. Not for the raw line:
+ * that one starts with the quantity bought, and «6 latas de atún» or a handwritten «6 x 1kg Harina»
+ * would read as packs of six.
+ */
+export function unitsInText(text: string | null): number | null {
+  if (!text) return null;
+  const m =
+    text.match(new RegExp(`(?:^|[^\\d.,/])(\\d{1,4})\\s*[xX×*]\\s*\\d+(?:[.,]\\d+)?\\s*${MEASURE}(?![a-z])`, "i")) ??
+    text.match(new RegExp(`(?:^|[^\\d.,/])(\\d{1,4})\\s*${COUNTED}(?![a-z])`, "i"));
+  const v = m ? Number(m[1]) : null;
+  return v != null && v > 1 ? v : null;
+}
+
+function presentation(v: unknown): string | null {
+  const t = cleanText(v)?.toLowerCase().replace(/[^a-záéíóúñ ]/g, "").trim() ?? "";
+  return t === "" || LOOSE.has(t) ? null : t.slice(0, 30);
+}
+
 const KINDS: readonly ReadingKind[] = ["factura", "nota_entrega", "ticket", "producto", "otro"];
 
 // A name that reads like shorthand the owner would never type into his catalogue: a word
@@ -196,19 +236,41 @@ export function normalizeReading(raw: unknown, ids: () => string = () => crypto.
         lineNotes.push(`La cuenta no cuadra: ${n(quantity)} × ${n(unitCost)} no da ${n(total)}.`);
       }
 
+      const rawText = cleanText(x.texto_crudo);
+      const told = toNumber(x.unidades_por_presentacion);
+      const written = kind === "producto" ? null : unitsInText(name);
+      const units = told != null && told > 1 ? told : written;
+      if (told != null && told > 1 && written != null && told !== written) {
+        lineNotes.push(`Se leyeron ${n(told)} unidades por presentación y el texto dice ${n(written)}: revisa cuántas trae.`);
+      }
+      const pack = kind === "producto" ? null : (presentation(x.presentacion) ?? (units != null ? "paquete" : null));
+      const kilos = toNumber(x.kilos_por_presentacion);
+
       return {
         id: ids(),
         nombre: name,
-        texto_crudo: cleanText(x.texto_crudo),
+        texto_crudo: rawText,
         cantidad: quantity,
         costo_unitario: unitCost,
         costo_total: total,
+        presentacion: pack,
+        unidades_por_presentacion: pack ? units : null,
+        kilos_por_presentacion: pack && units == null && kilos != null && kilos > 0 ? kilos : null,
+        nombre_unidad: pack ? cleanText(x.nombre_unidad) : null,
         requiere_revision: x.confianza !== "alta" || lineNotes.length > 0,
         observaciones: lineNotes,
       };
     });
 
   const receiptTotal = toNumber(c.total);
+  // Only bolívares carry a rate. The printed one wins; the REF gives it otherwise.
+  const printedRate = toNumber(c.tasa_de_cambio);
+  const refTotal = toNumber(c.total_ref);
+  const refRate = receiptTotal != null && refTotal != null && refTotal > 0 ? receiptTotal / refTotal : null;
+  const rate = currency !== "VES" ? null : printedRate != null && printedRate > 1 ? printedRate : refRate != null && refRate > 1 ? refRate : null;
+  if (currency === "VES" && printedRate != null && printedRate > 1 && refRate != null && Math.abs(refRate / printedRate - 1) > 0.01) {
+    notes.push(`La tasa escrita (${n(printedRate)}) y la que sale de la REF (${n(Math.round(refRate * 100) / 100)}) no coinciden: revisa cuál es.`);
+  }
   if (kind !== "producto") {
     const lineTotals = lines.map((x) =>
       x.costo_total ?? (x.cantidad != null && x.costo_unitario != null ? x.cantidad * x.costo_unitario : null),
@@ -235,6 +297,7 @@ export function normalizeReading(raw: unknown, ids: () => string = () => crypto.
       hora: clockTime(c.hora),
       moneda: currency,
       total: receiptTotal,
+      tasa: rate,
     },
     proveedor: {
       nombre: cleanText(p.nombre),
@@ -300,6 +363,17 @@ export function receiptKeyOf(l: Pick<AiReading, "tipo" | "comprobante" | "provee
   return `${supplier}|${number}`;
 }
 
+// «500 gr», «500GRS» and «500g» are one word and the same one. Without this, the measure split in two:
+// «Arroz 1 kg» matched «Arroz 5 kg» (the loose digit was dropped) and «Alibal 500 gr» did not match
+// «Alibal 500g». Only for comparing names; the receipt and supplier keys do not go through here.
+export function comparableName(s: string): string {
+  return normalizeName(s.replace(/(\d)[.,](\d)/g, "$1p$2"))
+    .replace(/(\d) ?(?:kgs?|kilos?)\b/g, "$1kg")
+    .replace(/(\d) ?(?:grs?|g|gramos?)\b/g, "$1g")
+    .replace(/(\d) ?(?:mls?|cc)\b/g, "$1ml")
+    .replace(/(\d) ?(?:lts?|l|litros?)\b/g, "$1l");
+}
+
 export type CatalogProduct = { id: string; name: string; stock_opening: number | null };
 
 /**
@@ -312,9 +386,10 @@ export type CatalogProduct = { id: string; name: string; stock_opening: number |
  * different products that this rule cannot tell apart.
  */
 export function similarProduct(readName: string, catalogue: readonly CatalogProduct[]): CatalogProduct | null {
-  const words = (s: string) => new Set(normalizeName(s).split(" ").filter((w) => w.length >= 2));
+  const words = (s: string) => new Set(comparableName(s).split(" ").filter((w) => w.length >= 2));
   const readWords = words(readName);
-  if (![...readWords].some((w) => w.length >= 3)) return null;
+  // A measure alone («1kg») names no product.
+  if (![...readWords].some((w) => w.length >= 3 && !/^[\dp]+(kg|g|ml|l)$/.test(w))) return null;
 
   let best: CatalogProduct | null = null;
   let bestDistance = Infinity;
@@ -357,14 +432,14 @@ export function currentMatch(
   // Found again in today's catalogue: its stock may have moved, and it may be in the trash.
   const before = matchAtReading && catalogue.find((p) => p.id === matchAtReading.id);
   if (before) return before;
-  const key = line.nombre ? normalizeName(line.nombre) : "";
+  const key = line.nombre ? comparableName(line.nombre) : "";
   if (key === "") return null;
   for (const c of created) {
-    if (normalizeName(c.name) !== key) continue;
+    if (comparableName(c.name) !== key) continue;
     const product = catalogue.find((p) => p.id === c.productId);
     if (product) return product;
   }
-  return catalogue.find((p) => normalizeName(p.name) === key) ?? null;
+  return catalogue.find((p) => comparableName(p.name) === key) ?? null;
 }
 
 // The instructions sent with every photo. Spanish, because the owner's products are named
@@ -380,10 +455,10 @@ REGLA PRINCIPAL: NO INVENTES DATOS. Si un campo no aparece o no se lee, usa null
 Devuelve ÚNICAMENTE un objeto JSON válido, sin texto adicional, con esta forma:
 {
   "tipo": "factura" | "nota_entrega" | "ticket" | "producto" | "otro",
-  "comprobante": {"numero": null, "fecha": null, "hora": null, "moneda": null, "total": null},
+  "comprobante": {"numero": null, "fecha": null, "hora": null, "moneda": null, "total": null, "total_ref": null, "tasa_de_cambio": null},
   "proveedor": {"nombre": null, "rif_o_identificacion": null, "telefono": null, "correo": null, "direccion": null, "ciudad": null, "estado": null, "pais": null, "sitio_web": null, "redes_sociales": null, "vendedor": null, "datos_bancarios": null, "condiciones_de_pago": null, "otros_datos": null, "texto_completo": null},
   "compra": {"cajero": null, "metodo_de_pago": null, "comprador": null, "identificacion_comprador": null, "factura_fiscal": null, "iva": null, "monto_iva": null, "subtotal": null, "descuentos": null, "monto_descuento": null, "garantia": null, "plazo_devoluciones": null, "politicas": []},
-  "productos": [{"nombre": "...", "texto_crudo": "...", "cantidad": null, "costo_unitario": null, "costo_total": null, "confianza": "alta", "observacion": null}],
+  "productos": [{"nombre": "...", "texto_crudo": "...", "cantidad": null, "costo_unitario": null, "costo_total": null, "presentacion": null, "unidades_por_presentacion": null, "kilos_por_presentacion": null, "nombre_unidad": null, "confianza": "alta", "observacion": null}],
   "textos_visibles": [],
   "observaciones": []
 }
@@ -392,10 +467,12 @@ Reglas por campo:
 - fecha: ISO "YYYY-MM-DD". Hoy es ${hoy}. El DÍA VA PRIMERO: "02-09" es el 2 de septiembre. Si no hay año, usa el año en curso.
 - hora: "HH:MM" en 24 horas, o null.
 - moneda: "USD" si ves $ o dólares, "EUR" si ves € o euros, "VES" si ves Bs, Bs.S o bolívares, "COP" si ves pesos colombianos. Si no se ve, null.
+  En Venezuela "REF" es el total en DÓLARES: si la factura trae un total grande y aparte una REF mucho menor, "moneda" es "VES",
+  "total" es el grande y "total_ref" es la REF. tasa_de_cambio: solo si está escrita ("Tasa BCV 948,96"). No la calcules.
 - Números como número JSON con PUNTO decimal y sin símbolo. Dos cifras detrás de la coma o el punto son decimales ("3,50" = 3.5);
   tres cifras son miles ("1.500" = 1500). Si dudas, marca esa línea con confianza "baja".
 - productos[].nombre: el nombre del producto como lo escribiría el dueño en su catálogo, con marca y presentación si se ven
-  ("Harina PAN 1kg"). No completes words abreviadas que no puedas leer: deja la abreviatura y marca confianza "baja".
+  ("Harina PAN 1kg"). Si la línea trae la cuenta del bulto ("10X1KG"), déjala en el nombre: "Mortadela Alibal 10x1kg". No completes words abreviadas que no puedas leer: deja la abreviatura y marca confianza "baja".
 - productos[].texto_crudo: la línea tal cual aparece en la foto.
 - proveedor: TODO lo que el comprobante diga de quien vende, cada dato en su campo y tal cual está escrito: nombre o razón social,
   RIF o cédula, teléfonos (todos, separados por coma), correo, dirección, ciudad, estado, país, página web, redes sociales,
@@ -412,8 +489,18 @@ Reglas por campo:
   garantia: tiempo y condiciones, tal cual ("6 meses solo por defectos de fábrica en productos electrónicos").
   plazo_devoluciones: el plazo, tal cual. politicas: cada política escrita en el comprobante, tal cual, una por elemento
   ("No se realiza devolución de dinero").
-- productos[].cantidad: unidades compradas. Si dice bultos, cajas o docenas, pon la cantidad de bultos tal cual y explica en "observacion"
-  ("2 bultos; no se ve cuántas unidades trae cada uno").
+- productos[].cantidad: la cantidad IMPRESA en la línea, tal cual. "6,00 BULTO" es 6, aunque cada bulto traiga 20.
+- productos[].costo_unitario: solo si está impreso; si la línea trae solo su total, null y el monto va en "costo_total". No lo calcules.
+- productos[].presentacion: cómo se compró, en singular y minúscula, si la línea lo dice: "bulto", "caja", "blíster", "saco", "paquete",
+  "docena"... Completa lo cortado ("3LISTEF" es "blíster"). Si se compró suelto o por unidad, null.
+- productos[].unidades_por_presentacion: cuántas unidades PARA VENDER trae cada presentación. "10X1KG" son 10; "20X900GR" son 20;
+  "(20C) 10CAJETILLA" son 10 cajetillas (los 20 cigarros van dentro de cada una); una docena, 12. En "16 (5X130GR)" son las 5 del
+  paréntesis. Si la línea no lo dice, null: NO lo supongas. Si hay más de una lectura posible, pon la más probable, confianza "baja"
+  y explícalo en "observacion".
+- productos[].kilos_por_presentacion: solo si trae peso a granel y no unidades: "4 SACO ... 20KG" son 20. Si no, null.
+- productos[].nombre_unidad: el nombre de UNA unidad suelta, sin la cuenta del bulto: "Mortadela Punta del Monte 1 kg", "Harina Juana 900 g",
+  "Cigarros Consul cajetilla de 20". A granel, el producto sin el peso del saco. Si no hay presentación, null.
+  No repitas en "observacion" lo que ya dicen estos campos.
 - productos[].confianza: "alta" SOLO si nombre, cantidad y costo se leen sin ninguna duda. Si no, "baja".
 - Para la FOTO DE UN PRODUCTO: tipo "producto", un solo elemento en "productos" con un nombre propuesto a partir de los textos
   legibles de la etiqueta o el empaque (marca, modelo, talla, medida, color, género) y cantidad y costos en null salvo que se vean.
@@ -477,6 +564,8 @@ export type InvoiceLine = {
   name: string | null;
   raw: string | null;
   quantity: number | null;
+  // What `quantity` counts: «bulto», «saco». Absent on invoices read before 2026-12-27.
+  pack?: string | null;
   unit_cost: number | null;
   total: number | null;
 };
@@ -559,6 +648,7 @@ export function supplierRecordOf(r: AiReading): SupplierRecordInsert | null {
       name: cut(x.nombre, 300),
       raw: cut(x.texto_crudo, 500),
       quantity: x.cantidad,
+      pack: x.presentacion,
       unit_cost: x.costo_unitario,
       total: x.costo_total,
     })),

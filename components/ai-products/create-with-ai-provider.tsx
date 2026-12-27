@@ -3,6 +3,8 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { fileToResizedDataUrlForOcr } from "@/lib/image";
+import type { PackChoice } from "@/lib/products/pack";
+import type { ReadCurrency } from "@/lib/products/ai-reading";
 import type { ReadingResponse } from "@/app/api/extract-productos/route";
 
 // «CREAR CON AI» KEEPS ITS PHOTOS AND WHAT WAS READ HERE, mounted in `app/(app)/layout.tsx`
@@ -45,6 +47,12 @@ type Value = {
   // its button. Held here because coming back from a saved line would lose it.
   backHref: string;
   setBackHref: (href: string) => void;
+  // WHAT HE ANSWERED (owner's decisions of 2026-12-27): how each pack enters, by line, and the
+  // currency of the costs, by invoice. Here and not in the screen, which «Crear producto» unmounts.
+  packs: Record<string, PackChoice>;
+  setPack: (lineId: string, choice: PackChoice) => void;
+  costCurrency: Record<string, ReadCurrency>;
+  setCostCurrency: (jobId: string, currency: ReadCurrency) => void;
   start: (files: File[]) => void;
   removeJob: (id: string) => void;
   clearJobs: () => void;
@@ -78,6 +86,8 @@ export function CreateWithAiProvider({ children }: { children: ReactNode }) {
   const [jobs, setJobs] = useState<AiJob[]>([]);
   const [outcomes, setOutcomes] = useState<Record<string, LineOutcome>>({});
   const [pending, setPending] = useState<{ jobId: string; lineId: string } | null>(null);
+  const [packs, setPacks] = useState<Record<string, PackChoice>>({});
+  const [costCurrency, setCurrencies] = useState<Record<string, ReadCurrency>>({});
   const [showResults, setShowResults] = useState(false);
   const [backHref, setBackHref] = useState("/productos");
 
@@ -143,6 +153,8 @@ export function CreateWithAiProvider({ children }: { children: ReactNode }) {
       return [];
     });
     setOutcomes({});
+    setPacks({});
+    setCurrencies({});
     setPending(null);
     setShowResults(false);
   }, []);
@@ -151,10 +163,17 @@ export function CreateWithAiProvider({ children }: { children: ReactNode }) {
     setOutcomes((prev) => ({ ...prev, [lineId]: outcome }));
   }, []);
 
+  const setPack = useCallback((lineId: string, choice: PackChoice) => {
+    setPacks((prev) => ({ ...prev, [lineId]: choice }));
+  }, []);
+  const setCostCurrency = useCallback((jobId: string, currency: ReadCurrency) => {
+    setCurrencies((prev) => ({ ...prev, [jobId]: currency }));
+  }, []);
+
   const isProcessing = jobs.some((j) => j.status === "queued" || j.status === "processing");
 
   return (
-    <Context.Provider value={{ jobs, isProcessing, outcomes, pending, showResults, setShowResults, backHref, setBackHref, start, removeJob, clearJobs, setOutcome, setPending }}>
+    <Context.Provider value={{ jobs, isProcessing, outcomes, pending, showResults, setShowResults, backHref, setBackHref, packs, setPack, costCurrency, setCostCurrency, start, removeJob, clearJobs, setOutcome, setPending }}>
       {children}
     </Context.Provider>
   );

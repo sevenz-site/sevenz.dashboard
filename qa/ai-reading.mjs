@@ -15,7 +15,10 @@ import {
   looksAbbreviated,
   supplierRecordOf,
   supplierKey,
+  unitsInText,
 } from "../lib/products/ai-reading.ts";
+
+import { costCurrencyOptions, packOptions, rateLooksOff, readPerPack, registrationOf } from "../lib/products/pack.ts";
 
 const filas = [];
 function check(nombre, pasa, detalle) {
@@ -200,6 +203,57 @@ check("7e. la foto de un producto no guarda proveedor", supplierRecordOf(normali
 check("7f. un comprobante sin ningún dato del proveedor no guarda fila", supplierRecordOf(normalizeReading({ tipo: "ticket", proveedor: {}, productos: [] }, ids)) === null);
 check("7g. un dato suelto sin nombre sí se guarda, sin clave", (() => { const f = supplierRecordOf(normalizeReading({ tipo: "ticket", proveedor: { telefono: "0414" }, productos: [] }, ids)); return f?.phone === "0414" && f?.supplier_key === null; })());
 check("7h. un campo larguísimo se corta al límite de su columna", supplierRecordOf(normalizeReading({ tipo: "factura", proveedor: { nombre: "x".repeat(900) }, productos: [] }, ids))?.supplier_name?.length === 300);
+
+// ── 8. Bultos, blísteres y sacos (pedido del dueño el 2026-12-27, con la factura de J & L) ──
+const jl = normalizeReading(
+  {
+    tipo: "ticket",
+    comprobante: { numero: "0000129529", fecha: "2026-12-23", moneda: "VES", total: 192_300.37, total_ref: 202.65 },
+    proveedor: { nombre: "J & L Distribuciones C.A" },
+    productos: [
+      { nombre: "Mortadela Punta del Monte 10x1kg", cantidad: 1, costo_total: 30888.86, presentacion: "bulto", unidades_por_presentacion: 10, nombre_unidad: "Mortadela Punta del Monte 1 kg", confianza: "alta" },
+      { nombre: "Harina Juana 20X900GR", cantidad: 6, costo_total: 95029.5, presentacion: "BULTO", nombre_unidad: "Harina Juana 900 g", confianza: "alta" },
+      { nombre: "Cigarros Consul (20C) 10CAJETILLA", cantidad: 5, costo_total: 66311.4, presentacion: "blíster", unidades_por_presentacion: 20, confianza: "alta" },
+      { nombre: "Cerdo Especial Delpatio 20KG", cantidad: 4, costo_total: 50936.72, presentacion: "saco", kilos_por_presentacion: 20, nombre_unidad: "Cerdo Especial Delpatio", confianza: "alta" },
+      { nombre: "Jabón azul", cantidad: 2, costo_unitario: 10, costo_total: 20, presentacion: "caja", confianza: "alta" },
+      { nombre: "Refresco 2 L", cantidad: 3, costo_total: 10, presentacion: "UND", confianza: "alta" },
+    ],
+  },
+  ids,
+);
+const [mortadela, harina, cigarros, cerdo, jabon, refresco] = jl.productos;
+const casi = (a, b) => a != null && Math.abs(a - b) < 1e-6;
+const porUnidad = (l) => registrationOf(l, { as: "unit", perPack: readPerPack(l, "unit") });
+check("8a. 1 bulto de 10x1kg por unidad: 10 unidades a la décima parte", porUnidad(mortadela).quantity === 10 && casi(porUnidad(mortadela).cost, 3088.886), JSON.stringify(porUnidad(mortadela)));
+check("8b. por unidad entra con el nombre de la unidad", porUnidad(mortadela).name === "Mortadela Punta del Monte 1 kg");
+check("8c. el mismo bulto como bulto: 1 a su precio entero", (() => { const r = registrationOf(mortadela, { as: "pack", perPack: null }); return r.quantity === 1 && casi(r.cost, 30888.86) && r.name.includes("10x1kg"); })());
+check("8d. sin respuesta no hay nada que registrar", registrationOf(mortadela, null) === null && packOptions(mortadela).join() === "unit,pack");
+check("8e. 6 bultos de 20: 120 unidades, leídas del nombre si el modelo calla", harina.unidades_por_presentacion === 20 && porUnidad(harina).quantity === 120 && casi(porUnidad(harina).cost, 791.9125), JSON.stringify(porUnidad(harina)));
+check("8f. si el modelo dice 20 y el texto 10 cajetillas, se avisa", cigarros.requiere_revision && cigarros.observaciones.some((o) => o.includes("el texto dice 10")), JSON.stringify(cigarros.observaciones));
+check("8g. un saco de 20 kg ofrece saco o kilo, nunca unidad", packOptions(cerdo).join() === "pack,kilo");
+check("8h. 4 sacos por kilo: 80 kilos", (() => { const r = registrationOf(cerdo, { as: "kilo", perPack: 20 }); return r.quantity === 80 && casi(r.cost, 636.709); })());
+check("8i. una caja que no dice cuántas trae no se puede desglosar hasta escribirlo", porUnidad(jabon) === null && registrationOf(jabon, { as: "unit", perPack: 0 }) === null && registrationOf(jabon, { as: "unit", perPack: 24 }).quantity === 48);
+check("8j. lo comprado suelto no pregunta nada y saca su costo del total", packOptions(refresco).length === 0 && casi(registrationOf(refresco, null).cost, 10 / 3) && registrationOf(refresco, null).quantity === 3);
+check("8k. la línea guarda lo impreso: 6 bultos, no 120", harina.cantidad === 6 && supplierRecordOf(jl).lines[1].quantity === 6 && supplierRecordOf(jl).lines[1].pack === "bulto" && supplierRecordOf(jl).lines[1].total === 95029.5);
+check("8l. las unidades que él corrige mandan", registrationOf(mortadela, { as: "unit", perPack: 12 }).quantity === 12);
+const textos = [["Mortadela 10X1KG", 10], ["Savoy 16 (5X130GR)", 5], ["Aceite 12 x 1 L", 12], ["Consul (20C) 10CAJETILLA", 10], ["Caucho 165/70 R14", null], ["Harina PAN 1kg", null], ["Tornillo 3x40", null], ["Leche 1x1kg", null], ["Agua 24X0,5L", 24]];
+for (const [t, v] of textos) check(`8m. «${t}» trae ${v ?? "nada que contar"}`, unitsInText(t) === v, String(unitsInText(t)));
+const suelto = normalizeReading({ tipo: "producto", productos: [{ nombre: "Leche 6x1L", cantidad: null, presentacion: "paquete", confianza: "alta" }] }, ids).productos[0];
+check("8n. la foto de un producto no pregunta por bultos", packOptions(suelto).length === 0);
+check("8o. la unidad no se confunde con el bulto ni 1 kg con 5 kg", similarProduct("Arroz Mary 1 kg", [{ id: "z", name: "Arroz Mary 5 kg", stock_opening: 1 }]) === null && similarProduct("Mortadela Alibal 500 gr", [{ id: "m", name: "Mortadela Alibal 500g", stock_opening: 8 }])?.id === "m");
+
+// ── 9. La moneda de los costos, por factura ──────────────────────────────
+const bcv = { date: "2026-12-23", usd: 948.9664, eur: 1015.7641 };
+const ops = costCurrencyOptions(jl.comprobante, bcv, "VE");
+check("9a. la REF da el cambio de la factura", Math.abs(jl.comprobante.tasa - 948.93) < 0.01, String(jl.comprobante.tasa));
+check("9b. en bolívares con REF: Bs como está, dólares al cambio de la factura, euros al BCV", ops.map((o) => `${o.currency}:${o.source}`).join() === "VES:printed,USD:invoice,EUR:official", JSON.stringify(ops));
+check("9c. sin REF, dólares al BCV del día de la factura", costCurrencyOptions({ moneda: "VES", tasa: null }, bcv, "VE")[1].rate === 948.9664);
+check("9d. sin REF ni tasa conocida, no se inventa un cambio", costCurrencyOptions({ moneda: "VES", tasa: null }, null, "VE").length === 1);
+check("9e. sin moneda a la vista se pregunta cuál es, sin convertir", costCurrencyOptions({ moneda: null, tasa: null }, bcv, "VE").every((o) => o.factor === 1 && o.source === "assumed"));
+check("9f. un negocio colombiano en pesos no tiene nada que elegir", costCurrencyOptions({ moneda: "COP", tasa: null }, null, "CO").length === 1);
+check("9g. una REF mal leída se nota contra el BCV", rateLooksOff(94.8, bcv) && !rateLooksOff(948.96, bcv) && !rateLooksOff(null, bcv));
+check("9h. la tasa escrita manda y si no cuadra con la REF se avisa", (() => { const r = normalizeReading({ tipo: "factura", comprobante: { moneda: "VES", total: 1000, total_ref: 2, tasa_de_cambio: 900 }, productos: [] }, ids); return r.comprobante.tasa === 900 && r.observaciones.some((o) => o.includes("no coinciden")); })());
+check("9i. una factura en dólares no toma tasa del papel", normalizeReading({ tipo: "factura", comprobante: { moneda: "USD", total: 10, total_ref: 10 }, productos: [] }, ids).comprobante.tasa === null);
 
 const fallos = filas.filter((f) => !f.pasa).length;
 console.log(`\n${filas.length - fallos}/${filas.length} pasan.`);

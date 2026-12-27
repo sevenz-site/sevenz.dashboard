@@ -478,6 +478,7 @@ export type EventProps = {
     lines_read?: number;
     lines_to_review?: number;
     lines_matched?: number;
+    lines_in_packs?: number;
     currency_seen?: boolean;
     already_added?: boolean;
     // Whether the invoice was kept with its photo (CT-197). Absent: it is not one, or the account is paused.

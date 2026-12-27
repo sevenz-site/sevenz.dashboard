@@ -81,6 +81,22 @@ export const supplierKeyOrNull = (name: string | null): string | null => (name ?
 
 type Stored = Partial<Record<string, unknown>> & { lines: InvoiceLine[]; photo_paths: string[]; corrected_fields: string[]; raw_text: string | null };
 
+// The words of a line that name the product; the pack, the measures and «Total» are in all of them.
+const NOISE = new Set(["total", "bulto", "caja", "blister", "saco", "paquete", "unidad", "und"]);
+function nameWords(l: InvoiceLine): string[] {
+  return normalizeName(l.name ?? l.raw ?? "").split(" ").filter((w) => /^[a-z]{3,}$/.test(w) && !NOISE.has(w));
+}
+
+function sameLine(a: InvoiceLine, b: InvoiceLine): boolean {
+  if (a.quantity !== b.quantity) return false;
+  const sameAmount = a.total != null && b.total != null ? a.total === b.total : a.unit_cost === b.unit_cost;
+  if (!sameAmount) return false;
+  const wordsA = nameWords(a), wordsB = nameWords(b);
+  // With no figure at all there is only the name to go by, so all of it must match.
+  if (a.total == null && a.unit_cost == null) return wordsA.join(" ") === wordsB.join(" ");
+  return (wordsA.length === 0 && wordsB.length === 0) || wordsA.some((w) => wordsB.includes(w));
+}
+
 /**
  * A second photo of an invoice already kept: its other page, or the same page again. Returns only
  * what changes.
@@ -89,16 +105,18 @@ type Stored = Partial<Record<string, unknown>> & { lines: InvoiceLine[]; photo_p
  * it never replaces a value, which he may already have corrected. A field he EMPTIED is his
  * correction too, so it is not filled again.
  *
- * Lines join by what is printed plus their figures, so the same page twice does not double them.
+ * The same page twice does not double its lines: the SAME PHOTO adds none, and in another photo a
+ * line is the same when its figures are and the names share a word. Until 2026-12-27 the printed text
+ * had to match letter by letter, and the model copies it differently each time («… ( BULTO )» and
+ * «… Total ( BULTO ) 28.491,77»): an invoice of 11 products read twice was kept with 22.
  */
 export function mergeInvoice(stored: Stored, read: SupplierRecordInsert, photoPath: string | null): Record<string, unknown> {
   const change: Record<string, unknown> = {};
   for (const { key } of ALL_FIELDS) {
     if (stored[key] == null && read[key] != null && !stored.corrected_fields.includes(key)) change[key] = read[key];
   }
-  const keyOf = (l: InvoiceLine) => [normalizeName(l.raw ?? l.name ?? ""), l.quantity, l.total ?? l.unit_cost].join("|");
-  const known = new Set(stored.lines.map(keyOf));
-  const extra = read.lines.filter((l) => !known.has(keyOf(l)));
+  const samePhoto = photoPath != null && stored.photo_paths.includes(photoPath);
+  const extra = samePhoto && stored.lines.length > 0 ? [] : read.lines.filter((l) => !stored.lines.some((s) => sameLine(s, l)));
   if (extra.length > 0) change.lines = [...stored.lines, ...extra].slice(0, 300);
   if (read.raw_text && !(stored.raw_text ?? "").includes(read.raw_text)) {
     change.raw_text = [stored.raw_text, read.raw_text].filter(Boolean).join("\n").slice(0, 8000);
