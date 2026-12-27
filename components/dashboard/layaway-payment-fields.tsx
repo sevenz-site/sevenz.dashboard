@@ -43,6 +43,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { AttachmentUploader } from "@/components/dashboard/attachment-uploader";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ColumnaDeTotalDelPie } from "@/components/dashboard/columna-de-total-del-pie";
+import { AvisoDePromocion } from "@/components/dashboard/aviso-de-promocion";
+import { layawayExcludedNote, totalPercentOff } from "@/lib/promotions/channels";
 import { MetodoDePagoField } from "@/components/dashboard/metodo-de-pago-field";
 import { ChipDePago } from "@/components/dashboard/chip-de-pago";
 import { MovementDescriptionField } from "@/components/dashboard/movement-description-field";
@@ -96,6 +98,13 @@ export type LayawayTotal = {
   amount: number;
   // Before any discount, struck on the card when it differs.
   listTotal: number;
+  // Every discounted line's %, for the «−X%» chip beside the struck footer total.
+  pcts?: number[];
+  // A DISCOUNT THAT DID NOT REACH THE LAYAWAY (2026-12-27, owner: «Avisar en pantalla»). A $10
+  // product at −50% read $5 de contado and a fiado and $10 here, with nothing on screen saying why:
+  // the promotion «Navidad» did not tick «Ventas en apartado» (migration 238). `desde` is what it
+  // would cost paid any other way, the figure the cart showed. Null when nothing was lost.
+  sinPromo?: { pcts: number[]; nombres: string[]; desde: number } | null;
 };
 
 // ── THE DEADLINE OPTIONS ──────────────────────────────────────────────────
@@ -408,6 +417,7 @@ export function LayawayPaymentFields({
               amount: t.amount,
               bolivares: tasa ? t.amount * tasa : null,
               antes: t.listTotal > t.amount + moneyTolerance(t.currency) ? formatPriceAmount(t.listTotal, t.currency, usdEur) : null,
+              pct: t.listTotal > t.amount + moneyTolerance(t.currency) ? totalPercentOff(t.amount, t.listTotal, t.pcts ?? []) : null,
             };
           })}
         />
@@ -434,6 +444,20 @@ export function LayawayPaymentFields({
 
   return (
     <div className="flex flex-col gap-5">
+      {/* WHY THE TOTAL IS HIGHER THAN DE CONTADO OR A FIADO: one note per currency that lost a
+          discount, worded as frames 28 and 29 word the de contado / a fiado case. */}
+      {totales.map((t) => {
+        if (!t.sinPromo) return null;
+        const n = t.sinPromo.nombres;
+        const lista = n.length > 1 ? `${n.slice(0, -1).join(", ")} y ${n.at(-1)}` : n[0];
+        return (
+          <AvisoDePromocion
+            key={t.currency}
+            titulo={layawayExcludedNote(t.sinPromo.pcts, words.lower).replace(/\.$/, "")}
+            texto={`En el ${words.lower}, ${lista} ${n.length > 1 ? "van" : "va"} a su precio de siempre: el total${dosMonedas ? ` en ${nombre(t.currency).toLowerCase()}` : ""} pasa de ${formatPriceAmount(t.sinPromo.desde, t.currency, usdEur)} a ${formatPriceAmount(t.amount, t.currency, usdEur)}.`}
+          />
+        );
+      })}
 
       {/* «¿CÓMO PAGA?», A CARD OF ITS OWN, as in `PagoCampos` (frame `2711:27100`). Until
           2026-12-27 it shared one card with the abono. «¿Cómo paga?» since 2026-12-17: the chips

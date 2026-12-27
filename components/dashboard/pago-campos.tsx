@@ -55,7 +55,8 @@ import {
 } from "@/lib/products/price";
 import { MovementDescriptionField } from "@/components/dashboard/movement-description-field";
 import { ColumnaDeTotalDelPie } from "@/components/dashboard/columna-de-total-del-pie";
-import { onlyModeNote } from "@/lib/promotions/channels";
+import { AvisoDePromocion } from "@/components/dashboard/aviso-de-promocion";
+import { onlyModeNote, totalPercentOff } from "@/lib/promotions/channels";
 import { bolivaresEnLibro } from "@/lib/exchange-rate/monto-en-bolivares";
 
 // CAPITALISED, UNLIKE `currencyName()` in `lib/products/price.ts`, which
@@ -207,6 +208,7 @@ export function PagoCampos({
   onGuardar,
   totalAFiado,
   avisoPromo = null,
+  listas = null,
   etiquetaBotonAFiado,
   apartado,
   tipoInicial,
@@ -230,6 +232,12 @@ export function PagoCampos({
   // The products whose discount depends on how it is paid, and their %, for the warning of
   // frames 28 and 29 («A fiado, Aceite vegetal 1 L va a su precio de siempre…»).
   avisoPromo?: { pcts: number[]; nombres: string[] } | null;
+  // THE TOTALS BEFORE ANY DISCOUNT, de contado and a fiado, and every discounted line's %: the
+  // footer's «Total» strikes the list total and puts its «−X%» beside it. Owner's choice of
+  // 2026-12-27 («Avisar en pantalla»): the footer read «$5,00» with nothing saying it was a
+  // $10 product at −50%, so touching «Apartado» (where the promotion did not reach) looked like
+  // the app doubling the price. Absent (the order's pay step, whose footer has no «Total»): nothing.
+  listas?: { contado: number; fiado: number; pcts: number[] } | null;
   moneda: PriceCurrency;
   // Para el subidor de la foto, que escribe en el bucket de este negocio.
   ownerId: string;
@@ -610,6 +618,11 @@ export function PagoCampos({
     ? bsDelTotalDelPie != null && Math.abs(entregado - bsDelTotalDelPie) < 0.0001
     : enElLibro === totalVigente;
 
+  // The list total of the way being paid, only when it is above what is charged.
+  const listaDeModo = listas ? (esContado ? listas.contado : listas.fiado) : null;
+  const listaDelPie =
+    listaDeModo != null && listaDeModo > totalVigente + moneyTolerance(moneda) ? listaDeModo : null;
+
   // THE WARNING OF FRAMES 28 AND 29 (approved 2026-11-28): the total changed because the
   // discount does not hold for this way of paying, and it names what lost it.
   const nombres = avisoPromo?.nombres ?? [];
@@ -632,12 +645,7 @@ export function PagoCampos({
 
   return (
     <div className="flex flex-col gap-5">
-      {avisoDeModo ? (
-        <div role="status" className="flex flex-col gap-1.5 rounded-[10px] border border-amber-200 bg-amber-50 p-3.5 text-amber-900">
-          <p className="text-sm leading-5 font-semibold">{avisoDeModo.titulo}</p>
-          <p className="text-[13px] leading-[19px]">{avisoDeModo.texto}</p>
-        </div>
-      ) : null}
+      {avisoDeModo ? <AvisoDePromocion titulo={avisoDeModo.titulo} texto={avisoDeModo.texto} /> : null}
       {/* «TOTAL A FIAR» (frame 29): where the total card is off -- the order's pay step, whose
           card above shows the de-contado total --, a fiado whose total changed says its own. */}
       {!mostrarTotal && difiere && conCredito ? (
@@ -1006,7 +1014,16 @@ export function PagoCampos({
             <div className="flex flex-wrap gap-x-4 gap-y-2">
               <ColumnaDeTotalDelPie
                 className="min-w-fit"
-                totales={[{ currency: moneda, amount: totalVigente, bolivares: bsDelTotalDelPie, bsSinHoy: totalSinHoy }]}
+                totales={[
+                  {
+                    currency: moneda,
+                    amount: totalVigente,
+                    bolivares: bsDelTotalDelPie,
+                    bsSinHoy: totalSinHoy,
+                    antes: listaDelPie != null ? formatPriceAmount(listaDelPie, moneda, usdEur) : null,
+                    pct: listaDelPie != null ? totalPercentOff(totalVigente, listaDelPie, listas?.pcts ?? []) : null,
+                  },
+                ]}
               />
               <ColumnaDeTotalDelPie
                 className="min-w-fit"
