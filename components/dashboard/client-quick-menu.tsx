@@ -79,16 +79,17 @@ export function ClientQuickMenu({
   owesMoney: boolean;
   ownerCountry: OwnerCountry;
   source: ClientListSource;
-  // The business's «Mostrador»: its menu keeps «Editar» and «Mover a papelera» only.
-  // Owner's request of 2026-12-27: «el cliente mostrador no debe tener las opciones de
-  // "Abonar", "Vender", compartir saldo vía whatsapp ni notificaciones», and, asked the same day,
-  // the other two ways of sending its balance link go too («Quitarlas también»).
+  // The business's «Mostrador»: holding its card opens NO menu. First its balance, notices, sale
+  // and payment went (owner's request of 2026-12-27: «el cliente mostrador no debe tener las opciones de
+  // "Abonar", "Vender", compartir saldo vía whatsapp ni notificaciones», and «Quitarlas también»),
+  // then, the same day, «Editar» and «Mover a papelera»: «no debe poder … editar o mover a
+  // papelera». A menu with nothing in it is not drawn; the card still opens the ficha.
   walkIn?: boolean;
   // The held element. It receives the gesture's props.
   children: (menu: LongPressMenuState) => React.ReactNode;
 }) {
   const router = useRouter();
-  const menu = useLongPressMenu();
+  const menu = useLongPressMenu(!walkIn);
   const guardia = useGuardiaDeCuentaPausada();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [opening, setOpening] = useState<Opening>("none");

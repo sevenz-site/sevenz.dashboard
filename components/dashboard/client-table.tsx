@@ -397,7 +397,9 @@ export function ClientTable({
                   ) : null}
                   {pagedRows.map((row) => {
                     const { status, overdueCount } = estadoDe(row);
-                    const score = scores?.[row.client_id];
+                    // The Mostrador has no credit score (owner's request of 2026-12-27, «no debe
+                    // poder … mostrar puntaje de crédito»): it is nobody, and it never owes.
+                    const score = row.client_id === walkInId ? undefined : scores?.[row.client_id];
                     return conMenu(row, (menu) => (
                       <TableRow
                         {...menu.triggerProps}

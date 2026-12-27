@@ -177,6 +177,7 @@
     "qa:ai-reading": "node --experimental-strip-types --no-warnings qa/ai-reading.mjs",
     "qa:spreadsheet-import": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/spreadsheet-import.mjs",
     "qa:catalogo-en-el-telefono": "node qa/sale-catalog-cache.mjs",
+    "qa:mostrador-ficha": "node qa/mostrador-ficha.mjs",
     "qa:datos-en-sesion": "node qa/datos-en-sesion.mjs"
   },
   "dependencies": {

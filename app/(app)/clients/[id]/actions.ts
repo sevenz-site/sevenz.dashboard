@@ -2,6 +2,7 @@
 
 import { normalizeClientEmail } from "@/lib/clients/email";
 import { trackServer } from "@/lib/mixpanel-server";
+import { MOSTRADOR_LOCKED_MESSAGE, isWalkInClient } from "@/lib/clients/walk-in";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { readAllPages } from "@/lib/supabase/read-all";
@@ -82,6 +83,10 @@ export async function updateClient(
   const correo = normalizeClientEmail(formData.get("email"));
 
   if (!clientId) return { error: "Cliente inválido.", success: false };
+  // The Mostrador is not edited, flagged or trashed (owner's request of 2026-12-27; see
+  // `isWalkInClient`).
+  const walkIn = await isWalkInClient(supabase, user.id, clientId);
+  if (walkIn !== false) return { error: walkIn ? MOSTRADOR_LOCKED_MESSAGE : "No pudimos guardar los cambios. Intenta de nuevo.", success: false };
   if (!correo.ok) return { error: correo.error, success: false };
   if (!name) return { error: "El nombre no puede quedar vacío.", success: false };
   // El documento sigue siendo obligatorio en todas las altas, así que editar
@@ -290,6 +295,10 @@ export async function flagClient(
   const reason = String(formData.get("reason") ?? "").trim();
 
   if (!clientId) return { error: "Cliente inválido.", success: false };
+  // The Mostrador is not edited, flagged or trashed (owner's request of 2026-12-27; see
+  // `isWalkInClient`).
+  const walkIn = await isWalkInClient(supabase, user.id, clientId);
+  if (walkIn !== false) return { error: walkIn ? MOSTRADOR_LOCKED_MESSAGE : "No pudimos marcar al cliente. Intenta de nuevo.", success: false };
   if (!reason) return { error: "Escribe un motivo.", success: false };
 
   const { error: flagError } = await supabase.from("client_flags").insert({
@@ -388,6 +397,10 @@ export async function trashClient(clientId: string): Promise<HideClientState> {
   if (!(await puedeEscribir(supabase, user.id)))
     return { error: MENSAJE_CUENTA_PAUSADA };
   if (!clientId) return { error: "Cliente inválido." };
+  // The Mostrador is not edited, flagged or trashed (owner's request of 2026-12-27; see
+  // `isWalkInClient`).
+  const walkIn = await isWalkInClient(supabase, user.id, clientId);
+  if (walkIn !== false) return { error: walkIn ? MOSTRADOR_LOCKED_MESSAGE : "No pudimos mover el cliente a la papelera. Intenta de nuevo." };
 
   // Ownership checked explicitly rather than left to RLS, per CLAUDE.md —
   // clientId arrives from the browser. Reading trashed_at in the same query
@@ -586,6 +599,10 @@ export async function setClientProfilePicture(
   if (!(await puedeEscribir(supabase, user.id)))
     return { error: MENSAJE_CUENTA_PAUSADA };
   if (!clientId) return { error: "Cliente inválido." };
+  // The Mostrador is not edited, flagged or trashed (owner's request of 2026-12-27; see
+  // `isWalkInClient`).
+  const walkIn = await isWalkInClient(supabase, user.id, clientId);
+  if (walkIn !== false) return { error: walkIn ? MOSTRADOR_LOCKED_MESSAGE : "No pudimos guardar la foto." };
 
   // Una ruta que no empiece por la carpeta del dueño se rechaza aquí también, y
   // no solo en Storage: sin esto, alguien podría apuntar a un cliente suyo
