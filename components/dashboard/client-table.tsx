@@ -67,6 +67,7 @@ export function ClientTable({
   ownerCountry,
   emptyMessage = "Todavía no tienes clientes. Importa tu libreta o registra una transacción manual.",
   source,
+  walkInId = null,
 }: {
   rows: ClientSummary[];
   scores?: Record<string, CreditScoreResult>;
@@ -83,6 +84,9 @@ export function ClientTable({
   // possible to tell regular Cartera lookups apart from Malas Pagas and the
   // standalone Clientes list.
   source: "cartera" | "malas_pagas" | "clientes";
+  // The business's «Mostrador» (`readWalkInClientId`): its row offers no balance to share and
+  // its menu no notices, sale or payment. Owner's request of 2026-12-27.
+  walkInId?: string | null;
 }) {
   const usdEur = useUsdEurDecimals();
   const router = useRouter();
@@ -159,6 +163,7 @@ export function ClientTable({
           <Eye className="size-4" />
         </Link>
       </Button>
+      {row.client_id === walkInId ? null : (
       <ShareActions
         screen={source}
         clientId={row.client_id}
@@ -167,6 +172,7 @@ export function ClientTable({
         balanceText={formatBalanceSummary(row.balance, row.balance_usd, row.balance_eur, ledger, usdEur)}
         ownerCountry={ownerCountry}
       />
+      )}
     </div>
   );
 
@@ -186,6 +192,7 @@ export function ClientTable({
       owesMoney={ownerCountry === "VE" ? row.balance_usd > 0 || row.balance_eur > 0 : row.balance > 0}
       ownerCountry={ownerCountry}
       source={source}
+      walkIn={row.client_id === walkInId}
     >
       {render}
     </ClientQuickMenu>

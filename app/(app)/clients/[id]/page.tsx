@@ -294,8 +294,12 @@ export default async function ClientDetailPage({
         // Un cliente en la papelera no acepta movimientos nuevos —addMovement
         // los rechaza en el servidor—, y ofrecer un botón que siempre falla es
         // peor que no ofrecerlo. El aviso de abajo dice cómo recuperarlo.
+        // NOT FOR THE MOSTRADOR EITHER: it never owes (a walk-in sale cannot be fiado or apartado)
+        // and a sale to it starts from «Registrar», not from here. Owner's request of 2026-12-27: «el cliente mostrador no debe tener las opciones de
+        // "Abonar", "Vender", compartir saldo vía whatsapp ni notificaciones», and, asked the same day,
+        // the other two ways of sending its balance link go too («Quitarlas también»).
         acciones={
-          client.trashed_at ? null : (
+          client.trashed_at || client.is_walk_in ? null : (
             // LOS DOS BOTONES, Y YA NO UN DIÁLOGO DETRÁS. Hasta el
             // 2026-10-24 esto montaba `AddMovementDialog` entero —formulario,
             // acción de servidor y todo— solo para que dibujara sus dos

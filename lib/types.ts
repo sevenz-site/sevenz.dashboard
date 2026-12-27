@@ -221,6 +221,9 @@ export type Client = {
   // not have to be mala paga to be trashed, and trashing never sets the flag.
   trashed_at: string | null;
   deleted_at: string | null;
+  // The business's «Mostrador», the walk-in client every cash sale without a name goes to
+  // (migration 124). Optional so screens that build a Client by hand need not set it.
+  is_walk_in?: boolean;
 };
 
 export type ClientSummary = {

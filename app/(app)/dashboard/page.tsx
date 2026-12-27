@@ -1,3 +1,4 @@
+import { readWalkInClientId } from "@/lib/clients/walk-in";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { getCurrentUser, getRequestClient } from "@/lib/supabase/current-user";
@@ -76,6 +77,7 @@ export default async function DashboardPage({
     ordenesSinAtender,
     { data: trialEndsAt },
     deletionAt,
+    walkInId,
   ] = await Promise.all([
     // PL-34: every row, not the first 1,000 (lib/supabase/read-all.ts).
     // A failed read still draws an empty list, as when the error was dropped.
@@ -128,6 +130,8 @@ export default async function DashboardPage({
     // PL-48 step 1.3: an open request to delete the account (migration 227). An error reads
     // as «none», like the trial date above.
     supabase.rpc("my_account_deletion"),
+    // The Mostrador, so its row and menu drop what it cannot use (owner, 2026-12-27).
+    readWalkInClientId(supabase, ctx.ownerId),
   ]);
   const trialDays = trialDaysLeft(trialEndsAt as string | null, owner?.country);
   const deletionUntil = deletionDateText(deletionAt, owner?.country);
@@ -512,6 +516,7 @@ export default async function DashboardPage({
           rateContext={ownerRate}
           ownerCountry={ownerCountry}
           source="cartera"
+          walkInId={walkInId}
         />
       </ClientFilterProvider>
 

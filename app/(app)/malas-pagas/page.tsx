@@ -1,3 +1,4 @@
+import { readWalkInClientId } from "@/lib/clients/walk-in";
 import { getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
 import { readAllPages } from "@/lib/supabase/read-all";
 import { ClientTable } from "@/components/dashboard/client-table";
@@ -16,7 +17,7 @@ export default async function MalasPagasPage() {
   const supabase = await getRequestClient();
   const ctx = await requirePageContext();
 
-  const [summaries, { data: owner }, ownerRate] = await Promise.all([
+  const [summaries, { data: owner }, ownerRate, walkInId] = await Promise.all([
     // PL-34: every row, not the first 1,000 (lib/supabase/read-all.ts).
     // A failed read still draws an empty list, as when the error was dropped.
     readAllPages<ClientSummary>((from, to) =>
@@ -35,6 +36,8 @@ export default async function MalasPagasPage() {
     getOwnerShellRow(supabase, ctx.ownerId),
     // Display only: never waits for the BCV fetch (RefreshWait in ensure-fresh.ts).
     getOwnerRateContext(supabase, ctx.ownerId, { refresh: "background" }),
+    // The Mostrador, so its row and menu drop what it cannot use (owner, 2026-12-27).
+    readWalkInClientId(supabase, ctx.ownerId),
   ]);
 
   // Mismo criterio que Cartera: no saber el país no es saber que es CO. Esta
@@ -98,6 +101,7 @@ export default async function MalasPagasPage() {
           rateContext={ownerRate}
           emptyMessage="No tienes clientes marcados como mala paga."
           source="malas_pagas"
+          walkInId={walkInId}
           ownerCountry={ownerCountry}
         />
       </ClientFilterProvider>

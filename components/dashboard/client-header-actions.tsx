@@ -100,6 +100,11 @@ export function ClientHeaderActions({
   // Cuenta pausada: ni se abre la confirmacion.
   const guardia = useGuardiaDeCuentaPausada();
   const isTrashed = trashedAt !== null;
+  // The Mostrador keeps «Editar cliente» and «Mover a papelera», and loses every way of
+  // sending its balance and its notices. Owner's request of 2026-12-27: «el cliente mostrador no debe tener las opciones de
+  // "Abonar", "Vender", compartir saldo vía whatsapp ni notificaciones», and, asked the same day,
+  // the other two ways of sending its balance link go too («Quitarlas también»).
+  const isWalkIn = client.is_walk_in === true;
 
   function resolveUrl(): Promise<string | null> {
     return new Promise((resolve) => {
@@ -201,17 +206,19 @@ export function ClientHeaderActions({
         open={editando}
         onOpenChange={setEditando}
       />
-      <Button
-        variant="ghost"
-        size="icon"
-        className={botonClase}
-        disabled={pending}
-        onClick={handleChat}
-        title="Chat"
-      >
-        <WhatsappIcon className="size-5" />
-        <span className="sr-only">Chat por WhatsApp</span>
-      </Button>
+      {isWalkIn ? null : (
+        <Button
+          variant="ghost"
+          size="icon"
+          className={botonClase}
+          disabled={pending}
+          onClick={handleChat}
+          title="Chat"
+        >
+          <WhatsappIcon className="size-5" />
+          <span className="sr-only">Chat por WhatsApp</span>
+        </Button>
+      )}
 
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -232,10 +239,12 @@ export function ClientHeaderActions({
               Editar cliente
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem onSelect={() => void handleShare()}>
-            <Share2 />
-            Compartir enlace
-          </DropdownMenuItem>
+          {isWalkIn ? null : (
+            <DropdownMenuItem onSelect={() => void handleShare()}>
+              <Share2 />
+              Compartir enlace
+            </DropdownMenuItem>
+          )}
           {/* MS-35. Se llama «Notificaciones» SIEMPRE, encendidas o apagadas:
               una entrada de menú que se renombra sola no se encuentra dos veces
               en el mismo sitio. Y no aparece para un cliente en la papelera,
@@ -243,7 +252,7 @@ export function ClientHeaderActions({
 
               `onSelect` cierra el menú y el diálogo abre un frame después, que
               es lo que lo mantiene montado cuando su disparador ya no existe. */}
-          {isTrashed ? null : (
+          {isTrashed || isWalkIn ? null : (
             <DropdownMenuItem
               // NOT gated by the paused account, unlike the items around it. It was, from
               // 2026-10-12 until the owner's decision of 2026-12-03: «puede apagarlos pero no
