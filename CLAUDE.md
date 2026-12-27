@@ -1458,6 +1458,34 @@ se guardó y lo registra otra vez: a Pedro se le descuentan $40 y nada avisa.
 en una pantalla que funciona, solo que no es la suya, y en un flujo pierde el carrito y los pagos
 que ya había anotado con el cliente delante.
 
+## UN CAMPO OBLIGATORIO QUE FALTA, LA PANTALLA VA HASTA ÉL
+
+**Regla del dueño, 2026-12-27**, a la segunda vez que lo pidió. La primera, el 2026-11-26: el
+«Método de pago» vacío enseña «Selecciona el método de pago.» y lleva al campo. La segunda, el
+2026-12-27, con «Si el cliente cancela» vacío en el apartado: *«el sistema debe hacer scroll down
+hasta ese input, actualmente no lo hace y parece que es que el botón "Continuar" no sirve»*. A la
+segunda: *«Sí, escríbelo como regla»*.
+
+**La regla**: si al tocar el botón de guardar o de seguir falta un campo obligatorio, la pantalla
+se desplaza hasta él, lo deja a la vista por encima del pie fijo y enseña su error. No basta con
+marcarlo en rojo donde esté.
+
+1. **Si faltan varios, va al primero de arriba abajo**, en el orden en que el tendero los ve.
+2. **Se desplaza con `mostrarCampo(id)`** (`lib/payments/required-method.ts`), que lo deja
+   centrado: así el pie fijo con el botón no lo tapa. No se copia el `scrollIntoView` a mano.
+3. **Cada campo obligatorio nuevo entra en esa cadena el mismo día que nace.** Un campo que se
+   valida y no se desplaza vuelve a abrir el fallo.
+
+**Cómo se comprueba**: con la pantalla arriba del todo, se toca el botón con el campo vacío y se
+mide que el campo queda entre el borde de arriba y el pie (`getBoundingClientRect`), a 375 y a
+1280. En una pantalla corta el fallo no se ve: la prueba es la larga, donde el campo arranca
+debajo del pie.
+
+**Por qué merece regla propia.** Un error que sale fuera de la pantalla no se lee como un error:
+se lee como un botón roto. El tendero lo toca otra vez, y otra, con el cliente delante, y nada le
+dice qué falta. El 2026-12-27 el campo estaba en y = 707 con el pie empezando en y = 639: el aviso
+existía, solo que debajo del botón.
+
 ## LA BÚSQUEDA DE PRODUCTOS SE HACE EN EL TELÉFONO, NUNCA EN EL SERVIDOR
 
 **Regla dura del dueño, 2026-12-22**, a la vista de una venta lenta: *«La búsqueda de productos
