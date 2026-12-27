@@ -27,7 +27,7 @@
 import { moneyDecimals, roundMoney, moneyTolerance, moneyUnit } from "@/lib/money/decimals";
 import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useState } from "react";
-import { CalendarClock, Check, ChevronDown, Info, X } from "lucide-react";
+import { Banknote, CalendarClock, Check, ChevronDown, Info, X } from "lucide-react";
 import { IconoDeFiado } from "@/components/dashboard/iconos-de-movimiento";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -42,15 +42,14 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AttachmentUploader } from "@/components/dashboard/attachment-uploader";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
+import { ColumnaDeTotalDelPie } from "@/components/dashboard/columna-de-total-del-pie";
 import { MetodoDePagoField } from "@/components/dashboard/metodo-de-pago-field";
 import { ChipDePago } from "@/components/dashboard/chip-de-pago";
 import { MovementDescriptionField } from "@/components/dashboard/movement-description-field";
 import { StickyActions } from "@/components/dashboard/sticky-actions";
 import { LayawayNoticesBox } from "@/components/dashboard/layaway-notices-box";
 import { NOMBRE } from "@/components/dashboard/pago-campos";
-import { PromoPrice } from "@/components/public/promo-price";
 import { useGroupedAmount } from "@/hooks/use-grouped-amount";
-import { conHoy } from "@/lib/exchange-rate/format";
 import { formatCalendarDate } from "@/lib/format";
 import { addDays } from "@/lib/promotions/rules";
 import type { LayawayWords } from "@/lib/layaways/naming";
@@ -150,7 +149,6 @@ export function LayawayPaymentFields({
   onTipo,
   onGuardar,
   botonPegadoAbajo = false,
-  mostrarTotales = true,
   etiquetaBoton,
   ocupado = false,
 }: {
@@ -158,10 +156,6 @@ export function LayawayPaymentFields({
   // button sticks to the bottom and hides with the keyboard, like `PagoCampos`'s there
   // (`botonPegadoAbajo`, owner's request of 2026-10-27).
   botonPegadoAbajo?: boolean;
-  // That screen draws its own «Total a pagar» card above. The fields' card is then shown only
-  // when the layaway total differs from it (the order's promotion not reaching «como apartado»),
-  // the way `PagoCampos` shows «Total a fiar» only when a fiado's total differs (frame 29).
-  mostrarTotales?: boolean;
   // The button's label; `words.verb` («Apartar» / «Separar») when absent.
   etiquetaBoton?: string;
   // The button saves the whole sale and it is being saved: disabled meanwhile (the sale's
@@ -374,44 +368,79 @@ export function LayawayPaymentFields({
   const dosMonedas = monedas.length > 1;
 
   // ONE BUTTON, written once whether or not it is stuck to the bottom (the lesson of
-  // `PagoCampos`'s `Pie`: two copies of a button that writes money drift apart).
+  // `PagoCampos`'s `Pie`: two copies of a button that writes money drift apart). The banknote is
+  // `PagoCampos`'s, so the three chips end on the same button.
   const boton = (
     <Button type="button" className="h-10 w-full" disabled={abonoDeMas || !plazoValido || ocupado} onClick={guardar}>
+      <Banknote className="size-6" aria-hidden="true" />
       {etiquetaBoton ?? words.verb}
     </Button>
   );
 
+  // ── THE TOTAL AND WHAT IS PAID NOW, OVER THE BUTTON ─────────────────────────────────────────
+  //
+  // Owner's request of 2026-12-27, with a capture of the sale's «3/4 Registrar pago»: «Al
+  // seleccionar apartado (...) la pantalla cambia a la versión anterior con el total arriba y el
+  // botón Continuar con ancho completo, debe ser el mismo patrón que de contado y fiado o
+  // crédito». And for the catalogue order's pay step, the same day: «eliminar el contenedor en la
+  // parte superior de "Total en {Nombre de moneda}", label "Detalles de pago" y donde está el
+  // botón "Continuar" debe verse el monto total y lo que abona».
+  //
+  // SO THE TOTAL CARDS AND THE «DETALLES DE PAGO» HEADING ARE GONE, on both screens. They were the
+  // layout `PagoCampos` left on 2026-12-17 (frame `2711:27100`); this component kept it ten days
+  // longer, so touching «Apartado» swapped the screen for an older one. The order's screen hid the
+  // cards unless the layaway total differed from its own «Total a pagar» card (`mostrarTotales`,
+  // removed): the footer now always says the layaway's total, discount struck, so that case is
+  // still covered.
+  //
+  // «Paga ahora» is the abono, in the currency it goes to, with its % (rule «En el apartado, todo
+  // monto va con su porcentaje»). Empty, it says 0, as a fiado with nothing paid does.
+  const tasaDelPago = entrega === "VES" ? null : tasaDe(destino);
+  const pie = (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-wrap gap-x-4 gap-y-2">
+        <ColumnaDeTotalDelPie
+          className="min-w-fit"
+          totales={totales.map((t) => {
+            const tasa = tasaDe(t.currency);
+            return {
+              currency: t.currency,
+              amount: t.amount,
+              bolivares: tasa ? t.amount * tasa : null,
+              antes: t.listTotal > t.amount + moneyTolerance(t.currency) ? formatPriceAmount(t.listTotal, t.currency, usdEur) : null,
+            };
+          })}
+        />
+        <ColumnaDeTotalDelPie
+          className="min-w-fit"
+          etiqueta="Paga ahora"
+          dineroQueEntra
+          totales={[
+            {
+              currency: destino,
+              amount: abonoDeMas ? 0 : abonado,
+              // Typed in bolívares: those, as typed, without «hoy». Otherwise today's equivalence.
+              // Over the total it is refused (the line under the field says so), so nothing here.
+              bolivares: abonoDeMas ? null : entrega === "VES" ? entregado : tasaDelPago ? abonado * tasaDelPago : null,
+              bsSinHoy: entrega === "VES",
+              nota: hayAbono && !abonoDeMas ? `${percentLabel(abonado, totalDestino)} del total${dosMonedas ? ` en ${nombre(destino).toLowerCase()}` : ""}` : null,
+            },
+          ]}
+        />
+      </div>
+      {boton}
+    </div>
+  );
+
   return (
     <div className="flex flex-col gap-5">
-      {/* ── ONE TOTAL CARD PER CURRENCY OF THE LAYAWAY (frame 1). Since 2026-12-04 a sale sets
-          aside per currency, so these are the currencies set aside, not always the whole sale. ── */}
-      {(mostrarTotales ? totales : []).map((t) => {
-        const tasa = tasaDe(t.currency);
-        return (
-          <div key={t.currency} className="flex flex-col gap-1.5 rounded-[14px] border p-4">
-            <span className="text-sm">Total en {nombre(t.currency)}</span>
-            <span className="flex items-center gap-2">
-              <CurrencyFlagIcon currency={t.currency} className="size-4 shrink-0" />
-              <PromoPrice before={t.listTotal > t.amount + moneyTolerance(t.currency) ? formatPriceAmount(t.listTotal, t.currency, usdEur) : null}>
-                <span className="text-base font-semibold tabular-nums">{formatPriceAmount(t.amount, t.currency, usdEur)}</span>
-              </PromoPrice>
-            </span>
-            {tasa ? (
-              <span className="text-sm text-muted-foreground tabular-nums">
-                {conHoy(formatPriceAmount(t.amount * tasa, "VES", usdEur))}
-              </span>
-            ) : null}
-          </div>
-        );
-      })}
 
-      <p className="text-base font-semibold">Detalles de pago</p>
-
-      <div className="flex flex-col gap-3 rounded-[14px] border p-4">
-        {/* «¿Cómo paga?» since 2026-12-17, as in `PagoCampos`: the chips below swap the two
-            components on the same screen, so the question cannot change its words between them. */}
+      {/* «¿CÓMO PAGA?», A CARD OF ITS OWN, as in `PagoCampos` (frame `2711:27100`). Until
+          2026-12-27 it shared one card with the abono. «¿Cómo paga?» since 2026-12-17: the chips
+          swap the two components on the same screen, so the question cannot change between them. */}
+      <div className="flex flex-col gap-2 rounded-[10px] border p-4">
         <p className="text-base font-semibold">¿Cómo paga?</p>
-        <div className="flex flex-wrap gap-2">
+        <div role="group" aria-label="¿Cómo paga?" className="flex flex-wrap gap-2">
           <ChipDePago texto="De contado" activo={false} onClick={() => onTipo("contado")}>
             <Check className="size-4 shrink-0 text-money-in" aria-hidden="true" />
           </ChipDePago>
@@ -422,7 +451,9 @@ export function LayawayPaymentFields({
             <CalendarClock className="size-4 shrink-0" aria-hidden="true" />
           </ChipDePago>
         </div>
+      </div>
 
+      <div className="flex flex-col gap-3 rounded-[10px] border p-4">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="apartado-abono">Abono inicial (opcional)</Label>
           <div className="flex items-start gap-1">
@@ -703,11 +734,7 @@ export function LayawayPaymentFields({
         </p>
       </div>
 
-      {botonPegadoAbajo ? (
-        <StickyActions>{boton}</StickyActions>
-      ) : (
-        boton
-      )}
+      {botonPegadoAbajo ? <StickyActions>{pie}</StickyActions> : pie}
     </div>
   );
 }

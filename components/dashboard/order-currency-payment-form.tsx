@@ -1,7 +1,6 @@
 "use client";
 
 import { useUsdEurDecimals } from "@/components/money-decimals";
-import { moneyTolerance } from "@/lib/money/decimals";
 import { leerUnaVezAlEntrar } from "@/lib/suscripcion-de-almacenamiento";
 import { useRouter } from "next/navigation";
 import { finishFlow } from "@/lib/navigation/finished-flows";
@@ -418,8 +417,6 @@ export function OrderCurrencyPaymentForm({
           prevista={prevista}
           today={businessToday(country)}
           inicial={inicial?.apartado ?? null}
-          // The page's «Total a pagar» card is above. Repeated only when it says something else.
-          mostrarTotales={Math.abs(totales.layaway - total) > moneyTolerance(moneda)}
           botonPegadoAbajo
           etiquetaBoton={cerrando ? "Registrando…" : undefined}
           onTipo={(tipo) => {
