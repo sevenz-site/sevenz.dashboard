@@ -7,6 +7,7 @@ import { createSessionlessBrowserClient } from "@/lib/supabase/client";
 import { FLOW_ROUTES } from "@/lib/navigation/finished-flows";
 import { ORIGIN_COOKIE, cleanOrigin } from "@/lib/live/origin";
 import { SESSION_TABS } from "@/lib/live/tabs";
+import { forgetKeptScreens } from "@/app/(app)/live/actions";
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════
 // WHAT ANOTHER DEVICE SAVES SHOWS HERE WITHIN A SECOND OR TWO (migration 294).
@@ -33,7 +34,17 @@ import { SESSION_TABS } from "@/lib/live/tabs";
 //      together and are folded into one check (`SETTLE_MS`). Only the screen in front is rendered;
 //      the others are only marked, and refresh when they are opened.
 //   5. The writer's own echo: the broadcast carries the browser's tag (`sz_origin`); the visible tab
-//      of the browser that saved skips it, because its own save already refreshed it.
+//      of the browser that saved does not render again for it.
+//
+// TWO MORE, FOUND BY RELEASE ON 2026-12-27, AND NEITHER MAY DEPEND ON THE CHANNEL:
+//   6. A save on THIS device. Many actions only `router.refresh()` the screen in front, and the
+//      echo can come after the owner has already opened another tab. So the device does not wait for
+//      the echo: after any server action that did not revalidate and is not a known read
+//      (lib/live/read-actions.ts), it calls `forgetKeptScreens`, which empties the kept copies. The
+//      next visit to each tab fetches it again, as before this change.
+//   7. A blind device: no token (294 not run, or the layout's read failed), or `change_marker`
+//      failing (no access to supabase.co). It cannot know what changed, so every arrival at a screen
+//      brings it up to date, until a check succeeds again.
 //
 // WHY A SECRET CHANNEL AND NOT A SIGNED-IN ONE: the browser has no Supabase session since the owner's
 // decision of 2026-12-08 (lib/supabase/cookie-options.ts). The token comes from the server, only to
@@ -44,6 +55,8 @@ import { SESSION_TABS } from "@/lib/live/tabs";
 // transaction and so its own broadcast, a few hundred ms apart. One second of quiet folds them
 // into one check and one render.
 const SETTLE_MS = 1000;
+// Several actions in a row (a sale's, an abono and its receipt) forget the kept screens once.
+const FORGET_SETTLE_MS = 300;
 const CHECK_EVERY_MS = 60_000;
 // A desktop tab left in the background holds a Realtime connection, and the plan counts connections
 // (Pro: 500 at once). After this long hidden it lets go, and listens again on return.
@@ -66,7 +79,25 @@ function ensureOrigin(): string {
   return fresh;
 }
 
-export function LiveSync({ token, marker }: { token: string | null; marker: number | null }) {
+// The id of the action a request runs, from the header Next sends (`next-action`), whatever shape
+// the headers come in.
+function actionIdOf(headers: HeadersInit | undefined): string | null {
+  if (!headers) return null;
+  if (headers instanceof Headers) return headers.get("next-action");
+  if (Array.isArray(headers)) return headers.find(([k]) => k.toLowerCase() === "next-action")?.[1] ?? null;
+  const key = Object.keys(headers).find((k) => k.toLowerCase() === "next-action");
+  return key ? (headers as Record<string, string>)[key] : null;
+}
+
+export function LiveSync({
+  token,
+  marker,
+  readActions,
+}: {
+  token: string | null;
+  marker: number | null;
+  readActions: string[];
+}) {
   const router = useRouter();
   const pathname = usePathname();
 
@@ -75,21 +106,95 @@ export function LiveSync({ token, marker }: { token: string | null; marker: numb
   const seen = useRef(new Map<string, number>());
   const lastId = useRef<number | null>(null);
   const pathRef = useRef(pathname);
+  // Case 7: true while this device cannot tell what changed.
+  const blind = useRef(!token);
+  // Case 6 inside a flow: forgetting there would refresh the open sale (case 3), so it waits for the
+  // owner to leave the flow.
+  const forgetLater = useRef(false);
 
-  // The server render carries the newest change it already includes: nothing up to there needs a
-  // refresh. Without it, a change saved between the render and the first check would be missed.
+  // The server render carries the newest change it already includes. The first one sets where the
+  // device starts. A LATER, NEWER one is itself news: the screen it came with is up to date, but the
+  // other kept screens are not. Taking it silently, as this did until 2026-12-27, swallowed the
+  // change before the check could see it, and a kept Clientes stayed with the old balance.
   useEffect(() => {
-    if (marker !== null && (lastId.current === null || marker > lastId.current)) lastId.current = marker;
+    if (marker === null) return;
+    if (lastId.current === null) {
+      lastId.current = marker;
+      return;
+    }
+    if (marker > lastId.current) {
+      lastId.current = marker;
+      version.current += 1;
+      seen.current.set(pathRef.current, version.current);
+      window.dispatchEvent(new Event("sevenz:data-changed"));
+    }
   }, [marker]);
 
   // ARRIVING AT A SCREEN that changed since it was last shown: show the kept copy at once, and
   // bring it up to date behind it.
   useEffect(() => {
     pathRef.current = pathname;
+    if (forgetLater.current && !inFlow(pathname)) {
+      forgetLater.current = false;
+      forgetKeptScreens().catch(() => {
+        blind.current = true;
+      });
+    }
     const known = seen.current.get(pathname) ?? (PREFETCHED.has(pathname) ? 0 : version.current);
-    if (known < version.current) router.refresh();
+    // A flow is never refreshed by this component (case 3); the sale reloads its own products.
+    if (known < version.current || (blind.current && !inFlow(pathname))) router.refresh();
     seen.current.set(pathname, version.current);
   }, [pathname, router]);
+
+  useEffect(() => {
+    blind.current = !token;
+  }, [token]);
+
+  // Held in a ref: the layout hands a new array on every render, and an effect keyed on it would
+  // tear the watcher down, and its pending «forget», on each router.refresh().
+  const reads = useRef(new Set(readActions));
+  useEffect(() => {
+    reads.current = new Set(readActions);
+  }, [readActions]);
+
+  // CASE 6: watch this device's own server actions. Next sends them through the global `fetch`
+  // (next/dist/client/components/segment-cache/fetch.js calls it at call time), so a wrapper sees
+  // each one with its id and the response that says whether it revalidated.
+  useEffect(() => {
+    const original = window.fetch;
+    let timer: number | undefined;
+    const wrapped: typeof window.fetch = async (input, init) => {
+      const res = await original(input, init);
+      try {
+        const id = actionIdOf(init?.headers);
+        if (id && !reads.current.has(id)) {
+          // 0 = the action revalidated nothing; then Next keeps every cached screen as it was.
+          const revalidated = Number(JSON.parse(res.headers.get("x-action-revalidated") ?? "0")) > 0;
+          if (!revalidated) {
+            window.clearTimeout(timer);
+            timer = window.setTimeout(() => {
+              if (inFlow(pathRef.current)) {
+                forgetLater.current = true;
+                return;
+              }
+              forgetKeptScreens().catch(() => {
+                // No network now: the arrival rule (case 7) and the 30-minute ceiling remain.
+                blind.current = true;
+              });
+            }, FORGET_SETTLE_MS);
+          }
+        }
+      } catch {
+        // Never let this observer break the action it watches.
+      }
+      return res;
+    };
+    window.fetch = wrapped;
+    return () => {
+      window.clearTimeout(timer);
+      if (window.fetch === wrapped) window.fetch = original;
+    };
+  }, []);
 
   useEffect(() => {
     if (!token) return;
@@ -127,7 +232,12 @@ export function LiveSync({ token, marker }: { token: string | null; marker: numb
       try {
         client ??= createSessionlessBrowserClient();
         const { data, error } = await client.rpc("change_marker", { p_token: token });
-        if (error || disposed) return;
+        if (disposed) return;
+        if (error) {
+          blind.current = true;
+          return;
+        }
+        blind.current = false;
         if (data === null) {
           // The token names no business any more (rotated when an employee left). The layout
           // hands out the current one.
@@ -163,15 +273,10 @@ export function LiveSync({ token, marker }: { token: string | null; marker: numb
           const id = Number((payload as { id?: unknown })?.id);
           const own = (payload as { o?: unknown })?.o === myOrigin;
           if (own && document.visibilityState === "visible" && Number.isFinite(id)) {
-            // This tab saved it, and its own save already brought the screen in front up to date.
-            // The OTHER screens it kept are still marked: not every save calls `revalidatePath`
-            // (many only `router.refresh()`, which clears the current screen alone), and a kept
-            // Inicio would otherwise show the total from before the sale for up to 30 minutes.
-            if (lastId.current === null || id > lastId.current) {
-              lastId.current = id;
-              version.current += 1;
-              seen.current.set(pathRef.current, version.current);
-            }
+            // This tab saved it: the save itself refreshed the screen in front, and case 6 already
+            // made the device forget its other kept screens. Nothing to render. The echo must not mark
+            // the screen in front as seen: by the time it arrives the owner may be on another tab.
+            if (lastId.current === null || id > lastId.current) lastId.current = id;
             return;
           }
           scheduleCheck();
@@ -202,6 +307,9 @@ export function LiveSync({ token, marker }: { token: string | null; marker: numb
     const onOnline = () => void check();
 
     listen();
+    // One check at once, without waiting for the socket: a device whose socket never connects and
+    // whose `change_marker` fails learns it is blind (case 7) now, not a minute later.
+    void check();
     const every = window.setInterval(() => {
       if (document.visibilityState === "visible") void check();
     }, CHECK_EVERY_MS);

@@ -1226,9 +1226,15 @@ consumo crece con los negocios, no con el código.
 «sin novedad»: si el dueño todavía no las ha dado, la fila dice «pendiente del dueño» y se le
 vuelve a pedir en el informe final.
 
-**Y si el diff toca la `294` o `live-sync.tsx`**: `npm run qa:datos-en-sesion -- --sin-socket`
-es parada dura. Es la suite que ve que un guardado de otro aparato llega a la pantalla abierta, y
-que dentro de una venta no se refresca nada más que los productos.
+**Y si el diff toca la `294`, `live-sync.tsx`, `sale-catalog-prefetch.tsx`, `lib/live/` o `staleTimes`**:
+`npm run qa:datos-en-sesion -- --sin-socket` es parada dura. Es la suite que ve que un guardado de
+otro aparato llega a la pantalla abierta, que dentro de una venta no se refresca nada más que los
+productos, que el enlace del cliente y el catálogo no enseñan cifras viejas al volver, que un
+guardado en el propio aparato no deja pestañas viejas, que un aparato sin canal se pone al día, y
+(con la `296`, solo dev) que una venta se guarda aunque la marca falle.
+
+**Y si el diff trae una acción de servidor que solo lee y se dispara sola**: tiene que estar en
+`lib/live/read-actions.ts`, o cada vez que corra vaciará las pestañas guardadas.
 
 ## 5. Security checklist
 

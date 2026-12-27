@@ -37,6 +37,7 @@ import { UnreadReportProvider } from "@/components/dashboard/unread-report-conte
 import { SaleCatalogPrefetch } from "@/components/dashboard/sale-catalog-prefetch";
 import { LiveSync } from "@/components/dashboard/live-sync";
 import { getChangeChannel } from "@/lib/live/channel-server";
+import { readActionIds } from "@/lib/live/read-actions";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   if (!isSupabaseConfigured()) {
@@ -95,7 +96,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <MixpanelIdentify ownerId={user.id} email={user.email ?? ""} plan={owner?.plan ?? "free"} />
       <SaleCatalogPrefetch ownerId={user.id} enabled tabs />
       {/* What another device saves shows here within a second or two (migration 294). */}
-      <LiveSync token={changeChannel.token} marker={changeChannel.marker} />
+      <LiveSync token={changeChannel.token} marker={changeChannel.marker} readActions={readActionIds()} />
       {/* MS-5: the till sound when a new-order push arrives with the app on screen. */}
       <PushCashSound />
       <TourProvider active={!owner?.onboarding_completed_at}>

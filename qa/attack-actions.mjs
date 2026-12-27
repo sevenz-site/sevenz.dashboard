@@ -533,7 +533,10 @@ try {
         // CT-186 (v0.18.0): the layaway notices' setting of the caller's own business.
         ["apartados/actions.ts#leerAvisosDeApartado"],
         // 2026-12-19: the caller's own catalogue, for «Crear desde foto (AI)».
-        ["productos/crear-con-ai/actions.ts#catalogueForReadings"]].map(([k]) => ({
+        ["productos/crear-con-ai/actions.ts#catalogueForReadings"],
+        // 2026-12-27: LiveSync's «forget the kept screens». No argument, no write, only a
+        // revalidation of the caller's own cache behind the session check.
+        ["live/actions.ts#forgetKeptScreens"]].map(([k]) => ({
       clave: P(k), fase: 2, ataques: [["un anónimo la llama", null, () => []]], control: [A.cookie, () => []],
     })),
     { clave: P("actions.ts#recordImportNotification"), fase: 2, ataques: [["un anónimo la llama", null, () => [{ fileName: "zz", status: "done", movementsCount: 1 }]]], control: [A.cookie, () => [{ fileName: "zz", status: "done", movementsCount: 1 }]] },

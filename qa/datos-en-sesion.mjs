@@ -53,6 +53,7 @@ const anon = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.NEXT_PUBLIC_SUPABASE
 const rows = [];
 function check(name, pass, detail = "") {
   rows.push(!!pass);
+  if (!pass && globalThis.__dump) globalThis.__dump();
   console.log(`${pass ? "PASS" : "FAIL"}  ${name}${detail ? `  — ${detail}` : ""}`);
 }
 const must = ({ data, error }, what) => {
@@ -150,7 +151,7 @@ function onRequest(p) {
   }
   if (url.pathname === "/api/reportes/asistente") log.push({ kind: "nota", at });
   if (url.pathname.endsWith("/rpc/change_marker")) log.push({ kind: "marca", at });
-  if (h["next-action"]) log.push({ kind: "accion", path: url.pathname, at });
+  if (h["next-action"]) log.push({ kind: "accion", path: url.pathname, id: h["next-action"], at });
 }
 const since = (t0, kind, extra = () => true) => log.filter((e) => e.at >= t0 && e.kind === kind && extra(e));
 const refreshesOf = (t0, path) => since(t0, "rsc", (e) => !e.prefetch && e.path === path);
@@ -225,6 +226,8 @@ try {
   const cookies = value.length <= 3180 ? [[name, value]] : Array.from({ length: Math.ceil(value.length / 3180) }, (_, i) => [`${name}.${i}`, value.slice(i * 3180, (i + 1) * 3180)]);
 
   await openBrowser();
+  // On a failure: the last requests the page made, to tell a refresh that never left from one that came back stale.
+  globalThis.__dump = () => console.log("   RSC", JSON.stringify(log.slice(-14).map((e) => [e.at % 100000, e.kind, e.path, e.prefetch ? "pf" : ""])));
   for (const [n, v] of cookies) await send("Network.setCookie", { name: n, value: v, url: BASE });
   await send("Page.addScriptToEvaluateOnNewDocument", { source: "document.addEventListener('DOMContentLoaded',()=>{const s=document.createElement('style');s.textContent='nextjs-portal{display:none!important}';document.head.appendChild(s)})" });
 
@@ -239,6 +242,11 @@ try {
     const bogus = await anon.rpc("change_marker", { p_token: "zz-no-existe-" + tag });
     check("DEV · un nombre de canal inventado no devuelve nada", !bogus.error && bogus.data === null, bogus.error?.message ?? String(bogus.data));
   }
+
+  // The client's links: one balance link and the catalogue.
+  const shareTok = must(await admin.from("share_links").insert({ client_id: clients[1].id }).select("token").single(), "enlace de saldo").token;
+  const catTok = must(await admin.from("catalog_share_links").insert({ owner_id: u.id }).select("token").single(), "enlace de catálogo").token;
+  const bodyHas = (text) => `document.body.innerText.includes(${JSON.stringify(text)})`;
 
   for (const width of WIDTHS) {
     const phone = width < 768;
@@ -275,6 +283,55 @@ try {
     await open("/reportes");
     await until("la nota tras recargar", mainHas(NOTE));
     check(`${width}px · Reportes · tras recargar la app: sigue saliendo del teléfono`, since(t0, "nota").length === 0, `${since(t0, "nota").length} petición(es)`);
+
+    // ── 2b. The client's pages are fetched on every visit, as before (staleTimes.dynamic = 0) ──
+    // Release, 2026-12-27: with dynamic at 1800, María went back from a transaction to her balance
+    // and still read the figure from before her abono. These pages have no LiveSync.
+    {
+      await open(`/s/${shareTok}`);
+      const hrefT = await evaluate(`[...document.querySelectorAll('a[href^="/s/${shareTok}/t/"]')].map((a) => a.getAttribute("href"))[0] ?? null`);
+      let ok = false, detail = "la pantalla del saldo no enseña ninguna transacción";
+      if (hrefT) {
+        await evaluate(`document.querySelector('a[href="${hrefT}"]').click()`);
+        await until("la transacción del cliente", `location.pathname === ${JSON.stringify(hrefT.split("?")[0])} && !!document.querySelector('a[aria-label="Volver a mi saldo"]')`);
+        await sleep(3000);
+        must(await admin.from("movements").insert({ client_id: clients[1].id, created_by: u.id, type: "payment", amount: width < 768 ? 1.37 : 2.41, currency: "USD", source: "manual" }), "abono del cliente");
+        await admin.rpc("recalc_client_running_balance", { p_client_id: clients[1].id });
+        const want = Number(must(await admin.from("client_summary").select("balance_usd").eq("client_id", clients[1].id).single(), "saldo").balance_usd).toFixed(2).replace(".", ",");
+        await evaluate("window.__sinRecarga = 1");
+        const t = Date.now();
+        await evaluate(`document.querySelector('a[aria-label="Volver a mi saldo"]').click()`);
+        try { await until("el saldo nuevo", `location.pathname === "/s/${shareTok}" && ${bodyHas(want)}`, 8000); ok = true; } catch { ok = false; }
+        const kept = await evaluate("window.__sinRecarga === 1");
+        ok = ok && kept;
+        detail = ok ? `${Date.now() - t} ms, ${want}, sin recargar` : `no enseñó ${want} en 8 s${kept ? "" : " (o recargó la página)"}`;
+      }
+      check(`${width}px · Enlace del cliente · al volver de una transacción, el saldo nuevo`, ok, detail);
+    }
+    {
+      await open(`/c/${catTok}`);
+      const hrefP = await evaluate(`[...document.querySelectorAll('a[href^="/c/${catTok}/"]')].map((a) => a.getAttribute("href")).find((h) => /^\\/c\\/[^/]+\\/[0-9a-f-]{36}$/.test(h)) ?? null`);
+      let ok = false, detail = "el catálogo no enseña ningún producto";
+      if (hrefP) {
+        await evaluate(`document.querySelector('a[href="${hrefP}"]').click()`);
+        await until("la ficha del producto", `location.pathname === ${JSON.stringify(hrefP)}`);
+        await sleep(3000);
+        const nombre = `ZZ A cambiado ${width} ${tag}`;
+        const pid = hrefP.split("/")[3];
+        const antes = must(await admin.from("products").select("name").eq("id", pid).single(), "nombre del producto").name;
+        must(await admin.from("products").update({ name: nombre }).eq("id", pid), "renombrar producto");
+        await evaluate("window.__sinRecarga = 1");
+        const t = Date.now();
+        await evaluate(`[...document.querySelectorAll("a")].find((a) => new URL(a.href).pathname === "/c/${catTok}").click()`);
+        try { await until("el nombre nuevo", `location.pathname === "/c/${catTok}" && ${bodyHas(nombre)}`, 8000); ok = true; } catch { ok = false; }
+        const kept = await evaluate("window.__sinRecarga === 1");
+        ok = ok && kept;
+        detail = ok ? `${Date.now() - t} ms, sin recargar` : `seguía el nombre viejo a los 8 s${kept ? "" : " (o recargó la página)"}`;
+        // Later checks look products up by their seeded name.
+        must(await admin.from("products").update({ name: antes }).eq("id", pid), "devolver el nombre");
+      }
+      check(`${width}px · Catálogo del cliente · al volver de un producto, el cambio se ve`, ok, detail);
+    }
 
     if (!live) continue;
     const { data: ch } = await admin.from("change_channels").select("token").eq("owner_id", u.id).maybeSingle();
@@ -317,9 +374,11 @@ try {
     // 3d. Inside the sale: the screen is not refreshed, the products are.
     const tEntra = Date.now();
     await go("/ventas/nueva");
-    // Entering a sale that is behind refreshes it once, on arrival (measured 1,8–2,2 s at 300 ms
-    // latency): let that settle, the check is about a change arriving while the owner sells.
-    await sleep(4500);
+    // Entering a sale that is behind refreshes it once, on arrival. That refresh waits in Next's
+    // queue behind the catalogue read (measured 1,8 to 6,5 s at 300 ms latency): let it go out and
+    // settle, the check is about a change arriving while the owner sells.
+    for (let i = 0; i < 40 && !refreshesOf(tEntra, "/ventas/nueva").length; i++) await sleep(250);
+    await sleep(4000);
     t0 = Date.now();
     must(await admin.from("products").update({ price_retail: 9.99 }).eq("owner_id", u.id).eq("name", "ZZ producto 01"), "precio");
     await sleep(5000);
@@ -335,12 +394,57 @@ try {
     await sleep(1500);
     must(await admin.from("movements").insert({ client_id: victima.id, created_by: u.id, type: "charge", amount: 777, currency: "USD", source: "manual" }), "fiado 777");
     await admin.rpc("recalc_client_running_balance", { p_client_id: victima.id });
+    // Read, not computed: earlier checks (2b) may have paid part of this client.
+    const esperado = Number(must(await admin.from("client_summary").select("balance_usd").eq("client_id", victima.id).single(), "saldo").balance_usd).toFixed(2).replace(".", ",");
     await sleep(3000);
     t0 = Date.now();
     await go("/clients");
     ok = true;
-    try { await until("el saldo nuevo en Clientes", mainHas(String(832 + victima.i)), 8000); } catch { ok = false; }
+    try { await until("el saldo nuevo en Clientes", mainHas(esperado), 8000); } catch { ok = false; }
     check(`${width}px · Clientes · una pestaña guardada se pone al día al abrirla`, ok, ok ? `${Date.now() - t0} ms; ${refreshesOf(t0, "/clients").length} refresco(s)` : "seguía el saldo viejo a los 8 s");
+
+    // 3g. A SAVE ON THIS DEVICE that revalidates nothing, sent the way Next sends it, through the
+    // page's fetch: LiveSync must answer with `forgetKeptScreens`, and the kept Clientes must be
+    // fetched again on the next visit. getOrCreateShareLink stands in for the money writes that do
+    // the same (abonarApartado, cancelarApartado): it is harmless to repeat. Release's case 2.
+    {
+      const cookie = await cookieDeDueno(env, u.id);
+      const destino = `/clients/${clients[3].id}`;
+      const accion = await idDeLaAccion(BASE, destino, "getOrCreateShareLink", cookie);
+      await go("/dashboard");
+      await sleep(1500);
+      const t = Date.now();
+      await evaluate(`fetch(${JSON.stringify(destino)}, { method: "POST", headers: { "Next-Action": "${accion}", Accept: "text/x-component", "Content-Type": "text/plain;charset=UTF-8" }, body: JSON.stringify(["${clients[3].id}"]) }).then((r) => r.status)`);
+      await sleep(3000);
+      const olvido = since(t, "accion", (e) => e.id !== accion);
+      const tv = Date.now();
+      await go("/clients");
+      const fresca = refreshesOf(tv, "/clients").length;
+      check(`${width}px · tras guardar en este aparato, la app olvida las pestañas guardadas`, !!accion && olvido.length >= 1 && fresca >= 1,
+        !accion ? "acción no encontrada" : `${olvido.length} acción(es) de olvido; Clientes pedida de nuevo: ${fresca}`);
+    }
+
+    // 3h. A BLIND DEVICE: no socket and no change_marker (no access to supabase.co). It cannot know
+    // what changed, so every arrival brings the screen up to date. Release's case 2b, 2026-12-27.
+    {
+      const { identifier } = await send("Page.addScriptToEvaluateOnNewDocument", { source: "window.WebSocket = class { constructor() { this.readyState = 0; } send() {} close() {} addEventListener() {} removeEventListener() {} }" });
+      await send("Network.setBlockedURLs", { urls: ["*change_marker*"] });
+      await open("/clients");
+      await sleep(2500);
+      const ciego = await visibleClient(clients);
+      await go("/dashboard");
+      await sleep(1500);
+      const nombre = `ZZ A ciego ${width} ${tag}`;
+      must(await admin.from("clients").update({ name: nombre }).eq("id", ciego.id), "renombrar ciego");
+      const t = Date.now();
+      await go("/clients");
+      let ok = true;
+      try { await until("el nombre nuevo sin canal", mainHas(nombre), 8000); } catch { ok = false; }
+      check(`${width}px · sin canal ni comprobación, cada pestaña se pone al día al abrirla`, ok, ok ? `${Date.now() - t} ms` : "seguía el nombre viejo a los 8 s");
+      await send("Network.setBlockedURLs", { urls: [] });
+      await send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+      await open("/dashboard");
+    }
   }
 
   // 4. A REAL SAVE through a server action carries the browser's tag into the broadcast: the
@@ -361,6 +465,39 @@ try {
     await otherDevice.removeChannel(escucha);
     check("DEV · un guardado real de la app lleva la marca de su navegador en el aviso", !!r && r.error === null && oido.length > 0 && oido.every((p) => p.o === ORIGEN),
       `acción ${accion ? "encontrada" : "NO encontrada"}, ${oido.length} aviso(s), marcas: ${[...new Set(oido.map((p) => p.o))].join(", ") || "—"}`);
+  }
+
+  // 5. THE MARK FAILS, AND THE SAVE DOES NOT. Release, 2026-12-27: the promise of 294 is that its
+  // trigger never breaks a save, on 38 tables with the money among them, and it had only been read.
+  // Migration 296 (dev only) makes every mark of a business named «ZZ QA FALLO MARCA» fail inside
+  // mark_change(); here the fiado, the abono, the sale with its line and payment and a product are
+  // saved for it, and each must exist while no mark does.
+  if (live) {
+    const roto = must(await admin.auth.admin.createUser({ email: `zz-marca-${tag}@example.com`, email_confirm: true, user_metadata: { business_name: "ZZ QA FALLO MARCA", first_name: "Rosa", last_name: "QA", country: "VE", whatsapp: "584140000004" } }), "dueño del fallo").user;
+    owners.push(roto.id);
+    const errores = [];
+    const guarda = async (what, q) => { const { data, error } = await q; if (error) errores.push(`${what}: ${error.message}`); return data; };
+    const cli = await guarda("cliente", admin.from("clients").insert({ owner_id: roto.id, name: "ZZ Cliente marca", document_id: "39000000", document_type: "V" }).select("id").single());
+    let guardado = 0;
+    if (cli) {
+      if (await guarda("fiado", admin.from("movements").insert({ client_id: cli.id, created_by: roto.id, type: "charge", amount: 40, currency: "USD", source: "manual" }).select("id").single())) guardado++;
+      if (await guarda("abono", admin.from("movements").insert({ client_id: cli.id, created_by: roto.id, type: "payment", amount: 15, currency: "USD", source: "manual" }).select("id").single())) guardado++;
+      const venta = await guarda("venta", admin.from("sales").insert({ owner_id: roto.id, client_id: cli.id }).select("id").single());
+      if (venta) {
+        guardado++;
+        if (await guarda("línea", admin.from("sale_lines").insert({ sale_id: venta.id, name: "ZZ línea", quantity: 1, unit_price: 10, currency: "USD" }).select("id").single())) guardado++;
+        if (await guarda("pago", admin.from("sale_payments").insert({ sale_id: venta.id, amount: 10, currency: "USD" }).select("id").single())) guardado++;
+      }
+    }
+    if (await guarda("producto", admin.from("products").insert({ owner_id: roto.id, name: "ZZ producto marca", base_currency: "USD", base_currency_retail: "USD", price_retail: 3, cost: 1, cost_currency: "USD" }).select("id").single())) guardado++;
+    const { count: marcas } = await admin.from("change_log").select("id", { count: "exact", head: true }).eq("owner_id", roto.id);
+    check("DEV · la migración 296 está corrida (la marca de ese negocio falla de verdad)", (marcas ?? 0) === 0, `${marcas ?? "?"} marca(s) guardadas: ${marcas ? "corre la 296 en DEV" : "ninguna"}`);
+    check("DEV · con la marca fallando, el cliente, el fiado, el abono, la venta, su línea, su pago y el producto se guardan", !errores.length && guardado === 6 && !!cli,
+      errores.length ? errores.join(" · ") : `${guardado + (cli ? 1 : 0)} de 7 guardados`);
+    if (cli) {
+      const { data: sum } = await admin.from("client_summary").select("balance_usd").eq("client_id", cli.id).maybeSingle();
+      check("DEV · y el saldo de ese cliente es el correcto", Number(sum?.balance_usd) === 25, `$${sum?.balance_usd}`);
+    }
   }
 
   // 3f. The socket blocked, as iOS leaves it in the background: the minute check finds the change.
@@ -387,10 +524,18 @@ try {
   for (const id of owners) {
     const cids = (must(await admin.from("clients").select("id").eq("owner_id", id), "clients") ?? []).map((c) => c.id);
     if (cids.length) await admin.from("movements").delete().in("client_id", cids);
+    const sids = (must(await admin.from("sales").select("id").eq("owner_id", id), "sales") ?? []).map((v) => v.id);
+    if (sids.length) {
+      await admin.from("sale_payments").delete().in("sale_id", sids);
+      await admin.from("sale_lines").delete().in("sale_id", sids);
+      await admin.from("sales").delete().in("id", sids);
+    }
     await admin.from("products").delete().eq("owner_id", id);
     await admin.from("clients").delete().eq("owner_id", id);
     await admin.from("change_channels").delete().eq("owner_id", id);
     await admin.from("change_log").delete().eq("owner_id", id);
+    await admin.from("catalog_share_links").delete().eq("owner_id", id);
+    await admin.from("client_hides").delete().eq("owner_id", id);
     const { error } = await admin.auth.admin.deleteUser(id);
     const { count } = await admin.from("owners").select("id", { count: "exact", head: true }).eq("id", id);
     check("limpieza: el negocio de prueba ya no existe", !error && (count ?? 0) === 0, error?.message);

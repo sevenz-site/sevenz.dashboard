@@ -321,12 +321,23 @@ try {
       await sleep(300);
       must(await admin.from("products").update({ price_retail: 2.5 }).eq("id", flour), "sube la harina");
       must(await admin.from("products").update({ trashed_at: new Date().toISOString() }).eq("id", rice), "arroz a la papelera");
-      // The phone asks again on returning to the app, at most once a minute.
-      await sleep(61000);
-      await evaluate("document.dispatchEvent(new Event('visibilitychange')), true");
-      const toast = await until("el aviso del precio", `[...document.querySelectorAll('[data-sonner-toast]')].map((t) => t.innerText).join(' | ').match(/El precio de ZZ Harina PAN cambió a [^|]*/)?.[0]`, 20000).catch((e) => (console.log(e.message), null));
-      check(`${width}px · un precio cambiado en otro aparato se avisa`, !!toast && /2,50/.test(toast), toast ?? "sin aviso");
-      const gone = await evaluate(`[...document.querySelectorAll('[data-sonner-toast]')].map((t) => t.innerText).join(' | ')`);
+      // Two ways the phone learns of it: the change channel of migration 294, within seconds; or,
+      // without it, on returning to the app, at most once a minute. The warnings last 8 s, so they
+      // are watched from the moment of the change, not looked for after the minute (which is how this
+      // read «sin aviso» on 2026-12-27, the day 294 reached DEV and the warning came in 3 s).
+      const tCambio = Date.now();
+      let toast = null, gone = "", nudged = false;
+      while (Date.now() - tCambio < 85000 && !(toast && gone)) {
+        const all = await evaluate(`[...document.querySelectorAll('[data-sonner-toast]')].map((t) => t.innerText).join(' | ')`);
+        toast ??= all.match(/El precio de ZZ Harina PAN cambió a [^|]*/)?.[0] ?? null;
+        if (/ZZ Arroz Mary ya no está en tu catálogo/.test(all)) gone = all;
+        if (!nudged && Date.now() - tCambio > 61000) {
+          nudged = true;
+          await evaluate("document.dispatchEvent(new Event('visibilitychange')), true");
+        }
+        await sleep(250);
+      }
+      check(`${width}px · un precio cambiado en otro aparato se avisa`, !!toast && /2,50/.test(toast), toast ? `${toast} (a los ${Math.round((Date.now() - tCambio) / 1000)} s)` : "sin aviso");
       check(`${width}px · un producto que salió del catálogo se avisa`, /ZZ Arroz Mary ya no está en tu catálogo/.test(gone), gone.slice(0, 200));
       const cart = await evaluate("document.querySelector('main')?.innerText ?? ''");
       check(`${width}px · la línea del carrito ya enseña el precio nuevo`, /2,50/.test(cart), (cart.match(/ZZ Harina PAN[\s\S]{0,80}/) ?? [""])[0].replace(/\s+/g, " "));
