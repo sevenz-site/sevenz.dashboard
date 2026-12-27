@@ -5,6 +5,7 @@ import Link from "next/link";
 import { CodigoDeTransaccion } from "@/components/dashboard/codigo-de-transaccion";
 import { DatosDelComprador } from "@/components/dashboard/datos-del-comprador";
 import { backOf, transactionOriginFrom } from "@/lib/transaction-origin";
+import type { SegmentoDeVenta } from "@/lib/product-origin";
 import { formatDocumentId } from "@/lib/format";
 import { telefonoLegible } from "@/lib/phone";
 import { MetodoDePagoFila, metodoUnico } from "@/components/dashboard/metodo-de-pago-fila";
@@ -109,7 +110,8 @@ export default async function VentaDeContadoPage({
     whatsapp: string | null;
   } | null;
   if (!venta || !cliente || venta.owner_id !== ctx.ownerId) notFound();
-  const volverA = backOf(transactionOriginFrom((await searchParams).volver), cliente);
+  const origen = transactionOriginFrom((await searchParams).volver);
+  const volverA = backOf(origen, cliente);
 
   const [lineas, { data: pagosCrudos }, ajuste] = await Promise.all([
     // `conCosto` PORQUE ESTA ES LA CARA DEL DUEÑO. Ver `lineasDe`.
@@ -386,6 +388,13 @@ export default async function VentaDeContadoPage({
               devolucion={contextoDeDevolucion}
               numeros={numerosDeLinea}
               fichas={ganancia.fichas}
+              // De dónde se entra a la ficha de un producto, para que su flecha
+              // devuelva aquí (encargo del dueño del 2026-12-27). El origen de
+              // ESTA pantalla viaja pegado, así que al volver su propia flecha
+              // sigue sabiendo que se entró desde Reportes o desde Inicio.
+              // El `as` lo respalda la guarda de arriba: un segmento que no esté
+              // en `DEL_SEGMENTO` ya salió por `notFound()`.
+              desde={{ kind: "venta", saleId, segmento: segmento as SegmentoDeVenta, tx: origen }}
             />
             </MoneyDecimalsProvider>
           ) : null}

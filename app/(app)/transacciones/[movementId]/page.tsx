@@ -747,6 +747,11 @@ export default async function TransaccionPage({
       <DetalleDeTransaccion usdEur={usdEur}
         // Cada tarjeta de «Abonos relacionados» abre la ficha de ese abono.
         hrefDeUnAbono={(id) => withOrigin(`/transacciones/${id}`, origen)}
+        // De dónde se entra a la ficha de un producto, para que su flecha
+        // devuelva aquí (encargo del dueño del 2026-12-27). Lleva `origen`
+        // pegado: al volver, la flecha de ESTA pantalla sigue sabiendo que se
+        // entró desde Reportes o desde Inicio.
+        desdeLaTransaccion={{ kind: "transaccion", movementId, tx: origen }}
         type={m.type}
         amount={Number(m.amount)}
         currency={m.currency}
