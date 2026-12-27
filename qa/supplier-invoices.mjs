@@ -49,6 +49,11 @@ check("2f. las instrucciones a la AI piden los datos nuevos", ["cajero", "compra
 const guardada = { ...f, photo_paths: ["b/facturas/1.jpg"], corrected_fields: [] };
 const reverso = leer({ tipo: "factura", comprobante: { numero: "123" }, proveedor: { nombre: "Distribuidora Andina" }, compra: { garantia: "6 meses" }, productos: [{ nombre: "Cable", texto_crudo: "CABLE", cantidad: 2, costo_unitario: 11, costo_total: 22 }] });
 check("3a. la segunda hoja no pisa lo guardado", !("warranty" in mergeInvoice(guardada, reverso, "b/facturas/2.jpg")));
+const linea = (name, raw, total, quantity = 1) => ({ name, raw, quantity, unit_cost: null, total });
+const dosVeces = { ...guardada, lines: [linea("Mortadela Alibal 20x500gr", "1,00 MORTADELA ALIBAL 20X500GR ( BULTO )", 28491.77), linea("Harina Juana", "HARINA", 95029.5, 6)] };
+const releida = { ...reverso, lines: [linea("MORTADELA ALIBAL 20X500", "1,00 MORTADELA ALIBAL 20X500GR Total ( BULTO ) 28.491,77", 28491.77), linea("Jabón azul", "JABON", 95029.5, 6)] };
+check("3b0. releída en otra foto, la misma línea escrita distinto no se duplica, y la nueva sí entra", mergeInvoice(dosVeces, releida, "b/facturas/9.jpg").lines?.length === 3, JSON.stringify(mergeInvoice(dosVeces, releida, "b/facturas/9.jpg").lines?.map((l) => l.name)));
+check("3b1. la misma foto otra vez no añade ninguna línea", mergeInvoice({ ...dosVeces, photo_paths: ["b/facturas/9.jpg"] }, releida, "b/facturas/9.jpg").lines === undefined);
 check("3b. y sí añade su foto y sus productos", (() => { const m = mergeInvoice(guardada, reverso, "b/facturas/2.jpg"); return m.photo_paths.length === 2 && m.lines.length === 2; })());
 check("3c. rellena lo que faltaba", mergeInvoice({ ...guardada, warranty: null }, reverso, null).warranty === "6 meses");
 check("3d. un campo que el dueño vació no se rellena", !("warranty" in mergeInvoice({ ...guardada, warranty: null, corrected_fields: ["warranty"] }, reverso, null)));

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useId, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Camera, ChevronRight, CircleAlert, Loader2, Pencil, RotateCw, Sparkles, TriangleAlert, Upload, X } from "lucide-react";
@@ -25,7 +25,11 @@ import { CREATE_WITH_AI_LABEL, editFromAiHref } from "@/lib/products/routes";
 import { formatBs, formatDisplayCurrency, formatPlainAmount } from "@/lib/exchange-rate/format";
 import { formatCalendarDate, formatCurrency } from "@/lib/format";
 import { currentMatch, type AiReading, type CatalogProduct, type ReadCurrency, type ReadLine } from "@/lib/products/ai-reading";
-import { widenDecimals, type UsdEurDecimals } from "@/lib/money/decimals";
+import { packOptions, plural, rateLooksOff, registrationOf, type CostCurrencyOption, type PackChoice, type Registration } from "@/lib/products/pack";
+import { costToKeep, currencyQuestion } from "@/lib/products/pack-cost";
+import { PILL, PackQuestion } from "@/components/ai-products/pack-question";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { roundMoney, widenDecimals, type UsdEurDecimals } from "@/lib/money/decimals";
 import { useUsdEurDecimals } from "@/components/money-decimals";
 import { cn } from "@/lib/utils";
 
@@ -66,6 +70,7 @@ const KIND_LABEL: Record<AiReading["tipo"], string> = {
 const STEPS = [
   "Toma o elige la foto de una factura, nota de entrega o ticket, o la foto del producto con su etiqueta.",
   "La IA lee los productos, las cantidades y los costos que se ven. Lo que no se lee queda vacío.",
+  "Si algo vino en bulto, dinos si lo registras por bulto o por unidad.",
   "Abre cada producto para terminar de crearlo, o súmalo al inventario si ya lo tienes.",
 ];
 
@@ -75,7 +80,8 @@ const STEPS = [
 // THE THIRD DECIMAL IS KEPT WHERE THE RECEIPT HAS ONE (`widenDecimals`), whatever the business chose.
 export function money(amount: number, currency: ReadCurrency | null, usdEur: UsdEurDecimals): string {
   if (currency === "USD" || currency === "EUR") return formatDisplayCurrency(amount, currency, widenDecimals(usdEur, [amount]));
-  if (currency === "VES") return formatBs(amount);
+  // «Bs.» never ends a line with its figure on the next one: these sit inside sentences at 375 px.
+  if (currency === "VES") return formatBs(amount).replace(" ", "\u00a0");
   if (currency === "COP") return formatCurrency(amount);
   return formatPlainAmount(amount);
 }
@@ -97,7 +103,7 @@ const photoKey = (f: File) => `${f.name}|${f.size}|${f.lastModified}`;
 
 export function CreateWithAiFlow() {
   const router = useRouter();
-  const { jobs, isProcessing, outcomes, showResults, setShowResults, backHref, start, removeJob, clearJobs, setOutcome, setPending } = useCreateWithAi();
+  const { jobs, isProcessing, outcomes, showResults, setShowResults, backHref, packs, setPack, costCurrency, setCostCurrency, start, removeJob, clearJobs, setOutcome, setPending } = useCreateWithAi();
   const [adding, startAdding] = useTransition();
   const [addingLine, setAddingLine] = useState<string | null>(null);
 
@@ -132,12 +138,15 @@ export function CreateWithAiFlow() {
     start(Array.from(list));
   }
 
+  // The name a line will be saved with: the loose unit's, when he chose to split the pack.
+  const nameOf = (l: ReadLine) => registrationOf(l, packs[l.id] ?? null)?.name ?? l.nombre;
+
   // The lines of this list already turned into products, so the same article read twice is not
   // offered as new (`currentMatch`).
   const created = doneJobs.flatMap((j) =>
     jobLines(j).flatMap((l) => {
       const o = outcomes[l.id];
-      return o?.status === "created" && o.productId && l.nombre ? [{ name: l.nombre, productId: o.productId }] : [];
+      return o?.status === "created" && o.productId && nameOf(l) ? [{ name: nameOf(l)!, productId: o.productId }] : [];
     }),
   );
 
@@ -165,25 +174,42 @@ export function CreateWithAiFlow() {
       if (done.productId) router.push(editFromAiHref(done.productId));
       return;
     }
+    // THE TWO QUESTIONS COME FIRST (owner, 2026-12-27). The form would open with 1 bulto where he
+    // expects 10 units, or with a cost in a currency he did not choose, and both look right.
+    const job = jobs.find((j) => j.id === jobId);
+    const line = job && jobLines(job).find((l) => l.id === lineId);
+    if (!job?.response || !line) return;
+    const currency = currencyQuestion(job.response, costCurrency[jobId]);
+    if (currency.ask && !currency.option) {
+      toast.error("Elige primero en qué moneda guardas los costos de esta factura.");
+      document.getElementById(`moneda-${jobId}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+      return;
+    }
+    if (!registrationOf(line, packs[lineId] ?? null)) {
+      toast.error(packs[lineId] ? "Escribe cuántas unidades trae." : `Dinos primero cómo registras «${line.nombre ?? "este producto"}».`);
+      return;
+    }
     setPending({ jobId, lineId });
     router.push("/productos/nuevo?desde=ai");
   }
 
   function addToStock(job: AiJob, line: ReadLine, match: CatalogProduct) {
-    if (line.cantidad == null || line.cantidad <= 0) return;
+    const entry = registrationOf(line, packs[line.id] ?? null);
+    if (entry?.quantity == null || entry.quantity <= 0) return;
     const r = job.response!;
     setAddingLine(line.id);
     startAdding(async () => {
       const res = await addStockFromReading({
         productId: match.id,
-        quantity: line.cantidad!,
+        quantity: entry.quantity!,
         source: r.reading.tipo === "producto" ? "photo" : "invoice",
         receiptKey: r.receiptKey,
         supplierName: r.reading.proveedor.nombre,
         documentNumber: r.reading.comprobante.numero,
         documentDate: r.reading.comprobante.fecha,
         currency: r.reading.comprobante.moneda,
-        unitCost: line.costo_unitario,
+        // The record of what the invoice said: its own currency, per unit added.
+        unitCost: entry.cost == null ? null : Math.round(entry.cost * 10_000) / 10_000,
         rawText: line.texto_crudo,
       });
       setAddingLine(null);
@@ -211,6 +237,10 @@ export function CreateWithAiFlow() {
             created={createdFor(job)}
             outcomes={outcomes}
             busyLine={adding ? addingLine : null}
+            packs={packs}
+            onPack={setPack}
+            currency={currencyQuestion(job.response!, costCurrency[job.id])}
+            onCurrency={(c) => setCostCurrency(job.id, c)}
             onOpen={(lineId) => openLine(job.id, lineId)}
             onAdd={(line, match) => addToStock(job, line, match)}
           />
@@ -343,6 +373,10 @@ function ReceiptBlock({
   created,
   outcomes,
   busyLine,
+  packs,
+  onPack,
+  currency,
+  onCurrency,
   onOpen,
   onAdd,
 }: {
@@ -351,6 +385,10 @@ function ReceiptBlock({
   created: { name: string; productId: string }[];
   outcomes: Record<string, LineOutcome>;
   busyLine: string | null;
+  packs: Record<string, PackChoice>;
+  onPack: (lineId: string, choice: PackChoice) => void;
+  currency: { options: CostCurrencyOption[]; option: CostCurrencyOption | null; ask: boolean };
+  onCurrency: (c: ReadCurrency) => void;
   onOpen: (lineId: string) => void;
   onAdd: (line: ReadLine, match: CatalogProduct) => void;
 }) {
@@ -404,12 +442,27 @@ function ReceiptBlock({
         <p className="text-sm text-muted-foreground">Textos leídos: {reading.textos_visibles.join(" · ")}</p>
       ) : null}
 
+      {currency.ask ? (
+        <CostCurrencyQuestion
+          id={`moneda-${job.id}`}
+          printed={reading.comprobante.moneda}
+          options={currency.options}
+          option={currency.option}
+          officialDate={r.officialRate?.date ?? null}
+          warn={rateLooksOff(reading.comprobante.tasa, r.officialRate) ? r.officialRate!.usd : null}
+          onChoose={onCurrency}
+        />
+      ) : null}
+
       {reading.productos.map((line) => (
         <LineCard
           key={line.id}
           line={line}
           currency={reading.comprobante.moneda}
-          match={currentMatch(line, r.matches[line.id] ?? null, catalogue, created)}
+          costOption={currency.option}
+          choice={packs[line.id] ?? null}
+          onPack={(c) => onPack(line.id, c)}
+          match={lineMatch(line, packs[line.id] ?? null, r.matches, catalogue, created)}
           outcome={outcomes[line.id] ?? null}
           inCatalogue={isInCatalogue(outcomes[line.id], catalogue)}
           repeatedReceipt={r.alreadyAddedAt != null}
@@ -423,11 +476,129 @@ function ReceiptBlock({
   );
 }
 
+// The product he already has, looked up by the name this line will be saved with: a pack split into
+// units is another product than the pack. Until he answers there is no name yet, so no match.
+function lineMatch(
+  line: ReadLine,
+  choice: PackChoice | null,
+  matches: Record<string, CatalogProduct>,
+  catalogue: CatalogProduct[] | null,
+  created: { name: string; productId: string }[],
+): CatalogProduct | null {
+  const entry = registrationOf(line, choice);
+  if (!entry) return null;
+  const loose = packOptions(line).length > 0 && choice?.as !== "pack" && line.nombre_unidad != null;
+  return currentMatch({ nombre: entry.name }, matches[loose ? `${line.id}:unit` : line.id] ?? null, catalogue, created);
+}
+
+const CURRENCY_NAME: Record<ReadCurrency, string> = { USD: "Dólares", EUR: "Euros", VES: "Bolívares", COP: "Pesos" };
+const CURRENCY_SIGN: Record<ReadCurrency, string> = { USD: "$", EUR: "€", VES: "Bs.", COP: "COP" };
+
+// «¿EN QUÉ MONEDA?», ONCE PER INVOICE. Owner's answer of 2026-12-27: «preguntar cuál es la moneda
+// por cada factura». The rate used is always written under the choice: a cost converted in silence
+// is a margin he cannot check.
+function CostCurrencyQuestion({
+  id,
+  printed,
+  options,
+  option,
+  officialDate,
+  warn,
+  onChoose,
+}: {
+  id: string;
+  printed: ReadCurrency | null;
+  options: CostCurrencyOption[];
+  option: CostCurrencyOption | null;
+  officialDate: string | null;
+  warn: number | null;
+  onChoose: (c: ReadCurrency) => void;
+}) {
+  const labelId = useId();
+  const foreign = option && (option.currency === "VES" ? printed : option.currency);
+  return (
+    <div id={id} className="flex flex-col gap-2 rounded-lg border p-3">
+      <p id={labelId} className="text-sm font-medium">
+        {printed ? "¿En qué moneda guardas los costos de esta factura?" : "No se ve la moneda. ¿En cuál están los costos de esta factura?"}
+      </p>
+      <RadioGroup aria-labelledby={labelId} value={option?.currency ?? ""} onValueChange={(v) => onChoose(v as ReadCurrency)} className="flex flex-row flex-wrap gap-2">
+        {options.map((o) => (
+          <label key={o.currency} className={PILL}>
+            <RadioGroupItem value={o.currency} />
+            <span className="whitespace-nowrap">{CURRENCY_NAME[o.currency]}</span>
+          </label>
+        ))}
+      </RadioGroup>
+      {option?.rate != null && foreign ? (
+        <p className="text-sm text-muted-foreground">
+          1 {CURRENCY_SIGN[foreign]} = {formatBs(option.rate)},{" "}
+          {option.source === "invoice" ? "el cambio de esta factura" : officialDate ? `tasa BCV del ${formatCalendarDate(officialDate)}` : "tasa BCV"}.
+        </p>
+      ) : option?.source === "printed" ? (
+        <p className="text-sm text-muted-foreground">Como están en la factura.</p>
+      ) : null}
+      {option?.source === "invoice" && warn != null ? (
+        <p className="flex items-start gap-1.5 text-sm text-amber-700 dark:text-amber-400">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+          La tasa BCV de ese día era {formatBs(warn)}. Revisa que el total y la REF se leyeron bien.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 // Whether the product of a finished line can still be opened. One sent to the trash cannot: its
 // edit screen does not exist. With the catalogue unread, it is assumed to be there.
 function isInCatalogue(outcome: LineOutcome | undefined, catalogue: CatalogProduct[] | null): boolean {
   if (!outcome?.productId) return false;
   return catalogue === null || catalogue.some((p) => p.id === outcome.productId);
+}
+
+// WHAT WILL ENTER, WRITTEN BEFORE IT DOES: the quantity and the cost of one, in the currency he
+// chose, with the invoice's own figure under it. It is the only place where a wrong «20 por bulto»
+// shows before it becomes stock.
+function EntrySummary({
+  line,
+  entry,
+  choice,
+  currency,
+  costOption,
+}: {
+  line: ReadLine;
+  entry: Registration;
+  choice: PackChoice | null;
+  currency: ReadCurrency | null;
+  costOption: CostCurrencyOption | null;
+}) {
+  const usdEur = useUsdEurDecimals();
+  const what = choice?.as === "unit" ? "unidad" : choice?.as === "kilo" ? "kilo" : (line.presentacion ?? "unidad");
+  const kept = costToKeep(line, entry, costOption, usdEur);
+  const inInvoice = entry.cost != null ? money(roundMoney(entry.cost, currency, usdEur), currency, usdEur) : null;
+  const converted = costOption != null && costOption.factor !== 1;
+  return (
+    <p className="text-sm">
+      {entry.quantity != null ? (
+        <strong className="font-semibold">
+          {entry.quantity === 1 ? "Entra" : "Entran"} {qty(entry.quantity)} {plural(what, entry.quantity)}
+        </strong>
+      ) : (
+        "Cantidad sin leer"
+      )}
+      {kept != null && costOption ? (
+        <>
+          {" a "}
+          <strong className="font-semibold">{money(kept, costOption.currency, usdEur)}</strong> cada {what}
+          {converted && inInvoice ? <span className="text-muted-foreground"> ({inInvoice} en la factura)</span> : null}
+        </>
+      ) : inInvoice ? (
+        <>
+          {" a "}
+          {inInvoice} cada {what}
+        </>
+      ) : null}
+      .
+    </p>
+  );
 }
 
 const CHIP = {
@@ -449,6 +620,9 @@ const BACKGROUND = {
 function LineCard({
   line,
   currency,
+  costOption,
+  choice,
+  onPack,
   match,
   outcome,
   inCatalogue,
@@ -460,6 +634,9 @@ function LineCard({
 }: {
   line: ReadLine;
   currency: ReadCurrency | null;
+  costOption: CostCurrencyOption | null;
+  choice: PackChoice | null;
+  onPack: (c: PackChoice) => void;
   match: CatalogProduct | null;
   outcome: LineOutcome | null;
   inCatalogue: boolean;
@@ -472,11 +649,15 @@ function LineCard({
   const usdEur = useUsdEurDecimals();
   const state = outcome ? outcome.status : match ? "exists" : line.requiere_revision ? "review" : "ready";
   const chip = CHIP[state];
+  // The header says what the INVOICE says; what will enter the catalogue goes under the question.
+  const packed = packOptions(line).length > 0;
+  const printed = registrationOf(line, { as: "pack", perPack: null })!;
   const detail = [
-    line.cantidad != null ? `${qty(line.cantidad)} und` : "Cantidad sin leer",
-    line.costo_unitario != null ? `${money(line.costo_unitario, currency, usdEur)} c/u` : "Costo sin leer",
+    line.cantidad != null ? `${qty(line.cantidad)} ${packed ? plural(line.presentacion!, line.cantidad) : "und"}` : "Cantidad sin leer",
+    printed.cost != null ? `${money(line.costo_unitario ?? roundMoney(printed.cost, currency, usdEur), currency, usdEur)} c/u` : "Costo sin leer",
   ].join(" · ");
-  const canAdd = line.cantidad != null && line.cantidad > 0;
+  const entry = registrationOf(line, choice);
+  const canAdd = entry?.quantity != null && entry.quantity > 0;
   const canOpen = outcome === null || inCatalogue;
 
   return (
@@ -505,7 +686,12 @@ function LineCard({
         </p>
       ))}
 
-      {outcome?.status === "added" ? (
+      {packed && !outcome ? <PackQuestion line={line} choice={choice} onChoose={onPack} /> : null}
+      {entry && !outcome && (packed || (costOption && costOption.factor !== 1)) ? (
+        <EntrySummary line={line} entry={entry} choice={choice} currency={currency} costOption={costOption} />
+      ) : null}
+
+      {!entry && !outcome ? null : outcome?.status === "added" ? (
         <p className="text-sm text-muted-foreground">
           Sumado a «{outcome.productName}». Ahora tienes {qty(outcome.stock)} en inventario.
         </p>
@@ -518,12 +704,12 @@ function LineCard({
           <p className="text-sm">
             Ya tienes <strong>«{match.name}»</strong>
             {match.stock_opening != null ? ` con ${qty(match.stock_opening)} en inventario.` : ", sin cantidad en inventario."}
-            {canAdd && match.stock_opening == null ? ` Si sumas, quedará en ${qty(line.cantidad!)}.` : ""}
+            {canAdd && (match.stock_opening == null || packed) ? ` Si sumas, quedará en ${qty((match.stock_opening ?? 0) + entry!.quantity!)}.` : ""}
           </p>
           {canAdd ? (
             <Button type="button" className="w-full" disabled={disabled} onClick={() => onAdd(match)}>
               {busy ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
-              {repeatedReceipt ? `Sumar ${qty(line.cantidad!)} de todos modos` : `Sumar ${qty(line.cantidad!)} al inventario`}
+              {repeatedReceipt ? `Sumar ${qty(entry!.quantity!)} de todos modos` : `Sumar ${qty(entry!.quantity!)} al inventario`}
             </Button>
           ) : (
             <p className="text-sm text-muted-foreground">No se leyó la cantidad, así que no se puede sumar desde aquí.</p>

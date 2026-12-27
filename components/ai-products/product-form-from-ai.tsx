@@ -7,6 +7,9 @@ import { Loader2 } from "lucide-react";
 import { ProductoFlujo, type ProductPrefill } from "@/components/dashboard/producto-flujo";
 import { useCreateWithAi } from "@/components/ai-products/create-with-ai-provider";
 import { uploadProductPhoto } from "@/lib/products/upload-photo";
+import { useUsdEurDecimals } from "@/components/money-decimals";
+import { registrationOf } from "@/lib/products/pack";
+import { costToKeep, currencyQuestion } from "@/lib/products/pack-cost";
 import { CREATE_WITH_AI_ROUTE } from "@/lib/products/routes";
 
 type FormProps = Omit<ComponentProps<typeof ProductoFlujo>, "prefill" | "exitHref" | "exitLabel" | "onCreated">;
@@ -30,7 +33,8 @@ type FormProps = Omit<ComponentProps<typeof ProductoFlujo>, "prefill" | "exitHre
 // is left; the reading lives in memory only.
 export function ProductFormFromAi(props: FormProps) {
   const router = useRouter();
-  const { jobs, pending, outcomes, setOutcome, setPending } = useCreateWithAi();
+  const usdEur = useUsdEurDecimals();
+  const { jobs, pending, outcomes, packs, costCurrency, setOutcome, setPending } = useCreateWithAi();
   const job = pending ? jobs.find((j) => j.id === pending.jobId) : undefined;
   const line = job?.response?.reading.productos.find((l) => l.id === pending?.lineId);
   const isProductPhoto = job?.response?.reading.tipo === "producto";
@@ -74,12 +78,16 @@ export function ProductFormFromAi(props: FormProps) {
     );
   }
 
-  const currency = job.response!.reading.comprobante.moneda;
+  // BY PACK OR BY UNIT, AND IN THE CURRENCY HE CHOSE for this invoice (owner, 2026-12-27). The list
+  // does not open this form until both are answered; if an answer were missing, the figures of the
+  // pack are left out rather than guessed.
+  const { option } = currencyQuestion(job.response!, costCurrency[job.id]);
+  const entry = registrationOf(line, packs[line.id] ?? null);
   const prefill: ProductPrefill = {
-    name: line.nombre,
-    stock: line.cantidad,
-    cost: currency ? line.costo_unitario : null,
-    costCurrency: currency,
+    name: entry?.name ?? line.nombre,
+    stock: entry?.quantity ?? null,
+    cost: costToKeep(line, entry, option, usdEur),
+    costCurrency: option?.currency ?? null,
     supplier: job.response!.reading.proveedor.nombre,
     photoPath,
   };

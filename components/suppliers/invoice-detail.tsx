@@ -35,6 +35,7 @@ import {
   type FieldDef,
   type SupplierInvoice,
 } from "@/lib/suppliers/invoice";
+import { plural } from "@/lib/products/pack";
 import { SUPPLIERS_ROUTE, supplierHref } from "@/lib/suppliers/routes";
 
 // ONE INVOICE: its photo first, because it is the proof, and under it everything read from it
@@ -171,7 +172,7 @@ export function InvoiceDetail({
                 <span className="flex min-w-0 flex-col">
                   <span className="break-words">{l.name ?? l.raw ?? "Sin nombre"}</span>
                   <span className="text-xs text-muted-foreground tabular-nums">
-                    {[l.quantity != null ? `${quantity.format(l.quantity)} und` : null, l.unit_cost != null ? `${money(l.unit_cost, currency, usdEur)} c/u` : null].filter(Boolean).join(" · ")}
+                    {[l.quantity != null ? `${quantity.format(l.quantity)} ${l.pack ? plural(l.pack, l.quantity) : "und"}` : null, l.unit_cost != null ? `${money(l.unit_cost, currency, usdEur)} c/u` : null].filter(Boolean).join(" · ")}
                   </span>
                 </span>
                 {l.total != null ? <span className="shrink-0 font-medium tabular-nums">{money(l.total, currency, usdEur)}</span> : null}
