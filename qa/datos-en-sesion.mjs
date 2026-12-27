@@ -358,18 +358,24 @@ try {
     const writer = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { ...opts, global: { headers: { "x-sz-origin": origin ?? "" } } });
     t0 = Date.now();
     must(await writer.from("clients").insert({ owner_id: u.id, name: `ZZ Eco ${width} ${tag}`, document_id: String(32000000 + width), document_type: "V" }), "cliente eco");
-    await sleep(4000);
+    // A negative check: it must outwait the echo, or it passes without having seen it. 4 s did not:
+    // Release measured 5,1 s for a broadcast to reach the 375 px page on 2026-12-27.
+    await sleep(10000);
     check(`${width}px · Clientes · el aviso de un guardado PROPIO no vuelve a pintar la pantalla`, refreshesOf(t0, "/clients").length === 0 && since(t0, "marca").length === 0, `${refreshesOf(t0, "/clients").length} refresco(s), ${since(t0, "marca").length} comprobación(es)`);
 
-    // 3c. A forged «changed» on the channel costs one check and no render.
-    t0 = Date.now();
+    // 3c. A forged «changed» on the channel costs one check and no render. Timed from the send, not
+    // from before subscribing, and the check is WAITED FOR (up to 15 s) rather than looked for after a
+    // fixed 4 s: on 2026-12-27 Release saw it fail once in two at 375 px with 0 checks, the broadcast
+    // taking 5,1 s to arrive. Then 3 s more, for a render that should not come.
     otherDevice ??= createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.NEXT_PUBLIC_SUPABASE_ANON_KEY, opts);
     const fake = otherDevice.channel(`sz:${ch.token}`);
     await new Promise((r) => fake.subscribe((st) => st === "SUBSCRIBED" && r()));
+    t0 = Date.now();
     await fake.send({ type: "broadcast", event: "changed", payload: { id: 999999999 } });
-    await sleep(4000);
+    for (let w = 0; w < 75 && since(t0, "marca").length === 0; w++) await sleep(200);
+    await sleep(3000);
     await otherDevice.removeChannel(fake);
-    check(`${width}px · un «cambió» falso no pinta nada: la app lo comprueba antes`, refreshesOf(t0, "/clients").length === 0 && since(t0, "marca").length >= 1, `${refreshesOf(t0, "/clients").length} refresco(s), ${since(t0, "marca").length} comprobación(es)`);
+    check(`${width}px · un «cambió» falso no pinta nada: la app lo comprueba antes`, refreshesOf(t0, "/clients").length === 0 && since(t0, "marca").length >= 1, `${refreshesOf(t0, "/clients").length} refresco(s), ${since(t0, "marca").length} comprobación(es); la primera a los ${since(t0, "marca")[0] ? since(t0, "marca")[0].at - t0 : "—"} ms`);
 
     // 3d. Inside the sale: the screen is not refreshed, the products are.
     const tEntra = Date.now();
