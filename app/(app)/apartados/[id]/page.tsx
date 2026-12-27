@@ -17,6 +17,7 @@ import { formatCantidad } from "@/lib/products/cantidad";
 import { readAllByIds } from "@/lib/supabase/read-all";
 import { DEFAULT_LOW_STOCK_THRESHOLD } from "@/lib/products/availability";
 import type { ProductoDeLaLinea } from "@/components/dashboard/foto-de-la-linea";
+import type { OrderedLine } from "@/lib/layaways/promo-not-applied";
 
 export const metadata = { title: "Detalle del apartado — Sevenz" };
 
@@ -68,7 +69,7 @@ export default async function ApartadoDetallePage({
     supabase
       .from("layaway_lines")
       .select(
-        "id, product_id, name, quantity, unit_price, currency, tier, list_price, promo_percent, delivered_at, released_at, sale_id, charged_amount, stock_added, created_at",
+        "id, product_id, name, quantity, unit_price, currency, tier, list_price, promo_percent, delivered_at, released_at, sale_id, charged_amount, stock_added, created_at, catalog_order_items(unit_price, promo_percent, currency)",
       )
       .eq("layaway_id", apartado.id)
       .order("created_at")
@@ -179,6 +180,9 @@ export default async function ApartadoDetallePage({
     stockAdded: l.stock_added == null ? 0 : Number(l.stock_added),
     photoPath: fichas.get(l.product_id as string)?.photoPath ?? null,
     producto: fichas.get(l.product_id as string) ?? null,
+    // What the customer ordered it at, from the catalogue order (null for a direct sale): the
+    // same record the customer's link reads (migration 297), so the two faces say the same.
+    ordered: orderedFromRow(l.catalog_order_items),
   }));
   const payments = (pagos.data ?? []).map((p) => ({
     id: p.id as string,
@@ -322,4 +326,12 @@ export default async function ApartadoDetallePage({
       <ApartadoDetalle detalle={detalle} abrirEntregar={entregar === "1"} desdeLista={desde === "lista"} />
     </MoneyDecimalsProvider>
   );
+}
+
+// The embedded order item comes as an object, or as a one-item array depending on how the
+// relation is typed: either way it is one row or none.
+function orderedFromRow(v: unknown): OrderedLine | null {
+  const row = (Array.isArray(v) ? v[0] : v) as { unit_price?: unknown; promo_percent?: unknown; currency?: unknown } | null | undefined;
+  if (!row || row.unit_price == null) return null;
+  return { unitPrice: Number(row.unit_price), promoPercent: row.promo_percent == null ? null : Number(row.promo_percent), currency: String(row.currency ?? "") };
 }

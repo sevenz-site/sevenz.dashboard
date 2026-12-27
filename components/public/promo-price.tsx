@@ -48,6 +48,7 @@ export function PromoPrice({
   );
 }
 
-function formatPct(p: number): string {
+// Exported for the layaway's note «Lo pediste a $5,00 con −50%»: the same percentage as the chip.
+export function formatPct(p: number): string {
   return Number.isInteger(p) ? String(p) : p.toFixed(2).replace(".", ",").replace(/,?0+$/, "");
 }

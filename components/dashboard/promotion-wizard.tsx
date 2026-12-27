@@ -1,7 +1,7 @@
 "use client";
 
 import { useUsdEurDecimals } from "@/components/money-decimals";
-import { useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { forgivingFilter } from "@/lib/search/forgiving";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -28,6 +28,7 @@ import type { PromoProduct, PromotionRow } from "@/lib/promotions/load";
 import { EVERY_CHANNEL, channelsLine, type PromotionChannels } from "@/lib/promotions/channels";
 import { layawayWords } from "@/lib/layaways/naming";
 import { savePromotion } from "@/app/(app)/productos/promociones/actions";
+import { mostrarCampo } from "@/lib/payments/required-method";
 import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
 
 // «CREAR PROMOCIÓN» IN FOUR STEPS (CT-184), frames 3 to 8, 3b and 17 of section
@@ -287,7 +288,16 @@ export function PromotionWizard({ ownerId, today, country, initial, products, ca
   const back = () => (step > 1 ? setStep(step - 1) : router.push(initial ? `/productos/promociones/${initial.id}` : "/productos/promociones"));
 
   const errorFor = (fields: string[]) =>
-    error && error.field && fields.includes(error.field) ? <p className="text-xs leading-[17px] text-destructive">{error.text}</p> : null;
+    error && error.field && fields.includes(error.field) ? <p id="promo-error" className="text-xs leading-[17px] text-destructive">{error.text}</p> : null;
+  // THE SCREEN GOES TO THE FIELD'S ERROR (CLAUDE.md, «UN CAMPO OBLIGATORIO QUE FALTA, LA PANTALLA
+  // VA HASTA ÉL», 2026-12-27). With the shopkeeper at «¿Dónde aplica el descuento?», «Siguiente»
+  // with no name marked the field 145 px above the screen and nothing moved. Only one error shows
+  // at a time, under its field, so centring it brings the field into view too. A new object per
+  // failed tap re-runs this, and after a server error that changed step it runs once the step is
+  // drawn.
+  useEffect(() => {
+    if (error?.field) mostrarCampo("promo-error");
+  }, [error, step]);
 
   const pickerGroup = picker ? groups.find((g) => g.key === picker.key) ?? null : null;
   // The product picker searches like every other product box: forgiving since 2026-12-17
