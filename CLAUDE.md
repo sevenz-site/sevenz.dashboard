@@ -1429,6 +1429,44 @@ una hoja abierta cuenta como un paso: atrás la cierra. El fallo salió pantalla
 venta el 2026-12-11, el producto el 2026-12-13, «Nuevo cliente» y «Crear promoción» el 2026-12-19.
 Su recorrido va en `steps`, dentro de `qa/back-after-finish-flows.mjs`.
 
+### Las puertas de una pantalla SE CUENTAN, no se recuerdan
+
+**Añadido a petición del dueño el 2026-12-27**, al encontrar que la ficha de un producto abierta
+desde el detalle de una transacción lo devolvía al catálogo: *«debería retornarlo desde donde
+entró»*, y después: *«agrégalo a la regla y arregla las otras seis puertas»*.
+
+**Una pantalla a la que se llega desde más de un sitio nace con el fallo de la mitad 1**, y nadie
+lo nota, porque con una sola puerta la flecha fija y la de verdad hacen lo mismo. El día que
+aparece la segunda, la flecha empieza a mentir sin que nada cambie en esa pantalla.
+
+**Antes de dar por terminada una pantalla, se cuentan sus puertas con un `grep` por su ruta**, no
+de memoria:
+
+```sh
+grep -rn "/productos/\${" --include=*.tsx --include=*.ts app components lib
+```
+
+La ficha del producto decía en un comentario *«hoy la única puerta es la tarjeta del catálogo»*.
+El día que el dueño lo reportó eran **siete**: el catálogo, el detalle de una transacción, la
+pantalla de notificaciones, la campana de la cabecera, las dos hojas de Reportes y el push de
+inventario. La frase envejeció sola. **Un comentario que afirma quién llama a algo no es una
+fuente: el `grep` sí.**
+
+**Cada puerta pasa su origen**, con el mismo molde que ya usan `lib/transaction-origin.ts`,
+`lib/client-origin.ts`, `lib/payment-origin.ts` y `lib/product-origin.ts`: una tabla fija de
+destinos, validada, leída por el servidor al dibujar, y lo que no se reconoce cae en el destino de
+siempre. **Nunca un `router.back()`** —a estas pantallas se llega desde una notificación o un push,
+donde no hay historial— **y nunca una ruta libre en la URL**, que es un redirect abierto esperando.
+
+**Y el origen de la pantalla anterior viaja con él.** Si un fiado se abrió desde el cierre del día,
+la ficha del producto tiene que devolver a ese fiado **con su propio origen puesto**, o la segunda
+flecha saca al tendero de Reportes. Es la mitad 1 aplicada dos veces seguidas; se rompe sola si solo
+se guarda un salto.
+
+**Una puerta que viene de FUERA de la app no tiene a dónde volver**: un push abre el teléfono en una
+pantalla sin nada detrás. Ahí no hay respuesta por defecto, es una decisión del producto, y se
+pregunta.
+
 ### Un registro terminado NUNCA se reabre con «<»
 
 **Regla del dueño, 2026-12-19**: *«cuando el usuario termina un registro (Venta, cliente, abono o
