@@ -112,6 +112,7 @@
     "qa:push-cierres": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/push-cierres.mjs",
     "qa:push-urgencia": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/push-urgencia.mjs",
     "qa:push-avisos-nuevos": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/push-avisos-nuevos.mjs",
+    "qa:push-abre": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/push-abre.mjs",
     "qa:push-resumen": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/push-resumen.mjs",
     "qa:negocio-semanal": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/negocio-semanal.mjs",
     "qa:aviso-resumen": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/aviso-resumen.mjs",

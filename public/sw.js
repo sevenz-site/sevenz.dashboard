@@ -14,12 +14,15 @@
 // Si algún día vuelven a cambiar los iconos: nombre nuevo en los tres sitios
 // (este, public/manifest.json y app/layout.tsx) y CACHE_NAME al siguiente
 // número, que es lo que borra del caché los bytes anteriores.
-const CACHE_NAME = "sevenz-shell-v4";
+const CACHE_NAME = "sevenz-shell-v5";
+// v5 (2026-12-27, MS-5): adds /open.html, the step between a tapped notice and its screen.
 // v4 (2026-11-27, PL-48 step 1.2): adds /offline.html, the «Sin conexión» screen. It
 // must also stay out of the proxy matcher in proxy.ts: through the session, a
 // signed-out install would cache the /login redirect instead of the page.
 const OFFLINE_PAGE = "/offline.html";
-const SHELL_ASSETS = ["/manifest.json", "/icon-192-v2.png", "/icon-512-v2.png", OFFLINE_PAGE];
+// Why it exists is written in the file itself. Out of the proxy matcher too.
+const OPEN_PAGE = "/open.html";
+const SHELL_ASSETS = ["/manifest.json", "/icon-192-v2.png", "/icon-512-v2.png", OFFLINE_PAGE, OPEN_PAGE];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)));
@@ -52,6 +55,12 @@ self.addEventListener("fetch", (event) => {
   // This is the one exception to "only shell assets" above, and it never serves a
   // cached page: there is none to serve.
   if (event.request.mode === "navigate") {
+    // The one page answered from the cache first: it only forwards, so it is never stale, and
+    // waiting for the network to be told where to go would show a blank screen twice.
+    if (url.pathname === OPEN_PAGE) {
+      event.respondWith(caches.match(OPEN_PAGE).then((cached) => cached ?? fetch(event.request)));
+      return;
+    }
     event.respondWith(
       fetch(event.request).catch(async () => {
         const offline = await caches.match(OFFLINE_PAGE);
@@ -119,7 +128,9 @@ self.addEventListener("notificationclick", (event) => {
   const { url, sendId } = event.notification.data || {};
   // Only paths inside the app: a payload can never send the owner somewhere else.
   const path = typeof url === "string" && url.startsWith("/") && !url.startsWith("//") ? url : "/dashboard";
-  const target = new URL(path, self.location.origin).href;
+  // Through /open.html, never straight to the screen: opened straight, Android leaves the session
+  // cookie out and the owner meets the sign-in screen with his session alive.
+  const target = new URL(`${OPEN_PAGE}#${path}`, self.location.origin).href;
 
   event.waitUntil(
     (async () => {
@@ -139,8 +150,15 @@ self.addEventListener("notificationclick", (event) => {
       for (const w of windows) {
         if (new URL(w.url).origin === self.location.origin && "focus" in w) {
           await w.focus();
-          if ("navigate" in w) await w.navigate(target);
-          return;
+          if (!("navigate" in w)) return;
+          try {
+            await w.navigate(target);
+            return;
+          } catch {
+            // A window this worker does not control refuses to move: open a new one below
+            // instead of leaving the owner on whatever screen it had.
+            break;
+          }
         }
       }
       await self.clients.openWindow(target);
