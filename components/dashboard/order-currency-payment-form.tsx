@@ -5,7 +5,8 @@ import { useUsdEurDecimals } from "@/components/money-decimals";
 import { leerUnaVezAlEntrar } from "@/lib/suscripcion-de-almacenamiento";
 import { useRouter } from "next/navigation";
 import { finishFlow } from "@/lib/navigation/finished-flows";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { setOrderPaymentMode } from "@/components/dashboard/order-payment-mode";
 import { PagoCampos, type Registro } from "@/components/dashboard/pago-campos";
 import {
   quedaFiado,
@@ -219,6 +220,11 @@ export function OrderCurrencyPaymentForm({
   const [eleccion, setModo] = useState<"pago" | "apartado" | null>(null);
   const modo = eleccion ?? (inicial?.apartado ? "apartado" : "pago");
   const [tipoAlVolver, setTipoAlVolver] = useState<"contado" | "credito" | undefined>(undefined);
+  // The «Total a pagar» card above follows this choice (owner, 2026-12-27): see order-payment-mode.ts.
+  useEffect(() => {
+    setOrderPaymentMode(pedidoId, moneda, modo);
+    return () => setOrderPaymentMode(pedidoId, moneda, null);
+  }, [pedidoId, moneda, modo]);
 
   function guardarApartado(d: LayawayDraft) {
     // The payment fields empty and ignored: the server reads `apartado` (see `PagoDeMoneda`).

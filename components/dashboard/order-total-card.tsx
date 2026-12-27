@@ -7,6 +7,7 @@ import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { formatBsHoy } from "@/lib/exchange-rate/format";
 import { totalesDelBloque, type LineaSelladaDelBloque } from "@/lib/orders/bloques-de-moneda";
 import { useOrderPromo } from "@/components/dashboard/order-promo-context";
+import { useOrderPaymentMode } from "@/components/dashboard/order-payment-mode";
 import { PromoPrice } from "@/components/public/promo-price";
 import {
   formatPriceAmount,
@@ -78,9 +79,14 @@ export function OrderTotalCard({
   // CT-184: with the order's promotions (`totalesDelBloque`). The figure is de contado; when a
   // promotion holds for one payment kind only, the line under it says which (frame 29).
   const totales = totalesDelBloque(lineas, moneda, borrador, usdEur, useOrderPromo());
-  const total = totales.cash;
+  // With «Apartado» chosen below, the layaway total: the order's promotion only where it reaches
+  // «como apartado» by the catalogue (migration 238). Owner's decision of 2026-12-27, after the card
+  // said $5,00 while the layaway footer and its note said $10,00. The amber note below explains the
+  // change, so the cash/credit line is not drawn then.
+  const apartado = useOrderPaymentMode(pedidoId, moneda) === "apartado";
+  const total = apartado ? totales.layaway : totales.cash;
   const soloDe =
-    totales.aviso && Math.abs(totales.credit - totales.cash) > moneyTolerance(moneda)
+    !apartado && totales.aviso && Math.abs(totales.credit - totales.cash) > moneyTolerance(moneda)
       ? totales.credit > totales.cash
         ? "de contado"
         : "a fiado"
