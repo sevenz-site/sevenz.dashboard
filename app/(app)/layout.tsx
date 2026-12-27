@@ -39,6 +39,7 @@ import { can, requirePageContext } from "@/lib/auth/session-context";
 import { SaleCatalogPrefetch } from "@/components/dashboard/sale-catalog-prefetch";
 import { LiveSync } from "@/components/dashboard/live-sync";
 import { getChangeChannel } from "@/lib/live/channel-server";
+import { readActionIds } from "@/lib/live/read-actions";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   if (!isSupabaseConfigured()) {
@@ -116,7 +117,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <MixpanelIdentify ownerId={ctx.ownerId} email={user.email ?? ""} plan={owner?.plan ?? "free"} />
       <SaleCatalogPrefetch ownerId={ctx.ownerId} enabled={can(ctx, "catalog.view")} tabs={ctx.isOwner} />
       {/* What another device saves shows here within a second or two (migration 294). */}
-      <LiveSync token={changeChannel.token} marker={changeChannel.marker} />
+      <LiveSync token={changeChannel.token} marker={changeChannel.marker} readActions={readActionIds()} />
       {/* MS-5: the till sound when a new-order push arrives with the app on screen. */}
       <PushCashSound />
       {/* Outside the tour and the whole shell: until it ends, neither the balloons nor the menu

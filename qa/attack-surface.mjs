@@ -696,6 +696,7 @@ export const MANIFEST = {
     "app/admin/cuentas/security-actions.ts#accionEnviarCodigoAdmin": "cubierta: qa:segundo-factor, purpose admin_email",
     "app/admin/cuentas/security-actions.ts#accionVerificarCodigoAdmin": "cubierta: qa:segundo-factor, verify_login_code",
     "app/admin/cuentas/security-actions.ts#accionCambiarCorreo": "cubierta: qa:segundo-factor, admin_set_owner_email rechaza un correo ya usado y exige la verificación reciente",
+    "app/(app)/live/actions.ts#forgetKeptScreens": "atacada",
     "app/(app)/actions.ts#completeOnboarding": "atacada",
     "app/(app)/actions.ts#completeWelcome": "atacada",
     "app/(app)/actions.ts#getNotifications": "atacada",

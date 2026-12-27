@@ -1549,10 +1549,14 @@ sistema»*.
 navegador un año (`/_next/static` sale con `immutable`, comprobado ese día en `app.sevenz.site`);
 no había nada que hacer ahí. Lo nuevo son tres piezas:
 
-1. **Cada pantalla se guarda 30 minutos** (`staleTimes` en `next.config.ts`). Inicio, Clientes,
-   Catálogo y Reportes se piden al abrir la app, en ese orden y Reportes la última
-   (`lib/live/tabs.ts`, `components/dashboard/sale-catalog-prefetch.tsx`). Medido en DEV ese día a
-   375 px y 300 ms: de 1,6 a 5,6 s con pantalla de carga antes; de 37 a 143 ms sin ella después.
+1. **Las pestañas se guardan 30 minutos, y SOLO ellas** (`staleTimes.static` en `next.config.ts`).
+   Inicio, Clientes, Catálogo y Reportes se piden al abrir la app, en ese orden y Reportes la última
+   (`lib/live/tabs.ts`, `components/dashboard/sale-catalog-prefetch.tsx`), y la pestaña que se deja
+   se vuelve a pedir al salir de ella. Medido en DEV ese día a 375 px y 300 ms: de 1,6 a 5,6 s con
+   pantalla de carga antes; de 17 a 71 ms sin ella después. **`staleTimes.dynamic` se queda en 0**:
+   es global, y a 1800 guardaba también el enlace del cliente, el catálogo, `/admin` y `/equipo`,
+   que no tienen quien los ponga al día. Lo midió Release el 2026-12-27: María volvía de una
+   transacción a su saldo y seguía viendo el de antes de su abono.
 2. **Un guardado en cualquier aparato avisa a los demás** (migración `294`). Un disparador marca el
    negocio una vez por transacción y lo anuncia por un canal de Realtime con nombre secreto; la app
    abierta comprueba con `change_marker()` y pone al día la pantalla de delante, sin pantalla de
@@ -1560,8 +1564,20 @@ no había nada que hacer ahí. Lo nuevo son tres piezas:
    ponen al día al abrirlas.
 3. **La nota del asistente del día se guarda en el teléfono** (`lib/reports/assistant/note-cache.ts`):
    la primera visita del día la pide, las demás no.
+4. **Lo que guarda el propio aparato no espera al canal.** Tras cada acción de servidor que no
+   revalida nada y no es una lectura conocida, `LiveSync` llama a `forgetKeptScreens`, que vacía las
+   pestañas guardadas; la próxima visita las pide de nuevo. Y un aparato **ciego** (sin el nombre del
+   canal, o sin poder llegar a `change_marker`) pone al día cada pantalla al abrirla. Los dos casos
+   los encontró Release el 2026-12-27: Pedro abona, el tendero abre Clientes, lo ve debiendo lo mismo
+   y registra el abono otra vez.
 
 **Lo que cuesta romper, y nadie avisaría:**
+
+- **Una acción nueva que SOLO LEE y se dispara sola** (un contador que se pide cada minuto, una
+  lista que se carga al volver a la app) va en `lib/live/read-actions.ts`. Si no, cada vez que corre
+  vacía las pestañas guardadas y la app vuelve a enseñar la pantalla de carga, sin error. Una acción
+  que escribe NUNCA va ahí: el tendero vería la cifra de antes de guardar.
+- **`staleTimes.dynamic` no se sube**, por lo de arriba.
 
 - **Una tabla nueva que el dueño ve en pantalla entra en la lista de la `294`.** Sin su disparador,
   lo que se guarda en ella en la tablet no llega al teléfono hasta 30 minutos después. Se añade con
@@ -1575,7 +1591,9 @@ no había nada que hacer ahí. Lo nuevo son tres piezas:
   refresca nada sin confirmarlo con `change_marker()`.
 
 **Se comprueba con `npm run qa:datos-en-sesion`** (con `--sin-socket` añade el caso del iPhone en
-segundo plano, que espera hasta 70 s).
+segundo plano, que espera hasta 70 s). Cubre también el enlace del cliente y el catálogo al volver,
+el guardado en el propio aparato, el aparato ciego y, con la migración `296` (solo dev), que una
+venta, un fiado y un abono se guardan aunque la marca falle.
 
 ### En cada liberación, la cuenta de Supabase y de Vercel
 

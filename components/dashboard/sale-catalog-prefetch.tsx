@@ -58,7 +58,8 @@ const USES_CATALOG = [/^\/ventas\/nueva$/, /^\/productos\/ordenes\/[^/]+\/regist
 export function SaleCatalogPrefetch({ ownerId, enabled, tabs = false }: { ownerId: string; enabled: boolean; tabs?: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
-  const prefetchRef = useRef<(() => void) | null>(null);
+  const prefetchRef = useRef<((left: string | null) => void) | null>(null);
+  const previousPath = useRef<string | null>(null);
   const pathnameRef = useRef(pathname);
   // Products changed on another device while no screen that sells was open.
   const catalogStale = useRef(false);
@@ -71,7 +72,8 @@ export function SaleCatalogPrefetch({ ownerId, enabled, tabs = false }: { ownerI
   }, [pathname, enabled, ownerId]);
   // Every change of screen outside the sale asks for it again (see the header).
   useEffect(() => {
-    prefetchRef.current?.();
+    prefetchRef.current?.(previousPath.current);
+    previousPath.current = pathname;
   }, [pathname]);
   useEffect(() => {
     if (!enabled) return;
@@ -125,7 +127,15 @@ export function SaleCatalogPrefetch({ ownerId, enabled, tabs = false }: { ownerI
       if (!dropped.size) askTabs();
     }, 30_000);
     const run = () => {
-      prefetchRef.current = prefetchSale;
+      prefetchRef.current = (left) => {
+        prefetchSale();
+        // THE TAB JUST LEFT, and only that one. A tab is never asked for while it is on screen, and
+        // the copy a visit leaves lives 0 s (staleTimes.dynamic, next.config.ts): without this the
+        // screen the app opens on (Inicio) is never kept, and a visited tab is fetched with its
+        // loading screen on return. Asking every tab on each change instead re-sent requests still
+        // in flight, and a quick tap landed on one half-loaded (measured 2026-12-27).
+        if (left && (TABS as readonly string[]).includes(left) && !dropped.has(left)) prefetchOne(left, () => onTabDropped(left));
+      };
       prefetchSale();
       askTabs();
       void loadSaleCatalog(ownerId, { force: false });
