@@ -4,7 +4,8 @@ import { widenDecimals } from "@/lib/money/decimals";
 import { useUsdEurDecimals } from "@/components/money-decimals";
 import { track } from "@/lib/mixpanel";
 import { useState, useEffect, useRef } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, usePathname } from "next/navigation";
+import { origenDeLaPantalla, productHref } from "@/lib/product-origin";
 import { Wallet, ImageUp, CircleX, RotateCcw, Trash2, EyeOff, Package } from "lucide-react";
 import { PedidosIcon, VERDE_PEDIDOS } from "@/components/icons/pedidos";
 import { restaurarPedido } from "@/app/(app)/productos/ordenes/actions";
@@ -41,6 +42,11 @@ export function NotificationList({
   loading?: boolean;
 }) {
   const usdEur = useUsdEurDecimals();
+  // WHERE «Ver producto» SHOULD COME BACK TO (owner's request of 2026-12-27). Read here and not
+  // passed in, because this list has TWO mounts -- the `/notificaciones` screen and the bell's
+  // popover, which floats over whatever screen the shopkeeper is on -- and `usePathname` answers
+  // for both. See `lib/product-origin.ts`.
+  const desde = origenDeLaPantalla(usePathname());
   const [items, setItems] = useState(notifications);
   const [lastGiven, setLastGiven] = useState(notifications);
 
@@ -186,7 +192,7 @@ export function NotificationList({
                     </p>
                     <Button asChild type="button" variant="outline" size="sm" className="mt-1.5 h-7">
                       <Link
-                        href={`/productos/${n.productId}`}
+                        href={productHref(n.productId, desde)}
                         onClick={() => track("Notification Tapped", { notification_type: "stock_alert", action: "view_product" })}
                       >
                         Ver producto

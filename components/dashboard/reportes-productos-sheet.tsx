@@ -25,6 +25,8 @@ import type { DineroDeProducto, ProductoDeHoja } from "@/lib/reports/inventario"
 import { esMonedaConocida, formatDinero, type Dinero } from "@/lib/reports/ganancia";
 import { forgivingFilter } from "@/lib/search/forgiving";
 import { ProductInitials } from "@/components/product-initials";
+import { productHref } from "@/lib/product-origin";
+import type { Seccion } from "@/lib/reports/secciones";
 
 // ═══════════════════════════════════════════════════════════════════════
 // LA HOJA DE UNA TARJETA DE INVENTARIO — frames `1673:22429`,
@@ -147,11 +149,17 @@ export function ReportesProductosSheet({
   vacio,
   tasas,
   claveDeUrl,
+  seccion,
   arriba,
   children,
 }: {
   /** `?abrir=` value that opens this sheet on arrival (the assistant's links). */
   claveDeUrl?: string;
+  /**
+   * The block of Reportes this sheet belongs to, so a product opened from it comes back HERE and
+   * not to the top of the screen (owner's request of 2026-12-27). Without it, to Reportes plain.
+   */
+  seccion?: Seccion;
   titulo: string;
   /** La banda gris bajo el buscador. Solo la dibuja «Productos disponibles». */
   encabezado?: { titulo: string; sub: string };
@@ -267,7 +275,7 @@ export function ReportesProductosSheet({
             <ul className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
               {visibles.map((p) => (
                 <li key={p.id}>
-                  <FilaDeProducto p={p} conChip={conChip} umbral={umbral} />
+                  <FilaDeProducto p={p} conChip={conChip} umbral={umbral} seccion={seccion} />
                 </li>
               ))}
             </ul>
@@ -423,11 +431,14 @@ function FilaDeProducto({
   p,
   conChip,
   umbral,
+  seccion,
 }: {
   p: ProductoDeHoja;
   conChip: boolean;
   /** `owners.low_stock_threshold`: what «running low» means for this shop. */
   umbral: number;
+  /** The block to come back to from the product's sheet. See `lib/product-origin.ts`. */
+  seccion?: Seccion;
 }) {
   const usdEur = useUsdEurDecimals();
   const foto = p.fotoPath || null;
@@ -492,7 +503,10 @@ function FilaDeProducto({
 
   if (p.sinFicha) return <div className={clases}>{cuerpo}</div>;
   return (
-    <Link href={`/productos/${p.id}`} className={`${clases} transition-colors active:bg-accent`}>
+    <Link
+      href={productHref(p.id, seccion ? { kind: "reportes", seccion } : { kind: "pantalla", key: "reportes" })}
+      className={`${clases} transition-colors active:bg-accent`}
+    >
       {cuerpo}
     </Link>
   );

@@ -7,10 +7,17 @@
 //
 // THE COMMENT IN `product-detail.tsx` PREDICTED THIS AND WAS ALREADY WRONG WHEN IT WAS WRITTEN:
 // it said the catalogue card was «hoy la única puerta», so an arrow back to the catalogue and
-// `router.back()` would do the same thing. There are seven doors today -- the catalogue card,
-// the barcode scanner, a notification, the two Reportes sheets, the stock push, and the
-// transaction detail -- and only this last one is wired here, because it is the one the owner
-// reported. The rest keep the catalogue, which is what they do now.
+// `router.back()` would do the same thing. There are seven doors, and the owner asked for all of
+// them on 2026-12-27 («arregla las otras seis puertas»):
+//
+//   1. The catalogue card -- already right: its screen IS the catalogue.
+//   2. The transaction detail, the one he reported, through `ProductosDelMovimiento`.
+//   3. The notifications screen, and 4. the bell's popover.
+//   5. The two Reportes sheets, back to the block they were opened from.
+//   6. The barcode scanner, back to the screen the scan started on.
+//   7. The stock push -- LEFT ON THE CATALOGUE ON PURPOSE: it is opened from outside the app, so
+//      there is no screen to return to, and its URL is stored in the row that was sent. Pending
+//      the owner's answer; an old row has no `?volver=` either way and falls back here.
 //
 // THE SAME DESIGN AS `lib/transaction-origin.ts` AND `lib/client-origin.ts`, for their reasons:
 // a query parameter the server reads while rendering, so the right href is already in the HTML,
@@ -23,8 +30,26 @@
 // to the catalogue.
 
 import { transactionOriginFrom, withOrigin, type TransactionOrigin } from "@/lib/transaction-origin";
+import { hrefDeSeccion, SECCIONES, type Seccion } from "@/lib/reports/secciones";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * THE PLAIN SCREENS A PRODUCT'S SHEET IS OPENED FROM. Same shape as `CLIENT_ORIGINS`: a fixed
+ * table, so an unknown key cannot become a link to nowhere.
+ *
+ * `catalogo` is listed even though it is also the fallback: the scanner and the notifications
+ * popover map whatever screen they sit on through this table, and a key that resolves to the
+ * default is clearer at the call site than a `null` that means the same thing.
+ */
+const PANTALLAS = {
+  inicio: { href: "/dashboard", label: "Volver a Inicio" },
+  catalogo: { href: "/productos", label: "Volver al catálogo" },
+  notificaciones: { href: "/notificaciones", label: "Volver a Notificaciones" },
+  reportes: { href: "/reportes", label: "Volver a Reportes" },
+} as const;
+
+export type PantallaDeVuelta = keyof typeof PANTALLAS;
 
 /** The three segments of the cash-sale route. `cop` is a Colombian book, whose `currency` is null. */
 const SEGMENTOS = ["usd", "eur", "cop"] as const;
@@ -38,7 +63,26 @@ export type SegmentoDeVenta = (typeof SEGMENTOS)[number];
  */
 export type ProductOrigin =
   | { kind: "transaccion"; movementId: string; tx: TransactionOrigin | null }
-  | { kind: "venta"; saleId: string; segmento: SegmentoDeVenta; tx: TransactionOrigin | null };
+  | { kind: "venta"; saleId: string; segmento: SegmentoDeVenta; tx: TransactionOrigin | null }
+  | { kind: "pantalla"; key: PantallaDeVuelta }
+  // A block of Reportes, by its own anchor (`lib/reports/secciones.ts`), so the arrow lands on
+  // the block the sheet was opened from and not at the top of the screen.
+  | { kind: "reportes"; seccion: Seccion };
+
+/**
+ * The origin for a door that floats over whatever screen the shopkeeper is on -- the barcode
+ * scanner and the notifications popover, which are mounted once for the whole app.
+ *
+ * A PATHNAME IS NOT A DESTINATION: it arrives from wherever the overlay happens to be, so it is
+ * mapped through the fixed table and anything else falls back to the catalogue, which is what
+ * those doors did before any of this existed.
+ */
+export function origenDeLaPantalla(pathname: string | null | undefined): ProductOrigin {
+  if (pathname === "/dashboard") return { kind: "pantalla", key: "inicio" };
+  if (pathname === "/notificaciones") return { kind: "pantalla", key: "notificaciones" };
+  if (pathname === "/reportes") return { kind: "pantalla", key: "reportes" };
+  return { kind: "pantalla", key: "catalogo" };
+}
 
 /** The validated origin, or `null` (the catalogue). */
 export function productOriginFrom(
@@ -51,6 +95,16 @@ export function productOriginFrom(
   if (volver.startsWith("t-")) {
     const movementId = volver.slice(2);
     return UUID.test(movementId) ? { kind: "transaccion", movementId, tx } : null;
+  }
+
+  if (volver.startsWith("p-")) {
+    const key = volver.slice(2);
+    return key in PANTALLAS ? { kind: "pantalla", key: key as PantallaDeVuelta } : null;
+  }
+
+  if (volver.startsWith("r-")) {
+    const seccion = volver.slice(2);
+    return seccion in SECCIONES ? { kind: "reportes", seccion: seccion as Seccion } : null;
   }
 
   if (volver.startsWith("v-")) {
@@ -72,6 +126,10 @@ export function productOriginFrom(
 /** The back arrow's destination and its label. */
 export function backOfProduct(origin: ProductOrigin | null): { href: string; label: string } {
   if (!origin) return { href: "/productos", label: "Volver al catálogo" };
+  if (origin.kind === "pantalla") return PANTALLAS[origin.key];
+  if (origin.kind === "reportes") {
+    return { href: hrefDeSeccion(origin.seccion), label: "Volver a Reportes" };
+  }
   const base =
     origin.kind === "transaccion"
       ? `/transacciones/${origin.movementId}`
@@ -83,6 +141,8 @@ export function backOfProduct(origin: ProductOrigin | null): { href: string; lab
 /** `href` of a product's sheet carrying where it was opened from. */
 export function productHref(productId: string, origin: ProductOrigin | null): string {
   if (!origin) return `/productos/${productId}`;
+  if (origin.kind === "pantalla") return `/productos/${productId}?volver=p-${origin.key}`;
+  if (origin.kind === "reportes") return `/productos/${productId}?volver=r-${origin.seccion}`;
   const volver =
     origin.kind === "transaccion"
       ? `t-${origin.movementId}`
