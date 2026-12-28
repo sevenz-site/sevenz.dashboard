@@ -68,7 +68,7 @@ export function deliverableEmail(email: string | null | undefined): boolean {
   const e = String(email ?? "").trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return false;
   if (process.env.QA_EMAIL_INTERCEPTED === "1") return true;
-  return !/\.(test|example|invalid|localhost)$/.test(e);
+  return !/\.(test|example|invalid|localhost)$/.test(e) && !/@(.+\.)?example\.(com|net|org)$/.test(e);
 }
 
 /**

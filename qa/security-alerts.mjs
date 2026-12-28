@@ -38,6 +38,12 @@ if (!env.NEXT_PUBLIC_SUPABASE_URL?.includes("vzqppwrwnmlbrxizskdh")) {
 }
 for (const [k, v] of Object.entries(env)) process.env[k] ??= v;
 process.env.KAPSO_API_KEY ||= "qa-sin-clave";
+process.env.RESEND_API_KEY ||= "qa-sin-clave";
+// The suite's accounts live on a reserved .test domain, which the app never mails; every
+// Resend call is intercepted below, so here it may (see deliverableEmail in code-text.ts).
+process.env.QA_EMAIL_INTERCEPTED = "1";
+// The real Kapso path, intercepted: never the dev shortcut that pretends the WhatsApp left.
+delete process.env.SECOND_FACTOR_WHATSAPP;
 delete process.env.NEW_DEVICE_ALERTS;
 delete process.env.ACCOUNT_CHANGE_ALERTS;
 
@@ -51,8 +57,16 @@ const check = (nombre, pasa, detalle = "") => {
 const fetchReal = globalThis.fetch;
 const aKapso = [];
 let kapsoCaido = false;
+// Since 2026-12-28 both alerts and the codes also go by email (owner: «También por correo»).
+const aCorreo = [];
+let correoCaido = false;
 globalThis.fetch = async (url, init) => {
   const u = String(url);
+  if (u.includes("api.resend.com")) {
+    aCorreo.push(JSON.parse(init.body));
+    if (correoCaido) return new Response("caído", { status: 500 });
+    return new Response(JSON.stringify({ id: "qa" }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
   if (u.includes("kapso.ai")) {
     aKapso.push({ url: u, cuerpo: JSON.parse(init.body) });
     if (kapsoCaido) return new Response("caído", { status: 500 });
@@ -63,7 +77,8 @@ globalThis.fetch = async (url, init) => {
 };
 
 const { recordLoginDevice } = await import("../lib/security/new-device.ts");
-const { notifyAccountChange } = await import("../lib/security/second-factor.ts");
+const { notifyAccountChange, sendCode } = await import("../lib/security/second-factor.ts");
+const { sentToText } = await import("../lib/security/code-text.ts");
 const { DEVICE_COOKIE } = await import("../lib/security/device-text.ts");
 
 const UA = {
@@ -131,7 +146,7 @@ try {
   process.env.NEW_DEVICE_ALERTS = "on";
 
   const a = await signIn(user, null, UA.iphone, "VE", "Barquisimeto");
-  check("1a. encendido: el primer aparato de la cuenta entra sin aviso", a.r.isNew === true && a.r.alerted === false && aKapso.length === 0, JSON.stringify(a.r));
+  check("1a. encendido: el primer aparato de la cuenta entra sin aviso, ni por WhatsApp ni por correo", a.r.isNew === true && a.r.alerted === false && aKapso.length === 0 && aCorreo.length === 0, JSON.stringify(a.r));
   check("1b. y el navegador se lleva su cookie de aparato", /^[A-Za-z0-9_-]{32,}$/.test(a.cookie ?? ""), String(a.cookie));
 
   const b = await signIn(user, a.cookie, UA.iphone, "VE", "Caracas");
@@ -146,7 +161,7 @@ try {
 
   delete process.env.NEW_DEVICE_ALERTS;
   const d = await signIn(user, null, UA.windows, "CO", "Bogot%C3%A1");
-  check("1e. APAGADO: un aparato nuevo se registra y no sale nada", d.r.isNew === true && d.r.alerted === false && aKapso.length === 0, JSON.stringify(d.r));
+  check("1e. APAGADO: un aparato nuevo se registra y no sale nada, tampoco correo", d.r.isNew === true && d.r.alerted === false && aKapso.length === 0 && aCorreo.length === 0, JSON.stringify(d.r));
 
   process.env.NEW_DEVICE_ALERTS = "on";
   const e = await signIn(user, null, UA.android, "VE", "Maracaibo");
@@ -163,18 +178,31 @@ try {
   const token1 = s1.boton?.parameters?.[0]?.text ?? "";
   const { data: pk } = await admin.rpc("peek_not_me_token", { p_token_hash: sha256(token1) });
   check("1n. el sufijo del botón es un token vivo de «No fui yo»", pk?.ok === true, JSON.stringify(pk));
+  // The same alert by email (2026-12-28).
+  const m1 = aCorreo[0];
+  check("1n2. y sale UN correo, a la cuenta que entró", aCorreo.length === 1 && m1?.to?.[0] === email, `${aCorreo.length} correos · ${JSON.stringify(m1?.to)}`);
+  check("1n3. el correo dice el aparato, el lugar y la hora de esa entrada", (m1?.text ?? "").includes("un Android con Chrome") && (m1?.text ?? "").includes("Maracaibo, Venezuela") && (m1?.text ?? "").includes(s1.textos.when ?? "∅"), m1?.text);
+  check("1n4. su enlace lleva el MISMO token que el botón de WhatsApp", (m1?.text ?? "").includes(`/cuenta/no-fui-yo/${token1}`) && token1.length === 32, m1?.text);
+  check("1n5. texto plano, con un solo enlace y el pie de siempre", !("html" in (m1 ?? {})) && ((m1?.text ?? "").match(/https?:\/\//g) ?? []).length === 1 && (m1?.text ?? "").includes("Sevenz nunca te pide"), m1?.text);
 
   const f = await signIn(user, e.cookie, UA.android, "VE", "Maracaibo");
-  check("1o. ese aparato vuelve a entrar: ya es conocido, no hay segundo aviso", f.r.isNew === false && aKapso.length === 1, `${JSON.stringify(f.r)} · ${aKapso.length} a Kapso`);
+  check("1o. ese aparato vuelve a entrar: ya es conocido, no hay segundo aviso", f.r.isNew === false && aKapso.length === 1 && aCorreo.length === 1, `${JSON.stringify(f.r)} · ${aKapso.length} a Kapso · ${aCorreo.length} correos`);
 
   kapsoCaido = true;
   const g = await signIn(user, null, UA.firefox, "VE", "Valencia");
   kapsoCaido = false;
-  check("1p. Kapso caído: la entrada no se rompe, y dice que no avisó", g.r.isNew === true && g.r.alerted === false && aKapso.length === 2, JSON.stringify(g.r));
+  check("1p. Kapso caído: la entrada no se rompe, y el correo sí avisa", g.r.isNew === true && g.r.alerted === true && aKapso.length === 2 && aCorreo.length === 2, `${JSON.stringify(g.r)} · ${aCorreo.length} correos`);
+
+  kapsoCaido = true;
+  correoCaido = true;
+  const g2 = await signIn(user, null, UA.firefox, "CO", "Cali");
+  kapsoCaido = false;
+  correoCaido = false;
+  check("1p2. Kapso Y Resend caídos: la entrada no se rompe, y dice que no avisó", g2.r.isNew === true && g2.r.alerted === false && aKapso.length === 3 && aCorreo.length === 3, JSON.stringify(g2.r));
 
   await admin.from("owners").update({ whatsapp: null }).eq("id", ownerId);
   const h = await signIn(user, null, UA.mac, "VE", "Mérida");
-  check("1q. cuenta sin número de WhatsApp: se registra y no se llama a nadie", h.r.isNew === true && h.r.alerted === false && aKapso.length === 2, JSON.stringify(h.r));
+  check("1q. cuenta sin número de WhatsApp: no llama a Kapso, y avisa por correo (antes no avisaba)", h.r.isNew === true && h.r.alerted === true && aKapso.length === 3 && aCorreo.length === 4, `${JSON.stringify(h.r)} · ${aCorreo.length} correos`);
   await admin.from("owners").update({ whatsapp: NUMERO }).eq("id", ownerId);
 
   // ── 2. The number / email change alert ─────────────────────────────────
@@ -182,8 +210,9 @@ try {
   const antes = aKapso.length;
   const cambio = { ownerId, email, to: NUMERO, ownerCountry: "VE", what: "number", newValueMasked: "···· 0265" };
 
-  const apagado = await notifyAccountChange(cambio);
-  check("2a. APAGADO: cambiar el número no manda nada", apagado === false && aKapso.length === antes, String(apagado));
+  const correosAntes = aCorreo.length;
+  const apagado = await notifyAccountChange({ ...cambio, emailTo: email });
+  check("2a. APAGADO: cambiar el número no manda nada, tampoco correo", apagado === false && aKapso.length === antes && aCorreo.length === correosAntes, String(apagado));
 
   process.env.ACCOUNT_CHANGE_ALERTS = "on";
   const numero = await notifyAccountChange(cambio);
@@ -210,6 +239,67 @@ try {
   const caido = await notifyAccountChange(cambio);
   kapsoCaido = false;
   check("2l. Kapso caído: el cambio no se rompe, y dice que no avisó", caido === false, String(caido));
+  check("2l2. y sin `emailTo` no sale ningún correo (2b a 2l no lo pasan)", aCorreo.length === correosAntes, `${aCorreo.length - correosAntes} correos`);
+
+  // The same alert by email (2026-12-28). A number change: to the account email.
+  const kAntes = aKapso.length;
+  const conCorreo = await notifyAccountChange({ ...cambio, emailTo: email });
+  const m2 = aCorreo[correosAntes];
+  const tokenWa = sobre(aKapso[kAntes]).boton?.parameters?.[0]?.text ?? "∅";
+  check("2m. cambiar el número con `emailTo`: un WhatsApp y UN correo, a ese correo", conCorreo === true && aKapso.length === kAntes + 1 && aCorreo.length === correosAntes + 1 && m2?.to?.[0] === email, `${aCorreo.length - correosAntes} correos`);
+  check("2n. el correo dice qué cambió y a qué, con el mismo token del botón", (m2?.subject ?? "").includes("el número de WhatsApp") && (m2?.text ?? "").includes("···· 0265") && (m2?.text ?? "").includes(`/cuenta/no-fui-yo/${tokenWa}`), `${m2?.subject} · ${m2?.text}`);
+
+  // An email change warns the OLD address (the caller passes it): sent to the new one, a thief would warn himself.
+  const viejo = `viejo-${Date.now().toString(36)}@sevenz-qa.test`;
+  const r3 = await notifyAccountChange({ ...cambio, what: "email", newValueMasked: "n***@gmail.com", emailTo: viejo });
+  const m3 = aCorreo[correosAntes + 1];
+  check("2o. cambiar el correo: el aviso va al correo que se pasa (el anterior)", r3 === true && m3?.to?.[0] === viejo && (m3?.subject ?? "").includes("el correo") && (m3?.text ?? "").includes("n***@gmail.com"), JSON.stringify(m3?.to));
+
+  // No WhatsApp at all: the email alone now warns (it used to warn nobody).
+  const kAntes2 = aKapso.length;
+  const soloCorreo = await notifyAccountChange({ ...cambio, to: null, emailTo: email });
+  check("2p. sin número pero con correo: avisa solo por correo", soloCorreo === true && aKapso.length === kAntes2 && aCorreo.length === correosAntes + 3, `${soloCorreo} · ${aCorreo.length - correosAntes} correos`);
+
+  // A reserved test domain is never mailed in the app (the suite turns that off above).
+  delete process.env.QA_EMAIL_INTERCEPTED;
+  const reservado = await notifyAccountChange({ ...cambio, to: null, emailTo: email });
+  process.env.QA_EMAIL_INTERCEPTED = "1";
+  check("2q. un correo .test nunca se manda fuera de la suite", reservado === false && aCorreo.length === correosAntes + 3, String(reservado));
+  process.env.ACCOUNT_CHANGE_ALERTS = "";
+
+  // ── 3. The codes, by WhatsApp and by email ─────────────────────────────
+  const c0k = aKapso.length;
+  const c0m = aCorreo.length;
+  const login = await sendCode({ ownerId, email, purpose: "login", channel: "whatsapp", target: NUMERO, ownerCountry: "VE" });
+  const wa = aKapso[c0k];
+  const mc = aCorreo[c0m];
+  const codigoWa = wa?.cuerpo?.template?.components?.find((x) => x.type === "body")?.parameters?.[0]?.text ?? "∅";
+  check("3a. un código de entrada sale por WhatsApp Y por correo", login.ok === true && aKapso.length === c0k + 1 && aCorreo.length === c0m + 1 && login.emailCopy === email && login.whatsappOk === true, JSON.stringify(login));
+  check("3b. el MISMO código en los dos", /^\d{6}$/.test(codigoWa) && (mc?.text ?? "").includes(`\n${codigoWa}\n`) && (mc?.subject ?? "").endsWith(codigoWa), `${codigoWa} · ${mc?.subject}`);
+  check("3c. el correo del código no lleva enlaces", !/https?:\/\//.test(mc?.text ?? ""), mc?.text);
+  check("3d. la pantalla dice los dos sitios", sentToText(login.channel, login.target, login.emailCopy, login.whatsappOk) === "Te enviamos un código al WhatsApp que termina en 0001 y al correo q***@sevenz-qa.test.", sentToText(login.channel, login.target, login.emailCopy, login.whatsappOk));
+
+  const c1k = aKapso.length;
+  const c1m = aCorreo.length;
+  const nuevo = await sendCode({ ownerId, email, purpose: "number", channel: "whatsapp", target: "570000000002", ownerCountry: "VE" });
+  check("3e. el código para un número NUEVO va solo a ese número: el correo no prueba que el número es suyo", nuevo.ok === true && aKapso.length === c1k + 1 && aCorreo.length === c1m && nuevo.emailCopy === null, JSON.stringify(nuevo));
+
+  const c2m = aCorreo.length;
+  const soporte = await sendCode({ ownerId, email, purpose: "admin_email", channel: "whatsapp", target: NUMERO, ownerCountry: "VE" });
+  check("3f. el código que pide soporte para cambiar el correo va solo al WhatsApp", soporte.ok === true && aCorreo.length === c2m && soporte.emailCopy === null, JSON.stringify(soporte));
+
+  kapsoCaido = true;
+  const salvado = await sendCode({ ownerId, email, purpose: "password", channel: "whatsapp", target: NUMERO, ownerCountry: "VE" });
+  kapsoCaido = false;
+  check("3g. WhatsApp rechazado: el código llega igual por correo, y la pantalla dice solo el correo", salvado.ok === true && salvado.whatsappOk === false && salvado.emailCopy === email && sentToText(salvado.channel, salvado.target, salvado.emailCopy, salvado.whatsappOk) === "Te enviamos un código al correo q***@sevenz-qa.test.", JSON.stringify(salvado));
+
+  kapsoCaido = true;
+  correoCaido = true;
+  const nada = await sendCode({ ownerId, email, purpose: "enable", channel: "whatsapp", target: NUMERO, ownerCountry: "VE" });
+  kapsoCaido = false;
+  correoCaido = false;
+  check("3h. los dos caídos: «No pudimos enviar el código», como antes", nada.ok === false && nada.code === "send_failed", JSON.stringify(nada));
+  await admin.from("owner_login_codes").delete().eq("owner_id", ownerId);
 } catch (e) {
   check("la suite corrió entera", false, e instanceof Error ? e.message : String(e));
 } finally {
@@ -218,9 +308,9 @@ try {
     await admin.auth.admin.deleteUser(ownerId);
   }
   const { count } = await admin.from("owners").select("id", { count: "exact", head: true }).eq("email", email);
-  check("3. limpieza: el negocio de prueba ya no existe", count === 0, String(count));
+  check("4. limpieza: el negocio de prueba ya no existe", count === 0, String(count));
 }
 
 const ok = filas.filter(Boolean).length;
-console.log(`\n${ok}/${filas.length} pasan. A Kapso de verdad: 0 (${aKapso.length} interceptados).`);
+console.log(`\n${ok}/${filas.length} pasan. A Kapso y a Resend de verdad: 0 (${aKapso.length} y ${aCorreo.length} interceptados).`);
 process.exit(ok === filas.length ? 0 : 1);
