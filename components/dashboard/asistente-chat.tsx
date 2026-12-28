@@ -442,7 +442,11 @@ function Burbuja({
         ) : null}
         {turno.link === "venta" && turno.venta ? (
           <Link
-            href={`/transacciones/venta/${turno.venta.saleId}/${turno.venta.book}?volver=asistente`}
+            href={
+              turno.venta.fiadoId
+                ? `/transacciones/${turno.venta.fiadoId}?volver=asistente`
+                : `/transacciones/venta/${turno.venta.saleId}/${turno.venta.book}?volver=asistente`
+            }
             className="w-fit font-medium underline underline-offset-2"
           >
             {VER_VENTA}

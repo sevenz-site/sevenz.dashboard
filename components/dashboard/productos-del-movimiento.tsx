@@ -144,6 +144,28 @@ export function ProductosDelMovimiento({
               {(() => {
                 const n = p.id ? numeros?.[p.id] : null;
                 if (!n) return null;
+                // A SALE FROM THE ASSISTANT'S FORM (MS-58, migration 303), and only the owner's
+                // face, which is the only one with `numeros`. Owner's decisions of 2026-12-28:
+                // a price or a cost typed for this sale only shows beside the catalogue's (*«el
+                // detalle muestra el precio del catálogo y el precio al que se vendió por este
+                // canal»*, D74; the cost likewise, D75), and «Comisiones e impuestos» shows to
+                // the owner and not the client (D76). The wording is the form's own («Solo en
+                // esta venta. En el catálogo: $1,60.»). The profit below already subtracts the
+                // commission (`cuentasPorProducto`), so the lines read top to bottom as its sum.
+                // NOT IN A FRAME: built from those words, to be drawn before it launches.
+                const catalogoDistinto = (v: number | null | undefined, usado: number | null | undefined) =>
+                  v != null && usado != null && Math.abs(v - usado) > 1e-9;
+                const precioDelCatalogo = catalogoDistinto(p.catalogPrice, p.unitPrice) ? (
+                  <span className="text-xs leading-4 text-muted-foreground tabular-nums">
+                    Precio en el catálogo {formatearMonto(p.catalogPrice as number)}
+                  </span>
+                ) : null;
+                const comisiones =
+                  p.commission != null && p.commission > 0 ? (
+                    <span className="text-xs leading-4 text-muted-foreground tabular-nums">
+                      Comisiones e impuestos {formatearMonto(p.commission)}
+                    </span>
+                  ) : null;
                 if (!n.costo) {
                   // SIN COSTO NO SE INVENTA UN CERO. Un cero diría que el
                   // producto fue gratis y haría la ganancia igual al precio
@@ -160,9 +182,13 @@ export function ProductosDelMovimiento({
                   // money tokens say which way money went -- neither is true of a
                   // number nobody can work out.
                   return (
-                    <span className="text-xs leading-4 text-muted-foreground">
-                      Producto registrado sin costo, no se puede calcular ganancia
-                    </span>
+                    <>
+                      {precioDelCatalogo}
+                      {comisiones}
+                      <span className="text-xs leading-4 text-muted-foreground">
+                        Producto registrado sin costo, no se puede calcular ganancia
+                      </span>
+                    </>
                   );
                 }
                 return (
@@ -180,7 +206,10 @@ export function ProductosDelMovimiento({
                     <span className="text-xs leading-4 text-muted-foreground tabular-nums">
                       Costo {n.costo}
                       {n.costoDeHoy ? " · costo de hoy" : ""}
+                      {catalogoDistinto(p.catalogCost, p.unitCost) ? ` · en el catálogo ${formatearMonto(p.catalogCost as number)}` : ""}
                     </span>
+                    {precioDelCatalogo}
+                    {comisiones}
                     {/* GREEN IS `--money-in`, THE SAME TOKEN A CASH SALE'S FIGURE
                         CARRIES IN THE HISTORY (`history-card.tsx`). Owner's decision
                         of 2026-12-17: *«la ganancia por producto debe estar en verde

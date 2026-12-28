@@ -1,4 +1,5 @@
 import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
 import { usdEurDecimalsByOwner } from "@/lib/money/owner-decimals";
 import { cargarCierreDelMesServidor, hoyDelNegocio } from "@/lib/reports/cierre-del-mes";
@@ -38,8 +39,14 @@ export type Turno = {
   draftId: string | null;
   link: "cierre" | "registrar" | "venta" | null;
   choices: Opcion[] | null;
-  /** B7: the sale a «Venta registrada» turn opens with «Ver venta» (migration 303). */
-  venta: { saleId: string; book: "usd" | "eur" | "cop" } | null;
+  /**
+   * B7: the sale a «Venta registrada» turn opens with «Ver venta» (migration 303). `fiadoId` is the
+   * charge it left, when it left one: «Ver venta» then opens that fiado, as Reportes' «Cierre del
+   * día» does, because the sale's own page shows only what was paid and has nothing for a credit
+   * sale with no abono. Not stored: read with the owner's session when the chat is drawn
+   * (`conSusFiados`), so a fiado sent to the bin simply stops being linked.
+   */
+  venta: { saleId: string; book: "usd" | "eur" | "cop"; fiadoId?: string | null } | null;
 };
 
 /** What the form opens with: the draft's id, «nueva» for the empty form, or nothing. */
@@ -111,7 +118,7 @@ export async function turnosDeHoy(ownerId: string, country: string | null, now =
     draftId: r.draft_id,
     link: r.link,
     choices: r.choices,
-    venta: r.sale_id && r.sale_book ? { saleId: r.sale_id, book: r.sale_book } : null,
+    venta: r.sale_id && r.sale_book ? { saleId: r.sale_id, book: r.sale_book, fiadoId: null } : null,
   }));
 }
 
@@ -351,4 +358,26 @@ export async function contarVentaRegistrada(opts: {
     out.push({ id: crypto.randomUUID(), at: now.toISOString(), role: t.role, source: t.source, body: t.body, photos: null, draftId: null, link: t.link ?? null, choices: null, venta: t.venta ?? null });
   }
   return out;
+}
+
+/**
+ * Fills each sale turn's `fiadoId` with the charge that sale left, read with the OWNER'S client:
+ * `movements` is not readable by the service role in production. One query for the whole day.
+ */
+export async function conSusFiados(supabase: SupabaseClient, turnos: Turno[]): Promise<Turno[]> {
+  const ids = [...new Set(turnos.flatMap((t) => (t.venta ? [t.venta.saleId] : [])))];
+  if (ids.length === 0) return turnos;
+  const { data, error } = await supabase
+    .from("movements")
+    .select("id, sale_id")
+    .in("sale_id", ids)
+    .eq("type", "charge")
+    .is("deleted_at", null);
+  // Without it the link falls back to the sale's page, which is right for every cash sale.
+  if (error) {
+    console.error("[asistente] fiados de las ventas:", error.message);
+    return turnos;
+  }
+  const fiadoDe = new Map((data ?? []).map((m) => [m.sale_id as string, m.id as string]));
+  return turnos.map((t) => (t.venta ? { ...t, venta: { ...t.venta, fiadoId: fiadoDe.get(t.venta.saleId) ?? null } } : t));
 }

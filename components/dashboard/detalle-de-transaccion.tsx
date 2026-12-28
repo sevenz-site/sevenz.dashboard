@@ -1,4 +1,6 @@
 import { tidyMoney, moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
+import { NotaYFotosDeLaVenta } from "@/components/dashboard/nota-y-fotos-de-la-venta";
+import type { NotaYFotos } from "@/lib/sales/nota-y-fotos";
 import Image from "next/image";
 import Link from "next/link";
 import { MetodoDePagoFila } from "@/components/dashboard/metodo-de-pago-fila";
@@ -74,6 +76,11 @@ export type DatosDelDetalle = {
   // La nota interna. La pantalla del cliente NO la pasa — ni podría:
   // `get_shared_balance` no la devuelve.
   ownerNote?: string | null;
+  /**
+   * The sale's note and photos from the assistant's form (MS-58). ONLY the owner's page passes
+   * it: the client's link never sees them (D36).
+   */
+  notaYFotos?: NotaYFotos | null;
   plazoDias: number | null;
   cuotas: number | null;
   cuotaDays?: number[] | null;
@@ -215,6 +222,7 @@ export function DetalleDeTransaccion({
   description,
   paymentMethod = null,
   ownerNote = null,
+  notaYFotos = null,
   plazoDias,
   cuotas,
   cuotaDays = null,
@@ -927,7 +935,10 @@ export function DetalleDeTransaccion({
           </>
         ) : null}
 
-        {photoUrl !== undefined ? (
+        {/* The empty «Sin foto adjunta» box gives way to the sale's own photos (MS-58): «Foto: Sin
+            foto adjunta» right above «Fotos» with a photo read as a contradiction (2026-12-28).
+            The fiado's own photo, when it has one, still shows. */}
+        {photoUrl !== undefined && (photoUrl || !notaYFotos?.fotos.length) ? (
           <>
             <dt className="pt-2 text-xs leading-5 text-muted-foreground">Foto</dt>
             <dd>
@@ -955,6 +966,8 @@ export function DetalleDeTransaccion({
             </dd>
           </>
         ) : null}
+
+        {notaYFotos ? <NotaYFotosDeLaVenta {...notaYFotos} /> : null}
       </Grupo>
 
     </dl>

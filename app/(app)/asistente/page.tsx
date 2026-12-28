@@ -1,6 +1,6 @@
 import { requirePageContext } from "@/lib/auth/session-context";
 import { getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
-import { firmarFotos, turnosDeHoy } from "@/lib/sales-chat/assistant";
+import { conSusFiados, firmarFotos, turnosDeHoy } from "@/lib/sales-chat/assistant";
 import { assistantBack, assistantOriginFrom } from "@/lib/assistant-origin";
 import { AsistenteChat } from "@/components/dashboard/asistente-chat";
 
@@ -21,7 +21,7 @@ export default async function AsistentePage({
   const supabase = await getRequestClient();
   const { data: owner } = await getOwnerShellRow(supabase, ctx.ownerId);
   const country = (owner?.country as string | undefined) ?? null;
-  const turnos = await turnosDeHoy(ctx.ownerId, country);
+  const turnos = await conSusFiados(supabase, await turnosDeHoy(ctx.ownerId, country));
   const fotos = await firmarFotos(ctx.ownerId, turnos);
   const abrir = venta === "nueva" || (venta && /^[0-9a-f-]{36}$/i.test(venta)) ? venta : null;
 

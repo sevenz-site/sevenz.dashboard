@@ -40,6 +40,8 @@ import type { LedgerCurrency, MovementCurrencyCode } from "@/lib/types";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { IconoVolver } from "@/components/dashboard/screen-chrome";
 import { requirePageContext } from "@/lib/auth/session-context";
+import { notaYFotosDeLaVenta } from "@/lib/sales/nota-y-fotos";
+import { NotaYFotosDeLaVenta } from "@/components/dashboard/nota-y-fotos-de-la-venta";
 
 export const metadata = { title: "Detalle de transacción — Sevenz" };
 
@@ -96,7 +98,7 @@ export default async function VentaDeContadoPage({
   const { data: venta } = await supabase
     .from("sales")
     .select(
-      "id, owner_id, created_at, client_id, transaction_code, catalog_order_id, layaway_id, usd_eur_decimals, clients!inner(id, name, is_walk_in, document_id, document_type, whatsapp)",
+      "id, owner_id, created_at, client_id, transaction_code, catalog_order_id, layaway_id, usd_eur_decimals, note, photos, clients!inner(id, name, is_walk_in, document_id, document_type, whatsapp)",
     )
     .eq("id", saleId)
     .maybeSingle();
@@ -113,7 +115,7 @@ export default async function VentaDeContadoPage({
   const origen = transactionOriginFrom((await searchParams).volver);
   const volverA = backOf(origen, cliente);
 
-  const [lineas, { data: pagosCrudos }, ajuste] = await Promise.all([
+  const [lineas, { data: pagosCrudos }, ajuste, notaYFotos] = await Promise.all([
     // `conCosto` PORQUE ESTA ES LA CARA DEL DUEÑO. Ver `lineasDe`.
     lineasDe(supabase, saleId, moneda, { conCosto: true }),
     supabase
@@ -121,6 +123,8 @@ export default async function VentaDeContadoPage({
       .select("amount, currency, entry_currency, entry_amount, rate_used, description, payment_method")
       .eq("sale_id", saleId),
     ownerUsdEurDecimals(supabase, ctx.ownerId),
+    // The assistant's note and photos (MS-58): owner's face only, as the cost is.
+    notaYFotosDeLaVenta(ctx.ownerId, venta),
   ]);
   // THE DECIMALS THE SALE WAS MADE WITH, so its lines keep adding up to what was charged
   // (`recordDecimals`). `hechoCon` goes to the returns, which the database works out with it.
@@ -460,6 +464,7 @@ export default async function VentaDeContadoPage({
           <MetodoDePagoFila metodo={metodo} bookCurrency={moneda} />
           <dt className="text-xs leading-5 text-muted-foreground">Descripción</dt>
           <dd className="text-sm break-words">{descripcion || "—"}</dd>
+          <NotaYFotosDeLaVenta {...notaYFotos} />
         </Grupo>
       </dl>
 

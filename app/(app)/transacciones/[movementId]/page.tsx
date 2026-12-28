@@ -15,6 +15,7 @@ import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
 import { DetalleDeTransaccion } from "@/components/dashboard/detalle-de-transaccion";
+import { notaYFotosDeLaVenta } from "@/lib/sales/nota-y-fotos";
 import { metodoUnico } from "@/components/dashboard/metodo-de-pago-fila";
 import { DetalleAcciones, DetalleBotones } from "@/components/dashboard/detalle-acciones";
 import { saleDeletionSummary } from "@/lib/sales/deletion-summary";
@@ -152,7 +153,7 @@ export default async function TransaccionPage({
   const [productos, { data: ventaSellada }, ajuste] = await Promise.all([
     lineasDe(supabase, m.sale_id, m.currency, { conCosto: true }),
     m.sale_id
-      ? supabase.from("sales").select("usd_eur_decimals, layaway_id, deleted_at").eq("id", m.sale_id).eq("owner_id", ctx.ownerId).maybeSingle()
+      ? supabase.from("sales").select("usd_eur_decimals, layaway_id, deleted_at, note, photos").eq("id", m.sale_id).eq("owner_id", ctx.ownerId).maybeSingle()
       : Promise.resolve({ data: null }),
     ownerUsdEurDecimals(supabase, ctx.ownerId),
   ]);
@@ -758,6 +759,8 @@ export default async function TransaccionPage({
         description={m.description}
         paymentMethod={m.payment_method ?? null}
         ownerNote={m.owner_note}
+        // The sale's note and photos, from the assistant's form (MS-58). Owner's face only.
+        notaYFotos={await notaYFotosDeLaVenta(ctx.ownerId, ventaSellada as { note?: unknown; photos?: unknown } | null)}
         plazoDias={m.plazo_dias}
         cuotas={m.cuotas}
         cuotaDays={m.cuota_days ?? null}

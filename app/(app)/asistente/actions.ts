@@ -170,12 +170,17 @@ export async function registrarVentaDelAsistente(entrada: VentaDelAsistente): Pr
   }
 
   // The book the «Ver venta» link opens: the first currency the sale was charged or left owing in.
+  // A credit sale opens its fiado instead (`fiadoId`, see `Turno`).
   const libro = (r.cobrado[0]?.currency ?? r.fiado[0]?.currency ?? entrada.venta.lineas[0]?.currency ?? "USD").toLowerCase();
   const turnos = await contarVentaRegistrada({
     ownerId: c.ownerId,
     country: c.country,
     cuerpo: typeof entrada.resumen === "string" ? entrada.resumen.slice(0, 600) : "",
-    venta: { saleId: r.saleId, book: libro === "eur" ? "eur" : libro === "cop" ? "cop" : "usd" },
+    venta: {
+      saleId: r.saleId,
+      book: libro === "eur" ? "eur" : libro === "cop" ? "cop" : "usd",
+      fiadoId: r.fiado[0]?.movementId ?? null,
+    },
   });
   return { ok: true, saleId: r.saleId, turnos };
 }
