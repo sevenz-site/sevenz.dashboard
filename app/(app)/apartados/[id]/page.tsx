@@ -71,8 +71,9 @@ export default async function ApartadoDetallePage({
       // THE ORDER LINE IS READ EVEN IF THE SHOPKEEPER REMOVED IT FROM THE ORDER (`deleted_at` set,
       // migration 161), on purpose. A layaway line only gets its `catalog_order_item_id` from a
       // live order line (`selladas` in `registrarVenta` filters them), so a removed one here was
-      // removed AFTER the layaway existed, which today only a stale tab of the order can do:
-      // `quitarLineaDelPedido` does not ask whether that currency is already set aside. The
+      // removed AFTER the layaway existed: a stale tab of the order could do it until
+      // 2026-12-27, when the order actions started refusing a part already registered
+      // (`monedasRegistradas`). Rows from before may still carry it. The
       // product is still in the layaway and the customer still ordered it at that price, so the
       // note «Lo pediste a…» stays true. Filtering would drop it and leave the higher price with
       // nothing explaining it, and the customer's face (`layaway_as_json`, migration 298, which
