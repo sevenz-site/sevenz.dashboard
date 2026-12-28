@@ -68,6 +68,7 @@ export function MovementHistoryList({
   productosPorVenta = {},
   navegable = true,
   country = null,
+  emptySubtitle = "Para registrar una transacción selecciona “Abonar” o “Vender”",
 }: {
   movements: Movement[];
   // null = plain COP ledger.
@@ -83,6 +84,10 @@ export function MovementHistoryList({
   ventasDeContado?: VentaDeContado[];
   // The business's country, for the title of a layaway's delivery («Apartado» / «Plan separe»).
   country?: string | null;
+  // The line under «Todavía no hay transacciones registradas». The default names the two buttons
+  // above the list; the Mostrador's ficha has neither since f1dcf197, so it passes its own.
+  // Owner's wording, 2026-12-27: «Las ventas sin cliente aparecen aquí».
+  emptySubtitle?: string;
   // AQUÍ ESTUVO `estadosDeFiado`, el chip «Dentro del plazo» / «Plazo
   // vencido» de cada fiado. Lo pidió el dueño el 2026-10-20 y lo quitó el
   // 2026-10-21, al reescribir esta fila contra el frame `1512:10061`, que no
@@ -541,7 +546,7 @@ export function MovementHistoryList({
             hay que cambiarla con él, o manda a buscar algo que no existe. */}
         <EmptyState
           title="Todavía no hay transacciones registradas"
-          subtitle="Para registrar una transacción selecciona “Abonar” o “Vender”"
+          subtitle={emptySubtitle}
         />
       </div>
     );
