@@ -23,7 +23,7 @@ import { TARJETA, TITULO_DE_SECCION } from "@/components/dashboard/detail-rows";
 import { FotoDeLaLinea, type ProductoDeLaLinea } from "@/components/dashboard/foto-de-la-linea";
 import { PromoChip, PromoPrice, formatPct } from "@/components/public/promo-price";
 import { layawayWords } from "@/lib/layaways/naming";
-import { promoNotApplied, type OrderedLine } from "@/lib/layaways/promo-not-applied";
+import { linesWithOrderedNote, orderedUnitsFirst, promoNotApplied, type OrderedLine } from "@/lib/layaways/promo-not-applied";
 import type { LayawayBookRow } from "@/lib/layaways/book";
 import type { InstallmentRowStatus } from "@/lib/layaways/installment-status";
 import { formatExactAmount } from "@/lib/layaways/exact-amount";
@@ -141,10 +141,12 @@ export function ProductosDeLaMoneda({
   country: string | null;
 }) {
   const c = currency;
+  // One note per ordered item, on the units she ordered (owner's decision of 2026-12-27).
+  const notaEn = linesWithOrderedNote(lines);
   return (
     <section className={`${TARJETA} gap-2`}>
       <h2 className={TITULO_DE_SECCION}>Productos en {nombreDeMoneda(c)}</h2>
-      {lines.map((l) => (
+      {orderedUnitsFirst(lines).map((l) => (
         <div key={l.id} className="flex items-start justify-between gap-2">
           {l.photoPath !== undefined ? (
             <FotoDeLaLinea photoPath={l.photoPath} nombre={l.name} producto={l.producto ?? null} />
@@ -159,7 +161,7 @@ export function ProductosDeLaMoneda({
               // THE DISCOUNT SHE ORDERED WITH AND THE LAYAWAY DID NOT KEEP, under the product
               // (owner's choice of 2026-12-27, «Bajo el producto»). Not a struck price: nothing was
               // discounted here, it is the other way round.
-              const n = promoNotApplied({ promoPercent: l.promoPercent, currency: c }, l.ordered);
+              const n = notaEn.has(l.id) ? promoNotApplied({ promoPercent: l.promoPercent, currency: c }, l.ordered) : null;
               return n ? (
                 <span className="text-xs text-muted-foreground tabular-nums">
                   Lo pediste a {formatPriceAmount(n.orderedPrice, c, usdEur)} con −{formatPct(n.percent)}%. La promoción no aplica al {layawayWords(country).lower}.

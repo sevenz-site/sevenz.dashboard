@@ -88,7 +88,13 @@ function orderedOf(v: unknown): OrderedLine | null {
   const o = v as Record<string, unknown>;
   const unitPrice = Number(o.unit_price);
   if (!Number.isFinite(unitPrice)) return null;
-  return { unitPrice, promoPercent: o.promo_percent == null ? null : Number(o.promo_percent), currency: String(o.currency ?? "") };
+  return {
+    itemId: o.id == null ? null : String(o.id),
+    quantity: o.quantity == null ? null : Number(o.quantity),
+    unitPrice,
+    promoPercent: o.promo_percent == null ? null : Number(o.promo_percent),
+    currency: String(o.currency ?? ""),
+  };
 }
 
 export function parseSharedLayaways(data: unknown, today: string): SharedLayaway[] | null {
