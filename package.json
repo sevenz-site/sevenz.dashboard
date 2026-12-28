@@ -122,6 +122,7 @@
     "qa:push-resumen": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/push-resumen.mjs",
     "qa:negocio-semanal": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/negocio-semanal.mjs",
     "qa:aviso-resumen": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/aviso-resumen.mjs",
+    "qa:chat-ventas": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/chat-ventas.mjs",
     "qa:security-alerts": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/security-alerts.mjs",
     "qa:session-device": "node qa/session-device.mjs",
     "qa:diagnostico-tasas": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/diagnostico-tasas.mjs",

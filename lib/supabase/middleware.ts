@@ -113,7 +113,11 @@ export async function updateSession(request: NextRequest) {
     // web page for it, and whoever uses it has no session by definition. The page guards
     // itself: an email in, a code to that inbox, the same answer whether the account exists
     // or not, and nothing is recorded until the code is typed.
-    request.nextUrl.pathname === "/eliminar-cuenta";
+    request.nextUrl.pathname === "/eliminar-cuenta" ||
+    // The sales chat's webhook (MS-58, 2026-12-28): Kapso posts every WhatsApp message here,
+    // with no session by definition. Without this line it answers 307 and no message is ever
+    // read, silently. The route guards itself: a valid HMAC signature in, a fixed `{ ok }` out.
+    request.nextUrl.pathname === "/api/whatsapp/chat";
 
   // A public route's decision doesn't depend on who is asking, so skip the
   // session lookup entirely rather than paying for an answer nothing reads.

@@ -291,6 +291,12 @@ export const MANIFEST = {
     whatsapp_sends: { via: "owner" },
     // 217: one row per inactivity nudge. Server only, no policy: the owner never reads it.
     inactivity_nudges: { via: "none" },
+    // 300 (MS-58): the sales chat's messages, drafts and shared-number choices. Server only: RLS
+    // on, no policy, no grant to anon or authenticated. The webhook reaches them through the
+    // functions of 301, after checking Kapso's signature and who wrote.
+    sales_chat_messages: { via: "none" },
+    sales_chat_drafts: { via: "none" },
+    sales_chat_senders: { via: "none" },
     // 264 (MS-5): each device's push address, and one row per push sent. Server only: RLS on,
     // no policy and no grant. The actions read them with the service key AFTER checking the
     // session, filtered by `owner_id = user.id`.
@@ -326,6 +332,19 @@ export const MANIFEST = {
     // session ending are the server's (it checks the owner first). The two
     // «my_» ones answer only about the caller and take no id.
     team_cap: "service",
+    // 300 and 301 (MS-58): the sales chat's webhook, service role only. Each checks the owner
+    // against the number that wrote (choose_business) or takes the owner the webhook resolved.
+    record_sales_chat_message: "service",
+    sales_chat_owners_by_phone: "service",
+    sales_chat_choose_business: "service",
+    sales_chat_set_greeting: "service",
+    sales_chat_claim_offer: "service",
+    sales_chat_create_draft: "service",
+    sales_chat_answer_price: "service",
+    sales_chat_mark_message: "service",
+    // The app's side: the signed-in owner's own draft, checked against auth.uid() inside.
+    my_sales_chat_draft: "owner",
+    use_my_sales_chat_draft: "owner",
     my_team_cap: "owner",
     sync_team_to_plan: "service",
     choose_team_after_plan_change: "service",
@@ -900,6 +919,11 @@ export const MANIFEST = {
     "/s/[token]/w/[code]": "public",
     "/api/track": "public",
     "/api/share-contact": "public",
+    // MS-58: Kapso posts every WhatsApp message to the sales chat here. Public by definition:
+    // nothing is done without a valid HMAC of the body (KAPSO_CHAT_WEBHOOK_SECRET), the body out is
+    // a fixed `{ ok }`, and the answer goes to the owner's own WhatsApp. Unsigned and badly signed posts answered 401
+    // when tried by hand on 2026-12-28; qa:chat-ventas checks the signature function itself.
+    "/api/whatsapp/chat": "public",
     // RFC 8058 one-click unsubscribe of the nudge emails (2026-11-17): a signed token in, an empty
     // 200 out whatever happens. qa:avisos-inactividad attacks it with forged tokens.
     "/api/consejos/baja": "public",

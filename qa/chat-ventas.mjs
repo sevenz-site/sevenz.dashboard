@@ -1,0 +1,252 @@
+// THE SALES CHAT BY WHATSAPP (MS-58): what comes in, what goes out.
+//
+// DEV ONLY (vzqppwrwnmlbrxizskdh), and NOTHING LEAVES: Kapso, Gemini and Mixpanel are answered
+// here, before the network. The suite runs the real `handleInbound` against the dev database,
+// with throw-away businesses on the reserved .test domain, and removes them at the end.
+//
+// WHY THE MODEL IS FAKED. The chat's promise is that the model only CLASSIFIES and the server
+// writes every figure (lib/sales-chat/understand.ts). Feeding it fixed answers is how a suite
+// checks that promise: whatever the model says, the reply's numbers come from the close.
+// The real model is tried by hand in the sandbox, not here.
+import { readFileSync } from "node:fs";
+import { createHmac } from "node:crypto";
+import { createClient } from "@supabase/supabase-js";
+
+const env = Object.fromEntries(
+  readFileSync(".env.local", "utf8").split(/\r?\n/).filter((l) => l.includes("=") && !l.startsWith("#"))
+    .map((l) => { const i = l.indexOf("="); return [l.slice(0, i).trim(), l.slice(i + 1).trim().replace(/^["']|["']$/g, "")]; }),
+);
+if (!env.NEXT_PUBLIC_SUPABASE_URL?.includes("vzqppwrwnmlbrxizskdh")) {
+  console.error("ME NIEGO A CORRER: .env.local no apunta a la rama dev.");
+  process.exit(1);
+}
+for (const [k, v] of Object.entries(env)) process.env[k] ??= v;
+process.env.KAPSO_API_KEY = "qa-sin-clave";
+process.env.KAPSO_SANDBOX_PHONE_NUMBER_ID = "qa-sandbox";
+process.env.GEMINI_CHAT_API_KEY = "qa-clave-falsa-de-gemini-con-mas-de-treinta";
+process.env.NEXT_PUBLIC_MIXPANEL_TOKEN = "";
+
+const filas = [];
+const check = (nombre, pasa, detalle = "") => {
+  filas.push(pasa);
+  console.log(`${pasa ? "PASS" : "FAIL"}  ${nombre}${pasa || !detalle ? "" : `  — ${detalle}`}`);
+};
+
+// ── Everything outside the database stops here.
+const fetchReal = globalThis.fetch;
+let enviados = [];
+let kapsoCaido = false;
+let geminiLlamadas = 0;
+let geminiRespuesta = null; // an object to return as the model's JSON, or "caido"
+globalThis.fetch = async (url, init) => {
+  const u = String(url);
+  if (u.includes("api.kapso.ai")) {
+    enviados.push({ url: u, body: JSON.parse(init.body) });
+    return kapsoCaido
+      ? new Response("boom", { status: 500 })
+      : new Response(JSON.stringify({ messages: [{ id: "wamid.qa" }] }), { status: 200 });
+  }
+  if (u.includes("generativelanguage.googleapis.com")) {
+    geminiLlamadas += 1;
+    if (geminiRespuesta === "caido") return new Response("no", { status: 503 });
+    const text = JSON.stringify(geminiRespuesta ?? { tipo: "otro" });
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }), { status: 200 });
+  }
+  if (u.includes("mixpanel")) return new Response("1", { status: 200 });
+  return fetchReal(url, init);
+};
+
+const { handleInbound } = await import("../lib/sales-chat/handle.ts");
+const { validSignature, parseInbound } = await import("../lib/sales-chat/webhook.ts");
+const T = await import("../lib/sales-chat/text.ts");
+const { validarIntencion, intencionSinModelo } = await import("../lib/sales-chat/understand.ts");
+
+const admin = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+const sufijo = Date.now().toString(36);
+const numero = () => `58999${String(Math.floor(Math.random() * 1e7)).padStart(7, "0")}`;
+
+const creados = [];
+async function negocio(nombre, whatsapp) {
+  const email = `qa-chat-${sufijo}-${creados.length}@sevenz-qa.test`;
+  const { data: u, error } = await admin.auth.admin.createUser({
+    email, email_confirm: true,
+    user_metadata: { business_name: nombre, country: "VE", first_name: "QA", last_name: "Chat" },
+  });
+  if (error) throw new Error(`createUser: ${error.message}`);
+  creados.push(u.user.id);
+  const { error: e2 } = await admin.from("owners").update({ whatsapp, business_name: nombre }).eq("id", u.user.id);
+  if (e2) throw new Error(`owners: ${e2.message}`);
+  return u.user.id;
+}
+
+let n = 0;
+const msg = (from, extra = {}) => ({
+  wamid: `wamid.qa.${sufijo}.${++n}`, from, phoneNumberId: "qa-sandbox", text: "", buttonId: null, unsupported: false, ...extra,
+});
+const ultimo = () => enviados.at(-1)?.body;
+const cuerpoDe = (b) => b?.text?.body ?? b?.interactive?.body?.text ?? "";
+
+try {
+  // ── 1. Pure pieces.
+  const raw = JSON.stringify({ hola: 1 });
+  const firma = createHmac("sha256", "s3cr3t").update(raw).digest("hex");
+  check("1a firma válida", validSignature(raw, firma, "s3cr3t"));
+  check("1b firma de otro cuerpo", !validSignature(raw + " ", firma, "s3cr3t"));
+  check("1c sin firma o sin secreto", !validSignature(raw, null, "s3cr3t") && !validSignature(raw, firma, ""));
+
+  const base = { phone_number_id: "qa-sandbox", conversation: { phone_number: "584140000000" } };
+  const p1 = parseInbound({ ...base, message: { id: "w1", from: "584140000000", type: "text", text: { body: "hola" }, kapso: { direction: "inbound" } } });
+  check("1d texto", p1.length === 1 && p1[0].text === "hola" && p1[0].from === "584140000000");
+  const p2 = parseInbound({ batch: true, data: [
+    { ...base, message: { id: "w2", from: "584140000000", type: "interactive", interactive: { type: "button_reply", button_reply: { id: "greeting_yes", title: "Sí, mándamelo" } } } },
+    { ...base, message: { id: "w3", from: "584140000000", type: "button", button: { payload: "stop_greeting", text: "Detener recordatorio" } } },
+    { ...base, message: { id: "w4", from: "584140000000", type: "audio", audio: { id: "x" } } },
+    { ...base, message: { id: "w5", to: "584140000000", type: "text", text: { body: "eco" }, kapso: { direction: "outbound" } } },
+  ] });
+  check("1e lote: botón, respuesta de plantilla y audio; lo saliente no",
+    p2.length === 3 && p2[0].buttonId === "greeting_yes" && p2[1].buttonId === "stop_greeting" && p2[2].unsupported);
+
+  check("1f venta sin nada es intención", validarIntencion({ tipo: "venta", venta: { productos: [] } })?.tipo === "intencion_venta");
+  check("1g forma inválida se descarta", validarIntencion({ tipo: "hackear" }) === null);
+  check("1h sin modelo: «¿cuánto vendí ayer?»", JSON.stringify(intencionSinModelo("¿Cuánto vendí ayer?")) === JSON.stringify({ tipo: "consulta", periodo: "ayer" }));
+  check("1i sin modelo: «vendí 2 harinas» abre el formulario vacío", intencionSinModelo("vendí 2 harinas").tipo === "intencion_venta");
+  check("1j C4 lista los dos negocios", T.preguntaNegocio(["Bodega Pedro", "Zapatería Pedro"]).includes("dos negocios") && T.preguntaNegocio(["A", "B"]).includes("2. B"));
+  const hora = T.horaDelNegocio(new Date("2026-12-28T19:42:00Z"), "VE");
+  check("1k hora del negocio «3:42 p. m.»", hora === "3:42 p. m.", hora);
+  const cierre = { libros: { USD: { ventas: 12, vendido: 940, ganancia: 260.5, conCosto: 12 }, EUR: { ventas: 2, vendido: 30, ganancia: 8, conCosto: 2 } }, completo: true };
+  const c2 = T.respuestaConsulta({ periodo: "hoy", cierre, country: "VE", now: new Date("2026-12-28T19:42:00Z"), usdEur: 2 });
+  check("1l C2 al pie de la letra", c2 === "Hasta las 3:42 p. m.:\n• 12 ventas por $940,00 y 2 ventas por €30,00.\n• Ganancia: $260,50 y €8,00.", JSON.stringify(c2));
+  const sinCosto = T.respuestaConsulta({ periodo: "hoy", cierre: { ...cierre, completo: false }, country: "VE", now: new Date(), usdEur: 2 });
+  check("1m sin costo suficiente, sin ganancia", !sinCosto.includes("Ganancia"));
+
+  // ── 2. One business, one number.
+  const telA = numero();
+  const A = await negocio("QA Bodega Chat", telA);
+  const { data: facts } = await admin.rpc("team_business_facts", { p_owner: A }).maybeSingle();
+  check("2a el negocio nuevo está en prueba", facts?.plan_status === "demo", JSON.stringify(facts));
+
+  enviados = [];
+  let o = await handleInbound({ ...msg(telA, { text: "hola" }), phoneNumberId: "999" });
+  check("2b un número de salida ajeno no contesta", o.kind === "wrong_number" && enviados.length === 0);
+
+  geminiRespuesta = { tipo: "consulta", periodo: "hoy" };
+  geminiLlamadas = 0; enviados = [];
+  const pregunta = msg(telA, { text: "¿Cuánto llevo hoy?" });
+  o = await handleInbound(pregunta);
+  check("2c pregunta de hoy, sin ventas", o.kind === "question" && /^Hasta las .+:\n• No registraste ventas\.$/.test(cuerpoDe(ultimo())), cuerpoDe(ultimo()));
+  check("2d sale del número por el que entró", enviados[0]?.url.includes("/qa-sandbox/messages"));
+  o = await handleInbound(pregunta);
+  check("2e el reintento de Kapso no contesta ni llama al modelo", o.kind === "duplicate" && enviados.length === 1 && geminiLlamadas === 1);
+
+  geminiRespuesta = { tipo: "venta", ventas_distintas: 1, venta: { productos: [{ nombre: "Harina PAN", cantidad: 2, precio: 3, precio_es: "unidad" }], cliente: null, pago: "contado", metodo: "pago móvil", moneda: "USD", nota: null } };
+  enviados = [];
+  o = await handleInbound(msg(telA, { text: "vendí 2 harinas a 3 cada una por pago móvil" }));
+  const link = ultimo()?.interactive;
+  const id = link?.action?.parameters?.url?.match(/venta=([0-9a-f-]{36})/)?.[1];
+  check("2f venta: botón «Registrar venta» con su borrador", o.kind === "sale" && link?.type === "cta_url" && link.action.parameters.display_text === "Registrar venta" && cuerpoDe(ultimo()) === T.VENTA_CON_BOTON && !!id);
+  const { data: d1 } = await admin.from("sales_chat_drafts").select("owner_id, source, fields").eq("id", id).maybeSingle();
+  check("2g el borrador guarda lo dicho, del dueño", d1?.owner_id === A && d1?.source === "whatsapp" && d1?.fields?.productos?.[0]?.nombre === "Harina PAN");
+
+  geminiRespuesta = { tipo: "venta", ventas_distintas: 1, venta: { productos: [{ nombre: "Vans Hilary", cantidad: 2, precio: 150, precio_es: "dudoso" }], moneda: "USD" } };
+  enviados = [];
+  o = await handleInbound(msg(telA, { text: "Vendí 2 Vans Hilary en 150" }));
+  const botones = ultimo()?.interactive?.action?.buttons ?? [];
+  check("2h D48: pregunta con las dos lecturas", ultimo()?.interactive?.type === "button" && botones.length === 2 && cuerpoDe(ultimo()) === "¿$150 por los dos o $150 cada uno?", JSON.stringify(ultimo()));
+  const idDuda = botones[0]?.reply?.id ?? "";
+  const { count: antes } = await admin.from("sales_chat_messages").select("id", { count: "exact", head: true }).eq("owner_id", A).eq("counts", true);
+  enviados = [];
+  o = await handleInbound(msg(telA, { text: botones[0]?.reply?.title, buttonId: idDuda }));
+  const borradorId = idDuda.split(":")[1];
+  const { data: d2 } = await admin.from("sales_chat_drafts").select("fields, pending_question").eq("id", borradorId).maybeSingle();
+  const { count: despues } = await admin.from("sales_chat_messages").select("id", { count: "exact", head: true }).eq("owner_id", A).eq("counts", true);
+  check("2i la respuesta llena el campo y trae el botón", o.kind === "clarification" && d2?.fields?.productos?.[0]?.precioEs === "total" && d2?.pending_question === null && ultimo()?.interactive?.action?.parameters?.url?.includes(borradorId));
+  check("2j D49: la aclaración no cuenta", antes === despues, `${antes} → ${despues}`);
+
+  enviados = [];
+  o = await handleInbound(msg(telA, { text: "Detener recordatorio", buttonId: "stop_greeting" }));
+  const { data: oA1 } = await admin.from("owners").select("sales_greeting_stopped_at").eq("id", A).single();
+  check("2k «Detener recordatorio» se guarda y contesta C1", o.kind === "stop_greeting" && !!oA1.sales_greeting_stopped_at && cuerpoDe(ultimo()) === T.RECORDATORIO_DETENIDO);
+
+  geminiRespuesta = { tipo: "intencion_venta" };
+  enviados = [];
+  o = await handleInbound(msg(telA, { text: "quiero registrar una venta" }));
+  check("2l D59: sin datos, el formulario vacío", o.kind === "sale_intent" && enviados[0]?.body?.interactive?.action?.parameters?.url?.endsWith("/asistente?venta=nueva"));
+  check("2m D60: después, la oferta de reactivar con sus dos botones", enviados.length === 2 && cuerpoDe(enviados[1].body) === T.OFERTA_REACTIVAR
+    && JSON.stringify(enviados[1].body.interactive.action.buttons.map((b) => b.reply.id)) === '["greeting_yes","greeting_no"]');
+  enviados = [];
+  await handleInbound(msg(telA, { text: "quiero registrar otra venta" }));
+  check("2n D65: no se vuelve a ofrecer en la misma semana", enviados.length === 1);
+
+  enviados = [];
+  o = await handleInbound(msg(telA, { text: "Sí, mándamelo", buttonId: "greeting_yes" }));
+  const { data: oA2 } = await admin.from("owners").select("sales_greeting_stopped_at").eq("id", A).single();
+  check("2o «Sí, mándamelo» lo reactiva", o.kind === "greeting_yes" && oA2.sales_greeting_stopped_at === null && cuerpoDe(ultimo()) === T.REACTIVADO);
+
+  enviados = [];
+  o = await handleInbound(msg(telA, { unsupported: true }));
+  check("2p un audio: «solo leo texto», y no cuenta", o.kind === "unsupported" && cuerpoDe(ultimo()) === T.SOLO_TEXTO);
+
+  geminiRespuesta = "caido";
+  enviados = [];
+  o = await handleInbound(msg(telA, { text: "cuánto vendí esta semana" }));
+  check("2q sin modelo, la pregunta se contesta igual", o.kind === "question" && cuerpoDe(ultimo()).startsWith("Esta semana, hasta las"), cuerpoDe(ultimo()));
+
+  // Seven had counted by now: hoy, venta, venta dudosa, intención ×2, semana = 6. One more, then the limit.
+  geminiRespuesta = { tipo: "otro" };
+  enviados = [];
+  o = await handleInbound(msg(telA, { text: "gracias" }));
+  check("2r la séptima se contesta (ayuda)", o.kind === "other" && cuerpoDe(ultimo()) === T.AYUDA);
+  geminiLlamadas = 0; enviados = [];
+  o = await handleInbound(msg(telA, { text: "¿y ayer?" }));
+  check("2s la octava: C3, sin llamar al modelo", o.kind === "limit_reached" && geminiLlamadas === 0 && cuerpoDe(ultimo()) === T.LIMITE_ALCANZADO
+    && ultimo()?.interactive?.action?.parameters?.display_text === "Abrir el asistente");
+
+  kapsoCaido = true; enviados = [];
+  const caido = msg(telA, { unsupported: true });
+  o = await handleInbound(caido);
+  const { data: fila } = await admin.from("sales_chat_messages").select("replied, error").eq("wamid", caido.wamid).single();
+  kapsoCaido = false;
+  check("2t Kapso caído: queda anotado, sin respuesta", o.replied === false && fila.replied === false && !!fila.error);
+
+  // ── 3. A number that is no owner's.
+  const extraño = numero();
+  enviados = []; geminiLlamadas = 0;
+  for (let i = 0; i < 3; i++) await handleInbound(msg(extraño, { text: "hola" }));
+  check("3a número desconocido: la línea fija, dos veces al día como mucho, sin el modelo", enviados.length === 2 && cuerpoDe(enviados[0].body) === T.NUMERO_DESCONOCIDO && geminiLlamadas === 0);
+
+  // ── 4. Two businesses, one number (C4, D18).
+  const telB = numero();
+  const B1 = await negocio("QA Bodega Pedro", telB);
+  const B2 = await negocio("QA Zapatería Pedro", telB);
+  enviados = [];
+  o = await handleInbound(msg(telB, { text: "¿Cuánto llevo hoy?" }));
+  check("4a pregunta de cuál", o.kind === "choose_business" && cuerpoDe(ultimo()) === T.preguntaNegocio(["QA Bodega Pedro", "QA Zapatería Pedro"]), cuerpoDe(ultimo()));
+  enviados = [];
+  o = await handleInbound(msg(telB, { text: "2" }));
+  check("4b «2»: contesta hoy con el nombre del negocio", o.kind === "choose_business" && cuerpoDe(ultimo()).startsWith("QA Zapatería Pedro, hasta las"), cuerpoDe(ultimo()));
+  geminiRespuesta = { tipo: "consulta", periodo: "mes" };
+  enviados = [];
+  o = await handleInbound(msg(telB, { text: "¿y el mes?" }));
+  check("4c lo recuerda", o.ownerId === B2 && cuerpoDe(ultimo()).startsWith("QA Zapatería Pedro, este mes"), cuerpoDe(ultimo()));
+
+  // ── 5. A free business.
+  const telC = numero();
+  const C = await negocio("QA Gratis Chat", telC);
+  await admin.from("subscriptions").update({ plan_code: "free", estado: "activa" }).eq("owner_id", C);
+  const { data: fc } = await admin.rpc("team_business_facts", { p_owner: C }).maybeSingle();
+  enviados = [];
+  o = await handleInbound(msg(telC, { text: "¿Cuánto llevo hoy?" }));
+  check("5a plan gratis: la línea del plan", o.kind === "not_in_plan" && cuerpoDe(ultimo()) === T.FUERA_DEL_PLAN, `${JSON.stringify(fc)} ${o.kind}`);
+  check("4d el primer negocio no se tocó", (await admin.from("sales_chat_messages").select("id", { count: "exact", head: true }).eq("owner_id", B1)).count === 0);
+} catch (e) {
+  check("la suite terminó", false, e instanceof Error ? e.stack : String(e));
+} finally {
+  for (const id of creados) await admin.auth.admin.deleteUser(id);
+  const { count } = await admin.from("sales_chat_messages").select("id", { count: "exact", head: true }).like("wamid", `wamid.qa.${sufijo}.%`).not("owner_id", "is", null);
+  await admin.from("sales_chat_messages").delete().like("wamid", `wamid.qa.${sufijo}.%`);
+  check("limpieza: los negocios y sus mensajes", (count ?? 0) === 0);
+}
+
+const fallos = filas.filter((x) => !x).length;
+console.log(`\n${filas.length - fallos}/${filas.length} pasan`);
+process.exit(fallos ? 1 : 0);

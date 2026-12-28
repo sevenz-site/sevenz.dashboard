@@ -591,6 +591,9 @@ export type EventProps = {
   // C2 of PL-22: an account opened from a device Sevenz did not know, and what came of it.
   // `by_whatsapp` / `by_email` since 2026-12-28: the alert also goes by email.
   "New Device Alert Sent": { known_devices: number; by_whatsapp: boolean; by_email: boolean };
+  // MS-58: one message to the sales chat by WhatsApp, and what the chat did with it
+  // (lib/sales-chat/handle.ts lists the kinds). Sent from app/api/whatsapp/chat.
+  "Sales Chat Message Handled": { kind: string; replied: boolean };
   "Session Revoked By Owner": { reason: "not_me" };
   "Login Blocked Pending Reset": Record<string, never>;
   "Logout Completed": { scope: "local" | "global" };

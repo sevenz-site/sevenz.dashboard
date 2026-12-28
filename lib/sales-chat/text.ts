@@ -1,0 +1,116 @@
+// EVERY SENTENCE THE SALES CHAT SENDS (MS-58), pure so `qa:chat-ventas` can read them all.
+//
+// FROM THE APPROVED FRAMES, word for word (section «Chat de ventas por WhatsApp · MS-58
+// (2026-12-28)», page Foundations, Sevenz.site; owner's approval that day):
+//   · C2: the answer to «¿Cuánto llevo hoy?» and the sale's button line.
+//   · C3: the eighth question.
+//   · C4: the shared number's question, and the answer that names the business.
+//   · C1: the reply to «Detener recordatorio».
+// NOT IN ANY FRAME, written by Claude and marked as proposals in the report of 2026-12-28:
+//   the week / month / yesterday headers, «no registraste ventas», the help line, the unknown
+//   number, the free plan, «solo leo texto», the reactivation offer and its two replies, the
+//   price question (D48), the two-sales line (D46), and the failure line.
+
+import type { UsdEurDecimals } from "@/lib/money/decimals";
+import type { CierreDelMes } from "@/lib/reports/cierre-del-mes";
+import { monthlySalesSummary, profitSummary, type WeeklyTarget } from "@/lib/whatsapp/business-weekly-text";
+import type { Periodo, ProductoDicho } from "@/lib/sales-chat/understand";
+
+/** «3:42 p. m.», in the business's zone. Assembled by hand: `Intl` writes «p. m.» with odd spaces. */
+export function horaDelNegocio(now: Date, country: string | null): string {
+  const zone = country === "CO" ? "America/Bogota" : "America/Caracas";
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit", hourCycle: "h23" }).formatToParts(now);
+  const h24 = Number(parts.find((p) => p.type === "hour")?.value ?? 0) % 24;
+  const min = (parts.find((p) => p.type === "minute")?.value ?? "00").padStart(2, "0");
+  return `${h24 % 12 || 12}:${min} ${h24 < 12 ? "a. m." : "p. m."}`;
+}
+
+function totalVentas(c: CierreDelMes): number {
+  return Object.values(c.libros).reduce((n, b) => n + Number(b?.ventas ?? 0), 0);
+}
+
+/**
+ * C2: «Hasta las 3:42 p. m.:\n• 12 ventas por $940,00 y 2 ventas por €30,00.\n• Ganancia: …».
+ * C4 puts the business's name first when the number is shared.
+ *
+ * THE PROFIT LINE ONLY WHEN THE CLOSE IS COMPLETE (enough lines with a frozen cost), the same
+ * guard as the push close and the Reportes card: otherwise the card shows «—», and a figure
+ * here would invent one («Vacío no es cero», CLAUDE.md).
+ */
+export function respuestaConsulta(opts: {
+  periodo: Periodo;
+  cierre: CierreDelMes;
+  country: string | null;
+  now: Date;
+  usdEur: UsdEurDecimals;
+  negocio?: string | null;
+}): string {
+  const hora = horaDelNegocio(opts.now, opts.country);
+  const cabeza =
+    opts.periodo === "hoy"
+      ? `hasta las ${hora}`
+      : opts.periodo === "ayer"
+        ? "ayer"
+        : opts.periodo === "semana"
+          ? `esta semana, hasta las ${hora}`
+          : `este mes, hasta las ${hora}`;
+  const conMayuscula = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+  const titulo = opts.negocio ? `${opts.negocio}, ${cabeza}:` : `${conMayuscula(cabeza)}:`;
+
+  if (totalVentas(opts.cierre) === 0) return `${titulo}\n• No registraste ventas.`;
+
+  const t = { country: opts.country } as WeeklyTarget;
+  const lineas = [`• ${monthlySalesSummary(t, opts.cierre, opts.usdEur)}.`];
+  if (opts.cierre.completo) lineas.push(`• Ganancia: ${profitSummary(t, opts.cierre, opts.usdEur)}.`);
+  return `${titulo}\n${lineas.join("\n")}`;
+}
+
+// C2, the sale's line. The button below it says «Registrar venta».
+export const VENTA_CON_BOTON = "Las ventas se registran en Sevenz. Toca el botón y se abre el formulario corto.";
+// D46: one message, one sale.
+export const DOS_VENTAS =
+  "¿Son dos ventas? Te abro la primera en el formulario corto. Cuando la registres, escríbeme la segunda.";
+export const BOTON_REGISTRAR = "Registrar venta";
+
+// C3.
+export const LIMITE_ALCANZADO =
+  "Ya usaste tus 7 preguntas de hoy por WhatsApp. Sigue preguntando en Sevenz, ahí no tienen límite. Mañana vuelves a tener 7.";
+export const BOTON_ASISTENTE = "Abrir el asistente";
+
+// C4.
+export function preguntaNegocio(nombres: string[]): string {
+  const cuantos = nombres.length === 2 ? "dos" : String(nombres.length);
+  const lista = nombres.map((n, i) => `${i + 1}. ${n}`).join("\n");
+  return `Tu número está en ${cuantos} negocios. ¿De cuál me preguntas?\n\n${lista}\n\nResponde con el número. Lo recordaré para las próximas.`;
+}
+
+// C1.
+export const RECORDATORIO_DETENIDO =
+  "Listo, ya no te mando el saludo de cada mañana.\n\nSi cambias de opinión, escríbeme por aquí. Y cuando quieras saber cómo van tus ventas, pregúntame.";
+
+// D60 and D65: the offer, in its own message (a link button and reply buttons cannot share one).
+export const OFERTA_REACTIVAR = "¿Quieres volver a recibir el saludo de las 8:00 con el botón para registrar tus ventas?";
+export const BOTON_SI_REACTIVAR = "Sí, mándamelo";
+export const BOTON_NO_REACTIVAR = "No, gracias";
+export const REACTIVADO = "Listo, mañana a las 8:00 te escribo.";
+export const NO_REACTIVADO = "Entendido, no te lo mando.";
+
+// D48: one question per doubt, with the two readings as buttons.
+export function preguntaPrecio(p: ProductoDicho, simbolo: string): { cuerpo: string; total: string; unidad: string } {
+  const precio = String(p.precio ?? "").replace(".", ",");
+  const cantidad = p.cantidad ?? 2;
+  return {
+    cuerpo: `¿${simbolo}${precio} por ${cantidad === 2 ? "los dos" : `los ${cantidad}`} o ${simbolo}${precio} cada uno?`,
+    total: `${simbolo}${precio} en total`.slice(0, 20),
+    unidad: `${simbolo}${precio} cada uno`.slice(0, 20),
+  };
+}
+
+export const AYUDA =
+  "Puedo decirte cómo van tus ventas de hoy, de ayer, de la semana o del mes, y abrirte el formulario para registrar una venta. Pregúntame, por ejemplo: «¿Cuánto llevo hoy?».";
+export const SOLO_TEXTO = "Por ahora solo leo mensajes de texto. Escríbeme tu pregunta.";
+export const NUMERO_DESCONOCIDO =
+  "Este número no está en ninguna cuenta de Sevenz. Si tienes una, revisa el WhatsApp guardado en Mi negocio.";
+export const FUERA_DEL_PLAN =
+  "El chat de ventas por WhatsApp está en el plan Pro. Puedes seguir viendo tus ventas en Reportes, en Sevenz.";
+export const NO_PUDE = "No pude consultar tus ventas ahora. Inténtalo en un momento.";

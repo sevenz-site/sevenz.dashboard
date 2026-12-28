@@ -207,3 +207,73 @@ export async function enviarPlantilla(opciones: {
     return reportSend(opciones, { ok: true, messageId: null, phoneNumberId });
   }
 }
+
+// ─────────────────────────────────────────────────────────────────────────
+// THE SALES CHAT'S REPLIES (MS-58, 2026-12-28)
+//
+// Not templates: a reply inside the 24-hour window the owner's own message opens, so it goes
+// out as plain text or as an interactive message, and does not pass through `send.ts`'s
+// `whatsapp_sends` counter (that counter is the weekly cap on what Sevenz sends unasked; these
+// are answers, outside the cap by CLAUDE.md, «La excepción: el chat de ventas por WhatsApp»).
+//
+// THE REPLY LEAVES FROM THE NUMBER THE MESSAGE CAME IN ON, and only from one of the two below.
+// That is what keeps DEV off the owners' number: DEV's webhook is registered on Kapso's sandbox
+// number, so its replies leave from the sandbox. A payload naming any other number is refused
+// here, whatever the webhook let through.
+export function chatPhoneNumberIds(): string[] {
+  const sandbox = process.env.KAPSO_SANDBOX_PHONE_NUMBER_ID?.trim();
+  return sandbox ? [PHONE_ID_OWNERS, sandbox] : [PHONE_ID_OWNERS];
+}
+
+export type ChatReply =
+  | { kind: "text"; body: string }
+  // One link button (WhatsApp's `cta_url`). It cannot share a message with reply buttons.
+  | { kind: "link"; body: string; buttonText: string; url: string }
+  // Up to three reply buttons. Their ids come back in the webhook when tapped.
+  | { kind: "buttons"; body: string; buttons: { id: string; title: string }[] };
+
+export async function sendChatReply(opciones: {
+  phoneNumberId: string;
+  to: string;
+  reply: ChatReply;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!chatPhoneNumberIds().includes(opciones.phoneNumberId)) {
+    return { ok: false, error: "número de salida no permitido" };
+  }
+  const r = opciones.reply;
+  const message =
+    r.kind === "text"
+      ? { type: "text", text: { body: r.body, preview_url: false } }
+      : r.kind === "link"
+        ? {
+            type: "interactive",
+            interactive: {
+              type: "cta_url",
+              body: { text: r.body },
+              action: { name: "cta_url", parameters: { display_text: r.buttonText, url: r.url } },
+            },
+          }
+        : {
+            type: "interactive",
+            interactive: {
+              type: "button",
+              body: { text: r.body },
+              action: { buttons: r.buttons.map((b) => ({ type: "reply", reply: { id: b.id, title: b.title } })) },
+            },
+          };
+
+  try {
+    const respuesta = await fetch(`${BASE}/${opciones.phoneNumberId}/messages`, {
+      method: "POST",
+      headers: { "X-API-Key": apiKey(), "Content-Type": "application/json" },
+      body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", to: opciones.to, ...message }),
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!respuesta.ok) {
+      return { ok: false, error: `HTTP ${respuesta.status}: ${(await respuesta.text()).slice(0, 300)}` };
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Error de red." };
+  }
+}
