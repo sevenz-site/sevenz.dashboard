@@ -696,8 +696,10 @@ export function ProductoFlujo({
   };
   const costNumber = toNum(cost);
   const costUsable = costNumber != null && costCurrency !== "OTHER";
-  // A COST IN A CURRENCY THIS BUSINESS CANNOT CONVERT behaves as «Otro»: a Colombian shop with an
-  // invoice in dollars has no rate to pesos, so no margin works and the screen says why.
+  // A COST IN A CURRENCY THIS BUSINESS CANNOT CONVERT: a Colombian shop with an invoice in dollars has
+  // no rate to pesos, so no margin applies and none is saved. The screen does not say why: the owner
+  // was offered that text on 2026-12-27 and answered «en la versión colombiana sería solo la bandera de
+  // pesos tanto para costo, como para precio al mayor y detal».
   const costHasNoRate =
     costCurrency === "OTHER" || (!rates && costCurrency !== baseDe("retail") && !mismoNumero(costCurrency, baseDe("retail")));
 
@@ -1381,7 +1383,7 @@ export function ProductoFlujo({
                 <p className="text-xs leading-relaxed text-destructive">
                   Primero pon el costo: sin él no podemos calcular el precio desde el margen.
                 </p>
-              ) : monedaSinTasa ? (
+              ) : monedaSinTasa && costCurrency === "OTHER" ? (
                 /* EN ROJO Y SOLO DESPUÉS DE INTENTARLO. La misma frase vive dos
                    líneas más abajo en gris, como aviso; esto es lo que se enseña
                    cuando el tendero YA intentó elegir un margen. La diferencia no
@@ -1390,11 +1392,11 @@ export function ProductoFlujo({
                    2026-10-14 porque el desplegable aceptaba la elección y luego
                    no cambiaba nada. */
                 <p className="text-xs leading-relaxed text-destructive">
-                  Para calcular el margen, elige {rates ? "Dólares o Euros" : COST_LABEL[defaultCurrency]}: de
-                  «{COST_LABEL[costCurrency]}» no tenemos la tasa. Puedes dejarla en «{COST_LABEL[costCurrency]}» y escribir tú los precios abajo — el producto se
+                  Para calcular el margen, elige Dólares o Euros: de «Otro» no tenemos la
+                  tasa. Puedes dejarla en «Otro» y escribir tú los precios abajo — el producto se
                   guarda igual.
                 </p>
-              ) : costHasNoRate ? (
+              ) : costCurrency === "OTHER" ? (
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   De esa moneda no tenemos la tasa, así que no podemos calcular los precios desde
                   el margen. Escríbelos tú abajo.
@@ -2588,9 +2590,7 @@ function PriceRow({
           htmlFor={inputId}
           className="flex min-w-0 shrink items-center gap-1.5 text-xs font-normal text-muted-foreground"
         >
-          {currency === "COP" ? null : (
-            <CurrencyFlagIcon currency={currency} />
-          )}
+          <CurrencyFlagIcon currency={currency} />
           <span className="truncate">{label}</span>
         </Label>
 
