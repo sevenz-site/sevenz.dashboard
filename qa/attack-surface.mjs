@@ -354,6 +354,8 @@ export const MANIFEST = {
     sales_chat_turns_since: "service",
     sales_chat_purge_turns: "service",
     sales_chat_create_app_draft: "service",
+    // 306: the business's client_summary rows for the WhatsApp chat (D78, D80), one owner.
+    sales_chat_business_rows: "service",
     // The app's side: the signed-in owner's own draft, checked against auth.uid() inside.
     my_sales_chat_draft: "owner",
     use_my_sales_chat_draft: "owner",

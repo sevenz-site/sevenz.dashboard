@@ -11,6 +11,8 @@ import { siteUrl } from "@/lib/site-url";
 import { entender, type Periodo } from "@/lib/sales-chat/understand";
 import type { Inbound } from "@/lib/sales-chat/webhook";
 import * as T from "@/lib/sales-chat/text";
+import { answerBusinessQuestion, isBusinessQuestion } from "@/lib/sales-chat/business-answer";
+import { businessRowsForChat } from "@/lib/sales-chat/business-read";
 
 // ONE INBOUND MESSAGE, START TO END (MS-58). Called by /api/whatsapp/chat after it answered
 // Kapso, so nothing here can make Kapso retry.
@@ -59,7 +61,7 @@ async function record(
   kind: string,
   counts: boolean,
   now: Date,
-): Promise<{ kind: string; duplicate: boolean } | null> {
+): Promise<{ kind: string; duplicate: boolean; used: number } | null> {
   const { data, error } = await service
     .rpc("record_sales_chat_message", {
       p_wamid: msg.wamid,
@@ -74,7 +76,7 @@ async function record(
     console.error("[chat] record_sales_chat_message:", error?.message);
     return null;
   }
-  return { kind: data.written_kind ?? kind, duplicate: data.duplicate };
+  return { kind: data.written_kind ?? kind, duplicate: data.duplicate, used: Number(data.used ?? 0) };
 }
 
 // EVERY READ AND WRITE GOES THROUGH A FUNCTION (migration 301): production gives the service
@@ -257,17 +259,41 @@ export async function handleInbound(msg: Inbound, now = new Date()): Promise<Out
     return out("limit_reached", await send());
   }
 
+  // D80 (2026-12-28): every answer to a counted question ends saying how many are left today,
+  // and that the assistant of Sevenz has more. Added to the ANSWER (the first reply), not to the
+  // reactivation offer that may follow it in a message of its own (D60).
+  const quedan = PREGUNTAS_POR_DIA - r.used;
+  const sendCounted = async (): Promise<boolean> => {
+    const answer = replies[0];
+    if (answer) answer.body = `${answer.body}\n\n${T.consultasRestantes(quedan)}`;
+    return send();
+  };
+
   const { intencion } = await entender(msg.text);
 
-  if (intencion.tipo === "consulta") {
+  // D78 and D80: the same questions as inside Sevenz, answered from the same rows. The sender is
+  // the owner (their number is `owners.whatsapp`), who holds every permission.
+  if (isBusinessQuestion(intencion)) {
     await mark(service, msg.wamid, { kind: "question" });
-    try {
-      await answerQuestion(intencion.periodo);
-    } catch (e) {
-      console.error("[chat] cierre:", e instanceof Error ? e.message : e);
-      replies.push({ kind: "text", body: T.NO_PUDE });
+    const body = await answerBusinessQuestion(intencion, {
+      country: owner.country,
+      now,
+      usdEur,
+      allows: () => true,
+      rows: () => businessRowsForChat(owner!.id),
+      sales: async (periodo) => {
+        const cierre = await cargarCierreDelMesServidor(service, owner!.id, owner!.country, spanOfPeriod(periodo, now, owner!.country), usdEur);
+        return T.respuestaConsulta({ periodo, cierre, country: owner!.country, now, usdEur, negocio: nombre });
+      },
+      negocio: nombre,
+    });
+    if (body === null) {
+      // The close's four rows cannot be read without a session yet: the assistant has them.
+      replies.push({ kind: "link", body: T.COBROS_EN_LA_APP, buttonText: T.BOTON_ASISTENTE, url: linkToAssistant() });
+    } else {
+      replies.push({ kind: "text", body });
     }
-    return out("question", await send());
+    return out("question", await sendCounted());
   }
 
   if (intencion.tipo === "venta") {
@@ -282,7 +308,7 @@ export async function handleInbound(msg: Inbound, now = new Date()): Promise<Out
     if (draftError || !draft) {
       console.error("[chat] borrador:", draftError?.message);
       replies.push({ kind: "link", body: T.VENTA_CON_BOTON, buttonText: T.BOTON_REGISTRAR, url: linkToAssistant({ venta: "nueva" }) });
-      return out("sale", await send());
+      return out("sale", await sendCounted());
     }
     if (dudoso >= 0) {
       // D48: ask before filling. The link comes with the answer.
@@ -296,7 +322,7 @@ export async function handleInbound(msg: Inbound, now = new Date()): Promise<Out
           { id: `precio:${draft.id}:unidad`, title: q.unidad },
         ],
       });
-      return out("sale", await send());
+      return out("sale", await sendCounted());
     }
     replies.push({
       kind: "link",
@@ -305,18 +331,18 @@ export async function handleInbound(msg: Inbound, now = new Date()): Promise<Out
       url: linkToAssistant({ venta: draft.id }),
     });
     await maybeOffer(service, owner, replies);
-    return out("sale", await send());
+    return out("sale", await sendCounted());
   }
 
   if (intencion.tipo === "intencion_venta") {
     await mark(service, msg.wamid, { kind: "sale_intent" });
     replies.push({ kind: "link", body: T.VENTA_CON_BOTON, buttonText: T.BOTON_REGISTRAR, url: linkToAssistant({ venta: "nueva" }) });
     await maybeOffer(service, owner, replies);
-    return out("sale_intent", await send());
+    return out("sale_intent", await sendCounted());
   }
 
   replies.push({ kind: "text", body: T.AYUDA });
-  return out("other", await send());
+  return out("other", await sendCounted());
 }
 
 /**

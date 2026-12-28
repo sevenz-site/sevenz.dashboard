@@ -1,6 +1,7 @@
 "use server";
 
 import { actionContext } from "@/lib/auth/action-context";
+import { can } from "@/lib/auth/session-context";
 import { readOwnerCountry } from "@/lib/owner-country";
 import { teamPlan } from "@/lib/team/plan";
 import { readAllPages } from "@/lib/supabase/read-all";
@@ -40,7 +41,12 @@ async function contexto() {
   const plan = await teamPlan(a.ctx.ownerId).catch(() => null);
   if (!plan || !["trial", "pro", "max"].includes(plan.kind)) return { ok: false as const, error: FUERA_DEL_PLAN };
   const country = await readOwnerCountry(a.supabase, a.ctx.ownerId);
-  return { ok: true as const, ownerId: a.ctx.ownerId, country, supabase: a.supabase };
+  const ctx = a.ctx;
+  // D79: each business question checks the permission behind its screen. Today only the owner
+  // reaches here (`actionContext(null)`), who holds them all; the check is already in place for
+  // the day employees open the assistant, which first needs a history of their own.
+  const allows = (key: Parameters<typeof can>[1]) => can(ctx, key);
+  return { ok: true as const, ownerId: a.ctx.ownerId, country, supabase: a.supabase, allows };
 }
 
 export async function enviarAlAsistente(entrada: { texto: string; fotos: string[] }): Promise<ResultadoAsistente> {
@@ -48,7 +54,7 @@ export async function enviarAlAsistente(entrada: { texto: string; fotos: string[
   if (!c.ok) return { ok: false, error: c.error };
   const texto = typeof entrada?.texto === "string" ? entrada.texto : "";
   const fotos = Array.isArray(entrada?.fotos) ? entrada.fotos.filter((p): p is string => typeof p === "string") : [];
-  const r = await responderEnLaApp({ ownerId: c.ownerId, country: c.country, texto, fotos });
+  const r = await responderEnLaApp({ ownerId: c.ownerId, country: c.country, texto, fotos, supabase: c.supabase, allows: c.allows });
   if (!r.ok) return r;
   return { ...r, fotos: await firmarFotos(c.ownerId, r.turnos) };
 }

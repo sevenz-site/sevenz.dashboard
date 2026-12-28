@@ -123,7 +123,20 @@ export async function getOwnerRateContext(
   ]);
 
   if (owner?.country !== "VE") return null;
+  return buildOwnerRateContext(settings, current, options);
+}
 
+/**
+ * The context from rows already read: the owner's settings and `get_current_bcv_rate()`. Split
+ * out of `getOwnerRateContext` on 2026-12-28 so the WhatsApp sales chat, which has no session and
+ * reads those two through a service-role function, builds exactly the rate Inicio shows instead
+ * of a second copy of this logic. The caller has already checked the owner is Venezuelan.
+ */
+export async function buildOwnerRateContext(
+  settings: { rate_mode?: ExchangeRateMode | null; custom_rate_usd?: number | null; custom_rate_eur?: number | null } | null,
+  current: unknown,
+  options: { refresh?: RefreshWait } = {},
+): Promise<OwnerRateContext | null> {
   const stored = current as {
     usd: number;
     eur: number;

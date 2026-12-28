@@ -29,6 +29,21 @@ function totalVentas(c: CierreDelMes): number {
   return Object.values(c.libros).reduce((n, b) => n + Number(b?.ventas ?? 0), 0);
 }
 
+/** «Hasta las 3:42 p. m.:», «Ayer:», «Esta semana, hasta las…:». C4 puts the business first. */
+export function tituloDelPeriodo(opts: { periodo: Periodo; now: Date; country: string | null; negocio?: string | null }): string {
+  const hora = horaDelNegocio(opts.now, opts.country);
+  const cabeza =
+    opts.periodo === "hoy"
+      ? `hasta las ${hora}`
+      : opts.periodo === "ayer"
+        ? "ayer"
+        : opts.periodo === "semana"
+          ? `esta semana, hasta las ${hora}`
+          : `este mes, hasta las ${hora}`;
+  const conMayuscula = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+  return opts.negocio ? `${opts.negocio}, ${cabeza}:` : `${conMayuscula(cabeza)}:`;
+}
+
 /**
  * C2: «Hasta las 3:42 p. m.:\n• 12 ventas por $940,00 y 2 ventas por €30,00.\n• Ganancia: …».
  * C4 puts the business's name first when the number is shared.
@@ -45,17 +60,7 @@ export function respuestaConsulta(opts: {
   usdEur: UsdEurDecimals;
   negocio?: string | null;
 }): string {
-  const hora = horaDelNegocio(opts.now, opts.country);
-  const cabeza =
-    opts.periodo === "hoy"
-      ? `hasta las ${hora}`
-      : opts.periodo === "ayer"
-        ? "ayer"
-        : opts.periodo === "semana"
-          ? `esta semana, hasta las ${hora}`
-          : `este mes, hasta las ${hora}`;
-  const conMayuscula = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-  const titulo = opts.negocio ? `${opts.negocio}, ${cabeza}:` : `${conMayuscula(cabeza)}:`;
+  const titulo = tituloDelPeriodo(opts);
 
   if (totalVentas(opts.cierre) === 0) return `${titulo}\n• No registraste ventas.`;
 
@@ -106,14 +111,36 @@ export function preguntaPrecio(p: ProductoDicho, simbolo: string): { cuerpo: str
   };
 }
 
+// D78 (2026-12-28): what the chat answers since part 1 of the whole business. Products, layaways
+// and orders come in parts 2 and 3; until then this is the honest answer to them.
 export const AYUDA =
-  "Puedo decirte cómo van tus ventas de hoy, de ayer, de la semana o del mes, y abrirte el formulario para registrar una venta. Pregúntame, por ejemplo: «¿Cuánto llevo hoy?».";
+  "Puedo contestarte sobre tus ventas, lo que te deben, quién te debe más, quién tiene el plazo vencido, la tasa del día y cómo hacer algo en Sevenz, y abrirte el formulario para registrar una venta. De productos, apartados y pedidos todavía no. Pregúntame, por ejemplo: «¿Cuánto me deben?».";
 export const SOLO_TEXTO = "Por ahora solo leo mensajes de texto. Escríbeme tu pregunta.";
 export const NUMERO_DESCONOCIDO =
   "Este número no está en ninguna cuenta de Sevenz. Si tienes una, revisa el WhatsApp guardado en Mi negocio.";
 export const FUERA_DEL_PLAN =
   "El chat de ventas por WhatsApp está en el plan Pro. Puedes seguir viendo tus ventas en Reportes, en Sevenz.";
 export const NO_PUDE = "No pude consultar tus ventas ahora. Inténtalo en un momento.";
+// The same failure for what is owed and the rate (D78): the figures could not be read.
+export const NO_PUDE_NEGOCIO = "No pude leer los datos de tu negocio ahora. Inténtalo en un momento.";
+// D80: what was collected in a period needs the close's four rows, which WhatsApp cannot read yet.
+export const COBROS_EN_LA_APP =
+  "Lo que cobraste, fiaste y te devolvieron en ese periodo te lo digo en el asistente de Sevenz. Por aquí te digo tus ventas, lo que te deben y quién tiene el plazo vencido.";
+// D79: a question whose figure the employee's permissions do not cover.
+export function sinPermiso(permiso: string): string {
+  return `No tienes el permiso «${permiso}» para ver eso. Pídeselo al dueño del negocio.`;
+}
+// D80 (2026-12-28): every WhatsApp answer to a counted question says how many are left, and that
+// the assistant of Sevenz has more. The owner's words: «cada respuesta en whatsApp menciona las
+// consultas restantes y menciona también que puede hacer más consultas con límite más amplio
+// desde el asistente en la app de Sevenz».
+export function consultasRestantes(quedan: number): string {
+  const cuantas =
+    quedan <= 0
+      ? "Esta fue tu última consulta de hoy por WhatsApp."
+      : `Te ${quedan === 1 ? "queda 1 consulta" : `quedan ${quedan} consultas`} por hoy en WhatsApp.`;
+  return `${cuantas} En el asistente de Sevenz puedes preguntar mucho más.`;
+}
 
 // ── THE ASSISTANT INSIDE SEVENZ (frames B1, B8, B9) ─────────────────────────────────────────
 // B1: the link under an answer with figures.
@@ -135,7 +162,7 @@ export const APP_FORMULARIO_VACIO = "Te abro el formulario para que registres la
 // opened like a menu, and those questions were classified as sales and answered with the day's
 // sales instead: a figure about a different thing. Saying first that it does not know is the fix.
 export const AYUDA_APP =
-  "Por ahora solo puedo contestarte sobre tus ventas: cómo van hoy, ayer, esta semana o este mes. También te armo una venta con lo que me escribas o con sus fotos. Pregúntame, por ejemplo: «¿Cuánto llevo hoy?».";
+  "Puedo contestarte sobre tus ventas, lo que cobraste, lo que te deben, quién te debe más, quién tiene el plazo vencido, la tasa del día y cómo hacer algo en Sevenz. También te armo una venta con lo que me escribas o con sus fotos. De productos, apartados y pedidos todavía no. Pregúntame, por ejemplo: «¿Cuánto me deben?».";
 // NOT IN ANY FRAME, proposed on 2026-12-28 at the owner's request: the welcome of an empty day and its
 // three questions, worded so the fallback without the model still reads them (`understand.ts`).
 export const BIENVENIDA_APP =

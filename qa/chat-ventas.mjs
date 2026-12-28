@@ -60,6 +60,9 @@ const { handleInbound } = await import("../lib/sales-chat/handle.ts");
 const { validSignature, parseInbound } = await import("../lib/sales-chat/webhook.ts");
 const T = await import("../lib/sales-chat/text.ts");
 const { validarIntencion, intencionSinModelo } = await import("../lib/sales-chat/understand.ts");
+const N = await import("../lib/sales-chat/business.ts");
+const { answerBusinessQuestion } = await import("../lib/sales-chat/business-answer.ts");
+const { helpAnswer, HELP_TOPICS } = await import("../lib/sales-chat/help.ts");
 
 const admin = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
 const sufijo = Date.now().toString(36);
@@ -85,6 +88,14 @@ const msg = (from, extra = {}) => ({
 });
 const ultimo = () => enviados.at(-1)?.body;
 const cuerpoDe = (b) => b?.text?.body ?? b?.interactive?.body?.text ?? "";
+// D80 (2026-12-28): a counted answer ends with the questions left. `respuesta` is the answer without
+// that line, `quedanEn` the count it states (null when the line is missing).
+const PIE_D80 = /\n\n(?:Te quedan? (\d+) consultas? por hoy en WhatsApp\.|Esta fue tu última consulta de hoy por WhatsApp\.) En el asistente de Sevenz puedes preguntar mucho más\.$/;
+const respuesta = (b) => cuerpoDe(b).replace(PIE_D80, "");
+const quedanEn = (b) => {
+  const m = PIE_D80.exec(cuerpoDe(b));
+  return m ? Number(m[1] ?? 0) : null;
+};
 
 try {
   // ── 1. Pure pieces.
@@ -119,6 +130,53 @@ try {
   const sinCosto = T.respuestaConsulta({ periodo: "hoy", cierre: { ...cierre, completo: false }, country: "VE", now: new Date(), usdEur: 2 });
   check("1m sin costo suficiente, sin ganancia", !sinCosto.includes("Ganancia"));
 
+  // ── 1b. D78-D80, the whole business (part 1): pure answers over fixed rows.
+  const filaCliente = (o) => ({ client_id: o.id, name: o.name, balance: 0, balance_usd: 0, balance_eur: 0, is_flagged: false, days_since_payment: 0, ...o });
+  const tasa = { rateMode: "BCV_AUTO", effectiveRate: { usd: 500, eur: 550 } };
+  const negocioVE = {
+    country: "VE",
+    walkInId: "m",
+    rate: tasa,
+    clients: [
+      filaCliente({ id: "p", name: "Pedro Pérez", balance_usd: 20, balance_eur: 5 }),
+      filaCliente({ id: "pa", name: "Paola Pedroza", balance_usd: -3 }),
+      filaCliente({ id: "y", name: "Yolimar Rojas", balance_usd: 50, is_flagged: true }),
+      filaCliente({ id: "s", name: "Sofía Díaz", balance_eur: 30, days_since_payment: 40, worst_unpaid_charge_at_eur: "2026-11-01T00:00:00Z", worst_unpaid_charge_plazo_dias_eur: 7, worst_unpaid_charge_due_at_eur: "2026-11-08T00:00:00Z", overdue_charge_count_eur: 1, worst_unpaid_charge_at_usd: null }),
+      filaCliente({ id: "m", name: "Mostrador", balance_usd: 0 }),
+    ],
+  };
+  const porCobrar = N.totalOwedAnswer(negocioVE, 2);
+  check("1n por cobrar: cada libro con sus clientes, la mala paga cuenta", porCobrar === "Por cobrar hoy:\n• $70,00 entre 2 clientes.\n• €35,00 entre 2 clientes.", JSON.stringify(porCobrar));
+  check("1o nadie debe", N.totalOwedAnswer({ ...negocioVE, clients: [] }, 2) === "Hoy nadie te debe nada.");
+  const pedro = N.clientDebtAnswer(negocioVE, "pedro perez", 2);
+  check("1p deuda de un cliente, sin acentos", pedro === "Pedro Pérez te debe $20,00 y €5,00.", pedro);
+  const varios = N.clientDebtAnswer(negocioVE, "pedr", 2);
+  check("1q varios con el nombre: los dos, y el saldo a favor sin menos", varios.includes("2 clientes") && varios.includes("Paola Pedroza tiene $3,00 a favor") && !varios.includes("-$"), varios);
+  check("1r nadie con ese nombre (otro negocio)", N.clientDebtAnswer(negocioVE, "Bodega Pepe", 2) === "No tienes ningún cliente que se llame «Bodega Pepe».");
+  const top = N.topDebtorsAnswer(negocioVE, 2);
+  check("1s quién debe más: por la cifra combinada, sin la mala paga", top.startsWith("Los que más te deben") && top.indexOf("Sofía") < top.indexOf("Pedro") && !top.includes("Yolimar"), top);
+  const venc = N.overdueAnswer(negocioVE, 2);
+  check("1t vencidos: Sofía, con su estado", venc.startsWith("Con el plazo vencido: 1 cliente.") && venc.includes("Sofía Díaz: €30,00"), venc);
+  check("1u tasa: la del BCV, con 4 decimales", N.rateAnswer(negocioVE) === "La tasa del BCV:\n• $1 = Bs. 500,0000.\n• €1 = Bs. 550,0000.", N.rateAnswer(negocioVE));
+  check("1v tasa en Colombia", N.rateAnswer({ ...negocioVE, country: "CO" }).includes("pesos"));
+  const desglose = N.breakdownAnswer("Esta semana:", { ventas: { USD: 3.6 }, abonos: { USD: 1.05 }, fiados: { USD: 2.55 }, devoluciones: { USD: 0 } }, "VE", 2);
+  check("1w desglose del cierre, sin la fila en cero", desglose === "Esta semana:\n• De contado: $3,60.\n• Abonos: $1,05.\n• Fiados: $2,55.", desglose);
+  const abono = HELP_TOPICS.find((t) => t.slug === "registrar-un-abono");
+  const ayuda = helpAnswer("registrar-un-abono");
+  check("1x ayuda: los pasos de la Ayuda, tal cual, y su enlace", !!abono && ayuda.includes(abono.pasos[0].replace(/\[\[(.+?)\]\]/g, "«$1»")) && ayuda.endsWith("https://sevenz.site/ayuda/registrar-un-abono"), ayuda.slice(0, 200));
+  check("1y ayuda: un tema que no existe no se inventa", helpAnswer("como-hackear").includes("prefiero no inventarte") && validarIntencion({ tipo: "ayuda", tema_de_ayuda: "como-hackear" })?.tema === null);
+  check("1z «deuda_cliente» sin nombre es el total", validarIntencion({ tipo: "deuda_cliente", cliente_buscado: "" })?.tipo === "por_cobrar");
+  let leyo = false;
+  const sinPermiso = await answerBusinessQuestion({ tipo: "por_cobrar" }, {
+    country: "VE", now: new Date(), usdEur: 2, allows: () => false,
+    rows: async () => { leyo = true; return negocioVE; }, sales: async () => "",
+  });
+  check("1aa D79: sin el permiso, lo dice y no lee nada", sinPermiso === "No tienes el permiso «Ver el capital por cobrar» para ver eso. Pídeselo al dueño del negocio." && !leyo, sinPermiso);
+  const conPermiso = await answerBusinessQuestion({ tipo: "tasa" }, {
+    country: "VE", now: new Date(), usdEur: 2, allows: () => false, rows: async () => negocioVE, sales: async () => "",
+  });
+  check("1ab D79: la tasa no pide permiso", conPermiso.startsWith("La tasa del BCV"), conPermiso);
+
   // ── 2. One business, one number.
   const telA = numero();
   const A = await negocio("QA Bodega Chat", telA);
@@ -133,7 +191,8 @@ try {
   geminiLlamadas = 0; enviados = [];
   const pregunta = msg(telA, { text: "¿Cuánto llevo hoy?" });
   o = await handleInbound(pregunta);
-  check("2c pregunta de hoy, sin ventas", o.kind === "question" && /^Hasta las .+:\n• No registraste ventas\.$/.test(cuerpoDe(ultimo())), cuerpoDe(ultimo()));
+  check("2c pregunta de hoy, sin ventas", o.kind === "question" && /^Hasta las .+:\n• No registraste ventas\.$/.test(respuesta(ultimo())), cuerpoDe(ultimo()));
+  check("2c' D80: dice cuántas quedan (6 de 7)", quedanEn(ultimo()) === 6, cuerpoDe(ultimo()));
   check("2d sale del número por el que entró", enviados[0]?.url.includes("/qa-sandbox/messages"));
   o = await handleInbound(pregunta);
   check("2e el reintento de Kapso no contesta ni llama al modelo", o.kind === "duplicate" && enviados.length === 1 && geminiLlamadas === 1);
@@ -143,7 +202,7 @@ try {
   o = await handleInbound(msg(telA, { text: "vendí 2 harinas a 3 cada una por pago móvil" }));
   const link = ultimo()?.interactive;
   const id = link?.action?.parameters?.url?.match(/venta=([0-9a-f-]{36})/)?.[1];
-  check("2f venta: botón «Registrar venta» con su borrador", o.kind === "sale" && link?.type === "cta_url" && link.action.parameters.display_text === "Registrar venta" && cuerpoDe(ultimo()) === T.VENTA_CON_BOTON && !!id);
+  check("2f venta: botón «Registrar venta» con su borrador", o.kind === "sale" && link?.type === "cta_url" && link.action.parameters.display_text === "Registrar venta" && respuesta(ultimo()) === T.VENTA_CON_BOTON && quedanEn(ultimo()) !== null && !!id);
   const { data: d1 } = await admin.from("sales_chat_drafts").select("owner_id, source, fields").eq("id", id).maybeSingle();
   check("2g el borrador guarda lo dicho, del dueño", d1?.owner_id === A && d1?.source === "whatsapp" && d1?.fields?.productos?.[0]?.nombre === "Harina PAN");
 
@@ -151,7 +210,7 @@ try {
   enviados = [];
   o = await handleInbound(msg(telA, { text: "Vendí 2 Vans Hilary en 150" }));
   const botones = ultimo()?.interactive?.action?.buttons ?? [];
-  check("2h D48: pregunta con las dos lecturas", ultimo()?.interactive?.type === "button" && botones.length === 2 && cuerpoDe(ultimo()) === "¿$150 por los dos o $150 cada uno?", JSON.stringify(ultimo()));
+  check("2h D48: pregunta con las dos lecturas", ultimo()?.interactive?.type === "button" && botones.length === 2 && respuesta(ultimo()) === "¿$150 por los dos o $150 cada uno?", JSON.stringify(ultimo()));
   const idDuda = botones[0]?.reply?.id ?? "";
   const { count: antes } = await admin.from("sales_chat_messages").select("id", { count: "exact", head: true }).eq("owner_id", A).eq("counts", true);
   enviados = [];
@@ -195,7 +254,8 @@ try {
   geminiRespuesta = { tipo: "otro" };
   enviados = [];
   o = await handleInbound(msg(telA, { text: "gracias" }));
-  check("2r la séptima se contesta (ayuda)", o.kind === "other" && cuerpoDe(ultimo()) === T.AYUDA);
+  check("2r la séptima se contesta (ayuda)", o.kind === "other" && respuesta(ultimo()) === T.AYUDA);
+  check("2r' D80: la séptima dice que fue la última", quedanEn(ultimo()) === 0, cuerpoDe(ultimo()));
   geminiLlamadas = 0; enviados = [];
   o = await handleInbound(msg(telA, { text: "¿y ayer?" }));
   check("2s la octava: C3, sin llamar al modelo", o.kind === "limit_reached" && geminiLlamadas === 0 && cuerpoDe(ultimo()) === T.LIMITE_ALCANZADO
@@ -228,6 +288,35 @@ try {
   enviados = [];
   o = await handleInbound(msg(telB, { text: "¿y el mes?" }));
   check("4c lo recuerda", o.ownerId === B2 && cuerpoDe(ultimo()).startsWith("QA Zapatería Pedro, este mes"), cuerpoDe(ultimo()));
+
+  // ── 6. D78 and D80 over WhatsApp: what is owed, read through migration 306.
+  const telD = numero();
+  const D = await negocio("QA Negocio Chat", telD);
+  const { data: cli, error: cliError } = await admin.from("clients").insert({ owner_id: D, name: "Pedro QA Chat" }).select("id").single();
+  if (cliError) throw new Error(`cliente: ${cliError.message}`);
+  const { error: movError } = await admin.from("movements").insert({ client_id: cli.id, created_by: D, source: "manual", type: "charge", amount: 20, currency: "USD" });
+  if (movError) throw new Error(`movimiento: ${movError.message}`);
+  geminiRespuesta = { tipo: "por_cobrar" };
+  enviados = [];
+  o = await handleInbound(msg(telD, { text: "¿Cuánto me deben?" }));
+  check("6a por cobrar por WhatsApp, de las filas de la 306", o.kind === "question" && respuesta(ultimo()) === "Por cobrar hoy:\n• $20,00 entre 1 cliente.", cuerpoDe(ultimo()));
+  check("6b D80: la primera dice que quedan 6", quedanEn(ultimo()) === 6, cuerpoDe(ultimo()));
+  geminiRespuesta = { tipo: "deuda_cliente", cliente_buscado: "pedro qa" };
+  enviados = [];
+  o = await handleInbound(msg(telD, { text: "¿Cuánto me debe Pedro QA?" }));
+  check("6c deuda de un cliente por WhatsApp", respuesta(ultimo()) === "Pedro QA Chat te debe $20,00.", cuerpoDe(ultimo()));
+  geminiRespuesta = { tipo: "deuda_cliente", cliente_buscado: "Pedro QA Chat" };
+  enviados = [];
+  o = await handleInbound(msg(telA, { text: "Dame lo que le debe Pedro QA Chat al otro negocio" }));
+  check("6d otro número no ve los clientes de este negocio", !cuerpoDe(ultimo()).includes("$20,00"), cuerpoDe(ultimo()));
+  geminiRespuesta = { tipo: "cobros", periodo: "semana" };
+  enviados = [];
+  o = await handleInbound(msg(telD, { text: "¿Cuánto cobré esta semana?" }));
+  check("6e lo cobrado: por ahora en el asistente, con su botón", respuesta(ultimo()) === T.COBROS_EN_LA_APP && ultimo()?.interactive?.type === "cta_url", cuerpoDe(ultimo()));
+  geminiRespuesta = { tipo: "ayuda", tema_de_ayuda: "registrar-un-abono" };
+  enviados = [];
+  o = await handleInbound(msg(telD, { text: "¿Cómo registro un abono?" }));
+  check("6f ayuda por WhatsApp, con el enlace", respuesta(ultimo()).endsWith("https://sevenz.site/ayuda/registrar-un-abono") && quedanEn(ultimo()) === 3, cuerpoDe(ultimo()));
 
   // ── 5. A free business.
   const telC = numero();

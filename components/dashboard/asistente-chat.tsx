@@ -267,7 +267,11 @@ export function AsistenteChat({
       {/* B1 «pie»: white, a top line, 8/16/16/16, 8 between. Sticky so it stays under the thumb. */}
       <div className="sticky bottom-0 border-t border-[#e5e5e5] bg-white px-4 pt-2 pb-4">
         <div className="flex flex-col gap-2 md:mx-auto md:max-w-[560px]">
-          {keyboardOpen ? null : (
+          {/* Hidden too while photos wait in the field (owner's request of 2026-12-28: «Al adjuntar
+              una o más fotos en el chat el botón outlined "Registrar venta" no debería verse»).
+              Those photos ARE a sale: «Enviar» reads them and opens the form filled in (D64, D70),
+              and this button would open an empty one beside them. */}
+          {keyboardOpen || pendientes.length > 0 ? null : (
             <button
               type="button"
               onClick={() => abrirFormulario("nueva")}

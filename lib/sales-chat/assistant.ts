@@ -7,6 +7,10 @@ import { entender, type VentaDicha } from "@/lib/sales-chat/understand";
 import { leerFotos, type FotoTipo, type PagoLeido } from "@/lib/sales-chat/photos";
 import { spanOfPeriod, SIMBOLO } from "@/lib/sales-chat/periods";
 import * as T from "@/lib/sales-chat/text";
+import { answerBusinessQuestion, isBusinessQuestion } from "@/lib/sales-chat/business-answer";
+import { businessRowsInApp } from "@/lib/sales-chat/business-read";
+import { cargarFacturacion } from "@/lib/reports/facturacion";
+import type { PermissionKey } from "@/lib/permissions/catalog";
 
 // THE ASSISTANT INSIDE SEVENZ (MS-58, frames B1, B8 and B9). The same understanding as the
 // WhatsApp chat (`understand.ts`), the same figures (the close Reportes and the push read), and
@@ -136,14 +140,18 @@ export type RespuestaApp =
   | { ok: false; error: string };
 
 /**
- * One message written in the assistant of Sevenz. The caller checked the session and that it
- * is the owner's (D1); `fotos` are paths the browser uploaded, checked again here.
+ * One message written in the assistant of Sevenz. The caller checked the session and the plan;
+ * `fotos` are paths the browser uploaded, checked again here. `supabase` is the SESSION'S client:
+ * questions about the business are read with it, as the screens read them (D78), and `allows`
+ * is the session's permissions (D79).
  */
 export async function responderEnLaApp(opts: {
   ownerId: string;
   country: string | null;
   texto: string;
   fotos: string[];
+  supabase: SupabaseClient;
+  allows: (key: PermissionKey) => boolean;
   now?: Date;
 }): Promise<RespuestaApp> {
   const now = opts.now ?? new Date();
@@ -179,15 +187,34 @@ export async function responderEnLaApp(opts: {
   const { intencion } = texto ? await entender(texto) : { intencion: { tipo: "intencion_venta" as const } };
 
   // A message with photos is a sale (D70), whatever its words were classified as.
-  if (intencion.tipo === "consulta" && !fotos.length) {
-    try {
-      const usdEur = (await usdEurDecimalsByOwner(service))(opts.ownerId);
-      const cierre = await cargarCierreDelMesServidor(service, opts.ownerId, opts.country, spanOfPeriod(intencion.periodo, now, opts.country), usdEur);
-      decir({ body: T.respuestaConsulta({ periodo: intencion.periodo, cierre, country: opts.country, now, usdEur }), link: "cierre" });
-    } catch (e) {
-      console.error("[chat] cierre:", e instanceof Error ? e.message : e);
-      decir({ body: T.NO_PUDE });
-    }
+  if (isBusinessQuestion(intencion) && !fotos.length) {
+    const usdEur = (await usdEurDecimalsByOwner(service))(opts.ownerId);
+    const body = await answerBusinessQuestion(intencion, {
+      country: opts.country,
+      now,
+      usdEur,
+      allows: opts.allows,
+      rows: () => businessRowsInApp(opts.supabase, opts.ownerId, opts.country),
+      // The close's four rows, the Facturación cards' arithmetic for the span, read with the
+      // session as Reportes reads them (`desgloseDelTramo` in reportes/actions.ts).
+      breakdown: async (periodo) => {
+        const span = spanOfPeriod(periodo, now, opts.country);
+        return cargarFacturacion({
+          supabase: opts.supabase,
+          ownerId: opts.ownerId,
+          rango: { desde: new Date(span.desdeUtc), hasta: new Date(Date.parse(span.hastaExclusivoUtc) - 1) },
+          dosLibros: opts.country === "VE",
+          soloTransacciones: true,
+        });
+      },
+      sales: async (periodo) => {
+        const cierre = await cargarCierreDelMesServidor(service, opts.ownerId, opts.country, spanOfPeriod(periodo, now, opts.country), usdEur);
+        return T.respuestaConsulta({ periodo, cierre, country: opts.country, now, usdEur });
+      },
+    });
+    // «Ver cierre del día» under the two answers that quote a close, as B1 draws it.
+    const conCierre = (intencion.tipo === "consulta" || intencion.tipo === "cobros") && opts.allows("reports.closings");
+    decir({ body: body ?? T.NO_PUDE_NEGOCIO, link: conCierre && body !== T.NO_PUDE && body !== T.NO_PUDE_NEGOCIO ? "cierre" : null });
   } else if (intencion.tipo === "venta" || fotos.length) {
     const venta: VentaDicha =
       intencion.tipo === "venta"
