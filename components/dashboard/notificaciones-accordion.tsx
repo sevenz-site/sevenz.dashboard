@@ -239,6 +239,14 @@ export function NotificacionesAccordion({ owner }: { owner: Owner }) {
                 paráfrasis del consentimiento: es el consentimiento. */}
             <p className="text-xs leading-relaxed text-muted-foreground">{TEXTO_AVISOS_WHATSAPP_V2}</p>
 
+            {/* The Monday and Thursday WhatsApp gives way to the push for an owner with any device
+                on (migration 291, owner, 2026-12-22), so the line above alone would send him to look
+                for a message that never comes. Asked of the owner on 2026-12-27: «Corrígelo». A line
+                of its own, NOT inside the constant: that text is stored as the consent he gave. */}
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Si tienes encendidos los avisos en tu teléfono, el resumen te llega ahí y no por WhatsApp.
+            </p>
+
             <p className="text-xs text-muted-foreground">
               {owner.whatsapp?.trim()
                 ? `Los recibirás en el ${owner.whatsapp}.`
