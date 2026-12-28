@@ -108,6 +108,10 @@ check("3f. una cantidad negativa no entra como número", negativa.productos[0].c
   check("3i. lo bien leído no se toca", r.productos[0].costo_unitario === 9000 && r.comprobante.total === 90000);
   r = co([{ ...cafe, costo_unitario: 9, costo_total: 90000 }], { moneda: "COP", total: 90000 });
   check("3j. a medias: solo se corrige la que estaba mal", r.productos[0].costo_unitario === 9000 && r.productos[0].costo_total === 90000 && r.comprobante.total === 90000 && !r.productos[0].requiere_revision);
+  r = co([{ ...cafe, costo_unitario: 9000, costo_total: 90000 }], { moneda: "COP", total: 90 }, { monto_iva: 14.37 });
+  check("3o. las líneas bien y el total mal", r.comprobante.total === 90000 && r.compra.monto_iva === 14370 && r.observaciones.length === 0, JSON.stringify(r));
+  r = co([{ ...cafe, cantidad: 100, costo_unitario: 9000, costo_total: 900000 }], { moneda: "COP", total: 900000 }, { monto_descuento: 500 });
+  check("3p. un descuento de 500 pesos es de 500 pesos", r.compra.monto_descuento === 500, JSON.stringify(r.compra));
   r = co([{ nombre: "Bolsa plástica", texto_crudo: "BOLSA 100 150 15.000", cantidad: 100, costo_unitario: 150, costo_total: 15, confianza: "alta" }], { moneda: "COP", total: 15 });
   check("3k. un costo de 150 pesos es de 150 pesos", r.productos[0].costo_unitario === 150 && r.productos[0].costo_total === 15000 && r.comprobante.total === 15000, JSON.stringify(r.productos[0]));
   r = co([{ ...cafe, costo_total: "1.090.000" }], { moneda: "COP", total: "1.090.000" });

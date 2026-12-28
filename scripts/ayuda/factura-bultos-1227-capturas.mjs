@@ -87,7 +87,7 @@ const pasos = {
     writeFileSync(PEND, JSON.stringify({ owner, email }));
     must(await db.from("owners").update({ country: "VE", welcome_completed_at: new Date().toISOString() }).eq("id", owner), "owners");
     must(await db.from("owner_exchange_settings").upsert({ owner_id: owner, rate_mode: "BCV_AUTO" }, { onConflict: "owner_id" }), "tasa");
-    must(await db.from("products").insert({ owner_id: owner, name: "Arroz blanco 1 kg", base_currency: "USD", base_currency_retail: "USD", price_retail: 1.6, cost: 1.1, cost_currency: "USD", published_retail: true, published_wholesale: false, stock_opening: 20 }), "arroz");
+    must(await db.from("products").insert({ owner_id: owner, name: "Arroz blanco 1 kg", base_currency: "USD", base_currency_retail: "USD", price_retail: 1.43, margin_retail_pct: 30, cost: 1.1, cost_currency: "USD", published_retail: true, published_wholesale: false, stock_opening: 20 }), "arroz");
     await call({ op: "login-as", email });
     await go("/productos", 4000);
     console.log((await js("document.body.innerText")).slice(0, 600));

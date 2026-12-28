@@ -24,11 +24,23 @@ async function snap(n) {
   if (h > H0) { await call({ op: "size", h }); await sleep(600); }
   await call({ op: "shot", file: `${OUT}${country}-${W}-${n}.png`, target: null, crop: 0 });
   writeFileSync(`${OUT}${country}-${W}-${n}.txt`, await text());
+  // The same screen without scripts, for the editable Figma frames.
+  writeFileSync(`${OUT}${country}-${W}-${n}.html`, await js("(()=>{const c=document.documentElement.cloneNode(true);c.querySelectorAll('script,nextjs-portal,[data-sonner-toaster]').forEach(x=>x.remove());return '<!doctype html>'+c.outerHTML})()"));
   if (h > H0) { await call({ op: "size", h: H0 }); await sleep(400); }
   const w = await js("document.documentElement.scrollWidth");
   check(`${n}: sin desplazamiento lateral`, w <= W, w);
 }
 const C = CO ? { cur: "COP", cafe: [8000, 11000, 37.5], azucar: [3500, 4500, 28.57], old: 7500 } : { cur: "USD", cafe: [5, 6.5, 30], azucar: [1, 1.3, 30], old: 4.5 };
+
+async function upload(email) {
+  await call({ op: "login-as", email });
+  await go("/productos/crear-con-ai", 4000);
+  await js("[...document.querySelectorAll('button')].find(x=>/^Saltar/.test(x.textContent.trim()))?.click();1");
+  const b = readFileSync(`${OUT}${country}.png`).toString("base64");
+  await js(`(()=>{const d=new DataTransfer();d.items.add(new File([Uint8Array.from(atob("${b}"),c=>c.charCodeAt(0))],"factura.png",{type:"image/png"}));const i=document.getElementById("ai-photos");i.files=d.files;i.dispatchEvent(new Event("change",{bubbles:true}));return 1})()`);
+  await waitFor("/Ver resultados \\([1-9]/.test(document.body.innerText)&&!/Leyendo|En cola|Procesando/.test(document.body.innerText)", 70000);
+  await click("Ver resultados", { wait: 4000 });
+}
 
 if (cmd === "setup") {
   if (existsSync(PEND)) throw new Error("corre clean antes");
@@ -45,16 +57,23 @@ if (cmd === "setup") {
   }
   writeFileSync(PEND, JSON.stringify({ owner, email, cafe, azucar }));
   console.log("ok", country, W);
+} else if (cmd === "variants") {
+  // On a fresh setup: coffee with a price typed by hand (no margin), sugar whose cost passes its price, and panela
+  // bought again after this invoice.
+  const { owner, email, cafe, azucar } = JSON.parse(readFileSync(PEND, "utf8"));
+  must(await db.from("products").update({ margin_retail_pct: null }).eq("id", cafe), "café");
+  must(await db.from("products").update({ margin_retail_pct: null, cost: 0.7, price_retail: 0.9 }).eq("id", azucar), "azúcar");
+  const panela = must(await db.from("products").insert({ owner_id: owner, name: "Panela redonda 1 kg", supplier: "Distribuidora El Cafetal", base_currency: "USD", base_currency_retail: "USD", price_retail: 2.08, margin_retail_pct: 30, cost: 1.6, cost_currency: "USD", stock_opening: 10 }).select("id").single(), "panela").id;
+  must(await db.from("stock_entries").insert({ owner_id: owner, product_id: panela, source: "invoice", quantity: 10, kept_cost: 1.6, kept_currency: "USD", unit_cost: 1.6, currency: "USD", supplier_name: "Distribuidora El Cafetal", document_date: "2026-12-26" }), "compra");
+  await upload(email);
+  await js(`[...document.querySelectorAll('[id^=moneda-] label')].find(x=>x.innerText.includes('Dólares')).querySelector('button').click();1`); await waitFor(has("Costo: antes"), 30000);
+  await snap("5-el-precio-no-sube");
+  const t = await text();
+  check("precio a mano, por debajo del costo y factura anterior", t.includes("porque lo escribiste a mano") && t.includes("por debajo del costo") && t.includes("Esta factura es anterior a tu última compra"), t);
 } else if (cmd === "run") {
   const { owner, email, cafe, azucar } = JSON.parse(readFileSync(PEND, "utf8"));
   const prods = async () => Object.fromEntries(must(await db.from("products").select("name, cost, cost_currency, price_retail, stock_opening").eq("owner_id", owner), "p").map((p) => [p.name, [Number(p.cost), p.cost_currency, Number(p.price_retail), Number(p.stock_opening)]]));
-  await call({ op: "login-as", email });
-  await go("/productos/crear-con-ai", 4000);
-  await js("[...document.querySelectorAll('button')].find(x=>/^Saltar/.test(x.textContent.trim()))?.click();1");
-  const b = readFileSync(`${OUT}${country}.png`).toString("base64");
-  await js(`(()=>{const d=new DataTransfer();d.items.add(new File([Uint8Array.from(atob("${b}"),c=>c.charCodeAt(0))],"factura.png",{type:"image/png"}));const i=document.getElementById("ai-photos");i.files=d.files;i.dispatchEvent(new Event("change",{bubbles:true}));return 1})()`);
-  await waitFor("/Ver resultados \\([1-9]/.test(document.body.innerText)&&!/Leyendo|En cola|Procesando/.test(document.body.innerText)", 70000);
-  await click("Ver resultados", { wait: 4000 });
+  await upload(email);
   if (!CO) {
     await js(`[...document.querySelectorAll('button')].find(x=>x.textContent.trim().startsWith('Sumar 10')).click();1`); await sleep(1500);
     check("sin elegir la moneda no suma", (await prods())["Café molido 500 g"][3] === 20);
@@ -83,7 +102,7 @@ if (cmd === "setup") {
   const t = await text();
   check("el producto enseña 3 compras con su variación", t.includes("Compras (3)") && (CO ? t.includes("+12,5 %") : t.includes("+20 %")) && t.includes("Distribuidora El Cafetal"), t);
   await js("[...document.querySelectorAll('a')].find(a=>/^Abrir la factura/.test(a.getAttribute('aria-label')||'')).click();1");
-  await waitFor(has("000118"), 40000); await sleep(1500);
+  await waitFor("location.pathname.startsWith('/proveedores/facturas/')&&"+has("000118"), 40000); await sleep(1500);
   const back = () => js("document.querySelector('a[aria-label=\"Volver al producto\"]')?.click();1");
   check("abre la factura, y su flecha dice volver al producto", (await js("location.pathname")).startsWith("/proveedores/facturas/") && await js("!!document.querySelector('a[aria-label=\"Volver al producto\"]')"), await js("[...document.querySelectorAll('a')].map(a=>a.getAttribute('aria-label')+'|'+a.getAttribute('href')).join(' ')"));
   await back(); await waitFor(`location.pathname==='/productos/${cafe}'`, 40000);

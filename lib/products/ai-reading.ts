@@ -221,7 +221,7 @@ export function undoThousandDots(raw: unknown, country: "VE" | "CO" | null): unk
   // «1.234.567» does not fit a JSON number, so it comes as text.
   const whole = (v: unknown) => (typeof v === "string" && /^\d{1,3}(\.\d{3}){2,}$/.test(v.trim()) ? Number(v.trim().replaceAll(".", "")) : toNumber(v));
   const seen = Array.isArray(r.textos_visibles) ? r.textos_visibles.join(" ") : "";
-  let fixed = 0, sum = 0;
+  let sum = 0, found = false;
   for (const l of Array.isArray(r.productos) ? r.productos : []) {
     if (!l || typeof l !== "object") continue;
     const text = `${cleanText(l.texto_crudo) ?? ""} ${seen}`;
@@ -230,19 +230,21 @@ export function undoThousandDots(raw: unknown, country: "VE" | "CO" | null): unk
     const wrong = (v: number | null) => v != null && v > 0 && v < 1000 && (written(v) || (pesos && v < PESO_FLOOR));
     l.costo_unitario = unit != null && wrong(unit) ? Math.round(unit * 1000) : unit ?? l.costo_unitario;
     l.costo_total = total != null && wrong(total) ? Math.round(total * 1000) : total ?? l.costo_total;
-    if (l.costo_unitario !== unit || l.costo_total !== total) fixed++;
+    if ((unit != null && l.costo_unitario !== unit) || (total != null && l.costo_total !== total)) found = true;
     sum += Number(l.costo_total ?? (quantity ?? 0) * Number(l.costo_unitario ?? 0)) || 0;
   }
-  if (fixed === 0) return r;
   // The header has no line to look at: its figures are measured against what the lines add up to now.
+  // Also when no line was wrong: the same invoice has come with its lines right and its total not.
   for (const [o, k] of [[header, "total"], [purchase, "subtotal"]] as const) {
     const v = whole(o[k]);
-    if (v != null && v > 0 && v < 1000 && v * 1000 > sum * 0.5 && v * 1000 < sum * 2) o[k] = Math.round(v * 1000);
+    if (v != null && v > 0 && v < 1000 && v * 1000 > sum * 0.5 && v * 1000 < sum * 2) { o[k] = Math.round(v * 1000); found = true; }
     else if (v != null) o[k] = v;
   }
+  // A tax or a discount of 500 pesos exists: only with cents, under the smallest coin, or when another
+  // figure of this same invoice was already found wrong.
   for (const k of ["monto_iva", "monto_descuento"]) {
     const v = whole(purchase[k]);
-    if (v != null && v > 0 && v < 1000 && v * 1000 < sum) purchase[k] = Math.round(v * 1000);
+    if (v != null && v > 0 && v < 1000 && v * 1000 < sum && (found || (pesos && (v % 1 !== 0 || v < PESO_FLOOR)))) purchase[k] = Math.round(v * 1000);
   }
   return r;
 }
