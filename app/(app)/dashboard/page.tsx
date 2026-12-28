@@ -37,7 +37,7 @@ import { ExchangeRateStrip } from "@/components/dashboard/exchange-rate-strip";
 import { ExchangeRateLegalDisclaimer } from "@/components/exchange-rate-legal-disclaimer";
 import type { MovementRateContext } from "@/lib/exchange-rate/convert";
 import type { ClientSummary, OwnerCountry } from "@/lib/types";
-import { readAllPages } from "@/lib/supabase/read-all";
+import { countSummaryRows, readAllPages, readAllPagesWithRetry } from "@/lib/supabase/read-all";
 import { requirePageContext } from "@/lib/auth/session-context";
 
 type ClientOption = { id: string; name: string; document_id: string | null; document_type: string | null };
@@ -80,18 +80,23 @@ export default async function DashboardPage({
     walkInId,
   ] = await Promise.all([
     // PL-34: every row, not the first 1,000 (lib/supabase/read-all.ts).
-    // A failed read still draws an empty list, as when the error was dropped.
-    readAllPages<ClientSummary>((from, to) =>
-      supabase
-        .from("client_summary")
-        .select("*", { count: "exact" })
-        .eq("owner_id", ctx.ownerId)
-        .order("days_since_payment", { ascending: false })
-        .order("client_id")
-        .range(from, to),
+    // A FAILED READ THROWS, since 2026-12-28 (v0.23.1): it drew an empty list, so «Mj» read
+    // «Por cobrar $0,00» and no clients in production while the database was timing out. One more
+    // try, then the error screen with «Reintentar» (lib/supabase/read-all.ts).
+    // No `count: "exact"`: it computed every balance twice (countSummaryRows, read-all.ts).
+    readAllPagesWithRetry<ClientSummary>(
+      (from, to) =>
+        supabase
+          .from("client_summary")
+          .select("*")
+          .eq("owner_id", ctx.ownerId)
+          .order("days_since_payment", { ascending: false })
+          .order("client_id")
+          .range(from, to),
+      { total: countSummaryRows(supabase, ctx.ownerId) },
     ).catch((e: unknown) => {
       console.error("[inicio] client_summary:", e instanceof Error ? e.message : e);
-      return [] as ClientSummary[];
+      throw e;
     }),
     // Feeds the "add a movement" search — hidden clients excluded (O2), same
     // as Clientes and Malas pagas.

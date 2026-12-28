@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { readAllPages } from "@/lib/supabase/read-all";
+import { countSummaryRows, readAllPagesWithRetry } from "@/lib/supabase/read-all";
 import { DEFAULT_LOW_STOCK_THRESHOLD } from "@/lib/products/availability";
 import { isSupabaseConfigured } from "@/lib/supabase/env";
 import { SetupNotice } from "@/components/setup-notice";
@@ -147,18 +147,23 @@ export default async function NuevaVentaPage({
   }
 
   // PL-34: every row, not the first 1,000 (lib/supabase/read-all.ts).
-  // A failed read still draws an empty list, as when the error was dropped.
-  const filas = await readAllPages<ClientSummary>((from, to) =>
-    supabase
-      .from("client_summary")
-      .select("*", { count: "exact" })
-      .eq("owner_id", ctx.ownerId)
-      .order("name")
-      .order("client_id")
-      .range(from, to),
+  // A FAILED READ THROWS, since 2026-12-28 (v0.23.1): it drew an empty list, so «Mj» read
+  // «Por cobrar $0,00» and no clients in production while the database was timing out. One more
+  // try, then the error screen with «Reintentar» (lib/supabase/read-all.ts).
+  // No `count: "exact"`: it computed every balance twice (countSummaryRows, read-all.ts).
+  const filas = await readAllPagesWithRetry<ClientSummary>(
+    (from, to) =>
+      supabase
+        .from("client_summary")
+        .select("*")
+        .eq("owner_id", ctx.ownerId)
+        .order("name")
+        .order("client_id")
+        .range(from, to),
+    { total: countSummaryRows(supabase, ctx.ownerId) },
   ).catch((e: unknown) => {
     console.error("[nueva venta] client_summary:", e instanceof Error ? e.message : e);
-    return [] as ClientSummary[];
+    throw e;
   });
   const clientes = filas.filter((c) => !idsComodin.has(c.client_id));
 

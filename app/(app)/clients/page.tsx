@@ -1,6 +1,6 @@
 import { readWalkInClientId } from "@/lib/clients/walk-in";
 import { getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
-import { readAllPages } from "@/lib/supabase/read-all";
+import { countSummaryRows, readAllPagesWithRetry } from "@/lib/supabase/read-all";
 import { ClientTable } from "@/components/dashboard/client-table";
 import { ScreenHeader } from "@/components/dashboard/screen-header";
 import { ClientFilterProvider, ClientFilterChipsRow } from "@/components/dashboard/client-filter-context";
@@ -20,18 +20,23 @@ export default async function ClientsPage() {
 
   const [summaries, { data: owner }, ownerRate, walkInId] = await Promise.all([
     // PL-34: every row, not the first 1,000 (lib/supabase/read-all.ts).
-    // A failed read still draws an empty list, as when the error was dropped.
-    readAllPages<ClientSummary>((from, to) =>
-      supabase
-        .from("client_summary")
-        .select("*", { count: "exact" })
-        .eq("owner_id", ctx.ownerId)
-        .order("days_since_payment", { ascending: false })
-        .order("client_id")
-        .range(from, to),
+    // A FAILED READ THROWS, since 2026-12-28 (v0.23.1): it drew an empty list, so «Mj» read
+    // «Por cobrar $0,00» and no clients in production while the database was timing out. One more
+    // try, then the error screen with «Reintentar» (lib/supabase/read-all.ts).
+    // No `count: "exact"`: it computed every balance twice (countSummaryRows, read-all.ts).
+    readAllPagesWithRetry<ClientSummary>(
+      (from, to) =>
+        supabase
+          .from("client_summary")
+          .select("*")
+          .eq("owner_id", ctx.ownerId)
+          .order("days_since_payment", { ascending: false })
+          .order("client_id")
+          .range(from, to),
+      { total: countSummaryRows(supabase, ctx.ownerId) },
     ).catch((e: unknown) => {
       console.error("[clientes] client_summary:", e instanceof Error ? e.message : e);
-      return [] as ClientSummary[];
+      throw e;
     }),
     getOwnerShellRow(supabase, ctx.ownerId),
     // Display only: never waits for the BCV fetch (RefreshWait in ensure-fresh.ts).

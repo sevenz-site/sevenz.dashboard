@@ -1,3 +1,5 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+
 // READING A WHOLE RESULT, NOT THE FIRST THOUSAND ROWS (PL-34, PL-35).
 //
 // The Data API returns at most «Max rows» per request, 1,000 here, and says nothing when it
@@ -26,17 +28,28 @@ type Page<T> = PromiseLike<{
   data: T[] | null;
   error: { message: string } | null;
   count?: number | null;
-}>;
+}> & {
+  // A Supabase query builder has it; see readAllPagesWithRetry.
+  abortSignal?: (signal: AbortSignal) => unknown;
+};
 
-export async function readAllPages<T>(page: (from: number, to: number) => Page<T>): Promise<T[]> {
+// `total`: the number of rows, known some cheaper way, for a read that does not ask for
+// `{ count: "exact" }` (see readAllPagesWithRetry). A promise is awaited only after the first page.
+export async function readAllPages<T>(
+  page: (from: number, to: number) => Page<T>,
+  opts: { signal?: AbortSignal; total?: number | Promise<number | null> } = {},
+): Promise<T[]> {
   const rows: T[] = [];
   for (;;) {
-    const { data, error, count } = await page(rows.length, rows.length + PAGE_ROWS - 1);
+    const query = page(rows.length, rows.length + PAGE_ROWS - 1);
+    if (opts.signal) query.abortSignal?.(opts.signal);
+    const { data, error, count } = await query;
     if (error) throw new Error(`lectura por páginas: ${error.message}`);
     const got = data ?? [];
     rows.push(...got);
     if (got.length === 0) return rows;
-    if (typeof count === "number" && rows.length >= count) return rows;
+    const known = typeof count === "number" ? count : await opts.total;
+    if (typeof known === "number" && rows.length >= known) return rows;
   }
 }
 
@@ -49,4 +62,53 @@ export async function readAllByIds<T>(
   for (let i = 0; i < ids.length; i += IDS_PER_BATCH) batches.push(ids.slice(i, i + IDS_PER_BATCH));
   const results = await Promise.all(batches.map((batch) => readAllPages<T>((from, to) => page(batch, from, to))));
   return results.flat();
+}
+
+// THE SAME, WITH ONE MORE TRY, for the reads a screen cannot draw without (incident of 2026-12-28).
+// That day `client_summary` was cut by the database's 8-second limit and Inicio, Clientes and the
+// sale drew «Por cobrar $0,00» and no clients, true-looking and false. The owner's answer: those
+// three screens must show the clients. So a failed read waits a second and tries once more, and if
+// that fails too it THROWS: the screen shows «No pudimos cargar esta pantalla · Reintentar»
+// (app/(app)/error.tsx), never an empty list. One retry and not more: every retry is another read
+// on a database that may be failing because it is busy.
+export async function readAllPagesWithRetry<T>(
+  page: (from: number, to: number) => Page<T>,
+  opts: { total?: number | Promise<number | null>; waitMs?: number } = {},
+): Promise<T[]> {
+  try {
+    return await readAllPages(page, { total: opts.total });
+  } catch {
+    const waitMs = opts.waitMs ?? 1000;
+    await new Promise((r) => setTimeout(r, waitMs));
+    // ITS OWN SIGNAL, OR THE RETRY NEVER LEAVES THE SERVER. Next memoizes a GET `fetch` with the
+    // same URL and options for the whole render pass and hands back the first answer, the failed
+    // one: measured on 2026-12-28 with the read made to fail, the retry reached no database at
+    // all. A signal opts out of that (node_modules/next/dist/docs/…/04-functions/fetch.md,
+    // «Memoization»). It never aborts anything.
+    return readAllPages(page, { signal: new AbortController().signal, total: opts.total });
+  }
+}
+
+// HOW MANY ROWS `client_summary` HAS FOR AN OWNER, without asking the view (2026-12-28, v0.23.1).
+// `{ count: "exact" }` on the view makes the database compute every client's balance a SECOND
+// time just to count them: measured in DEV that day, as the owner of 300 clients, 3.4 s with the
+// count and 2.1 s without. The view is one row per client that is neither trashed nor deleted
+// (migration 154, `where trashed_at is null and deleted_at is null` over `client_summary_all`,
+// itself one row per `clients` row), under the same `clients` policy, so this count is the same
+// number: 0.14 s. If it fails, the read still ends, one empty page later.
+export async function countSummaryRows(
+  supabase: SupabaseClient,
+  ownerId: string,
+): Promise<number | null> {
+  const { count, error } = await supabase
+    .from("clients")
+    .select("id", { count: "exact", head: true })
+    .eq("owner_id", ownerId)
+    .is("trashed_at", null)
+    .is("deleted_at", null);
+  if (error) {
+    console.error("[client_summary] conteo:", error.message);
+    return null;
+  }
+  return count;
 }

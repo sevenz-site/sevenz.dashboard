@@ -4,7 +4,8 @@ import { useEffect, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { PrefetchKind } from "next/dist/client/components/router-reducer/router-reducer-types";
 import { loadSaleCatalog } from "@/lib/products/sale-catalog";
-import { SALE_ROUTE, SESSION_TABS } from "@/lib/live/tabs";
+import { KEPT_AFTER_VISIT, SALE_ROUTE } from "@/lib/live/tabs";
+import { dropWasExpected, runAlone } from "@/lib/live/one-at-a-time";
 
 // THE SALE, READY BEFORE IT IS OPENED — owner's rule of 2026-12-22: «Al cargar el app por primera
 // vez se debe cargar el flujo de ventas en segundo plano incluso si el usuario no lo abre», and the
@@ -21,36 +22,44 @@ import { SALE_ROUTE, SESSION_TABS } from "@/lib/live/tabs";
 // KEPT UNTIL THE APP CLOSES: a full prefetch lives `staleTimes.static` (30 minutes since 2026-12-27,
 // next.config.ts) and a save that calls `revalidatePath` drops it sooner. `onInvalidate` covers the
 // second case but NOT the first: measured 2026-12-22, with the old 5-minute life, five and a half
-// minutes idle and the sale showed the loading screen again. So it is also asked for every 30 seconds
-// while the app is on screen. While the copy is fresh that call is answered from Next's own cache
-// with no request; once it is stale, it renders the sale again. A phone in a pocket asks nothing, and
-// the next return to the app asks first.
+// minutes idle and the sale showed the loading screen again. So every 30 seconds while the app is on
+// screen it checks the copy's age, and asks for it again a minute before it would expire. Until
+// 2026-12-28 it asked every 30 seconds and let Next answer from its cache while fresh; since every ask
+// now waits its turn (see below), an ask that is known to be a no-op is not made. A phone in a pocket
+// asks nothing, and the next return to the app asks first.
 //
-// AND AGAIN ON EVERY CHANGE OF SCREEN. Entering the sale swaps the prefetched copy for the visit's
-// own, so the second sale showed the loading screen again: measured 2026-12-22, leaving the sale and
-// coming back. Asking on each change of screen costs nothing while the copy is fresh (Next answers
-// from its cache) and renders it again only when it is not.
+// AND AGAIN ON LEAVING THE SALE. Entering the sale swaps the prefetched copy for the visit's own, so
+// the second sale showed the loading screen again: measured 2026-12-22, leaving the sale and coming
+// back. Other changes of screen ask only if the copy is old or missing.
 //
 // ONLY THE PLAIN «/ventas/nueva»: the «Venta» of «Registrar». The doors that carry a client
 // (`?cliente=…`) are other URLs and keep their loading screen; each would be a render per client.
 //
-// THE OTHER TABS TOO, SINCE 2026-12-27 (lib/live/tabs.ts): Inicio, Clientes, Catálogo and Reportes,
-// asked one after another with Reportes last. They differ from the sale in one thing, ON PURPOSE:
-// after a save drops them they are asked for again only once the device has been QUIET for
-// `TABS_REFILL_AFTER_MS`, not at once. Each ask is one render on the server, and a busy counter saves
-// every minute: refilling four tabs after every sale would be four renders per sale, Reportes the
-// heaviest of all (4 to 10 s on the server, measured that day). Folded, a run of ten sales costs one
-// refill. The price: a tab opened in the seconds right after a save loads as it did before, with its
-// loading screen. Only the owner's own screens: an employee (PL-52) cannot open them yet.
+// THE OTHER TABS: KEPT AFTER THEIR FIRST VISIT, NEVER LOADED BY THEMSELVES (2026-12-28, v0.23.1).
+// From 2026-12-27 Inicio, Clientes, Catálogo and Reportes were asked for here at open, one after
+// another, and again after every save. That day «Mj» (277 clients) saw «Por cobrar $0,00» in
+// production: each of those renders read every client's balance, and the database cut them at its
+// 8-second limit. The owner's decision (lib/live/tabs.ts): only the sale loads at open; a tab loads
+// when it is opened, and is kept from then on. To keep it, it is asked for once in the background
+// when the shopkeeper LEAVES it: the copy a visit leaves lives 0 s (staleTimes.dynamic,
+// next.config.ts), and the prefetched one 30 minutes. A save that drops it does not bring it back:
+// the next visit loads it.
 //
-// AFTER IDLE, NOT AT ONCE: the catalogue of a big shop is one large read, and fired with the
-// first paint it would compete with the screen the shopkeeper actually opened.
+// ONE SCREEN READ AT A TIME (lib/live/one-at-a-time.ts): every ask made here waits until no screen
+// read is running, and holds the turn while its own runs. Owner, the same day: «Mientras "Ventas"
+// carga, más nada carga en paralelo». The catalogue's read waits for the sale's.
 //
-// Mounted in the app layout, so it runs on whichever screen the app opens on. Skipped when the
-// session cannot see the catalogue (an employee without `catalog.view`, PL-52).
-const TABS = SESSION_TABS.filter((t) => t !== SALE_ROUTE);
-const TABS_GAP_MS = 400;
-const TABS_REFILL_AFTER_MS = 20_000;
+// A FAILURE IS NEVER ASKED FOR AGAIN BY ITSELF (owner's condition, same day). A sale copy dropped
+// less than a minute after it was asked for, with no save or refresh just before
+// (`dropWasExpected`), is read as a failed render: it is not asked for again
+// until the shopkeeper does something (leaves the sale, comes back to the app). A failed render
+// that was kept is never shown as data: the page throws and `app/(app)/error.tsx` asks again.
+const KEPT = new Set<string>(KEPT_AFTER_VISIT);
+const FAILED_IF_DROPPED_WITHIN_MS = 60_000;
+// A kept copy lives `staleTimes.static` (1800 s, next.config.ts). Asked again a minute before it
+// ends, so the sale is never found expired; asking while it is fresh would only queue a no-op.
+const RENEW_AFTER_MS = 29 * 60_000;
+const KEEP_ALIVE_MS = 30_000;
 // The screens whose products come from the copy on the phone, where a change made on another device
 // must reach them now (migration 294, components/dashboard/live-sync.tsx).
 const USES_CATALOG = [/^\/ventas\/nueva$/, /^\/productos\/ordenes\/[^/]+\/registrar(\/|$)/];
@@ -58,7 +67,7 @@ const USES_CATALOG = [/^\/ventas\/nueva$/, /^\/productos\/ordenes\/[^/]+\/regist
 export function SaleCatalogPrefetch({ ownerId, enabled, tabs = false }: { ownerId: string; enabled: boolean; tabs?: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
-  const prefetchRef = useRef<((left: string | null) => void) | null>(null);
+  const onLeaveRef = useRef<((left: string | null) => void) | null>(null);
   const previousPath = useRef<string | null>(null);
   const pathnameRef = useRef(pathname);
   // Products changed on another device while no screen that sells was open.
@@ -70,85 +79,94 @@ export function SaleCatalogPrefetch({ ownerId, enabled, tabs = false }: { ownerI
       void loadSaleCatalog(ownerId, { force: true });
     }
   }, [pathname, enabled, ownerId]);
-  // Every change of screen outside the sale asks for it again (see the header).
   useEffect(() => {
-    prefetchRef.current?.(previousPath.current);
+    onLeaveRef.current?.(previousPath.current);
     previousPath.current = pathname;
   }, [pathname]);
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    // Only the latest request's `onInvalidate` renews: every change of screen registers one, and
-    // without this each of them would ask again when the copy goes stale.
+    // Only the latest request's `onInvalidate` counts: an older one firing must not renew.
     const generation = new Map<string, number>();
-    const prefetchOne = (href: string, onDropped: () => void) => {
-      if (cancelled) return;
-      if (document.visibilityState !== "visible") return;
-      if (href === pathnameRef.current) return;
-      const mine = (generation.get(href) ?? 0) + 1;
-      generation.set(href, mine);
-      router.prefetch(href, {
-        kind: "full" as PrefetchKind,
-        onInvalidate: () => {
-          if (mine === generation.get(href)) onDropped();
-        },
+    let saleAskedAt = 0;
+    // The sale's copy is believed present and fresh until this time.
+    let saleFreshUntil = 0;
+    // A failed sale render: nothing asks for it again until the shopkeeper does something.
+    let salePaused = false;
+    let saleQueued = false;
+
+    const prefetch = (href: string, onDropped?: () => void) =>
+      runAlone(href, () => {
+        if (cancelled || document.visibilityState !== "visible") return false;
+        // On screen now: its own render is the copy, a prefetch would only duplicate it.
+        if (href === pathnameRef.current) return false;
+        const mine = (generation.get(href) ?? 0) + 1;
+        generation.set(href, mine);
+        router.prefetch(href, {
+          kind: "full" as PrefetchKind,
+          onInvalidate: () => {
+            if (mine === generation.get(href)) onDropped?.();
+          },
+        });
+      });
+
+    const askSale = (force = false) => {
+      if (cancelled || saleQueued || salePaused) return;
+      if (!force && Date.now() < saleFreshUntil) return;
+      saleQueued = true;
+      void prefetch(SALE_ROUTE, () => {
+        saleFreshUntil = 0;
+        // Dropped by a save or a refresh, however soon: asked again. Only an unexplained early drop is
+        // read as a failure.
+        if (!dropWasExpected() && Date.now() - saleAskedAt < FAILED_IF_DROPPED_WITHIN_MS) {
+          salePaused = true;
+          return;
+        }
+        // A save dropped it: the sale is kept, so it is asked for again (behind any running read).
+        askSale(true);
+      }).then(() => {
+        saleQueued = false;
+        saleAskedAt = Date.now();
+        saleFreshUntil = saleAskedAt + RENEW_AFTER_MS;
       });
     };
-    const prefetchSale = () => prefetchOne(SALE_ROUTE, prefetchSale);
-
-    // The tabs: asked in order, a little apart; refilled after a quiet spell.
-    const dropped = new Set<string>();
-    const timers = new Set<number>();
-    let refill: number | undefined;
-    const askTabs = (only?: Set<string>) => {
-      if (!tabs) return;
-      const list = TABS.filter((t) => !only || only.has(t));
-      list.forEach((href, i) => {
-        const t = window.setTimeout(() => {
-          timers.delete(t);
-          dropped.delete(href);
-          prefetchOne(href, () => onTabDropped(href));
-        }, i * TABS_GAP_MS);
-        timers.add(t);
+    // The catalogue's read runs after the sale's, never alongside it.
+    const loadCatalog = (force: boolean) =>
+      void runAlone("", () => {
+        void loadSaleCatalog(ownerId, { force });
+        return false;
       });
-    };
-    const onTabDropped = (href: string) => {
-      dropped.add(href);
-      window.clearTimeout(refill);
-      refill = window.setTimeout(() => {
-        if (dropped.size) askTabs(new Set(dropped));
-      }, TABS_REFILL_AFTER_MS);
-    };
 
-    const keepAlive = window.setInterval(() => {
-      prefetchSale();
-      // The 30-minute life of a kept tab ends with no `onInvalidate`; asking again is free while
-      // fresh. Tabs waiting for their quiet spell are left to it.
-      if (!dropped.size) askTabs();
-    }, 30_000);
+    const keepAlive = window.setInterval(() => askSale(), KEEP_ALIVE_MS);
     const run = () => {
-      prefetchRef.current = (left) => {
-        prefetchSale();
-        // THE TAB JUST LEFT, and only that one. A tab is never asked for while it is on screen, and
-        // the copy a visit leaves lives 0 s (staleTimes.dynamic, next.config.ts): without this the
-        // screen the app opens on (Inicio) is never kept, and a visited tab is fetched with its
-        // loading screen on return. Asking every tab on each change instead re-sent requests still
-        // in flight, and a quick tap landed on one half-loaded (measured 2026-12-27).
-        if (left && (TABS as readonly string[]).includes(left) && !dropped.has(left)) prefetchOne(left, () => onTabDropped(left));
+      onLeaveRef.current = (left) => {
+        if (!left) return;
+        // A change of screen is the shopkeeper doing something: a failed sale may be asked again,
+        // once per tap, never on a timer.
+        salePaused = false;
+        // Entering the sale swapped its kept copy for the visit's own (0 s): leaving it, ask again.
+        if (left === SALE_ROUTE) {
+          saleFreshUntil = 0;
+          askSale(true);
+          return;
+        }
+        // THE TAB JUST LEFT, kept for its next visit (see the header). Only the owner's own screens:
+        // an employee (PL-52) cannot open them yet.
+        if (tabs && KEPT.has(left)) void prefetch(left);
+        askSale();
       };
-      prefetchSale();
-      askTabs();
-      void loadSaleCatalog(ownerId, { force: false });
+      askSale(true);
+      loadCatalog(false);
     };
     // Safari has no requestIdleCallback: a short timer stands in for it.
     const hasIdle = typeof window.requestIdleCallback === "function";
     const handle = hasIdle ? window.requestIdleCallback(run, { timeout: 3000 }) : window.setTimeout(run, 1500);
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
-      // Hidden for a while, the copy may have gone stale without a call to notice it.
-      prefetchSale();
-      askTabs();
-      void loadSaleCatalog(ownerId, { force: false });
+      // Coming back to the app is the shopkeeper doing something: a failed sale may be asked again.
+      salePaused = false;
+      askSale();
+      loadCatalog(false);
     };
     // A change saved on another device (components/dashboard/live-sync.tsx): the products are read
     // again now if a screen that sells is open, or when one is opened.
@@ -160,10 +178,8 @@ export function SaleCatalogPrefetch({ ownerId, enabled, tabs = false }: { ownerI
     window.addEventListener("sevenz:data-changed", onDataChanged);
     return () => {
       cancelled = true;
-      prefetchRef.current = null;
+      onLeaveRef.current = null;
       window.clearInterval(keepAlive);
-      window.clearTimeout(refill);
-      timers.forEach((t) => window.clearTimeout(t));
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("sevenz:data-changed", onDataChanged);
       if (hasIdle) window.cancelIdleCallback(handle);
