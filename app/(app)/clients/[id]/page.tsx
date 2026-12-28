@@ -435,6 +435,7 @@ export default async function ClientDetailPage({
           // consulta de movimientos: baja de aquí, donde ya está leído.
           diasSinPagar={clientSummary?.days_since_payment ?? 0}
           country={ownerCountry}
+          isWalkIn={client.is_walk_in === true}
         />
       </Suspense>
 
@@ -669,11 +670,13 @@ async function MovementHistory({
   ledger,
   diasSinPagar,
   country,
+  isWalkIn,
 }: {
   clientId: string;
   ledger: LedgerDisplay | null;
   diasSinPagar: number;
   country: OwnerCountry;
+  isWalkIn: boolean;
 }) {
   const supabase = await getRequestClient();
 
@@ -817,6 +820,9 @@ async function MovementHistory({
         diasSinPagar={diasSinPagar}
         productosPorVenta={productosPorVenta}
         country={country}
+        // The Mostrador has no «Abonar» or «Vender» to point at: its history fills only with the
+        // sales made without picking a customer (they arrive in `ventasDeContado`).
+        emptySubtitle={isWalkIn ? "Las ventas sin cliente aparecen aquí" : undefined}
       />
     </div>
   );

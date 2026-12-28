@@ -143,6 +143,8 @@ const fichaOffers = () => evaluate(`(() => {
     malaPaga: /Marcar como mala paga|Desmarcar como mala paga/.test(text),
     puntaje: /Puntaje de crédito/.test(text),
     foto: btns.some((b) => /(Cambiar la|Agregar una) foto de/.test(b.getAttribute('aria-label') || '')),
+    vacioMostrador: text.includes('Las ventas sin cliente aparecen aquí'),
+    vacioNormal: text.includes('Para registrar una transacción selecciona'),
   };
 })()`);
 // Right-clicks (the web's «hold») the list card or row that holds `name`, and says whether a menu
@@ -180,6 +182,8 @@ try {
     { owner_id: u.id, name: "ZZ Pedro QA", document_id: "31000001", document_type: "V", whatsapp: "584121100001" },
     { owner_id: u.id, name: "ZZ Luis QA", document_id: "31000002", document_type: "V", whatsapp: "584121100002" },
   ]).select("id, name"), "clientes");
+  // A normal client with no history, to check its empty history still names «Abonar» and «Vender».
+  const [ana] = must(await admin.from("clients").insert({ owner_id: u.id, name: "ZZ Ana QA", document_id: "31000003", document_type: "V" }).select("id"), "cliente sin historial");
   const pedro = named.find((c) => c.name === "ZZ Pedro QA");
   const luis = named.find((c) => c.name === "ZZ Luis QA");
   const day = (d) => new Date(Date.now() - d * 86400000).toISOString();
@@ -205,6 +209,14 @@ try {
     check(`${width}px · ficha del Mostrador · sin «Marcar como mala paga»`, !m.malaPaga);
     check(`${width}px · ficha del Mostrador · sin «Puntaje de crédito»`, !m.puntaje);
     check(`${width}px · ficha del Mostrador · la foto no se cambia`, !m.foto);
+    await until("el historial vacío del Mostrador", "/Todavía no hay transacciones registradas/.test(document.body.innerText)");
+    const mv = await fichaOffers();
+    check(`${width}px · ficha del Mostrador · el historial vacío dice «Las ventas sin cliente aparecen aquí»`, mv.vacioMostrador && !mv.vacioNormal, JSON.stringify({ nuevo: mv.vacioMostrador, viejo: mv.vacioNormal }));
+
+    await open(`/clients/${ana.id}`);
+    await until("el historial vacío de Ana", "/Todavía no hay transacciones registradas/.test(document.body.innerText)");
+    const a = await fichaOffers();
+    check(`${width}px · ficha de un cliente normal sin historial · sigue nombrando «Abonar» y «Vender»`, a.vacioNormal && !a.vacioMostrador, JSON.stringify({ nuevo: a.vacioMostrador, viejo: a.vacioNormal }));
 
     await open(`/clients/${pedro.id}`);
     await until("la ficha de Pedro", "/Puntaje de crédito/.test(document.body.innerText)");
