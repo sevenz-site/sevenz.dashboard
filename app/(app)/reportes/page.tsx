@@ -565,6 +565,7 @@ export default async function ReportesPage({
           periodoTexto={periodoTexto}
           tasas={tasas}
           umbral={umbralDeStock}
+          country={ownerCountry}
           datos={datosDeProveedores}
           facturas={facturasDeProveedores}
         />

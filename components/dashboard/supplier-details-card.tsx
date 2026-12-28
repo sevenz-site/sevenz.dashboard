@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import { invoiceDate } from "@/lib/suppliers/invoice";
+import { ALL_FIELDS, fieldLabel, invoiceDate } from "@/lib/suppliers/invoice";
 import type { SupplierDetails } from "@/lib/reports/supplier-details";
 
 // «DATOS DEL PROVEEDOR», at the top of a supplier's sheet in Reportes > Proveedores (owner's
@@ -17,12 +17,13 @@ import type { SupplierDetails } from "@/lib/reports/supplier-details";
 // page (CT-197) scrolls whole, so there it goes without it.
 
 const KIND: Record<string, string> = { factura: "factura", nota_entrega: "nota de entrega", ticket: "ticket" };
+// The invoice's own label, so both screens say NIT in Colombia and RIF in Venezuela.
+const TAX_ID = ALL_FIELDS.find((f) => f.key === "tax_id");
 
-
-export function SupplierDetailsCard({ d, scrolls = true }: { d: SupplierDetails; scrolls?: boolean }) {
+export function SupplierDetailsCard({ d, country, scrolls = true }: { d: SupplierDetails; country: string | null; scrolls?: boolean }) {
   const place = [d.city, d.stateRegion, d.country].filter(Boolean).join(", ");
   const rows: [string, string | null][] = [
-    ["RIF o cédula", d.taxId],
+    [TAX_ID ? fieldLabel(TAX_ID, country) : "Identificación", d.taxId],
     ["Teléfono", d.phone],
     ["Correo", d.email],
     ["Dirección", d.address],
