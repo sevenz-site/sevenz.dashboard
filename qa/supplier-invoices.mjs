@@ -7,7 +7,7 @@
 // Run: npm run qa:supplier-invoices
 
 import { normalizeReading, productReadingPrompt, supplierRecordOf } from "../lib/products/ai-reading.ts";
-import { ALL_FIELDS, documentKeyOf, invoiceTitle, mergeInvoice, readCorrection, supplierKeyOrNull } from "../lib/suppliers/invoice.ts";
+import { ALL_FIELDS, documentKeyOf, invoiceTitle, isSameInvoice, mergeInvoice, readCorrection, supplierKeyOrNull } from "../lib/suppliers/invoice.ts";
 import { invoiceBack, supplierHref, isSupplierInvoiceRoute } from "../lib/suppliers/routes.ts";
 import { parseMoneyInput } from "../lib/products/price.ts";
 
@@ -58,6 +58,26 @@ check("3b. y sí añade su foto y sus productos", (() => { const m = mergeInvoic
 check("3c. rellena lo que faltaba", mergeInvoice({ ...guardada, warranty: null }, reverso, null).warranty === "6 meses");
 check("3d. un campo que el dueño vació no se rellena", !("warranty" in mergeInvoice({ ...guardada, warranty: null, corrected_fields: ["warranty"] }, reverso, null)));
 check("3e. la misma foto otra vez no cambia nada", Object.keys(mergeInvoice(guardada, f, "b/facturas/1.jpg")).length === 0, mergeInvoice(guardada, f, "b/facturas/1.jpg"));
+
+// ── THE SAME INVOICE WITH NO NUMBER (2026-12-27) ──
+const AHORA = Date.parse("2026-12-27T15:00:00Z"), hace = (h) => new Date(AHORA - h * 36e5).toISOString();
+const prod = (nombre, cantidad, costo_total) => ({ nombre, texto_crudo: nombre.toUpperCase(), cantidad, costo_unitario: null, costo_total });
+const nota = (over = {}, comprobante = {}) => leer({ tipo: "nota_entrega", comprobante: { fecha: "2026-12-20", moneda: "USD", total: 100, ...comprobante }, proveedor: { nombre: "Quesos La Pastora" }, productos: [prod("Queso blanco", 5, 30), prod("Jamón", 2, 20), prod("Mortadela", 3, 25), prod("Salchicha", 4, 15), prod("Mantequilla", 1, 10)], ...over });
+const vieja = (over = {}, r = nota()) => ({ ...r, corrected_fields: [], photo_paths: ["b/facturas/1.jpg"], created_at: hace(24 * 5), ...over });
+const misma = (g, r) => isSameInvoice(g, r, AHORA);
+const cinco = () => [prod("Queso blanco", 5, 30), prod("Jamón", 2, 20), prod("Mortadela", 3, 25), prod("Salchicha", 4, 15), prod("Mantequilla", 1, 10)];
+check("6a. sin número, otra foto de la misma nota es la misma", misma(vieja(), nota()));
+check("6b. también si una línea se leyó distinta, y esa línea no se suma", (() => { const r = nota({ productos: [...cinco().slice(0, 4), prod("Mantequilla", 7, 10)] }); return misma(vieja(), r) && mergeInvoice(vieja(), r, "b/facturas/2.jpg", true).lines === undefined; })());
+check("6c. otro día, otro total u otra moneda: otra compra", !misma(vieja(), nota({}, { fecha: "2026-12-21" })) && !misma(vieja(), nota({}, { total: 101 })) && !misma(vieja(), nota({}, { moneda: "EUR" })));
+check("6d. otro proveedor: otra compra; el mismo RIF escrito distinto: la misma", !misma(vieja(), nota({ proveedor: { nombre: "Lácteos Juan" } })) && misma(vieja({ tax_id: "J-123-4" }), nota({ proveedor: { nombre: "Quesera Pastora", rif: "J1234" } })));
+check("6e. dos números distintos nunca son la misma", !misma(vieja({}, nota({}, { numero: "10" })), nota({}, { numero: "11" })));
+check("6f. si en una foto se ve el número y en la otra no, es la misma", misma(vieja({}, nota({}, { numero: "10" })), nota()) && misma(vieja(), nota({}, { numero: "10" })));
+check("6g. otros productos con el mismo total: otra compra (o su segunda hoja)", !misma(vieja(), nota({ productos: cinco().slice(0, 3).concat(prod("Pan", 1, 15), prod("Leche", 1, 10)) })));
+check("6h. sin fecha, el mismo pedido una semana después es otra compra", !misma(vieja({ created_at: hace(24 * 7) }, nota({}, { fecha: null })), nota({}, { fecha: null })));
+check("6i. sin fecha, fotografiada otra vez el mismo día es la misma", misma(vieja({ created_at: hace(3) }, nota({}, { fecha: null })), nota({}, { fecha: null })));
+check("6j. sin total, tienen que coincidir todos los productos", misma(vieja({}, nota({}, { total: null })), nota({}, { total: null })) && !misma(vieja({}, nota({}, { total: null })), nota({ productos: cinco().slice(0, 4) }, { total: null })));
+check("6k. un ticket sin productos nunca se junta", !misma(vieja({}, nota({ productos: [] })), nota({ productos: [] })));
+check("6l. lo que el dueño corrigió a mano no la separa", misma(vieja({ document_total: 99, corrected_fields: ["document_total"] }), nota()));
 
 const corregir = (x) => readCorrection(x, f, parseMoneyInput);
 check("4a. corrige la garantía y solo eso", (() => { const r = corregir({ warranty: "6 meses", cashier: "Luis" }); return r.ok && Object.keys(r.changed).join() === "warranty"; })());

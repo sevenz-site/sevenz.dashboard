@@ -97,6 +97,53 @@ function sameLine(a: InvoiceLine, b: InvoiceLine): boolean {
   return (wordsA.length === 0 && wordsB.length === 0) || wordsA.some((w) => wordsB.includes(w));
 }
 
+type Comparable = Pick<Stored, "lines" | "corrected_fields"> & Partial<Record<InvoiceField | "supplier_key" | "document_key", unknown>> & { created_at: string };
+
+const PHOTOGRAPHED_AGAIN_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * THE SAME INVOICE WITH NO NUMBER TO TELL (owner's request of 2026-12-27: «Arregla las facturas sin
+ * número que se guardan dos veces»). Number and supplier find the rest; a handwritten note, or a
+ * photo where either cannot be read, became a second invoice every time.
+ *
+ * EVERY DOUBT ENDS IN TWO INVOICES. A repeated one is seen and deleted; a real purchase swallowed by
+ * another is money he never sees, and nothing says so. So nothing here may contradict (number,
+ * supplier, currency, date, total) and the products must be the same ones: 8 of 10, because the
+ * model misreads a line now and then, or all of them when there is no total to back them up.
+ *
+ * WITH NO DATE on one of them, only within a day: the same order every week, on undated notes, is
+ * several purchases. What he corrected by hand contradicts nothing: the paper still says the old one.
+ */
+export function isSameInvoice(stored: Comparable, read: SupplierRecordInsert, now: number): boolean {
+  const compare = (key: InvoiceField): "same" | "differs" | "unknown" => {
+    if (stored[key] == null || read[key] == null) return "unknown";
+    if (stored[key] === read[key]) return "same";
+    return stored.corrected_fields.includes(key) ? "unknown" : "differs";
+  };
+  const taxId = (v: unknown) => (typeof v === "string" ? v.toUpperCase().replace(/[^A-Z0-9]/g, "") : "");
+
+  if (stored.document_key != null && read.document_key != null && stored.document_key !== read.document_key && !stored.corrected_fields.includes("document_number")) return false;
+  if (stored.supplier_key != null && read.supplier_key != null && stored.supplier_key !== read.supplier_key && !stored.corrected_fields.includes("supplier_name")) {
+    // One name read in two ways is still one supplier when the RIF is the same.
+    if (taxId(stored.tax_id) === "" || taxId(stored.tax_id) !== taxId(read.tax_id)) return false;
+  }
+  if (compare("document_currency") === "differs") return false;
+  const date = compare("document_date"), total = compare("document_total");
+  if (date === "differs" || total === "differs") return false;
+  if (date === "unknown" && now - Date.parse(stored.created_at) > PHOTOGRAPHED_AGAIN_MS) return false;
+
+  const left = [...stored.lines];
+  let matched = 0;
+  for (const line of read.lines) {
+    const i = left.findIndex((l) => sameLine(l, line));
+    if (i < 0) continue;
+    left.splice(i, 1);
+    matched++;
+  }
+  const most = Math.max(stored.lines.length, read.lines.length);
+  return matched > 0 && matched / most >= (total === "same" ? 0.8 : 1);
+}
+
 /**
  * A second photo of an invoice already kept: its other page, or the same page again. Returns only
  * what changes.
@@ -110,13 +157,15 @@ function sameLine(a: InvoiceLine, b: InvoiceLine): boolean {
  * had to match letter by letter, and the model copies it differently each time («… ( BULTO )» and
  * «… Total ( BULTO ) 28.491,77»): an invoice of 11 products read twice was kept with 22.
  */
-export function mergeInvoice(stored: Stored, read: SupplierRecordInsert, photoPath: string | null): Record<string, unknown> {
+export function mergeInvoice(stored: Stored, read: SupplierRecordInsert, photoPath: string | null, samePage = false): Record<string, unknown> {
   const change: Record<string, unknown> = {};
   for (const { key } of ALL_FIELDS) {
     if (stored[key] == null && read[key] != null && !stored.corrected_fields.includes(key)) change[key] = read[key];
   }
   const samePhoto = photoPath != null && stored.photo_paths.includes(photoPath);
-  const extra = samePhoto && stored.lines.length > 0 ? [] : read.lines.filter((l) => !stored.lines.some((s) => sameLine(s, l)));
+  // `isSameInvoice` found it by its products: a line that does not match is that line misread, not one more.
+  const nothingNew = (samePhoto && stored.lines.length > 0) || (samePage && read.lines.length <= stored.lines.length);
+  const extra = nothingNew ? [] : read.lines.filter((l) => !stored.lines.some((s) => sameLine(s, l)));
   if (extra.length > 0) change.lines = [...stored.lines, ...extra].slice(0, 300);
   if (read.raw_text && !(stored.raw_text ?? "").includes(read.raw_text)) {
     change.raw_text = [stored.raw_text, read.raw_text].filter(Boolean).join("\n").slice(0, 8000);
