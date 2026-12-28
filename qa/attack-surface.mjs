@@ -284,6 +284,8 @@ export const MANIFEST = {
     transaction_codes: { via: "none" },
     usdt_p2p_rate: { via: "none" },
     whatsapp_cron_runs: { via: "none" },
+    // 305: one row per run of the 8:00 sales greeting. Server only, no policy.
+    sales_greeting_runs: { via: "none" },
     // 205: who was overdue in the last Thursday message. Server only, no policy.
     whatsapp_attention_memory: { via: "none" },
     // 206: which products and orders were on the last Thursday message. Server only.
@@ -340,6 +342,10 @@ export const MANIFEST = {
     sales_chat_owners_by_phone: "service",
     sales_chat_choose_business: "service",
     sales_chat_set_greeting: "service",
+    // 305: the 8:00 greeting, read and logged by its cron; the /admin card.
+    sales_greeting_targets: "service",
+    sales_greeting_run_record: "service",
+    admin_sales_greeting_health: "service",
     sales_chat_claim_offer: "service",
     sales_chat_create_draft: "service",
     sales_chat_answer_price: "service",
@@ -900,6 +906,8 @@ export const MANIFEST = {
     // The stock pushes and the 3 p.m. open-orders reminder (MS-5, migration 291), same secret.
     "/api/cron/push-orders": "cron",
     "/api/cron/push-stock": "cron",
+    // The 8:00 sales greeting (MS-58, migration 305), same secret as the push crons.
+    "/api/cron/sales-greeting": "cron",
     "/api/cron/rate-health": "cron",
     "/api/cron/storage-cleanup": "cron",
     "/api/cron/whatsapp": "cron",

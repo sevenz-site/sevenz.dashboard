@@ -7,6 +7,7 @@ import { MetricTabs } from "@/components/admin/metric-tabs";
 import { ServiceHealth } from "@/components/admin/service-health";
 import { getSaludDelCronWhatsapp } from "@/lib/admin/whatsapp-cron";
 import { getSaludDelAsistente } from "@/lib/admin/asistente-salud";
+import { getGreetingHealth } from "@/lib/admin/sales-greeting-health";
 import { getRateHealth } from "@/lib/admin/rate-health";
 import { getCreditWatch } from "@/lib/admin/credit-watch";
 import { requireSuperadmin } from "@/lib/admin/guard";
@@ -825,7 +826,7 @@ function mesCorto(dia: string) {
 //
 // Not product metrics: the health of the money writes and of the pipelines.
 async function SeccionSalud({ filters, filtrado }: { filters: Filters; filtrado: boolean }) {
-  const [health, cronWhatsapp, asistente, tasa, creditWatch] = await Promise.all([
+  const [health, cronWhatsapp, asistente, tasa, creditWatch, saludo] = await Promise.all([
     getHealth(filters),
     // SIN `filters` a propósito: el filtro de fechas acota el negocio, y esto
     // no es una métrica de negocio sino el pulso de una tubería. Preguntarle
@@ -841,6 +842,8 @@ async function SeccionSalud({ filters, filtrado }: { filters: Filters; filtrado:
     getRateHealth(),
     // WITHOUT `filters` as well: its window is fixed at 7 days by the rule itself.
     getCreditWatch(),
+    // WITHOUT `filters`: the pulse of the 8:00 greeting, like the WhatsApp cron.
+    getGreetingHealth(),
   ]);
 
   return (
@@ -933,6 +936,17 @@ async function SeccionSalud({ filters, filtrado }: { filters: Filters; filtrado:
           hint={asistente.detalle}
           alert={asistente.alarma}
           explica="Cuántos resúmenes del asistente de Reportes se tuvieron que resolver con el texto escrito a mano en lugar de con la IA, en los últimos 7 días. La cifra grande son las caídas; la línea de abajo dice de cuántos resúmenes y por qué motivo, que es lo que decide qué hacer: «cuota agotada» significa que el nivel gratuito de Gemini tocó techo y toca pasar a pago; «Gemini falló» es de Google y no hay nada que tocar aquí; «se agotó el tiempo» es que nuestro presupuesto de 12 segundos se quedó corto; «cifra inventada» es que el modelo escribió un número que no estaba en los datos y la app lo rechazó —el fallo funcionó—; y «sin clave» es que falta la variable de entorno. Se pone en rojo cuando más de un tercio de la semana se cayó, y solo con cinco resúmenes o más: con menos, un único fallo daría porcentajes que no significan nada."
+        />
+
+        {/* THE 8:00 SALES GREETING (MS-58, D63). Red when Meta moved the template to Marketing or
+            stopped approving it: the greeting then stops for every business and nothing in their
+            app says so, so this card is the only place it shows. */}
+        <Stat
+          label="Saludo de las 8:00"
+          value={saludo.value}
+          hint={saludo.detail}
+          alert={saludo.alert}
+          explica="El mensaje de WhatsApp de las 8:00 de la mañana con el botón «Registrar venta». La cifra grande son los que salieron en las últimas 24 horas. Se pone en rojo si Meta pasó la plantilla a Marketing o dejó de tenerla aprobada (entonces no sale a nadie, por decisión del dueño), si el reloj dejó de llamar más de un día, o si algún envío falló. Mientras los Términos y condiciones no nombren el saludo, está apagado para todos."
         />
       </div>
 

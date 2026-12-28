@@ -277,3 +277,34 @@ export async function sendChatReply(opciones: {
     return { ok: false, error: error instanceof Error ? error.message : "Error de red." };
   }
 }
+
+// THE WHATSAPP BUSINESS ACCOUNT both numbers belong to. A template belongs to the account, not
+// to a number (WHATSAPP-PLANTILLAS.md), so this is where Meta keeps its category and status.
+const WABA_ID = "1094204173127828";
+
+export type TemplateState = { status: string; category: string };
+
+/**
+ * What Meta holds today for one template in Spanish: its status (APPROVED, PENDING, REJECTED…)
+ * and its category (UTILITY, MARKETING…). `template: null` means Meta has no template by that
+ * name. Read live because Meta can change an approved template's category without notice: it did
+ * with `cuenta_lista`, and the morning greeting must not go out as Marketing (D63 of
+ * WHATSAPP-CHAT-VENTAS-PLAN.md). Kapso's proxy of Meta's `GET /{waba}/message_templates`.
+ */
+export async function readTemplate(
+  name: string,
+): Promise<{ ok: true; template: TemplateState | null } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(`${BASE}/${WABA_ID}/message_templates?name=${encodeURIComponent(name)}`, {
+      headers: { "X-API-Key": apiKey() },
+      cache: "no-store",
+    });
+    if (!res.ok) return { ok: false, error: `Kapso ${res.status}` };
+    const body = (await res.json()) as { data?: { name?: string; language?: string; status?: string; category?: string }[] };
+    // Meta's `name` filter matches partially, so `sales_day_start_v2` would come back too.
+    const t = (body.data ?? []).find((x) => x.name === name && (x.language ?? "").startsWith("es"));
+    return { ok: true, template: t ? { status: String(t.status ?? ""), category: String(t.category ?? "") } : null };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Error de red." };
+  }
+}
