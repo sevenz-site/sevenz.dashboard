@@ -10,6 +10,8 @@ import { cn } from "@/lib/utils";
 import { partirPorImportes } from "@/lib/reports/assistant/importes";
 import { ENLACES, type Enlace } from "@/lib/reports/assistant/links";
 import { useUnreadReport } from "@/components/dashboard/unread-report-context";
+import { useUsdEurDecimals } from "@/components/money-decimals";
+import { keepNote, rateKeptNote, readKeptNote } from "@/lib/reports/assistant/note-cache";
 
 // ═══════════════════════════════════════════════════════════════════════
 // EL ASISTENTE — frame `1804:15424`
@@ -68,7 +70,8 @@ type Nota = {
   empty: boolean;
 };
 
-export function ReportesAsistente() {
+export function ReportesAsistente({ ownerId }: { ownerId: string }) {
+  const decimals = useUsdEurDecimals();
   const [nota, setNota] = useState<Nota | null>(null);
   const [fallo, setFallo] = useState(false);
   const [abierto, setAbierto] = useState(true);
@@ -83,10 +86,26 @@ export function ReportesAsistente() {
     // sus tres intentos antes de ver nada.
     if (pedido.current) return;
     pedido.current = true;
+    // TODAY'S NOTE, ALREADY ON THE PHONE (owner's decision of 2026-12-27, «Nota guardada en el
+    // teléfono», lib/reports/assistant/note-cache.ts): drawn at once, no request. Same reads and
+    // the same event as a note that came from the server, so «Viewed» still counts every visit.
+    // Read in the effect, not in the first state: the server draws the skeleton, and a first
+    // client render that differed from it would be a hydration mismatch.
+    const kept = readKeptNote(ownerId, decimals);
+    if (kept) {
+      queueMicrotask(() => {
+        setNota(kept as Nota);
+        if (kept.rating) setCalificacion(kept.rating);
+      });
+      clearReportDot();
+      track("AI Report Viewed", { degraded: false });
+      return;
+    }
     fetch("/api/reportes/asistente")
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((d: Nota) => {
         setNota(d);
+        keepNote(ownerId, decimals, d);
         // READ, SO THE RED DOT ON «REPORTES» GOES (2026-11-25). Only once a note with
         // text is on screen: a failed request leaves the dot for the next visit, since
         // nothing was read. The server agrees on its own, because this same request
@@ -103,7 +122,7 @@ export function ReportesAsistente() {
       .catch(() => setFallo(true));
     // `clearReportDot` is stable (useCallback); listing it costs nothing, since the
     // `pedido` guard above already holds the fetch to one per mount.
-  }, [clearReportDot]);
+  }, [clearReportDot, ownerId, decimals]);
 
   // NI ESQUELETO ETERNO NI BLOQUE VACÍO. Si la petición se cae del todo
   // --sin red, sesión caducada-- el bloque desaparece en vez de quedarse
@@ -261,6 +280,7 @@ export function ReportesAsistente() {
     // el guardado falla, lo que se pierde es una fila de analítica, no su
     // opinión.
     setCalificacion(rating);
+    rateKeptNote(ownerId, decimals, rating);
     track("AI Report Rated", { calificacion: rating });
     startTransition(async () => {
       await calificarAsistente(rating);

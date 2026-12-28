@@ -780,19 +780,23 @@ export function mismoNumero(a: CostCurrency, b: PriceCurrency): boolean {
  * Devuelve null cuando no se puede: sin tasa para alguna de las dos monedas, o
  * con el costo en una moneda «Otra» de la que no sabemos nada. Un null se
  * ensena como «—» y se explica; lo que no se hace nunca es inventar un numero.
+ *
+ * NO RATES IS NOT «CANNOT»: pesos to pesos converts nothing. A Colombian business has no rates at
+ * all, and until 2026-12-27 its callers gave up before asking: the form showed «Margen 30 %» over an
+ * empty price, and choosing a margin did nothing. Only a change of currency needs a rate.
  */
 export function priceFromCost(
   cost: number,
   costCurrency: CostCurrency,
   marginPct: number,
   target: PriceCurrency,
-  rates: BolivarRates, usdEur: UsdEurDecimals,
+  rates: BolivarRates | null, usdEur: UsdEurDecimals,
 ): number | null {
   if (costCurrency === "OTHER") return null;
   if (!(cost > 0)) return null;
-  const enDestino = mismoNumero(costCurrency, target)
+  const enDestino = costCurrency === target || mismoNumero(costCurrency, target)
     ? cost
-    : priceIn(target, { amount: cost, currency: costCurrency }, rates, usdEur).amount;
+    : rates == null ? null : priceIn(target, { amount: cost, currency: costCurrency }, rates, usdEur).amount;
   if (enDestino == null) return null;
   return roundMoney(enDestino * (1 + marginPct / 100), target, usdEur);
 }

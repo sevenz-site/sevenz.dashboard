@@ -29,6 +29,7 @@ import {
   formatPercent,
   formatPriceAmount,
   marginFromPrice,
+  mismoNumero,
   parseAmount,
   parseMoneyInput,
   parseTypedAmount,
@@ -695,6 +696,12 @@ export function ProductoFlujo({
   };
   const costNumber = toNum(cost);
   const costUsable = costNumber != null && costCurrency !== "OTHER";
+  // A COST IN A CURRENCY THIS BUSINESS CANNOT CONVERT: a Colombian shop with an invoice in dollars has
+  // no rate to pesos, so no margin applies and none is saved. The screen does not say why: the owner
+  // was offered that text on 2026-12-27 and answered «en la versión colombiana sería solo la bandera de
+  // pesos tanto para costo, como para precio al mayor y detal».
+  const costHasNoRate =
+    costCurrency === "OTHER" || (!rates && costCurrency !== baseDe("retail") && !mismoNumero(costCurrency, baseDe("retail")));
 
   // EL MARGEN SE MIDE DENTRO DE UNA MONEDA, y por eso hay que decirle cuál.
   // Cada escalón tiene su propia base desde la `114`, así que el precio que
@@ -752,7 +759,7 @@ export function ProductoFlujo({
   }
 
   // The price a cost gives at a margin, as the field writes it. Null when it cannot be worked out: no
-  // cost, a currency without a rate, or a business without rates. One function for the cost that is
+  // cost, or a currency without a rate when the price is in another. One function for the cost that is
   // typed and the one that arrives written (`initialPrice`), so the two cannot disagree.
   function priceTextFromCost(
     texto: string,
@@ -761,7 +768,7 @@ export function ProductoFlujo({
     base: PriceCurrency,
   ): string | null {
     const c = parseTypedAmount(texto);
-    if (c == null || c <= 0 || moneda === "OTHER" || !rates) return null;
+    if (c == null || c <= 0 || moneda === "OTHER") return null;
     const p = priceFromCost(c, moneda, Number(margen), base, rates, usdEur);
     return p != null ? formatAmountForInput(p, { miles: true }) : null;
   }
@@ -1077,7 +1084,7 @@ export function ProductoFlujo({
   const tierProps = {
     cost: costNumber,
     costCurrency,
-    costUsable,
+    costUsable: costUsable && !costHasNoRate,
     onNeedCost: pedirCosto,
     onNeedRateCurrency: pedirMonedaConTasa,
     // `currencies`, `onAddCurrency` y `onRemoveCurrency` YA NO VIVEN AQUÍ: son
@@ -1376,7 +1383,7 @@ export function ProductoFlujo({
                 <p className="text-xs leading-relaxed text-destructive">
                   Primero pon el costo: sin él no podemos calcular el precio desde el margen.
                 </p>
-              ) : monedaSinTasa ? (
+              ) : monedaSinTasa && costCurrency === "OTHER" ? (
                 /* EN ROJO Y SOLO DESPUÉS DE INTENTARLO. La misma frase vive dos
                    líneas más abajo en gris, como aviso; esto es lo que se enseña
                    cuando el tendero YA intentó elegir un margen. La diferencia no
@@ -1765,7 +1772,7 @@ function CostCurrencySelect({
         {opciones.map((c) => (
           <SelectItem key={c} value={c}>
             <span className="flex items-center gap-1.5">
-              {c === "OTHER" || c === "COP" ? null : (
+              {c === "OTHER" ? null : (
                 <CurrencyFlagIcon currency={c} />
               )}
               {COST_LABEL[c] ?? c}
@@ -2114,7 +2121,7 @@ function TierSection({
   // con el que cada preajuste ESCRIBIRÍA, con la misma función y el mismo
   // redondeo, así que o cuadra al céntimo o no es ese.
   const presetQueCuadra =
-    precioDeLaUltima != null && costUsable && cost != null && rates != null
+    precioDeLaUltima != null && costUsable && cost != null
       ? (MARGIN_PRESETS as readonly number[]).find((m) => {
           const p = priceFromCost(cost, costCurrency, m, deLaUltima, rates, usdEur);
           return p != null && Math.abs(p - precioDeLaUltima) < moneyTolerance(deLaUltima);
@@ -2180,7 +2187,6 @@ function TierSection({
               onNeedRateCurrency();
               return;
             }
-            if (!rates) return;
             // A PRESET WRITES THE PRICE THE MARGIN IS READ FROM: the last one typed. Writing the
             // base instead would leave the margin on screen describing another figure.
             const siguiente = priceFromCost(cost, costCurrency, Number(v), deLaUltima, rates, usdEur);
@@ -2584,9 +2590,7 @@ function PriceRow({
           htmlFor={inputId}
           className="flex min-w-0 shrink items-center gap-1.5 text-xs font-normal text-muted-foreground"
         >
-          {currency === "COP" ? null : (
-            <CurrencyFlagIcon currency={currency} />
-          )}
+          <CurrencyFlagIcon currency={currency} />
           <span className="truncate">{label}</span>
         </Label>
 

@@ -107,6 +107,13 @@ for (const [kind] of KINDS) {
   handlers.push({ data: { json: () => ({ title: "Negocio · ZZ", body: "ZZ", kind, tag: kind }) }, waitUntil: (p) => { waited = p; } });
   await waited;
   check(`3. ${kind}: se muestra sin ninguna ventana abierta`, shown.length === 1 && shown[0][0] === "Negocio · ZZ" && !shown[0][1].silent);
+  // A stock notice that replaces another one rings again; the rest keep replacing in silence, and
+  // `renotify` without a tag makes the browser throw and show nothing.
+  if (kind === KINDS[0][0]) {
+    const show = async (payload) => { handlers.push({ data: { json: () => payload }, waitUntil: (p) => { waited = p; } }); await waited; return shown.at(-1)[1].renotify; };
+    const got = [await show({ title: "a", tag: "stock-1", renotify: true }), await show({ title: "a", tag: "x" }), await show({ title: "a", renotify: true })];
+    check("3b. un aviso de inventario vuelve a sonar al reemplazar al anterior; sin etiqueta, no lo pide", got.join() === "true,false,false", got.join());
+  }
 }
 
 const fallos = filas.filter((p) => !p).length;

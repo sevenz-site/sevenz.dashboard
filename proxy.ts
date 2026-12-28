@@ -30,8 +30,10 @@ export async function proxy(request: NextRequest) {
 // `offline.html` is excluded for the «Sin conexión» screen (PL-48, step 1.2): public/sw.js
 // caches it on install, and through updateSession a signed-out phone, which is every
 // phone on the login screen, would cache the /login redirect instead of the page.
+//
+// `open.html` for the same reason: it is where a tapped notice starts (public/open.html).
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|manifest.json|sw.js|offline\\.html|\\.well-known/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|wasm)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|manifest.json|sw.js|offline\\.html|open\\.html|\\.well-known/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|wasm)$).*)",
   ],
 };

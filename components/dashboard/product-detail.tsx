@@ -1,5 +1,8 @@
 "use client";
 
+import { PurchaseRows } from "@/components/products/purchase-rows";
+import type { Purchase } from "@/lib/products/purchase";
+import type { InvoiceOrigin } from "@/lib/suppliers/routes";
 import { useUsdEurDecimals } from "@/components/money-decimals";
 import { costoDeLaFicha } from "@/lib/products/margin-price";
 import { useState } from "react";
@@ -72,11 +75,18 @@ export function ProductDetail({
   sharePriceLine,
   catalogToken,
   lowStockThreshold,
+  volverA = { href: "/productos", label: "Volver al catálogo" },
   extraPhotos = [],
   overrides = { retail: {}, wholesale: {} },
   currencies,
   promocion = null,
+  purchases = [],
+  invoiceOrigin = null,
 }: {
+  // Each time he bought it, with its cost and invoice (owner, 2026-12-27). Empty for an employee who
+  // may not see costs.
+  purchases?: Purchase[];
+  invoiceOrigin?: InvoiceOrigin;
   // CT-184: the active promotion's name and this product's % per tier, when it is in it.
   promocion?: { name: string; retail: number | null; wholesale: number | null } | null;
   product: ProductRow;
@@ -96,6 +106,12 @@ export function ProductDetail({
   catalogToken: string | null;
   /** `owners.low_stock_threshold`, so the chip knows what «running low» means here. */
   lowStockThreshold: number;
+  /**
+   * Where the back arrow goes, resolved on the server from `?volver=`
+   * (`lib/product-origin.ts`). Defaults to the catalogue, which is where every
+   * door but the transaction detail still sends it.
+   */
+  volverA?: { href: string; label: string };
 }) {
   const usdEur = useUsdEurDecimals();
   const router = useRouter();
@@ -155,15 +171,22 @@ export function ProductDetail({
         className={`${PRODUCT_PHOTO_BOX} shrink-0`}
       >
 
-        {/* LA FLECHA VUELVE AL CATÁLOGO, Y NO ES `router.back()`.
-            Hoy la única puerta es la tarjeta del catálogo, así que las dos
-            harían lo mismo; `back()` empieza a divergir en cuanto haya una
-            segunda puerta --volvería a ella-- y entonces la flecha de una
-            ficha haría cosas distintas según de dónde se entró, que es
-            justamente lo que un botón de volver no puede permitirse. */}
+        {/* LA FLECHA VUELVE A DONDE SE ENTRÓ, Y SIGUE SIN SER `router.back()`.
+            Aquí decía que «hoy la única puerta es la tarjeta del catálogo», y
+            para cuando el dueño lo reportó, el 2026-12-27, había siete: el
+            catálogo, el escáner, un aviso, las dos hojas de Reportes, el push
+            de inventario y el detalle de una transacción. La frase envejeció
+            sin que nada avisara, que es justo lo que pasa cuando una
+            afirmación sobre «quién llama a esto» vive en un comentario.
+
+            El destino llega resuelto desde el servidor (`lib/product-origin.ts`),
+            así que el `href` correcto ya está en el HTML: no hay parpadeo, y
+            aguanta una recarga o un enlace compartido. `back()` seguiría sin
+            servir -- a esta pantalla se llega desde una notificación y desde un
+            push, donde no hay historial que desandar. */}
         <Link
-          href="/productos"
-          aria-label="Volver al catálogo"
+          href={volverA.href}
+          aria-label={volverA.label}
           className="absolute left-4 top-2 z-10 flex size-[45px] items-center justify-center rounded-full bg-background/72 backdrop-blur-sm transition-colors active:bg-background"
         >
           <ChevronLeft className="size-5" aria-hidden="true" />
@@ -293,6 +316,17 @@ export function ProductDetail({
           monedas={currencies?.wholesale}
           enTarjeta
         />
+
+        {/* «COMPRAS»: how its cost has moved, purchase by purchase, each opening its invoice (owner,
+            2026-12-27: «ver cómo el proveedor ha variado sus precios a los largo del tiempo»). Not in
+            any frame of this screen before that day. Nothing is drawn until there is a purchase:
+            most products were typed by hand and never had one. */}
+        {purchases.length > 0 ? (
+          <div className="flex flex-col gap-1 rounded-[10px] border p-3">
+            <span className="text-sm font-semibold">Compras ({purchases.length})</span>
+            <PurchaseRows purchases={purchases} origin={invoiceOrigin} showSupplier />
+          </div>
+        ) : null}
 
         <TarjetaDePublicacion
           publicando={publicando}

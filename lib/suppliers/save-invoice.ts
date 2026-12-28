@@ -1,8 +1,8 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { createServiceClient } from "@/lib/supabase/service";
-import { supplierRecordOf, type AiReading } from "@/lib/products/ai-reading";
-import { mergeInvoice } from "@/lib/suppliers/invoice";
+import { receiptKeyOf, supplierRecordOf, type AiReading } from "@/lib/products/ai-reading";
+import { isSameInvoice, mergeInvoice } from "@/lib/suppliers/invoice";
 
 // KEEPS AN INVOICE JUST READ, WITH ITS PHOTO (CT-197, migration 285).
 //
@@ -17,17 +17,24 @@ import { mergeInvoice } from "@/lib/suppliers/invoice";
 
 const BUCKET = "attachments";
 const COLUMNS =
-  "id, supplier_key, supplier_name, tax_id, phone, email, address, city, state_region, country, website, social_media, salesperson, bank_details, payment_terms, other_details, raw_text, document_number, document_key, document_date, document_currency, document_total, cashier, payment_method, buyer_name, buyer_tax_id, is_fiscal, tax_treatment, tax_amount, document_subtotal, discounts, discount_amount, warranty, return_deadline, policies, lines, photo_paths, corrected_fields";
+  "id, supplier_key, supplier_name, tax_id, phone, email, address, city, state_region, country, website, social_media, salesperson, bank_details, payment_terms, other_details, raw_text, document_number, document_key, document_date, document_currency, document_total, cashier, payment_method, buyer_name, buyer_tax_id, is_fiscal, tax_treatment, tax_amount, document_subtotal, discounts, discount_amount, warranty, return_deadline, policies, lines, photo_paths, corrected_fields, created_at";
 
 export async function saveInvoice(input: {
   ownerId: string;
   userId: string;
   reading: AiReading;
   image: string;
-}): Promise<{ id: string } | { error: true } | null> {
+}): Promise<{ id: string; numberKey: string | null } | { error: true } | null> {
   const record = supplierRecordOf(input.reading);
   if (!record) return null;
   const db = createServiceClient();
+  // The number of the invoice AS KEPT, which another of its photos may have shown (`stockReceiptKeys`).
+  const numberKeyOf = (row: { supplier_name?: unknown; document_number?: unknown }) =>
+    receiptKeyOf({
+      tipo: "factura",
+      proveedor: { ...input.reading.proveedor, nombre: (row.supplier_name as string | null) ?? null },
+      comprobante: { ...input.reading.comprobante, numero: (row.document_number as string | null) ?? null },
+    });
   try {
     const [, mime, base64] = /^data:(image\/(?:jpeg|jpg|png));base64,(.+)$/.exec(input.image) ?? [];
     let path: string | null = null;
@@ -58,18 +65,40 @@ export async function saveInvoice(input: {
         if (error) throw error;
         stored = data;
       }
+      let samePage = false;
+      if (!stored && record.lines.length > 0) {
+        const now = Date.now();
+        const recent = `created_at.gte.${new Date(now - 864e5).toISOString()}`;
+        const { data, error } = await mine()
+          .or(record.document_date ? `document_date.eq.${record.document_date},${recent}` : recent)
+          .order("created_at", { ascending: false })
+          .limit(200);
+        if (error) throw error;
+        stored = (data ?? []).find((s) => isSameInvoice(s as unknown as Parameters<typeof isSameInvoice>[0], record, now)) ?? null;
+        samePage = stored != null;
+      }
       if (stored) {
-        const change = mergeInvoice(stored as Parameters<typeof mergeInvoice>[0], record, path);
+        const change = mergeInvoice(stored as unknown as Parameters<typeof mergeInvoice>[0], record, path, samePage);
+        // The number or the supplier this photo did show: with their keys, the next one is found by them.
+        if ("document_number" in change) change.document_key = record.document_key;
+        if ("supplier_name" in change) change.supplier_key = record.supplier_key;
         if (Object.keys(change).length > 0) {
-          const { error } = await db.from("supplier_records").update({ ...change, updated_at: new Date().toISOString() }).eq("id", stored.id).eq("owner_id", input.ownerId);
+          const update = (values: Record<string, unknown>) =>
+            db.from("supplier_records").update({ ...values, updated_at: new Date().toISOString() }).eq("id", stored.id).eq("owner_id", input.ownerId);
+          let { error } = await update(change);
+          // Completing it would give it the number of another one already kept: it keeps the rest.
+          if (error?.code === "23505") {
+            for (const k of ["document_number", "document_key", "supplier_name", "supplier_key"]) delete change[k];
+            ({ error } = await update(change));
+          }
           if (error) throw error;
         }
         // The photo did not get in: the rest is kept, and he is told so he can send it again.
-        return path ? { id: stored.id } : { error: true };
+        return path ? { id: stored.id, numberKey: numberKeyOf({ ...(stored as object), ...change }) } : { error: true };
       }
       const id = randomUUID();
       const { error } = await db.from("supplier_records").insert({ ...record, id, owner_id: input.ownerId, created_by: input.userId, photo_paths: path ? [path] : [] });
-      if (!error) return path ? { id } : { error: true };
+      if (!error) return path ? { id, numberKey: numberKeyOf(record) } : { error: true };
       if (error.code !== "23505") throw error;
     }
     return { error: true };

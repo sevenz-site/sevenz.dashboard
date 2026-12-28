@@ -478,13 +478,14 @@ export type EventProps = {
     lines_read?: number;
     lines_to_review?: number;
     lines_matched?: number;
+    lines_in_packs?: number;
     currency_seen?: boolean;
     already_added?: boolean;
     // Whether the invoice was kept with its photo (CT-197). Absent: it is not one, or the account is paused.
     invoice?: "saved" | "failed";
   };
   // Its comment is in `components/suppliers/invoice-detail.tsx`; the other three, in `app/(app)/proveedores/actions.ts`.
-  "Supplier Invoice Opened": { entry_point: "suppliers" | "reports" };
+  "Supplier Invoice Opened": { entry_point: "suppliers" | "reports" | "product" };
   "Supplier Invoice Corrected": { fields: string[] };
   "Supplier Invoice Deleted": { had_photo: boolean };
   "Supplier Invoice Rejected": { action: "correct" | "delete"; reason: "account_paused" | "not_found" | "invalid_value" | "duplicate_number" | "system_error" };
@@ -677,6 +678,9 @@ export type EventProps = {
   "Push Opened": { kind: string; push_group: string };
   "Push Enabled": { source: "web" | "play"; entry_point: "prompt_modal" | "settings" | "auto" };
   "Push Disabled": { entry_point: "settings" };
+  // The stock switch of one device (migration 291, owner's decision of 2026-12-22). Business
+  // question in app/(app)/profile/push-actions.ts.
+  "Push Stock Alerts Changed": { enabled: boolean };
   "Push Prompt Answered": { answer: "activate" | "not_now" | "understood"; permission: "granted" | "denied" | "default" | "not_asked" };
   "Install Banner Shown": { mode: "prompt" | "steps" };
   "Install Prompt Result": { outcome: "accepted" | "dismissed" };

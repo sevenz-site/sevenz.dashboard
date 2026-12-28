@@ -10,6 +10,7 @@ import { mensajeDeError } from "@/lib/errores-legibles";
 import { parseMoneyInput } from "@/lib/products/price";
 import { documentKeyOf, readCorrection, supplierKeyOrNull } from "@/lib/suppliers/invoice";
 import { loadInvoice } from "@/lib/suppliers/load";
+import { readOwnerCountry } from "@/lib/owner-country";
 import { createServiceClient } from "@/lib/supabase/service";
 
 // CORRECTING AND DELETING A SUPPLIER'S INVOICE (CT-197). Only the owner, as 285's policies say:
@@ -41,7 +42,7 @@ export async function correctInvoice(id: string, input: Record<string, string>):
   try {
     const current = await loadInvoice(supabase, ctx.ownerId, String(id));
     if (!current) return no("not_found", GONE);
-    const r = readCorrection(input ?? {}, current, parseMoneyInput);
+    const r = readCorrection(input ?? {}, current, parseMoneyInput, await readOwnerCountry(supabase, ctx.ownerId));
     if (!r.ok) return no("invalid_value", r.error);
     const fields = Object.keys(r.changed);
     if (fields.length === 0) return { ok: true };

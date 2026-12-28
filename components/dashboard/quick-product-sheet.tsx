@@ -3,7 +3,7 @@
 import { moneyDecimals, roundMoney } from "@/lib/money/decimals";
 import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useEffect, useState, useTransition, type ReactNode } from "react";
-import { ChevronDown, Minus, Plus } from "lucide-react";
+import { ChevronDown, ChevronUp, Minus, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -202,6 +202,24 @@ export function QuickProductSheet({
   // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
   const { ref: refCosto, onChange: alTeclearCosto } = useGroupedAmount(costo, setCosto, moneyDecimals(costoMoneda, usdEur));
   const [error, setError] = useState<string | null>(null);
+  // «VER MÁS»: THE SHEET OPENS WITH CODE, NAME AND PRICE ONLY. Owner's request of 2026-12-27, with
+  // a capture of the sheet at full length: «está muy extenso, debe mostrar solo código de barras,
+  // nombre y precio de venta. El resto de la información debe desplegarse al seleccionar botón
+  // text "Ver más" en la parte inferior del sheet (...) el botón debe quedar pegado en la parte
+  // inferior del sheet con el label "Ver menos" y cerrar el resto de las opciones».
+  //
+  // CLOSED IN EVERY OPENING, EDITING INCLUDED: he chose «Corta en los 5, también al editar» over
+  // opening an edit at full length, told that a shopkeeper editing to fix the cost would have to
+  // touch «Ver más» to see it.
+  //
+  // THE CAMPAIGN BOX STAYS IN THE SHORT SHEET, under the price, whenever a campaign is on (his
+  // choice the same day, «Visible bajo el precio si hay campaña»): a campaign «para todos» puts a
+  // new product in it by default, so hidden it would change the price charged with nothing on
+  // screen saying so.
+  //
+  // Hidden fields keep their values and are still saved. What can block the save from down there
+  // -- the quantity emptied, the inventory mistyped -- is said over the button (`ocultoMal`).
+  const [verMas, setVerMas] = useState(false);
   const [guardando, startTransition] = useTransition();
   // TODAY'S RATES, for the «Bs. … hoy» line under the cost and the price (owner's request of
   // 2026-11-28). Asked for when the sheet opens, not awaited: on slow data the line appears a
@@ -284,6 +302,13 @@ export function QuickProductSheet({
   // A locked price (a product sold only wholesale) is not the sheet's to fill: the server
   // keeps the stored one, so an empty field there must not stop the save.
   const listo = nombre.trim() !== "" && (unitario > 0 || bloqueo.precio) && unidades > 0;
+  // A reason the button is off or the save refused that lives under «Ver más» (see `verMas`).
+  const ocultoMal =
+    !sinCantidad && unidades <= 0
+      ? "Revisa «¿Cuántas unidades compra?» en Ver más."
+      : !delCatalogo && inventarioMal
+        ? "Revisa «Cantidad en inventario» en Ver más."
+        : null;
 
   // Los botones «−» y «+» siguen funcionando igual y respetan lo tecleado:
   // leen lo que hay, suman o restan uno, y no bajan de 1.
@@ -362,6 +387,7 @@ export function QuickProductSheet({
   function guardar() {
     setError(null);
     if (!delCatalogo && inventarioMal) {
+      setVerMas(true);
       setError("Escribe la cantidad en inventario con números, o deja el campo vacío.");
       return;
     }
@@ -504,7 +530,9 @@ export function QuickProductSheet({
           tiene siete campos y a 375px no caben sin desplazar. */}
       <SheetContent
         side="bottom"
-        className="max-h-[90dvh] overflow-y-auto rounded-t-xl"
+        // THE BODY SCROLLS AND THE FOOTER STAYS: «Ver más» / «Ver menos» and the save button are
+        // pinned to the sheet's bottom (owner, 2026-12-27). The whole sheet scrolled until then.
+        className="max-h-[90dvh] gap-0 rounded-t-xl"
         // THE FIRST FIELD GETS THE FOCUS, AND IT IS NEVER THE CODE. Radix focuses the first
         // focusable element, and since the scanner put «Código de barras» first that was the
         // code just read, selected: one key and it was gone (owner's report of 2026-11-23,
@@ -515,6 +543,7 @@ export function QuickProductSheet({
           document.getElementById("qp-nombre")?.focus();
         }}
       >
+        <div className="min-h-0 flex-1 overflow-y-auto">
         <SheetHeader>
           <SheetTitle className="text-xl font-medium">
             {/* «Crear producto» when the scanner opened it (frames 8 and 12 of the scanner
@@ -547,6 +576,10 @@ export function QuickProductSheet({
             />
           </div>
 
+          {/* The cost is folded away too, and when open it goes back ABOVE the price, where the
+              owner put it on 2026-11-25 (below). */}
+          {verMas ? (
+            <>
           {/* THE COST COMES FIRST, and the price says «de venta» (owner's request of 2026-11-25:
               «el input de costo va arriba de precio unitario (ajustar label a "Precio de venta
               unitario")»). It is the catalogue form's order, and beside a cost «Precio unitario»
@@ -585,6 +618,9 @@ export function QuickProductSheet({
               <BolivarHint amount={costoNumero} currency={costoMoneda} rates={ratesHoy} />
             )}
           </div>
+
+            </>
+          ) : null}
 
           <div className="flex flex-col gap-1">
             <Label htmlFor="qp-precio">Precio de venta unitario</Label>
@@ -651,6 +687,10 @@ export function QuickProductSheet({
             />
           ) : null}
 
+          {/* EVERYTHING ELSE BELOW «VER MÁS», in the order it had. Mounted only while open: the
+              values live in this component's state, so closing loses nothing. */}
+          {verMas ? (
+            <>
           {sinCantidad ? null : (
           <div className="flex flex-col gap-1">
             <Label>¿Cuántas unidades compra?</Label>
@@ -767,10 +807,27 @@ export function QuickProductSheet({
             <DescriptionField id="qp-desc" value={descripcion} onChange={setDescripcion} />
           </div>
 
+            </>
+          ) : null}
+
           {error ? <p className="text-sm text-destructive">{error}</p> : null}
         </div>
+        </div>
 
-        <div className="p-4">
+        <div className="flex flex-col gap-2 border-t p-4">
+          {/* WHY THE BUTTON IS OFF, when the reason is folded away under «Ver más». */}
+          {!verMas && ocultoMal ? (
+            <p className="text-xs text-destructive">{ocultoMal}</p>
+          ) : null}
+          <button
+            type="button"
+            className="flex h-10 items-center justify-center gap-1 self-center px-3 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
+            aria-expanded={verMas}
+            onClick={() => setVerMas((v) => !v)}
+          >
+            {verMas ? "Ver menos" : "Ver más"}
+            {verMas ? <ChevronUp className="size-4" aria-hidden="true" /> : <ChevronDown className="size-4" aria-hidden="true" />}
+          </button>
           {/* EL TOTAL EN EL BOTÓN, como el frame. Dice lo que va a entrar en el
               carrito —precio por cantidad— y no solo «Agregar»: es la última
               cifra que el tendero ve antes de que la venta la dé por buena. */}

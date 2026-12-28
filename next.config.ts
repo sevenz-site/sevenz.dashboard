@@ -12,6 +12,23 @@ const nextConfig: NextConfig = {
     // por subirlo. Y no toca las fotos del tendero, que suben directas a
     // Storage desde el navegador y no pasan por aqui.
     serverActions: { bodySizeLimit: "6mb" },
+    // EACH SCREEN IS KEPT FOR THE SESSION (30 minutes), not re-rendered on every visit. Owner's
+    // request of 2026-12-27: «los elementos dinámicos como montos, usuarios y sus datos deben
+    // cargarse al abrir el app y mantenerse durante la sesión sin reiniciarse al salir de la
+    // página respectiva». Next's default for a dynamic page is 0 s, so every tap on Clientes or
+    // Reportes waited for the server again: 1.6 to 5.6 s, measured that day in DEV at 375 px with
+    // 300 ms of latency. What keeps a kept screen TRUE is not this number but
+    // components/dashboard/live-sync.tsx (migration 294): a save on any device marks the screens,
+    // and a marked one is brought up to date behind its kept copy. The 30 minutes are the ceiling
+    // if every signal fails.
+    //
+    // ONLY `static`, the life of what `router.prefetch(…, { kind: "full" })` brings: the session's tabs
+    // (lib/live/tabs.ts), asked for by SaleCatalogPrefetch. `dynamic` stays at Next's 0 s on purpose.
+    // It was 1800 too until Release measured, on 2026-12-27, that it is global: it also kept the
+    // client's balance link for 30 minutes, and /s, /c, /admin and /equipo have no LiveSync. María
+    // paid $20, went back from a transaction to her balance and still read $50. Every page that is
+    // not one of the prefetched tabs is fetched again on each visit, as before this change.
+    staleTimes: { static: 1800 },
   },
   // SECURITY HEADERS ON EVERY RESPONSE -- finding 3 of the offensive audit of
   // 2026-11-02, fixed at the owner's request. Production sent only HSTS

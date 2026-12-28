@@ -226,7 +226,8 @@ try {
   const email = `zz-cache-${tag}@example.com`;
   const u = must(await admin.auth.admin.createUser({ email, email_confirm: true, user_metadata: { business_name: "ZZ QA caché", first_name: "Rosa", last_name: "QA", country: "VE", whatsapp: "584140000002" } }), "createUser").user;
   owners.push(u.id);
-  must(await admin.from("owners").update({ country: "VE" }).eq("id", u.id), "owners");
+  // The welcome carousel (b1c88f0c) covers every screen of a new owner until it is seen.
+  must(await admin.from("owners").update({ country: "VE", welcome_completed_at: new Date().toISOString() }).eq("id", u.id), "owners");
   must(await admin.from("owner_exchange_settings").upsert({ owner_id: u.id, rate_mode: "BCV_AUTO" }, { onConflict: "owner_id" }), "tasa");
   const cat = must(await admin.from("product_categories").insert({ owner_id: u.id, name: "ZZ Víveres" }).select("id").single(), "categoría").id;
   const base = { owner_id: u.id, base_currency: "USD", base_currency_retail: "USD", cost: 1, cost_currency: "USD", published_retail: true, published_wholesale: false, stock_opening: 500 };
@@ -320,12 +321,23 @@ try {
       await sleep(300);
       must(await admin.from("products").update({ price_retail: 2.5 }).eq("id", flour), "sube la harina");
       must(await admin.from("products").update({ trashed_at: new Date().toISOString() }).eq("id", rice), "arroz a la papelera");
-      // The phone asks again on returning to the app, at most once a minute.
-      await sleep(61000);
-      await evaluate("document.dispatchEvent(new Event('visibilitychange')), true");
-      const toast = await until("el aviso del precio", `[...document.querySelectorAll('[data-sonner-toast]')].map((t) => t.innerText).join(' | ').match(/El precio de ZZ Harina PAN cambió a [^|]*/)?.[0]`, 20000).catch((e) => (console.log(e.message), null));
-      check(`${width}px · un precio cambiado en otro aparato se avisa`, !!toast && /2,50/.test(toast), toast ?? "sin aviso");
-      const gone = await evaluate(`[...document.querySelectorAll('[data-sonner-toast]')].map((t) => t.innerText).join(' | ')`);
+      // Two ways the phone learns of it: the change channel of migration 294, within seconds; or,
+      // without it, on returning to the app, at most once a minute. The warnings last 8 s, so they
+      // are watched from the moment of the change, not looked for after the minute (which is how this
+      // read «sin aviso» on 2026-12-27, the day 294 reached DEV and the warning came in 3 s).
+      const tCambio = Date.now();
+      let toast = null, gone = "", nudged = false;
+      while (Date.now() - tCambio < 85000 && !(toast && gone)) {
+        const all = await evaluate(`[...document.querySelectorAll('[data-sonner-toast]')].map((t) => t.innerText).join(' | ')`);
+        toast ??= all.match(/El precio de ZZ Harina PAN cambió a [^|]*/)?.[0] ?? null;
+        if (/ZZ Arroz Mary ya no está en tu catálogo/.test(all)) gone = all;
+        if (!nudged && Date.now() - tCambio > 61000) {
+          nudged = true;
+          await evaluate("document.dispatchEvent(new Event('visibilitychange')), true");
+        }
+        await sleep(250);
+      }
+      check(`${width}px · un precio cambiado en otro aparato se avisa`, !!toast && /2,50/.test(toast), toast ? `${toast} (a los ${Math.round((Date.now() - tCambio) / 1000)} s)` : "sin aviso");
       check(`${width}px · un producto que salió del catálogo se avisa`, /ZZ Arroz Mary ya no está en tu catálogo/.test(gone), gone.slice(0, 200));
       const cart = await evaluate("document.querySelector('main')?.innerText ?? ''");
       check(`${width}px · la línea del carrito ya enseña el precio nuevo`, /2,50/.test(cart), (cart.match(/ZZ Harina PAN[\s\S]{0,80}/) ?? [""])[0].replace(/\s+/g, " "));

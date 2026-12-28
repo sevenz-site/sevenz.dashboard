@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { StickyActions } from "@/components/dashboard/sticky-actions";
@@ -307,6 +308,7 @@ function Pick({
   value,
   onChange,
   options,
+  flags = false,
 }: {
   id?: string;
   label?: string;
@@ -314,6 +316,8 @@ function Pick({
   value: string;
   onChange: (v: string) => void;
   options: [string, string][];
+  // The options are currencies: each one carries its flag (DESIGN-SYSTEM.md).
+  flags?: boolean;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
@@ -325,6 +329,7 @@ function Pick({
         <SelectContent>
           {options.map(([v, text]) => (
             <SelectItem key={v} value={v}>
+              {flags ? <CurrencyFlagIcon currency={v as PriceCurrency} className="size-4 shrink-0" /> : null}
               {text}
             </SelectItem>
           ))}
@@ -338,6 +343,7 @@ function CurrencyPick({ id, label, value, onChange }: { id: string; label: strin
   const options: PriceCurrency[] = ["USD", "EUR", "VES", "COP"];
   return (
     <Pick
+      flags
       id={id}
       label={label}
       value={value}

@@ -50,6 +50,7 @@ export function ReportesProveedores({
   periodoTexto,
   tasas,
   umbral,
+  country,
   datos = {},
   facturas = {},
 }: {
@@ -57,6 +58,8 @@ export function ReportesProveedores({
   facturas?: Record<string, InvoiceRow[]>;
   /** What the newest invoice read with «Crear con AI» says about each supplier, by `supplierKeyOf`. */
   datos?: Record<string, SupplierDetails>;
+  /** RIF or NIT in the supplier's data. */
+  country: string | null;
   filas: ProveedorEnReporte[];
   /** «del 29 sep al 28 oct», tal como lo escribe la cabecera de la pantalla. */
   periodoTexto: string;
@@ -111,7 +114,7 @@ export function ReportesProveedores({
                 const suyas = f.clave === "__sin__" ? [] : (facturas[supplierKeyOf(f.nombre)] ?? []);
                 return d || suyas.length > 0 ? (
                   <>
-                    {d ? <SupplierDetailsCard d={d} /> : null}
+                    {d ? <SupplierDetailsCard d={d} country={country} /> : null}
                     {suyas.length > 0 ? (
                       // Its own scroll, for the card's reason: the products are below.
                       <section className="flex max-h-[30svh] shrink-0 flex-col gap-2 overflow-y-auto">

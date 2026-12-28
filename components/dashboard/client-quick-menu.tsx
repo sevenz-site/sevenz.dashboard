@@ -67,6 +67,7 @@ export function ClientQuickMenu({
   owesMoney,
   ownerCountry,
   source,
+  walkIn = false,
   children,
 }: {
   clientId: string;
@@ -78,11 +79,17 @@ export function ClientQuickMenu({
   owesMoney: boolean;
   ownerCountry: OwnerCountry;
   source: ClientListSource;
+  // The business's «Mostrador»: holding its card opens NO menu. First its balance, notices, sale
+  // and payment went (owner's request of 2026-12-27: «el cliente mostrador no debe tener las opciones de
+  // "Abonar", "Vender", compartir saldo vía whatsapp ni notificaciones», and «Quitarlas también»),
+  // then, the same day, «Editar» and «Mover a papelera»: «no debe poder … editar o mover a
+  // papelera». A menu with nothing in it is not drawn; the card still opens the ficha.
+  walkIn?: boolean;
   // The held element. It receives the gesture's props.
   children: (menu: LongPressMenuState) => React.ReactNode;
 }) {
   const router = useRouter();
-  const menu = useLongPressMenu();
+  const menu = useLongPressMenu(!walkIn);
   const guardia = useGuardiaDeCuentaPausada();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [opening, setOpening] = useState<Opening>("none");
@@ -117,10 +124,12 @@ export function ClientQuickMenu({
       {children(menu)}
 
       <LongPressMenu state={menu} label={clientName}>
-        <DropdownMenuItem onSelect={() => share.handleRemind()} disabled={share.pending}>
-          <WhatsappIcon />
-          Compartir saldo
-        </DropdownMenuItem>
+        {walkIn ? null : (
+          <DropdownMenuItem onSelect={() => share.handleRemind()} disabled={share.pending}>
+            <WhatsappIcon />
+            Compartir saldo
+          </DropdownMenuItem>
+        )}
         <DropdownMenuItem
           onSelect={() => {
             if (guardia()) return;
@@ -132,29 +141,33 @@ export function ClientQuickMenu({
         </DropdownMenuItem>
         {/* Not gated by a paused account, exactly as on the ficha: a paused shopkeeper must
             still be able to switch a client's notices OFF (owner's decision of 2026-12-03). */}
-        <DropdownMenuItem onSelect={() => void withData("notices")}>
-          <BellRing />
-          Notificaciones
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          onSelect={() => {
-            if (guardia()) return;
-            router.push(`/ventas/nueva?cliente=${clientId}&desde=menu`);
-          }}
-        >
-          <ShoppingBag />
-          Registrar fiado
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          disabled={!owesMoney}
-          onSelect={() => {
-            if (guardia()) return;
-            router.push(`/abonos/nuevo?cliente=${clientId}&desde=${PAYMENT_ORIGIN_OF[source]}`);
-          }}
-        >
-          <HandCoins />
-          Registrar abono
-        </DropdownMenuItem>
+        {walkIn ? null : (
+          <>
+            <DropdownMenuItem onSelect={() => void withData("notices")}>
+              <BellRing />
+              Notificaciones
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() => {
+                if (guardia()) return;
+                router.push(`/ventas/nueva?cliente=${clientId}&desde=menu`);
+              }}
+            >
+              <ShoppingBag />
+              Registrar fiado
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={!owesMoney}
+              onSelect={() => {
+                if (guardia()) return;
+                router.push(`/abonos/nuevo?cliente=${clientId}&desde=${PAYMENT_ORIGIN_OF[source]}`);
+              }}
+            >
+              <HandCoins />
+              Registrar abono
+            </DropdownMenuItem>
+          </>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem
           variant="destructive"

@@ -293,8 +293,12 @@ export default async function ClientDetailPage({
         // Un cliente en la papelera no acepta movimientos nuevos —addMovement
         // los rechaza en el servidor—, y ofrecer un botón que siempre falla es
         // peor que no ofrecerlo. El aviso de abajo dice cómo recuperarlo.
+        // NOT FOR THE MOSTRADOR EITHER: it never owes (a walk-in sale cannot be fiado or apartado)
+        // and a sale to it starts from «Registrar», not from here. Owner's request of 2026-12-27: «el cliente mostrador no debe tener las opciones de
+        // "Abonar", "Vender", compartir saldo vía whatsapp ni notificaciones», and, asked the same day,
+        // the other two ways of sending its balance link go too («Quitarlas también»).
         acciones={
-          client.trashed_at ? null : (
+          client.trashed_at || client.is_walk_in ? null : (
             // LOS DOS BOTONES, Y YA NO UN DIÁLOGO DETRÁS. Hasta el
             // 2026-10-24 esto montaba `AddMovementDialog` entero —formulario,
             // acción de servidor y todo— solo para que dibujara sus dos
@@ -386,6 +390,14 @@ export default async function ClientDetailPage({
         <ApartadosDelCliente clientId={id} ownerId={user!.id} country={ownerCountry} />
       </Suspense>
 
+      {/* NEITHER THE MALA PAGA CONTROL NOR THE CREDIT SCORE FOR THE MOSTRADOR. Owner's request of
+          2026-12-27: «Cliente Mostrador no debe poder marcarse como mala paga, mostrar puntaje de
+          crédito, editar o mover a papelera». It is nobody: there is no one to distrust, and it
+          never owes (a walk-in sale cannot be fiado), so a score would only ever say «excelente».
+          A Mostrador flagged BEFORE that day keeps the control, which then only offers to take the
+          mark off: hiding it would leave a «Mala paga» chip nobody can remove. flagClient refuses
+          the Mostrador in the server too. */}
+      {client.is_walk_in && !client.is_flagged ? null : (
       <div className="rounded-lg border bg-muted/30 px-3 py-2">
         <ClientFlagControl
           clientId={client.id}
@@ -394,7 +406,9 @@ export default async function ClientDetailPage({
           spread
         />
       </div>
+      )}
 
+      {client.is_walk_in ? null : (
       <Suspense fallback={<CreditScoreSkeleton />}>
         <CreditScoreSection
           clientId={id}
@@ -410,6 +424,7 @@ export default async function ClientDetailPage({
           isFlagged={client.is_flagged}
         />
       </Suspense>
+      )}
 
       <Suspense fallback={<MovementsSkeleton />}>
         <MovementHistory
@@ -420,6 +435,7 @@ export default async function ClientDetailPage({
           // consulta de movimientos: baja de aquí, donde ya está leído.
           diasSinPagar={clientSummary?.days_since_payment ?? 0}
           country={ownerCountry}
+          isWalkIn={client.is_walk_in === true}
         />
       </Suspense>
 
@@ -654,11 +670,13 @@ async function MovementHistory({
   ledger,
   diasSinPagar,
   country,
+  isWalkIn,
 }: {
   clientId: string;
   ledger: LedgerDisplay | null;
   diasSinPagar: number;
   country: OwnerCountry;
+  isWalkIn: boolean;
 }) {
   const supabase = await getRequestClient();
 
@@ -802,6 +820,9 @@ async function MovementHistory({
         diasSinPagar={diasSinPagar}
         productosPorVenta={productosPorVenta}
         country={country}
+        // The Mostrador has no «Abonar» or «Vender» to point at: its history fills only with the
+        // sales made without picking a customer (they arrive in `ventasDeContado`).
+        emptySubtitle={isWalkIn ? "Las ventas sin cliente aparecen aquí" : undefined}
       />
     </div>
   );

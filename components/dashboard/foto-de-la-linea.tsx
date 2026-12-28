@@ -47,8 +47,14 @@ function Cuadrado({ photoPath, alt }: { photoPath: string | null; alt: string })
     // EL HUECO DIBUJADO Y NO UN ESPACIO EN BLANCO, la misma decisión que la
     // foto de un movimiento: un vacío se lee como que la pantalla se rompió, y
     // el recuadro dice «este producto no tiene foto».
+    //
+    // `block` IS REQUIRED: a `<span>` is inline, and an inline box ignores `size-10`. Straight
+    // inside a flex row (the client's face) the span is blockified and draws 40x40, but inside
+    // the owner's `<button>` it stayed inline and drew a 22x67 sliver around the letters.
+    // Measured in DEV on 2026-12-27, on the owner's layaway and transaction details; it had
+    // been like that in production since v0.19.0.
     return (
-      <span className={LADO}>
+      <span className={`block ${LADO}`}>
         <ProductInitials name={alt} className="text-sm" />
       </span>
     );
@@ -69,11 +75,17 @@ export function FotoDeLaLinea({
   photoPath,
   nombre,
   producto = null,
+  hrefDeLaFicha = null,
 }: {
   photoPath: string | null;
   nombre: string;
   /** Solo la cara del dueño. `null` en la del cliente: el cuadrado no se pulsa. */
   producto?: ProductoDeLaLinea | null;
+  /**
+   * El enlace a la ficha, ya con `?volver=` puesto (`lib/product-origin.ts`), para
+   * que su flecha devuelva a esta transacción. Sin él, al catálogo.
+   */
+  hrefDeLaFicha?: string | null;
 }) {
   const [abierta, setAbierta] = useState(false);
 
@@ -156,7 +168,7 @@ export function FotoDeLaLinea({
                 botón, y entonces SÍ sale del detalle, que es lo que el dueño
                 pidió evitar en el caso corriente. */}
             <Button asChild variant="outline" className="h-10 w-full">
-              <Link href={`/productos/${producto.id}`}>Ver ficha del producto</Link>
+              <Link href={hrefDeLaFicha ?? `/productos/${producto.id}`}>Ver ficha del producto</Link>
             </Button>
           </div>
         </SheetContent>

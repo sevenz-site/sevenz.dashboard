@@ -341,11 +341,13 @@ export function ClientStatusLegend({ className }: { className?: string }) {
 // lists, which is what the note above is about.
 export function FilterChip({
   label,
+  icon,
   active,
   children,
   tone = "light",
 }: {
   label: string;
+  icon?: React.ReactNode;
   active: boolean;
   // `dark` is the variant that sits on `--brand-primary`, in the headers of
   // Clientes, Malas pagas and Papelera since the spec of 2026-10-04.
@@ -361,7 +363,7 @@ export function FilterChip({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <FilterChipButton label={label} active={active} tone={tone} />
+        <FilterChipButton label={label} icon={icon} active={active} tone={tone} />
       </PopoverTrigger>
       <PopoverContent align="start" className="w-64">
         {typeof children === "function" ? children(() => setOpen(false)) : children}
@@ -374,11 +376,14 @@ export function FilterChip({
 // sheet, and it has to look like the chips beside it without copying them.
 export function FilterChipButton({
   label,
+  icon,
   active,
   tone = "light",
   ...props
 }: {
   label: string;
+  // Before the label: the flag of the currency the list is filtered by.
+  icon?: React.ReactNode;
   active: boolean;
   tone?: "light" | "dark";
 } & Omit<React.ComponentProps<typeof Button>, "children" | "className">) {
@@ -411,6 +416,7 @@ export function FilterChipButton({
           : `shrink-0 ${active ? "border-foreground font-medium" : ""}`
       }
     >
+      {icon}
       {label}
       <ChevronDown className={tone === "dark" ? "size-4" : "size-4 opacity-60"} />
     </Button>

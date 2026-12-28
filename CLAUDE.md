@@ -1429,6 +1429,44 @@ una hoja abierta cuenta como un paso: atrás la cierra. El fallo salió pantalla
 venta el 2026-12-11, el producto el 2026-12-13, «Nuevo cliente» y «Crear promoción» el 2026-12-19.
 Su recorrido va en `steps`, dentro de `qa/back-after-finish-flows.mjs`.
 
+### Las puertas de una pantalla SE CUENTAN, no se recuerdan
+
+**Añadido a petición del dueño el 2026-12-27**, al encontrar que la ficha de un producto abierta
+desde el detalle de una transacción lo devolvía al catálogo: *«debería retornarlo desde donde
+entró»*, y después: *«agrégalo a la regla y arregla las otras seis puertas»*.
+
+**Una pantalla a la que se llega desde más de un sitio nace con el fallo de la mitad 1**, y nadie
+lo nota, porque con una sola puerta la flecha fija y la de verdad hacen lo mismo. El día que
+aparece la segunda, la flecha empieza a mentir sin que nada cambie en esa pantalla.
+
+**Antes de dar por terminada una pantalla, se cuentan sus puertas con un `grep` por su ruta**, no
+de memoria:
+
+```sh
+grep -rn "/productos/\${" --include=*.tsx --include=*.ts app components lib
+```
+
+La ficha del producto decía en un comentario *«hoy la única puerta es la tarjeta del catálogo»*.
+El día que el dueño lo reportó eran **siete**: el catálogo, el detalle de una transacción, la
+pantalla de notificaciones, la campana de la cabecera, las dos hojas de Reportes y el push de
+inventario. La frase envejeció sola. **Un comentario que afirma quién llama a algo no es una
+fuente: el `grep` sí.**
+
+**Cada puerta pasa su origen**, con el mismo molde que ya usan `lib/transaction-origin.ts`,
+`lib/client-origin.ts`, `lib/payment-origin.ts` y `lib/product-origin.ts`: una tabla fija de
+destinos, validada, leída por el servidor al dibujar, y lo que no se reconoce cae en el destino de
+siempre. **Nunca un `router.back()`** —a estas pantallas se llega desde una notificación o un push,
+donde no hay historial— **y nunca una ruta libre en la URL**, que es un redirect abierto esperando.
+
+**Y el origen de la pantalla anterior viaja con él.** Si un fiado se abrió desde el cierre del día,
+la ficha del producto tiene que devolver a ese fiado **con su propio origen puesto**, o la segunda
+flecha saca al tendero de Reportes. Es la mitad 1 aplicada dos veces seguidas; se rompe sola si solo
+se guarda un salto.
+
+**Una puerta que viene de FUERA de la app no tiene a dónde volver**: un push abre el teléfono en una
+pantalla sin nada detrás. Ahí no hay respuesta por defecto, es una decisión del producto, y se
+pregunta.
+
 ### Un registro terminado NUNCA se reabre con «<»
 
 **Regla del dueño, 2026-12-19**: *«cuando el usuario termina un registro (Venta, cliente, abono o
@@ -1458,6 +1496,34 @@ se guardó y lo registra otra vez: a Pedro se le descuentan $40 y nada avisa.
 en una pantalla que funciona, solo que no es la suya, y en un flujo pierde el carrito y los pagos
 que ya había anotado con el cliente delante.
 
+## UN CAMPO OBLIGATORIO QUE FALTA, LA PANTALLA VA HASTA ÉL
+
+**Regla del dueño, 2026-12-27**, a la segunda vez que lo pidió. La primera, el 2026-11-26: el
+«Método de pago» vacío enseña «Selecciona el método de pago.» y lleva al campo. La segunda, el
+2026-12-27, con «Si el cliente cancela» vacío en el apartado: *«el sistema debe hacer scroll down
+hasta ese input, actualmente no lo hace y parece que es que el botón "Continuar" no sirve»*. A la
+segunda: *«Sí, escríbelo como regla»*.
+
+**La regla**: si al tocar el botón de guardar o de seguir falta un campo obligatorio, la pantalla
+se desplaza hasta él, lo deja a la vista por encima del pie fijo y enseña su error. No basta con
+marcarlo en rojo donde esté.
+
+1. **Si faltan varios, va al primero de arriba abajo**, en el orden en que el tendero los ve.
+2. **Se desplaza con `mostrarCampo(id)`** (`lib/payments/required-method.ts`), que lo deja
+   centrado: así el pie fijo con el botón no lo tapa. No se copia el `scrollIntoView` a mano.
+3. **Cada campo obligatorio nuevo entra en esa cadena el mismo día que nace.** Un campo que se
+   valida y no se desplaza vuelve a abrir el fallo.
+
+**Cómo se comprueba**: con la pantalla arriba del todo, se toca el botón con el campo vacío y se
+mide que el campo queda entre el borde de arriba y el pie (`getBoundingClientRect`), a 375 y a
+1280. En una pantalla corta el fallo no se ve: la prueba es la larga, donde el campo arranca
+debajo del pie.
+
+**Por qué merece regla propia.** Un error que sale fuera de la pantalla no se lee como un error:
+se lee como un botón roto. El tendero lo toca otra vez, y otra, con el cliente delante, y nada le
+dice qué falta. El 2026-12-27 el campo estaba en y = 707 con el pie empezando en y = 639: el aviso
+existía, solo que debajo del botón.
+
 ## LA BÚSQUEDA DE PRODUCTOS SE HACE EN EL TELÉFONO, NUNCA EN EL SERVIDOR
 
 **Regla dura del dueño, 2026-12-22**, a la vista de una venta lenta: *«La búsqueda de productos
@@ -1480,8 +1546,9 @@ primero la caché y luego yendo al servidor para actualizar»*.
    código: `router.prefetch("/ventas/nueva", { kind: "full" })` en `SaleCatalogPrefetch`, renovado
    con `onInvalidate`, en cada cambio de pantalla (al entrar, Next cambia la copia por una que
    caduca en 0 s, y la segunda venta volvía a esperar) y cada 30 segundos con la app en pantalla
-   (`onInvalidate` no avisa cuando caduca a los 5 minutos; con la copia fresca esa llamada no sale
-   a la red, así que cuesta un render de la venta cada 5 minutos). Pedido por el dueño el mismo día, al ver que «Venta» seguía enseñando la
+   (`onInvalidate` no avisa cuando caduca; con la copia fresca esa llamada no sale a la red, así que
+   cuesta un render de la venta cada vez que caduca: 5 minutos hasta el 2026-12-27, 30 desde entonces,
+   ver «LAS PANTALLAS SE GUARDAN TODA LA SESIÓN»). Pedido por el dueño el mismo día, al ver que «Venta» seguía enseñando la
    pantalla de carga: *«debes cargar el flujo completo al abrir la aplicación y mantenerlo hasta
    cerrarla»*. Un `router.prefetch` normal se para en `loading.tsx`, así que la venta seguía
    esperando al servidor (negocio, tasa, promoción y todos los clientes): medido en DEV, 1.321 ms
@@ -1507,6 +1574,89 @@ letra. `buscarProductosParaVenta`, la que hacía eso, se quitó ese día, y su c
 que además leía todos los nombres del negocio para ordenarlos. Con buena señal no se nota. Con la
 de una bodega, cada letra es una pausa con el cliente delante, y el tendero lo vive como «la app es
 lenta», no como un buscador mal hecho.
+
+## LAS PANTALLAS SE GUARDAN TODA LA SESIÓN Y SE PONEN AL DÍA SOLAS
+
+**Regla del dueño, 2026-12-27**: *«cachea todos los elementos estáticos del app, los elementos
+dinámicos como montos, usuarios y sus datos deben cargarse al abrir el app y mantenerse durante la
+sesión sin reiniciarse al salir de la página respectiva»*, y lo que cambia en otro aparato: *«las
+cifras que cambian desde otro aparato deberían verse de inmediato sin sacrificar velocidad del
+sistema»*.
+
+**Cómo está hecho.** Los archivos fijos (el código de la app, los iconos) ya los guardaba el
+navegador un año (`/_next/static` sale con `immutable`, comprobado ese día en `app.sevenz.site`);
+no había nada que hacer ahí. Lo nuevo son tres piezas:
+
+1. **Las pestañas se guardan 30 minutos, y SOLO ellas** (`staleTimes.static` en `next.config.ts`).
+   Inicio, Clientes, Catálogo y Reportes se piden al abrir la app, en ese orden y Reportes la última
+   (`lib/live/tabs.ts`, `components/dashboard/sale-catalog-prefetch.tsx`), y la pestaña que se deja
+   se vuelve a pedir al salir de ella. Medido en DEV ese día a 375 px y 300 ms: de 1,6 a 5,6 s con
+   pantalla de carga antes; de 17 a 71 ms sin ella después. **`staleTimes.dynamic` se queda en 0**:
+   es global, y a 1800 guardaba también el enlace del cliente, el catálogo, `/admin` y `/equipo`,
+   que no tienen quien los ponga al día. Lo midió Release el 2026-12-27: María volvía de una
+   transacción a su saldo y seguía viendo el de antes de su abono.
+2. **Un guardado en cualquier aparato avisa a los demás** (migración `294`). Un disparador marca el
+   negocio una vez por transacción y lo anuncia por un canal de Realtime con nombre secreto; la app
+   abierta comprueba con `change_marker()` y pone al día la pantalla de delante, sin pantalla de
+   carga (`components/dashboard/live-sync.tsx`). Las otras pantallas guardadas quedan marcadas y se
+   ponen al día al abrirlas.
+3. **La nota del asistente del día se guarda en el teléfono** (`lib/reports/assistant/note-cache.ts`):
+   la primera visita del día la pide, las demás no.
+4. **Lo que guarda el propio aparato no espera al canal.** Tras cada acción de servidor que no
+   revalida nada y no es una lectura conocida, `LiveSync` llama a `forgetKeptScreens`, que vacía las
+   pestañas guardadas; la próxima visita las pide de nuevo. Y un aparato **ciego** (sin el nombre del
+   canal, o sin poder llegar a `change_marker`) pone al día cada pantalla al abrirla. Los dos casos
+   los encontró Release el 2026-12-27: Pedro abona, el tendero abre Clientes, lo ve debiendo lo mismo
+   y registra el abono otra vez.
+
+**Lo que cuesta romper, y nadie avisaría:**
+
+- **Una acción nueva que SOLO LEE y se dispara sola** (un contador que se pide cada minuto, una
+  lista que se carga al volver a la app) va en `lib/live/read-actions.ts`. Si no, cada vez que corre
+  vacía las pestañas guardadas y la app vuelve a enseñar la pantalla de carga, sin error. Una acción
+  que escribe NUNCA va ahí: el tendero vería la cifra de antes de guardar.
+- **`staleTimes.dynamic` no se sube**, por lo de arriba.
+
+- **Una tabla nueva que el dueño ve en pantalla entra en la lista de la `294`.** Sin su disparador,
+  lo que se guarda en ella en la tablet no llega al teléfono hasta 30 minutos después. Se añade con
+  una migración que vuelva a correr el bloque de disparadores con la tabla en la lista, y su nombre
+  en `REQUIRED` de `qa/datos-en-sesion.mjs` si es de dinero.
+- **Dentro de un flujo (`FLOW_ROUTES`) la pantalla abierta no se refresca nunca** por un cambio de
+  otro aparato. Un flujo nuevo entra en `FLOW_ROUTES` (ya lo exige «VOLVER REGRESA A DONDE SE
+  ENTRÓ»), y eso lo protege también de esto.
+- **El navegador sigue sin sesión de Supabase** (decisión del 2026-12-08). El canal es secreto, no
+  firmado: por él solo viaja «cambió algo» con un número, nunca un monto ni un nombre, y la app no
+  refresca nada sin confirmarlo con `change_marker()`.
+
+**Se comprueba con `npm run qa:datos-en-sesion`** (con `--sin-socket` añade el caso del iPhone en
+segundo plano, que espera hasta 70 s). Cubre también el enlace del cliente y el catálogo al volver,
+el guardado en el propio aparato, el aparato ciego y, con la migración `296` (solo dev), que una
+venta, un fiado y un abono se guardan aunque la marca falle.
+
+### En cada liberación, la cuenta de Supabase y de Vercel
+
+**Regla del dueño, 2026-12-27**: *«En cada release a producción audita los costos de supabase de
+este nuevo ajuste para que no nos tome por sorpresa el límite de las 500 conexiones y 5 millones
+(tenemos plan pro)»*.
+
+Es la sección 4k del `qa-regression-checklist`. En cada liberación, una fila con:
+
+| Qué | Límite del plan | Aviso |
+|---|---|---|
+| Conexiones de Realtime, pico del mes (Supabase → Organización → Uso) | 500 (Pro) | al 50 %: 250 |
+| Mensajes de Realtime del mes (mismo sitio) | 5 millones (Pro) | al 50 %: 2,5 millones, o si la proyección a fin de mes lo pasa |
+| Invocaciones y CPU activa de funciones del mes (Vercel → Uso) | las del plan Hobby | si la proyección a fin de mes pasa del 80 % |
+
+**Vercel entra aunque el dueño nombró solo Supabase**, porque es donde este ajuste cuesta más:
+cada guardado hace que los otros aparatos abiertos vuelvan a pintar su pantalla en el servidor, y
+el aparato que guarda vuelve a pedir sus pestañas guardadas al quedarse quieto 20 s. Dev y
+producción comparten el mismo proyecto Hobby de Vercel (ver la memoria sobre k6).
+
+**Las cifras las lee el dueño en los dos paneles**: desde aquí no hay acceso a ninguno. Se le piden
+con el enlace de cada uno y se escriben en la fila con su fecha. Si una pasa su aviso, se le dice
+con la cuenta de cuándo llegaría al límite y qué hace la app entonces: con las conexiones agotadas,
+los aparatos nuevos dejan de oír el canal y se ponen al día con la comprobación de cada minuto; con
+Vercel agotado, la app entera se para.
 
 ## NUNCA añadas la cabecera de la app a una pantalla nueva
 

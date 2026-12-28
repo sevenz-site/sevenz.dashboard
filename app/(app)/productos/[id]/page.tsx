@@ -11,6 +11,8 @@ import { getOwnerRateContext } from "@/lib/exchange-rate/owner-rate";
 import { getBolivarRates } from "@/lib/products/catalog";
 import type { BolivarRates } from "@/lib/products/price";
 import { loadOwnerPromotion, ownerPercent } from "@/lib/promotions/owner";
+import { loadProductPurchases } from "@/lib/products/purchases";
+import { backOfProduct, productOriginFrom } from "@/lib/product-origin";
 
 export const metadata = { title: "Producto — Sevenz" };
 
@@ -34,16 +36,27 @@ export const metadata = { title: "Producto — Sevenz" };
 // €10 y $10 a mano enseñaba aquí «$11,07» y al cliente $10,00. Lo encontró el
 // dueño con las dos capturas delante: *«el valor escrito a mano es el que manda,
 // el app no debe recalcularlo»*. Since 2026-11-16 `initialCurrencies` are used too: the page lists only the currencies the owner enabled (see `BloqueDePrecios`).
-export default async function ProductoPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ProductoPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  // `?volver=` -- where the sheet was opened from, for the back arrow
+  // (`lib/product-origin.ts`). `volverTx` is the transaction's own origin,
+  // carried along so that going back twice still lands where it started.
+  searchParams: Promise<{ volver?: string; volverTx?: string }>;
+}) {
   if (!isSupabaseConfigured()) return <SetupNotice />;
 
   const { id } = await params;
+  const { volver, volverTx } = await searchParams;
+  const volverA = backOfProduct(productOriginFrom(volver, volverTx));
   const supabase = await getRequestClient();
   const user = await getCurrentUser();
   if (!user) redirect("/login");
   const usdEur = await ownerUsdEurDecimals(supabase, user.id);
 
-  const [cargado, { data: owner }, { data: catalogLink }, rateContext] = await Promise.all([
+  const [cargado, { data: owner }, { data: catalogLink }, rateContext, purchases] = await Promise.all([
     cargarProductoParaEditar(supabase, user.id, id),
     // `low_stock_threshold` RIDES ALONG with the name instead of taking a
     // query of its own: the chip under the title needs it to know whether
@@ -61,6 +74,8 @@ export default async function ProductoPage({ params }: { params: Promise<{ id: s
     supabase.from("catalog_share_links").select("token").eq("owner_id", user.id).maybeSingle(),
     // Display only: never waits for the BCV fetch (RefreshWait in ensure-fresh.ts).
     getOwnerRateContext(supabase, user.id, { refresh: "background" }),
+    // No team yet on main (PL-52 stays in dev): the owner always sees his purchases.
+    loadProductPurchases(supabase, user.id, id),
   ]);
 
   // Un producto de otro negocio, o uno en la papelera, no existe para esta
@@ -78,10 +93,14 @@ export default async function ProductoPage({ params }: { params: Promise<{ id: s
   return (
     <ProductDetail
       product={cargado.product}
+      volverA={volverA}
       extraPhotos={cargado.extraPhotos}
       overrides={cargado.overrides}
       currencies={cargado.initialCurrencies}
       rates={rates}
+      purchases={purchases}
+      // The product's own origin goes along, so its arrow still works on the way back.
+      invoiceOrigin={{ productId: id, volver, volverTx }}
       // The price its «Compartir» message carries (owner's request of
       // 2026-11-09), from the same rows the screen already loaded.
       sharePriceLine={previewPriceLine(

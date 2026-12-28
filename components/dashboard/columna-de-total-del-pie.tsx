@@ -1,5 +1,6 @@
 import { useUsdEurDecimals } from "@/components/money-decimals";
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
+import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 import { conHoy, formatBs } from "@/lib/exchange-rate/format";
 import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
 import { cn } from "@/lib/utils";
@@ -21,6 +22,16 @@ import { cn } from "@/lib/utils";
 //
 // `dineroQueEntra`: the figure in green, for «Paga ahora» (owner's frames `2737:24466`, same day).
 // The same green as «Equivalencia», the same money a little above on that screen.
+//
+// `antes` and `nota` came with the layaway's footer (2026-12-27, owner: «donde está el botón
+// "Continuar" debe verse el monto total y lo que abona»). `antes` is the price before a discount,
+// struck, as the layaway's total card drew it until then (rule «Todo descuento se ve»). `nota` is a
+// line under the bolívares: «33 % del total», the rule «En el apartado, todo monto va con su
+// porcentaje».
+//
+// `pct` is the «−X%» chip beside the struck total, added 2026-12-27 with the sale's own footer
+// (owner's choice «Avisar en pantalla»: «$10 tachado, "−50%" y $5»). The caller decides it with
+// `totalPercentOff`, which leaves it out when no single % is true of the whole total.
 export function ColumnaDeTotalDelPie({
   etiqueta,
   totales,
@@ -28,7 +39,15 @@ export function ColumnaDeTotalDelPie({
   className,
 }: {
   etiqueta?: string;
-  totales: { currency: PriceCurrency; amount: number; bolivares?: number | null; bsSinHoy?: boolean }[];
+  totales: {
+    currency: PriceCurrency;
+    amount: number;
+    bolivares?: number | null;
+    bsSinHoy?: boolean;
+    antes?: string | null;
+    pct?: number | null;
+    nota?: string | null;
+  }[];
   dineroQueEntra?: boolean;
   className?: string;
 }) {
@@ -43,20 +62,24 @@ export function ColumnaDeTotalDelPie({
         <span key={t.currency} className={cn("flex flex-col", i > 0 && "mt-2 border-t pt-2")}>
           <span
             className={cn(
-              "flex items-center gap-1 font-semibold tabular-nums",
+              "flex flex-wrap items-center gap-x-1 gap-y-0.5 font-semibold tabular-nums",
               variasMonedas ? "text-base" : "text-2xl leading-8",
             )}
           >
             <CurrencyFlagIcon currency={t.currency} className="size-4 shrink-0" />
-            <span className={dineroQueEntra ? "text-green-700" : undefined}>
-              {formatPriceAmount(t.amount, t.currency, usdEur)}
-            </span>
+            <PromoPrice before={t.antes ?? null}>
+              <span className={dineroQueEntra ? "text-green-700" : undefined}>
+                {formatPriceAmount(t.amount, t.currency, usdEur)}
+              </span>
+            </PromoPrice>
+            {t.antes && t.pct ? <PromoChip percent={t.pct} className="ml-0.5" /> : null}
           </span>
           {t.bolivares != null ? (
             <span className="text-xs text-muted-foreground tabular-nums">
               {t.bsSinHoy ? formatBs(t.bolivares) : conHoy(formatBs(t.bolivares))}
             </span>
           ) : null}
+          {t.nota ? <span className="text-xs text-muted-foreground tabular-nums">{t.nota}</span> : null}
         </span>
       ))}
     </div>

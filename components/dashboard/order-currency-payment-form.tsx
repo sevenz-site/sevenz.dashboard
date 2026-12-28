@@ -1,11 +1,12 @@
 "use client";
 
-import { useUsdEurDecimals } from "@/components/money-decimals";
 import { moneyTolerance } from "@/lib/money/decimals";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { leerUnaVezAlEntrar } from "@/lib/suscripcion-de-almacenamiento";
 import { useRouter } from "next/navigation";
 import { finishFlow } from "@/lib/navigation/finished-flows";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { setOrderPaymentMode } from "@/components/dashboard/order-payment-mode";
 import { PagoCampos, type Registro } from "@/components/dashboard/pago-campos";
 import {
   quedaFiado,
@@ -219,6 +220,11 @@ export function OrderCurrencyPaymentForm({
   const [eleccion, setModo] = useState<"pago" | "apartado" | null>(null);
   const modo = eleccion ?? (inicial?.apartado ? "apartado" : "pago");
   const [tipoAlVolver, setTipoAlVolver] = useState<"contado" | "credito" | undefined>(undefined);
+  // The «Total a pagar» card above follows this choice (owner, 2026-12-27): see order-payment-mode.ts.
+  useEffect(() => {
+    setOrderPaymentMode(pedidoId, moneda, modo);
+    return () => setOrderPaymentMode(pedidoId, moneda, null);
+  }, [pedidoId, moneda, modo]);
 
   function guardarApartado(d: LayawayDraft) {
     // The payment fields empty and ignored: the server reads `apartado` (see `PagoDeMoneda`).
@@ -413,13 +419,24 @@ export function OrderCurrencyPaymentForm({
           ownerId={ownerId}
           // THIS BLOCK ONLY: the layaway of this currency. Its total is the layaway one, with
           // the order's promotion only where it reaches «como apartado» (migration 238).
-          totales={[{ currency: moneda, amount: totales.layaway, listTotal: totales.list }]}
+          // With the note when a discount did not reach «como apartado» (owner, 2026-12-27).
+          totales={[
+            {
+              currency: moneda,
+              amount: totales.layaway,
+              listTotal: totales.list,
+              pcts: totales.pcts,
+              sinPromo:
+                totales.avisoApartado &&
+                totales.layaway > Math.min(totales.cash, totales.credit) + moneyTolerance(moneda)
+                  ? { ...totales.avisoApartado, desde: Math.min(totales.cash, totales.credit) }
+                  : null,
+            },
+          ]}
           rates={rates}
           prevista={prevista}
           today={businessToday(country)}
           inicial={inicial?.apartado ?? null}
-          // The page's «Total a pagar» card is above. Repeated only when it says something else.
-          mostrarTotales={Math.abs(totales.layaway - total) > moneyTolerance(moneda)}
           botonPegadoAbajo
           etiquetaBoton={cerrando ? "Registrando…" : undefined}
           onTipo={(tipo) => {

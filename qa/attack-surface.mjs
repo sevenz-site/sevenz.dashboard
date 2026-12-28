@@ -179,6 +179,10 @@ export const MANIFEST = {
     applied_data_migrations: { via: "none" },
     bcv_exchange_rate_fetches: { via: "none", note: "public BCV rate; owners read it" },
     catalog_order_items: { via: "order" },
+    // Migration 294: «this business changed» marks and each business's secret channel name. No
+    // grant to anon or authenticated at all; only the definer functions below touch them.
+    change_log: { via: "none", note: "ids and timestamps only; read through change_marker(token)" },
+    change_channels: { via: "none", note: "the secret channel tokens; handed out by my_change_channel()" },
     // 262 (PL-52): the foundations of employees, in production since v0.21.0 with no screen yet.
     // Read-only for sessions; only the server writes.
     business_job_titles: { via: "owner" },
@@ -289,6 +293,10 @@ export const MANIFEST = {
     // session, filtered by `owner_id = user.id`.
     push_subscriptions: { via: "none" },
     push_sends: { via: "none" },
+    // 291 (MS-5): the queue of stock pushes, filled by triggers on products and owners and drained
+    // by /api/cron/push-stock. Server only: RLS on, no policy, all revoked from anon and
+    // authenticated. The owner never reads it; he reads the push on his phone.
+    push_stock_events: { via: "none" },
     client_summary: { via: "owner" },
     client_summary_all: { via: "owner" },
   },
@@ -329,6 +337,11 @@ export const MANIFEST = {
     // 269 (MS-5): every business with a live push device and its morning figures. Only the
     // morning-summary cron calls it, with no owner session; a session gets 42501.
     push_morning_targets: "service",
+    // 291 (MS-5): the stock queue's claim and close, and who gets the 3 p.m. open-orders reminder.
+    // Only the two crons call them, with no owner session; anon and an owner get 42501.
+    push_stock_claim: "service",
+    push_stock_done: "service",
+    push_open_orders_targets: "service",
     // 200: who gets `account_ready`. Only the sign-in and the cron call them.
     account_ready_target: "service",
     account_ready_pending: "service",
@@ -505,6 +518,13 @@ export const MANIFEST = {
     create_catalog_order: "public",
     // the client's link, by token
     get_shared_balance: "public",
+    // Migration 294: the newest change id of the business behind a secret channel token. A number,
+    // and null for a token that names nobody; qa:datos-en-sesion tries a made-up one.
+    change_marker: "public",
+    // 294: the caller's own business's channel token and newest change. No argument.
+    my_change_channel: "owner",
+    // 294: which tables carry the change trigger, for qa:datos-en-sesion.
+    change_log_coverage: "service",
     // Migration 278: 2 or 3, the decimals of the business behind a link. A number and nothing else.
     link_usd_eur_decimals: "public",
     // public catalogue, by token
@@ -638,6 +658,7 @@ export const MANIFEST = {
     "app/admin/cuentas/security-actions.ts#accionEnviarCodigoAdmin": "cubierta: qa:segundo-factor, purpose admin_email",
     "app/admin/cuentas/security-actions.ts#accionVerificarCodigoAdmin": "cubierta: qa:segundo-factor, verify_login_code",
     "app/admin/cuentas/security-actions.ts#accionCambiarCorreo": "cubierta: qa:segundo-factor, admin_set_owner_email rechaza un correo ya usado y exige la verificación reciente",
+    "app/(app)/live/actions.ts#forgetKeptScreens": "atacada",
     "app/(app)/actions.ts#completeOnboarding": "atacada",
     "app/(app)/actions.ts#getNotifications": "atacada",
     "app/(app)/actions.ts#getUnreadNotificationCount": "atacada",
@@ -680,6 +701,9 @@ export const MANIFEST = {
     // CT-197: both take an invoice's id from the browser. Need 285.
     "app/(app)/proveedores/actions.ts#correctInvoice": "atacada",
     "app/(app)/proveedores/actions.ts#deleteInvoice": "atacada",
+    // CT-194 (b): both take product ids from the browser. Need 299.
+    "app/(app)/productos/crear-con-ai/actions.ts#recordFirstPurchase": "atacada",
+    "app/(app)/productos/crear-con-ai/actions.ts#pricingForReadings": "atacada",
     // 2026-12-19: takes nothing from the browser, answers only the caller's own catalogue.
     "app/(app)/productos/crear-con-ai/actions.ts#catalogueForReadings": "atacada",
     // 184: takes only a name and writes it for auth.uid(); no id of anyone's travels
@@ -719,6 +743,9 @@ export const MANIFEST = {
     "app/(app)/profile/push-actions.ts#readPushSettings": "atacada",
     "app/(app)/profile/push-actions.ts#subscribePush": "atacada",
     "app/(app)/profile/push-actions.ts#unsubscribePush": "atacada",
+    // 291: the «Avisos de inventario» switch of one device, by an endpoint from the browser.
+    // Attacked by turning off the stock notices of B's phone, with a session and without one.
+    "app/(app)/profile/push-actions.ts#setStockAlerts": "atacada",
     "app/(app)/profile/actions.ts#changePassword": "atacada",
     "app/(app)/profile/actions.ts#deletePaymentMethod": "atacada",
     "app/(app)/profile/actions.ts#updatePaymentMethod": "atacada",
@@ -798,6 +825,9 @@ export const MANIFEST = {
     "/api/cron/push-morning": "cron",
     // The close notices (MS-5), same secret as the morning summary.
     "/api/cron/push-closes": "cron",
+    // The stock pushes and the 3 p.m. open-orders reminder (MS-5, migration 291), same secret.
+    "/api/cron/push-orders": "cron",
+    "/api/cron/push-stock": "cron",
     "/api/cron/rate-health": "cron",
     "/api/cron/storage-cleanup": "cron",
     "/api/cron/whatsapp": "cron",

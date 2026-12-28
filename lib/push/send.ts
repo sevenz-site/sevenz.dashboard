@@ -27,6 +27,14 @@ export type PushMessage = {
   url: string;
   // Same tag on the device = the new one replaces the old one instead of piling up.
   tag?: string;
+  // The one that replaces another with the same tag rings again. Without it the phone swaps the
+  // text in silence, and «Quedan 4» over an undismissed «Quedan 5» would go unnoticed (stock,
+  // 2026-12-27).
+  renotify?: boolean;
+  // Only the Monday and Thursday push (migration 291): the WhatsApp template whose content and
+  // weekly slot it takes, and that week's key. The WhatsApp side reads both to know the slot went.
+  template?: string;
+  periodKey?: string;
 };
 
 export type PushResult = { sent: number; failed: number; gone: number; skipped?: "no_devices" | "no_keys" };
@@ -56,11 +64,16 @@ export async function sendPushToOwner(ownerId: string, message: PushMessage): Pr
 
     // No per-kind switch: since 2026-12-12 every kind goes to every live device of the owner,
     // and the one switch per device (Mi negocio) is what decides. See lib/push/groups.ts.
-    const { data: devices, error } = await supabase
+    //
+    // THE ONE EXCEPTION is stock (owner's decision of 2026-12-22, «tiene su propio interruptor»):
+    // those go only to the devices whose own stock switch is on (migration 291).
+    let query = supabase
       .from("push_subscriptions")
       .select("id, endpoint, p256dh, auth")
       .eq("owner_id", ownerId)
       .is("disabled_at", null);
+    if (message.group === "stock") query = query.eq("stock_alerts", true);
+    const { data: devices, error } = await query;
     if (error) {
       console.error("[push] push_subscriptions:", error.message);
       return result;
@@ -79,6 +92,10 @@ export async function sendPushToOwner(ownerId: string, message: PushMessage): Pr
             title: message.title,
             body: message.body,
             url: message.url,
+            // Only when set, never as nulls: before migration 291 these columns do not exist, and
+            // naming them would make the log of EVERY push fail, the morning summary's «once a
+            // day» with it.
+            ...(message.template ? { template: message.template, period_key: message.periodKey ?? null } : {}),
             status: "sent",
           })
           .select("id")
@@ -90,6 +107,7 @@ export async function sendPushToOwner(ownerId: string, message: PushMessage): Pr
           body: message.body,
           url: message.url,
           tag: message.tag ?? message.kind,
+          renotify: message.renotify === true,
           // The open app rings the till on a new order (see components/push-cash-sound.tsx).
           kind: message.kind,
           // So the worker can report the tap against this exact row.
@@ -105,7 +123,8 @@ export async function sendPushToOwner(ownerId: string, message: PushMessage): Pr
           // the orders were `high` and the rest `normal`, and Android holds a `normal` push while
           // the phone rests: the 17:00 close and the 7:00 summary were accepted by Google on the
           // minute and the owner only saw them on opening the app. Cost: it wakes the phone, which
-          // is what a notice is for; at most two or three a day go out (plan §3 and §5).
+          // is what a notice is for; the scheduled ones are two or three a day (plan §3 and §5), and the
+          // stock ones, one per decrease since 2026-12-27, have their own switch per phone.
           // `qa:push-urgencia` watches it.
           await sendNotification({ endpoint: d.endpoint, keys: { p256dh: d.p256dh, auth: d.auth } }, payload, {
             TTL: 60 * 60 * 24,

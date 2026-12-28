@@ -4,6 +4,7 @@ import { useUsdEurDecimals } from "@/components/money-decimals";
 import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { origenDeLaPantalla, productHref } from "@/lib/product-origin";
 import { ArrowUpRight, Eye, Loader2, PackagePlus, Pencil, RotateCcw, ScanBarcode, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -228,7 +229,11 @@ export function BarcodeScannerProvider({
       onClose={() => setPanel(null)}
       onSell={(id) => go(`/ventas/nueva?producto=${id}`)}
       onEdit={(id) => go(`/productos/${id}/editar`)}
-      onView={(id) => go(`/productos/${id}`)}
+      // VUELVE A LA PANTALLA DONDE SE ESCANEÓ, no al catálogo (encargo del dueño del
+      // 2026-12-27). El escáner se monta una vez para toda la app, así que «de dónde
+      // vino» es la pantalla que hay debajo: `lib/product-origin.ts` la pasa por una
+      // tabla fija y lo que no reconoce cae en el catálogo, que es lo que hacía antes.
+      onView={(id) => go(productHref(id, origenDeLaPantalla(pathname)))}
       onScanAgain={() => openCamera()}
       // FROM THE CATÁLOGO, the full «Crear producto» with the code already in (owner's request of
       // 2026-11-29: «redirigirá al flujo de crear el producto completo del catálogo solo cuando el

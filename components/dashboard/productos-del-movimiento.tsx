@@ -2,6 +2,7 @@ import type { SaleLineRow } from "@/lib/sale-lines";
 import { ProductoMasMenu, type ReturnMenuContext } from "@/components/dashboard/producto-mas-menu";
 import { PromoChip, PromoPrice } from "@/components/public/promo-price";
 import { FotoDeLaLinea, type ProductoDeLaLinea } from "@/components/dashboard/foto-de-la-linea";
+import { productHref, type ProductOrigin } from "@/lib/product-origin";
 import { formatBs } from "@/lib/exchange-rate/format";
 
 // LO QUE LE COSTÓ AL NEGOCIO UNA LÍNEA, Y LO QUE LE DEJÓ.
@@ -63,6 +64,7 @@ export function ProductosDelMovimiento({
   devolucion = null,
   numeros = null,
   fichas = null,
+  desde = null,
 }: {
   productos: SaleLineRow[];
   formatearMonto: (monto: number) => string;
@@ -82,6 +84,13 @@ export function ProductosDelMovimiento({
   numeros?: Record<string, NumerosDeLinea> | null;
   /** Lo que la hoja del producto enseña, por `productId`. */
   fichas?: Record<string, ProductoDeLaLinea> | null;
+  /**
+   * CUÁL DE LAS DOS FICHAS DE TRANSACCIÓN ESTÁ DIBUJANDO ESTO, para que la flecha
+   * de la ficha del producto devuelva aquí y no al catálogo (encargo del dueño el
+   * 2026-12-27, `lib/product-origin.ts`). Solo la cara del dueño lo pasa; sin él,
+   * los enlaces a un producto siguen yendo al catálogo, como antes.
+   */
+  desde?: ProductOrigin | null;
 }) {
   return (
     <div className="flex flex-col gap-1.5">
@@ -104,6 +113,7 @@ export function ProductosDelMovimiento({
               photoPath={p.photoPath ?? null}
               nombre={p.name}
               producto={(p.productId && fichas?.[p.productId]) || null}
+              hrefDeLaFicha={p.productId ? productHref(p.productId, desde) : null}
             />
             {/* EL NOMBRE ES EL RÓTULO Y LA CANTIDAD EL VALOR, en ese peso y no
                 al revés: en el frame `<nombre de producto>` va en 12 y gris
@@ -227,9 +237,26 @@ export function ProductosDelMovimiento({
                   </span>
                 );
               })()}
-              {devolucion && p.id && (p.devuelto ?? 0) < p.quantity ? (
-                <ProductoMasMenu line={p} context={devolucion} />
-              ) : null}
+              {/* EL «⋮» SALE SI QUEDA ALGUNA OPCIÓN, no solo si se puede devolver.
+                  Antes dependía entero de la devolución, así que desaparecía con
+                  la línea devuelta del todo -- y con él la única forma de abrir
+                  ese producto desde aquí. «Registrar devolución» sigue saliendo
+                  exactamente cuando salía: la condición no se tocó, se movió. */}
+              {(() => {
+                const puedeDevolver = Boolean(devolucion && p.id && (p.devuelto ?? 0) < p.quantity);
+                // La ficha entera solo donde se puede abrir: un producto borrado o
+                // en la papelera no está en `fichas`, y su enlace daría «no existe».
+                const verProductoHref =
+                  p.productId && fichas?.[p.productId] ? productHref(p.productId, desde) : null;
+                if (!puedeDevolver && !verProductoHref) return null;
+                return (
+                  <ProductoMasMenu
+                    line={p}
+                    context={puedeDevolver ? devolucion : null}
+                    verProductoHref={verProductoHref}
+                  />
+                );
+              })()}
             </span>
           </li>
         ))}

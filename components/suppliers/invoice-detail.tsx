@@ -35,6 +35,7 @@ import {
   type FieldDef,
   type SupplierInvoice,
 } from "@/lib/suppliers/invoice";
+import { plural } from "@/lib/products/pack";
 import { SUPPLIERS_ROUTE, supplierHref } from "@/lib/suppliers/routes";
 
 // ONE INVOICE: its photo first, because it is the proof, and under it everything read from it
@@ -70,7 +71,8 @@ export function InvoiceDetail({
   // He asked for this «para auditar, reclamar garantías, comparar precios». If invoices are kept and
   // almost never opened, the next step is to remind him of a warranty, not more fields. From his
   // browser, under his own id: a floor. Once per visit (the ref survives React's double run in dev).
-  const entryPoint = back.href.startsWith("/reportes") ? "reports" : "suppliers";
+  // `product` since 2026-12-27: from «Compras» in a product, to see what that price was on paper.
+  const entryPoint = back.href.startsWith("/reportes") ? "reports" : back.href.startsWith("/productos/") ? "product" : "suppliers";
   const sent = useRef<string | null>(null);
   useEffect(() => {
     if (sent.current === invoice.id) return;
@@ -125,7 +127,7 @@ export function InvoiceDetail({
       }
       toast.success("Factura eliminada.");
       // The supplier may have had only this invoice, and then its own page is gone.
-      router.replace(back.href.startsWith("/reportes") ? back.href : SUPPLIERS_ROUTE);
+      router.replace(/^\/(reportes|productos\/)/.test(back.href) ? back.href : SUPPLIERS_ROUTE);
     });
   }
 
@@ -171,7 +173,7 @@ export function InvoiceDetail({
                 <span className="flex min-w-0 flex-col">
                   <span className="break-words">{l.name ?? l.raw ?? "Sin nombre"}</span>
                   <span className="text-xs text-muted-foreground tabular-nums">
-                    {[l.quantity != null ? `${quantity.format(l.quantity)} und` : null, l.unit_cost != null ? `${money(l.unit_cost, currency, usdEur)} c/u` : null].filter(Boolean).join(" · ")}
+                    {[l.quantity != null ? `${quantity.format(l.quantity)} ${l.pack ? plural(l.pack, l.quantity) : "und"}` : null, l.unit_cost != null ? `${money(l.unit_cost, currency, usdEur)} c/u` : null].filter(Boolean).join(" · ")}
                   </span>
                 </span>
                 {l.total != null ? <span className="shrink-0 font-medium tabular-nums">{money(l.total, currency, usdEur)}</span> : null}

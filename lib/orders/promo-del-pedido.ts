@@ -145,3 +145,23 @@ export function avisoDeLasPartes(
   }
   return nombres.length > 0 ? { pcts, nombres } : null;
 }
+
+/**
+ * The lines whose discount holds de contado or a fiado but not when the order is registered as a
+ * layaway (`catalog_layaway` off, migration 238), for the layaway's note «El 50% de descuento no
+ * aplica al apartado» (owner's choice of 2026-12-27, «Avisar en pantalla»).
+ */
+export function avisoApartadoDeLasPartes(
+  partesPorLinea: readonly { nombre: string; partes: readonly ParteDeLinea[] }[],
+): { pcts: number[]; nombres: string[] } | null {
+  const pcts: number[] = [];
+  const nombres: string[] = [];
+  for (const l of partesPorLinea) {
+    const p = l.partes.find((x) => x.percent && x.layaway !== true && (x.cash || x.credit));
+    if (p?.percent) {
+      pcts.push(p.percent);
+      nombres.push(l.nombre);
+    }
+  }
+  return nombres.length > 0 ? { pcts, nombres } : null;
+}

@@ -1204,6 +1204,38 @@ la entrada de `LIBERACIONES.md`. **El guion se niega** si la guía no nombra la 
 producción, si el código lee una variable sin documentar o si encuentra un secreto: es la
 parada, no un aviso.
 
+## 4k. Lo que cuesta tener la app al día — Supabase y Vercel
+
+**Regla del dueño, 2026-12-27**: *«En cada release a producción audita los costos de supabase de
+este nuevo ajuste para que no nos tome por sorpresa el límite de las 500 conexiones y 5 millones
+(tenemos plan pro)»*. La regla entera, con sus límites y por qué Vercel entra también, está en
+`CLAUDE.md`, «En cada liberación, la cuenta de Supabase y de Vercel».
+
+**Una fila en el informe, en CADA liberación**, aunque el diff no toque la migración `294`: el
+consumo crece con los negocios, no con el código.
+
+1. Se le piden al dueño tres cifras del mes en curso, con el enlace de cada panel: el pico de
+   conexiones de Realtime y los mensajes de Realtime (Supabase → Organización → Uso), y las
+   invocaciones y la CPU activa de funciones (Vercel → Uso). Desde aquí no hay acceso a ninguno.
+2. Se escriben con su fecha y su porcentaje del límite: 500 conexiones, 5 millones de mensajes, y
+   lo que diga el panel de Vercel para Hobby.
+3. **Aviso al 50 %** en Supabase y al 80 % de la proyección a fin de mes en Vercel. Pasado el
+   aviso, la fila es ⚠️ y la recomendación dice cuándo se llegaría al límite y qué pasaría.
+
+**No es parada dura**: llegar al límite no rompe un saldo. Pero una fila sin cifras no vale como
+«sin novedad»: si el dueño todavía no las ha dado, la fila dice «pendiente del dueño» y se le
+vuelve a pedir en el informe final.
+
+**Y si el diff toca la `294`, `live-sync.tsx`, `sale-catalog-prefetch.tsx`, `lib/live/` o `staleTimes`**:
+`npm run qa:datos-en-sesion -- --sin-socket` es parada dura. Es la suite que ve que un guardado de
+otro aparato llega a la pantalla abierta, que dentro de una venta no se refresca nada más que los
+productos, que el enlace del cliente y el catálogo no enseñan cifras viejas al volver, que un
+guardado en el propio aparato no deja pestañas viejas, que un aparato sin canal se pone al día, y
+(con la `296`, solo dev) que una venta se guarda aunque la marca falle.
+
+**Y si el diff trae una acción de servidor que solo lee y se dispara sola**: tiene que estar en
+`lib/live/read-actions.ts`, o cada vez que corra vaciará las pestañas guardadas.
+
 ## 5. Security checklist
 
 From the full security audit done 2026-08-28. Two cadences: **re-check

@@ -153,7 +153,9 @@ export function ClientDetailHeader({
               clientName={client.name}
               ownerId={ownerId}
               picturePath={client.profile_picture_path}
-              editable={!client.trashed_at}
+              // Changing the photo is editing the client, and the Mostrador is not edited (owner's
+              // request of 2026-12-27, «no debe poder … editar»).
+              editable={!client.trashed_at && !client.is_walk_in}
               onDark
             />
 
@@ -197,6 +199,13 @@ export function ClientDetailHeader({
               el navegador da al anclar el scroll aterriza por debajo del umbral
               de expandir, que expande, que devuelve los 80, que vuelve a
               colapsar: el bucle a 1 Hz que ese archivo documenta. */}
+          {/* NOT FOR THE MOSTRADOR: it is nobody, so there is no one to send its balance to.
+              Owner's request of 2026-12-27: «el cliente mostrador no debe tener las opciones de
+              "Abonar", "Vender", compartir saldo vía whatsapp ni notificaciones», and, asked the same day,
+              the other two ways of sending its balance link go too («Quitarlas también»). */}
+          {client.is_walk_in ? (
+            <div className="pb-2" />
+          ) : (
           <div className="px-4 pt-4 pb-6">
             <ShareActions
               clientId={client.id}
@@ -207,6 +216,7 @@ export function ClientDetailHeader({
               ownerCountry={ownerCountry}
             />
           </div>
+          )}
         </div>
       )}
 

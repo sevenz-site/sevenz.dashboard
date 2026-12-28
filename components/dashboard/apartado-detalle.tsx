@@ -85,6 +85,7 @@ import { joinWithY, retentionPhrase } from "@/lib/layaways/retention-phrase";
 import { formatPriceAmount, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
 import { dayLabel } from "@/lib/promotions/rules";
 import { withOrigin } from "@/lib/transaction-origin";
+import type { OrderedLine } from "@/lib/layaways/promo-not-applied";
 
 export type LineaDelApartado = {
   id: string;
@@ -107,6 +108,8 @@ export type LineaDelApartado = {
   // square and cannot be tapped.
   photoPath: string | null;
   producto: ProductoDeLaLinea | null;
+  // What the customer ordered it at, when it comes from a catalogue order (`promo-not-applied.ts`).
+  ordered: OrderedLine | null;
 };
 
 export type FiadoAbiertoDelCliente = {

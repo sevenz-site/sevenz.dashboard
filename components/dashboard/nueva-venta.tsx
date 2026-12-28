@@ -465,7 +465,18 @@ export function NuevaVenta({
             const amount = montoEnLibro(m, catalogoVigente?.rates ?? delEscaner?.rates ?? null, usdEur);
             return amount == null || currency == null
               ? []
-              : [{ currency, amount, amountCredit: amount, amountLayaway: amount, listTotal: amount, aviso: null }];
+              : [
+                  {
+                    currency,
+                    amount,
+                    amountCredit: amount,
+                    amountLayaway: amount,
+                    listTotal: amount,
+                    aviso: null,
+                    avisoLayaway: null,
+                    pcts: [],
+                  },
+                ];
           })
         : totalesPorMoneda(lineas, catalogoVigente?.rates ?? delEscaner?.rates ?? null, promocion, usdEur),
     [sinProducto, montosTecleados, lineas, catalogoVigente, delEscaner, promocion, usdEur],
@@ -505,11 +516,21 @@ export function NuevaVenta({
   const words = layawayWords(ownerCountry);
   // Every currency's layaway total: the sheet opened from a currency not yet set aside shows the
   // layaway as it would be with it.
-  const totalesTodos: LayawayTotal[] = total.map((t) => ({
-    currency: t.currency,
-    amount: t.amountLayaway,
-    listTotal: t.listTotal,
-  }));
+  const totalesTodos: LayawayTotal[] = total.map((t) => {
+    // What it would cost paid any other way: the cheaper of de contado and a fiado, the figure the
+    // cart showed. Only when the layaway costs more because a discount did not reach it.
+    const fuera = Math.min(t.amount, t.amountCredit);
+    return {
+      currency: t.currency,
+      amount: t.amountLayaway,
+      listTotal: t.listTotal,
+      pcts: t.pcts,
+      sinPromo:
+        t.avisoLayaway && t.amountLayaway > fuera + moneyTolerance(t.currency)
+          ? { ...t.avisoLayaway, desde: fuera }
+          : null,
+    };
+  });
   const firmaDe = (monedas: readonly PriceCurrency[]) =>
     JSON.stringify(totalesTodos.filter((t) => monedas.includes(t.currency)));
   const [borrador, setBorrador] = useState<{ draft: LayawayDraft; monedas: PriceCurrency[]; firma: string } | null>(null);
@@ -2180,6 +2201,7 @@ function PasoPago({
     amountCredit: number;
     listTotal: number;
     aviso: { pcts: number[]; nombres: string[] } | null;
+    pcts: number[];
     aPagarContado: number;
     aPagarFiado: number;
     conflicto: boolean;
@@ -2383,6 +2405,17 @@ function PasoPago({
               total={cuentas.find((x) => x.currency === monedaEnPantalla)?.aPagarContado ?? 0}
               totalAFiado={cuentas.find((x) => x.currency === monedaEnPantalla)?.aPagarFiado}
               avisoPromo={cuentas.find((x) => x.currency === monedaEnPantalla)?.aviso ?? null}
+              listas={(() => {
+                // The list total with the same saldo a favor taken off as the figure it strikes.
+                const c = cuentas.find((x) => x.currency === monedaEnPantalla);
+                return c
+                  ? {
+                      contado: c.listTotal - (c.amountCash - c.aPagarContado),
+                      fiado: c.listTotal - (c.amountCredit - c.aPagarFiado),
+                      pcts: c.pcts,
+                    }
+                  : null;
+              })()}
               rates={rates}
               bolivaresTecleados={bolivaresTecleados[monedaEnPantalla] ?? null}
               prevista={prevista}
@@ -3479,15 +3512,40 @@ function totalesPorMoneda(
   amountLayaway: number;
   listTotal: number;
   aviso: { pcts: number[]; nombres: string[] } | null;
+  // 2026-12-27 (owner: «Avisar en pantalla»): the lines whose discount holds de contado or a fiado
+  // but not in a layaway, so the layaway says why its total is higher. And every discounted
+  // line's %, for the «−X%» chip beside a struck footer total (`totalPercentOff`).
+  avisoLayaway: { pcts: number[]; nombres: string[] } | null;
+  pcts: number[];
 }[] {
   const porMoneda = new Map<
     PriceCurrency,
-    { cash: number; credit: number; layaway: number; list: number; pcts: number[]; nombres: string[] }
+    {
+      cash: number;
+      credit: number;
+      layaway: number;
+      list: number;
+      pcts: number[];
+      nombres: string[];
+      fueraPcts: number[];
+      fueraNombres: string[];
+      todosPcts: number[];
+    }
   >();
   for (const l of lineas) {
     const p = precioDeLinea(l, rates, promocion, usdEur);
     if (!p) continue;
-    const acc = porMoneda.get(l.currency) ?? { cash: 0, credit: 0, layaway: 0, list: 0, pcts: [], nombres: [] };
+    const acc = porMoneda.get(l.currency) ?? {
+      cash: 0,
+      credit: 0,
+      layaway: 0,
+      list: 0,
+      pcts: [],
+      nombres: [],
+      fueraPcts: [],
+      fueraNombres: [],
+      todosPcts: [],
+    };
     const lista = p.listPrice ?? p.unitPrice;
     acc.cash += l.quantity * (p.cash ? p.unitPrice : lista);
     acc.credit += l.quantity * (p.credit ? p.unitPrice : lista);
@@ -3497,6 +3555,11 @@ function totalesPorMoneda(
       acc.pcts.push(p.percent);
       acc.nombres.push(l.name);
     }
+    if (p.percent && !p.layaway && (p.cash || p.credit)) {
+      acc.fueraPcts.push(p.percent);
+      acc.fueraNombres.push(l.name);
+    }
+    if (p.percent) acc.todosPcts.push(p.percent);
     porMoneda.set(l.currency, acc);
   }
   return [...porMoneda.entries()].map(([currency, a]) => ({
@@ -3507,6 +3570,8 @@ function totalesPorMoneda(
     amountLayaway: roundMoney(a.layaway, currency, usdEur),
     listTotal: roundMoney(a.list, currency, usdEur),
     aviso: a.nombres.length > 0 ? { pcts: a.pcts, nombres: a.nombres } : null,
+    avisoLayaway: a.fueraNombres.length > 0 ? { pcts: a.fueraPcts, nombres: a.fueraNombres } : null,
+    pcts: a.todosPcts,
   }));
 }
 

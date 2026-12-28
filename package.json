@@ -111,6 +111,8 @@
     "qa:metodo-pago": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/metodo-pago.mjs",
     "qa:push-cierres": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/push-cierres.mjs",
     "qa:push-urgencia": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/push-urgencia.mjs",
+    "qa:push-avisos-nuevos": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/push-avisos-nuevos.mjs",
+    "qa:push-abre": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/push-abre.mjs",
     "qa:push-resumen": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/push-resumen.mjs",
     "qa:negocio-semanal": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/negocio-semanal.mjs",
     "qa:aviso-resumen": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/aviso-resumen.mjs",
@@ -155,6 +157,8 @@
     "qa:aviso-tasa": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/aviso-tasa.mjs",
     "qa:supplier-invoices": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/supplier-invoices.mjs",
     "qa:supplier-invoices-db": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/supplier-invoices-db.mjs",
+    "qa:purchase-cost": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/purchase-cost.mjs",
+    "qa:purchase-cost-db": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/purchase-cost-db.mjs",
     "qa:costo-congelado": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/costo-congelado.mjs",
     "qa:lecturas-sin-tope": "node qa/lecturas-sin-tope.mjs",
     "qa:lecturas-completas": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/lecturas-completas.mjs",
@@ -174,7 +178,9 @@
     "qa:atras-tras-registrar": "node qa/back-after-finish.mjs",
     "qa:ai-reading": "node --experimental-strip-types --no-warnings qa/ai-reading.mjs",
     "qa:spreadsheet-import": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/spreadsheet-import.mjs",
-    "qa:catalogo-en-el-telefono": "node qa/sale-catalog-cache.mjs"
+    "qa:catalogo-en-el-telefono": "node qa/sale-catalog-cache.mjs",
+    "qa:mostrador-ficha": "node qa/mostrador-ficha.mjs",
+    "qa:datos-en-sesion": "node qa/datos-en-sesion.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.4",

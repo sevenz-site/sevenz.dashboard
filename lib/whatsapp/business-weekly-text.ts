@@ -52,6 +52,9 @@ export type WeeklyTarget = {
   new_attention_items: number;
   monday_used: boolean;
   thursday_used: boolean;
+  // Migration 291: that slot went this week as the 7 a.m. push instead of a WhatsApp.
+  monday_by_push?: boolean;
+  thursday_by_push?: boolean;
   phone_slots_used: number;
   // Migration 207, for the three Monday templates approved on 2026-11-15. Optional: until
   // 207 runs they are absent, and Monday falls back to what it sent before (see mondayPlan).
@@ -81,7 +84,11 @@ export type SkipReason =
   // `negocio_estado` already went out three Mondays in a row: it stops (207).
   | "estado_detenido"
   // Nothing owed, nothing sold, no clients and no products: a message would be all zeros.
-  | "cuenta_vacia";
+  | "cuenta_vacia"
+  // 291: the slot went as the 7 a.m. push (owner, 2026-12-22, «a las 7 con lo del día, WhatsApp
+  // deja de salir»). Not «cita_usada»: no WhatsApp used it, so a Thursday given to the push is a
+  // quiet one for `cierre_mensual`.
+  | "cede_push";
 
 // Two slots a week, counted by phone (CLAUDE.md, point 4). `prueba_por_vencer` and the
 // security notices do not count and do not go through here.
@@ -199,6 +206,7 @@ export function ownerName(t: WeeklyTarget): string {
  * count is read once at the start and does not see the run's own sends.
  */
 export function mondayPlan(t: WeeklyTarget, usdEur: UsdEurDecimals, sentOnPhone = 0): Plan {
+  if (t.monday_by_push) return { skip: "cede_push" };
   if (t.monday_used) return { skip: "cita_usada" };
   if (t.phone_slots_used + sentOnPhone >= PHONE_WEEKLY_CAP) return { skip: "tope_telefono" };
 
@@ -320,6 +328,7 @@ export function thursdayPlan(t: WeeklyTarget, usdEur: UsdEurDecimals, sentOnPhon
   // `cartera_attention` used to reach test accounts too. The family is for real accounts
   // only, and there is no older Thursday template left to fall back on.
   if (t.is_test) return { skip: "cuenta_de_prueba" };
+  if (t.thursday_by_push) return { skip: "cede_push" };
   if (t.thursday_used) return { skip: "cita_usada" };
 
   const books = ledgersOf(t.country).map((l) => t.ledgers[l]);
@@ -423,7 +432,7 @@ export type MonthlyClosePlan =
   | { skip: MonthlyCloseSkip };
 
 // The Thursday plan's reasons for staying quiet: nothing to tell him that week.
-const QUIET: readonly SkipReason[] = ["sin_cobros", "sin_novedad"];
+const QUIET: readonly SkipReason[] = ["sin_cobros", "sin_novedad", "cede_push"];
 
 /**
  * «$120,00 y €15,00». A loss keeps its sign: «-$12,50». A book with no sales is not written,

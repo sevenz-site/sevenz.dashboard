@@ -35,6 +35,9 @@ import { BarcodeScannerProvider } from "@/components/barcode/scanner-provider";
 import { hasUnreadAssistantNote } from "@/lib/reports/assistant/unread";
 import { UnreadReportProvider } from "@/components/dashboard/unread-report-context";
 import { SaleCatalogPrefetch } from "@/components/dashboard/sale-catalog-prefetch";
+import { LiveSync } from "@/components/dashboard/live-sync";
+import { getChangeChannel } from "@/lib/live/channel-server";
+import { readActionIds } from "@/lib/live/read-actions";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   if (!isSupabaseConfigured()) {
@@ -53,7 +56,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const stockAlertsDue =
     (await cookies()).get(STOCK_ALERTS_DAY_COOKIE)?.value !== stockAlertsDayValue(user.id);
 
-  const [{ data: owner }, unreadCount, importUsage, motivo, barcodes, reportUnread, usdEur] = await Promise.all([
+  const [{ data: owner }, unreadCount, importUsage, motivo, barcodes, reportUnread, usdEur, changeChannel] = await Promise.all([
     // Shared with the page and the rate helpers through React cache(): one
     // `owners` read per request instead of one per caller.
     getOwnerShellRow(supabase, user.id),
@@ -78,6 +81,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     hasUnreadAssistantNote(supabase, user.id),
     // Two or three decimals in dollars and euros, chosen in Mi negocio (2026-12-18).
     ownerUsdEurDecimals(supabase, user.id),
+    getChangeChannel(supabase),
   ]);
 
   return (
@@ -90,7 +94,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <SearchFocusProvider>
     <RevisionEnCursoProvider>
       <MixpanelIdentify ownerId={user.id} email={user.email ?? ""} plan={owner?.plan ?? "free"} />
-      <SaleCatalogPrefetch ownerId={user.id} enabled />
+      <SaleCatalogPrefetch ownerId={user.id} enabled tabs />
+      {/* What another device saves shows here within a second or two (migration 294). */}
+      <LiveSync token={changeChannel.token} marker={changeChannel.marker} readActions={readActionIds()} />
       {/* MS-5: the till sound when a new-order push arrives with the app on screen. */}
       <PushCashSound />
       <TourProvider active={!owner?.onboarding_completed_at}>

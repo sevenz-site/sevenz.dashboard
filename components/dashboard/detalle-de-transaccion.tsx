@@ -14,6 +14,7 @@ import {
   type NumerosDeLinea,
 } from "@/components/dashboard/productos-del-movimiento";
 import type { ProductoDeLaLinea } from "@/components/dashboard/foto-de-la-linea";
+import type { ProductOrigin } from "@/lib/product-origin";
 import type { FiadoAbierto } from "@/components/dashboard/tarjeta-de-fiado";
 import { TarjetaDeAbono, type AbonoDirigido } from "@/components/dashboard/tarjeta-de-abono";
 import { PaymentSummary, type PaymentLine } from "@/components/dashboard/payment-summary";
@@ -96,6 +97,8 @@ export type DatosDelDetalle = {
   // margen del negocio, sin que nada se vea raro.
   numerosDeLinea?: Record<string, NumerosDeLinea> | null;
   fichasDeProducto?: Record<string, ProductoDeLaLinea> | null;
+  /** Where a link to a product's sheet should return to (`lib/product-origin.ts`). Owner only. */
+  desdeLaTransaccion?: ProductOrigin | null;
   // De la VENTA ENTERA y por moneda, no del libro que esta ficha enseña: lo
   // eligió el dueño ese día (*«ambas monedas si la venta incluyó ambas
   // monedas»*). Una por moneda presente.
@@ -220,6 +223,7 @@ export function DetalleDeTransaccion({
   devolucion = null,
   numerosDeLinea = null,
   fichasDeProducto = null,
+  desdeLaTransaccion = null,
   gananciaTotal = null,
   pagadoConSaldo = false,
   createdAt,
@@ -506,6 +510,7 @@ export function DetalleDeTransaccion({
             devolucion={devolucion}
             numeros={numerosDeLinea}
             fichas={fichasDeProducto}
+            desde={desdeLaTransaccion}
           />
         ) : null}
 

@@ -82,6 +82,28 @@ try {
   const regalo = await A.db.from("supplier_records").update({ owner_id: B.id }).eq("id", r1.id).select("id");
   check("5c. ni se le puede pasar a otro negocio", regalo.error != null || !regalo.data?.length, regalo);
 
+  // With no number (2026-12-27). In B, so A's counts stay as they are.
+  const nota = (comprobante = {}, over = {}) => leer({ tipo: "nota_entrega", comprobante: { fecha: "2026-12-20", moneda: "USD", total: 50, ...comprobante }, proveedor: { nombre: "Quesos La Pastora" }, productos: [{ nombre: "Queso blanco", texto_crudo: "QUESO", cantidad: 5, costo_total: 30 }, { nombre: "Jamón", texto_crudo: "JAMON", cantidad: 2, costo_total: 20 }], ...over });
+  const n1 = await guardar(B, nota(), foto(20)), n2 = await guardar(B, nota(), foto(21));
+  const junta = await loadInvoice(B.db, B.id, n1.id);
+  check("5d. sin número, otra foto queda en la MISMA factura, con las dos fotos y sin repetir productos", n1.id === n2.id && junta.photo_paths.length === 2 && junta.lines.length === 2, junta);
+  const n3 = await guardar(B, nota({ fecha: "2026-12-21" }), foto(22));
+  check("5e. el mismo pedido de otro día es otra factura", "id" in n3 && n3.id !== n1.id);
+  const n4 = await guardar(B, nota({ numero: "88" }), foto(23)), clave = bien(await svc.from("supplier_records").select("document_number, document_key").eq("id", n1.id).single());
+  check("5f. una foto donde sí se lee el número la completa", n4.id === n1.id && clave.document_number === "88" && clave.document_key === "88", clave);
+  check("5f2. el número de la factura guardada llega aunque esta foto no lo enseñe", n1.numberKey === null && n4.numberKey === "quesos la pastora|88" && (await guardar(B, nota(), foto(27))).numberKey === "quesos la pastora|88", n4);
+  const n5 = await guardar(B, nota({ numero: "88" }, { productos: [{ nombre: "Pan", texto_crudo: "PAN", cantidad: 1, costo_total: 3 }] }), foto(24));
+  check("5g. y desde ahí su segunda hoja entra por el número", n5.id === n1.id, n5);
+  // The owner's own session writes and finds the mark (stock_receipts, policies of 268).
+  const prod = bien(await svc.from("products").insert({ owner_id: B.id, name: "ZZ Queso", base_currency: "USD", base_currency_retail: "USD", price_retail: 1, stock_opening: 10, published_retail: true, published_wholesale: false }).select("id").single());
+  const suma = await B.db.rpc("add_stock_entry", { p_product_id: prod.id, p_quantity: 5, p_source: "invoice", p_receipt_key: `invoice|${n3.id}` });
+  const marca = await B.db.from("stock_receipts").select("created_at").eq("owner_id", B.id).in("receipt_key", ["quesos la pastora|99", `invoice|${n3.id}`]).limit(1).maybeSingle();
+  check("5g2. el dueño suma sin número y la marca se encuentra con su sesión", Number(suma.data) === 15 && marca.data != null, [suma, marca]);
+  // Completing would clash: the note without supplier gets a name whose number is already taken.
+  const s1 = await guardar(B, nota({ fecha: "2026-12-22", numero: "88", total: 7 }, { proveedor: {}, productos: [{ nombre: "Café", texto_crudo: "CAFE", cantidad: 1, costo_total: 7 }] }), foto(25));
+  const s2 = await guardar(B, nota({ fecha: "2026-12-22", total: 7 }, { productos: [{ nombre: "Café", texto_crudo: "CAFE", cantidad: 1, costo_total: 7 }] }), foto(26));
+  check("5h. si completarla choca con otra, se guarda la foto y no se pierde", "id" in s2 && s2.id === s1.id && s1.id !== n1.id && (await loadInvoice(B.db, B.id, s1.id)).photo_paths.length === 2, [s1, s2]);
+
   // An employee who may create products but not see suppliers: he reads invoices, never opens one.
   const email = `zz-facturas-emp-${Date.now()}@sevenz-qa.test`;
   const fila = bien(await svc.from("business_members").insert({ owner_id: A.id, first_name: "ZZ", last_name: "Emp", email, whatsapp: "584141112288", permissions: ["catalog.view", "catalog.create"], status: "invited", invite_expires_at: new Date(Date.now() + 864e5).toISOString() }).select("id, invite_key").single());
@@ -107,7 +129,7 @@ try {
   for (const id of users) {
     const files = (await svc.storage.from("attachments").list(`${id}/facturas`)).data ?? [];
     if (files.length) await svc.storage.from("attachments").remove(files.map((f) => `${id}/facturas/${f.name}`));
-    for (const t of ["supplier_records", "business_members", "subscription_events", "subscriptions"]) await svc.from(t).delete().eq("owner_id", id);
+    for (const t of ["stock_entries", "stock_receipts", "products", "supplier_records", "business_members", "subscription_events", "subscriptions"]) await svc.from(t).delete().eq("owner_id", id);
     await svc.from("owners").delete().eq("id", id);
     const { error } = await svc.auth.admin.deleteUser(id);
     if (error) { malas++; console.log("FAIL  limpieza:", id, error.message); }

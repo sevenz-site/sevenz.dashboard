@@ -87,7 +87,10 @@ export async function cargarDatosDelFlujo(
       ...c,
       productos: porCategoria.get(c.id) ?? 0,
     })),
-    lastCostCurrency: (ultimoProducto?.cost_currency as CostCurrency | null) ?? null,
+    // IN COLOMBIA A NEW PRODUCT ALWAYS OPENS IN PESOS (owner, 2026-12-27: «en la versión colombiana sería
+    // solo la bandera de pesos tanto para costo…»). One invoice in dollars made every product after it open
+    // in dollars, a currency with no rate there: no price was proposed and nothing said why.
+    lastCostCurrency: country === "CO" ? null : ((ultimoProducto?.cost_currency as CostCurrency | null) ?? null),
     lastBaseCurrency: (ultimoProducto?.base_currency as PriceCurrency | null) ?? null,
     photoCap,
   };
