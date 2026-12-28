@@ -33,8 +33,8 @@ export function WelcomeDialog({ businessName, ownerName }: { businessName: strin
                 Ves y haces lo que {ownerName} te permitió. Si necesitas algo más, pídeselo a {ownerName}.
               </p>
               <p>
-                Protege tu cuenta: con la verificación en dos pasos te pedimos un código por WhatsApp al entrar desde
-                otro aparato.
+                Protege tu cuenta: con la verificación en dos pasos te pedimos un código, que llega por WhatsApp y
+                al correo, al entrar desde otro aparato.
               </p>
             </div>
           </AlertDialogDescription>

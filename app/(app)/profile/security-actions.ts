@@ -55,7 +55,7 @@ export async function startSecondFactorEnable(): Promise<SecurityState> {
   }
   const sent = await sendCode({ ownerId: user.id, email: user.email ?? null, purpose: "enable", channel: "whatsapp", target: facts.whatsapp, ownerCountry: facts.ownerCountry });
   if (!sent.ok) return { ...idle, error: rejectionText(sent.code) };
-  return { error: null, notice: sentToText("whatsapp", sent.target), step: "sent" };
+  return { error: null, notice: sentToText("whatsapp", sent.target, sent.emailCopy, sent.whatsappOk), step: "sent" };
 }
 
 export async function confirmSecondFactorEnable(_prev: SecurityState, formData: FormData): Promise<SecurityState> {
@@ -158,6 +158,8 @@ export async function confirmNumberChange(_prev: SecurityState, formData: FormDa
     ownerCountry: facts?.ownerCountry ?? null,
     what: "number",
     newValueMasked: maskedTarget("whatsapp", result.target),
+    // The email did not change: the alert goes there too (2026-12-28).
+    emailTo: facts?.email || user.email || null,
   });
   // HOW OFTEN THE NUMBER CHANGES, and whether a «No fui yo» ever follows. Filed under the owner.
   await trackAccount("WhatsApp Number Changed", user.id, { had_number: Boolean(previous) }, user.email);
@@ -179,5 +181,5 @@ export async function startPasswordChangeCode(_prev: SecurityState, formData: Fo
   const channel = toEmail ? "email" : "whatsapp";
   const sent = await sendCode({ ownerId: user.id, email: user.email ?? null, purpose: "password", channel, target: channel === "whatsapp" ? facts.whatsapp : facts.email, ownerCountry: facts.ownerCountry });
   if (!sent.ok) return { ...idle, error: rejectionText(sent.code) };
-  return { error: null, notice: sentToText(sent.channel, sent.target), step: "sent" };
+  return { error: null, notice: sentToText(sent.channel, sent.target, sent.emailCopy, sent.whatsappOk), step: "sent" };
 }

@@ -37,8 +37,8 @@ export function SecondFactorCard({ enabled, maskedWhatsapp }: { enabled: boolean
           <p className="text-sm font-medium">Verificación en dos pasos</p>
           <p className="text-xs text-muted-foreground">
             {enabled
-              ? `Al entrar desde un aparato nuevo te pedimos un código por WhatsApp (${maskedWhatsapp ?? "tu número"}), y también para cambiar tu contraseña.`
-              : "Al entrar desde un aparato nuevo te pediremos un código por WhatsApp, además de tu contraseña. Si no te llega, lo enviamos a tu correo."}
+              ? `Al entrar desde un aparato nuevo te pedimos un código, que llega por WhatsApp (${maskedWhatsapp ?? "tu número"}) y a tu correo, y también para cambiar tu contraseña.`
+              : "Al entrar desde un aparato nuevo te pediremos un código, además de tu contraseña. Te llega por WhatsApp y a tu correo."}
           </p>
         </div>
         {/* Badge with the shared palette (lib/types), never classes by hand: the rule of chip-de-estado. */}

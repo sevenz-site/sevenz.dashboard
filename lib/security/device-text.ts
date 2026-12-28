@@ -121,3 +121,55 @@ export function whenText(iso: string, ownerCountry: string | null): string {
 export function templateSafe(text: string): string {
   return text.replace(/[\r\n\t]+/g, " ").replace(/ {5,}/g, "    ").trim();
 }
+
+// ── The same alerts, by email ──────────────────────────────────────────────
+//
+// Owner's decision of 2026-12-28 («También por correo»): the new-device alert and the
+// «your number / your email changed» alert also go to the account email, with the same
+// one-use «No fui yo» token as the WhatsApp button. The words are the approved WhatsApp
+// templates', so the shopkeeper reads the same thing on both roads; the button becomes a link.
+//
+// THE LINK IS SAFE TO PREFETCH. Mail scanners (Gmail, Outlook) open every link in a message
+// before anyone reads it. `/cuenta/no-fui-yo/<token>` only LOOKS on a GET and needs a tap on
+// «Sí, cerrar todas las sesiones» to act (see its page), so a scanner closes nothing.
+//
+// Plain text, like the code email: no HTML, no images, one link. The last line is the same
+// promise the «No fui yo» page makes.
+
+const ALERT_FOOTER = "Sevenz nunca te pide tu contraseña ni códigos por WhatsApp, llamada ni correo.";
+
+export function newDeviceAlertEmail(o: { when: string; device: string; place: string; notMeUrl: string }): { subject: string; text: string } {
+  return {
+    subject: "Aviso de Sevenz: entraron a tu cuenta desde otro aparato",
+    text: [
+      `Alguien entró a tu cuenta de Sevenz el ${o.when} desde ${o.device}, cerca de ${o.place}.`,
+      "",
+      "• Si fuiste tú, no tienes que hacer nada.",
+      "• Si no fuiste tú, abre este enlace: cerramos todas las sesiones y te pedimos una contraseña nueva.",
+      "",
+      o.notMeUrl,
+      "",
+      `El enlace vale ${NOT_ME_TOKEN_HOURS} horas.`,
+      "",
+      ALERT_FOOTER,
+    ].join("\n"),
+  };
+}
+
+export function accountChangeAlertEmail(o: { when: string; what: string; newValue: string; notMeUrl: string }): { subject: string; text: string } {
+  return {
+    subject: `Aviso de Sevenz: cambió ${o.what} de tu cuenta`,
+    text: [
+      `El ${o.when} cambió ${o.what} de tu cuenta de Sevenz a ${o.newValue}.`,
+      "",
+      "• Si fuiste tú, no tienes que hacer nada.",
+      "• Si no fuiste tú, abre este enlace: cerramos todas las sesiones y te pedimos una contraseña nueva.",
+      "",
+      o.notMeUrl,
+      "",
+      `El enlace vale ${NOT_ME_TOKEN_HOURS} horas.`,
+      "",
+      ALERT_FOOTER,
+    ].join("\n"),
+  };
+}

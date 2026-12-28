@@ -16,6 +16,8 @@ export default async function LoginCodePage() {
       masked={ticket.masked}
       resends={ticket.resends}
       hasWhatsapp={Boolean(ticket.whatsapp)}
+      emailCopy={ticket.emailCopy === true}
+      whatsappOk={ticket.whatsappOk !== false}
       maskedEmail={ticket.email.replace(/^(.)[^@]*(@.*)$/, "$1***$2")}
     />
   );

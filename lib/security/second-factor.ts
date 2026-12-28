@@ -9,13 +9,16 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { securityAccount, trackAccount } from "@/lib/security/account";
 import { enviarAvisoAlDueno } from "@/lib/whatsapp/send";
 import { sendEmail } from "@/lib/email/resend";
-import { NOT_ME_TOKEN_HOURS, templateSafe, whenText } from "@/lib/security/device-text";
+import { NOT_ME_TOKEN_HOURS, accountChangeAlertEmail, templateSafe, whenText } from "@/lib/security/device-text";
+import { siteUrl } from "@/lib/site-url";
 import {
   CODE_LENGTH,
   CODE_TTL_MINUTES,
   LOGIN_TICKET_COOKIE,
   LOGIN_TICKET_MINUTES,
   codeEmail,
+  deliverableEmail,
+  emailCopyApplies,
   maskEmail,
   maskPhone,
   purposeText,
@@ -89,7 +92,7 @@ function fakeWhatsapp(): boolean {
 }
 
 export type SendCodeResult =
-  | { ok: true; channel: CodeChannel; target: string; ticket: string }
+  | { ok: true; channel: CodeChannel; target: string; ticket: string; emailCopy: string | null; whatsappOk: boolean }
   | { ok: false; code: "too_many" | "bad_ticket" | "send_failed" | "no_target" | "error" };
 
 /**
@@ -144,6 +147,7 @@ export async function sendCode(opciones: {
   }
 
   let delivered = false;
+  let emailCopy: string | null = null;
   if (channel === "whatsapp" && fakeWhatsapp()) {
     // DEV ONLY (see fakeWhatsapp): Meta has not approved `login_code` yet, so a browser walk
     // on the dev branch pretends the WhatsApp left and reads the code from the QA log.
@@ -173,7 +177,28 @@ export async function sendCode(opciones: {
     });
     delivered = envio.ok;
   }
-  qaLog({ purpose, channel, target, code, delivered });
+  const whatsappOk = channel === "whatsapp" && delivered;
+
+  // The copy by email (see EMAIL_COPY_PURPOSES in code-text.ts). Same code, same row: either
+  // road delivers it, and the row goes live if ANY of them arrived, so a WhatsApp that Meta
+  // refuses no longer leaves the shopkeeper without a code. Never to the address the code
+  // already went to, and never to a reserved test domain.
+  const copyTo = (opciones.email ?? "").trim();
+  if (channel === "whatsapp" && emailCopyApplies(purpose) && deliverableEmail(copyTo)) {
+    const mail = codeEmail(code, purposeText(purpose));
+    const envio = await sendEmail({
+      to: copyTo,
+      subject: mail.subject,
+      text: mail.text,
+      idempotencyKey: `code:${r.id}:email`,
+      tag: `codigo_${purpose}`,
+    });
+    if (envio.ok) {
+      emailCopy = copyTo;
+      delivered = true;
+    }
+  }
+  qaLog({ purpose, channel, target, code, delivered, whatsappOk, emailCopy });
 
   if (!delivered) {
     // The row stays undelivered, so it can never be typed and the previous code still works.
@@ -185,8 +210,16 @@ export async function sendCode(opciones: {
     console.error("[segundo factor] mark_login_code_delivered:", liveError?.message ?? String(live));
     return { ok: false, code: "error" };
   }
-  await trackAccount("Second Factor Code Sent", ownerId, { purpose, channel }, opciones.email);
-  return { ok: true, channel, target, ticket: ticket ?? "" };
+  // `email_copy` and `whatsapp_delivered` since 2026-12-28: how often the copy is what saved
+  // the sign-in (WhatsApp failed, the email arrived). If that grows, the owners' number is
+  // being limited by Meta, which is the exact risk the copy was added for.
+  await trackAccount(
+    "Second Factor Code Sent",
+    ownerId,
+    { purpose, channel, email_copy: Boolean(emailCopy), whatsapp_delivered: channel === "whatsapp" ? whatsappOk : null },
+    opciones.email,
+  );
+  return { ok: true, channel, target, ticket: ticket ?? "", emailCopy, whatsappOk: channel === "whatsapp" ? whatsappOk : false };
 }
 
 export type VerifyCodeResult =
@@ -318,6 +351,10 @@ export type LoginTicket = {
   // Where the real target lives for a resend: the number and the address, never shown.
   whatsapp: string | null;
   ownerCountry: string | null;
+  // Where the last code actually arrived (2026-12-28, the email copy). Optional: a cookie
+  // signed before that day has neither, and reads as «WhatsApp only», which it was.
+  emailCopy?: boolean;
+  whatsappOk?: boolean;
 };
 
 // THE COOKIE IS SIGNED, AND THE CODE SCREEN TRUSTS NONE OF ITS FACTS ANYWAY. Found by the
@@ -451,6 +488,13 @@ export async function logSecurityAudit(ownerId: string, action: string, actor: s
 // device alert. For a number change it goes to the OLD number — the one a thief would have
 // replaced. Behind `ACCOUNT_CHANGE_ALERTS=on` until Meta approves `account_change_alert`.
 //
+// AND BY EMAIL, since 2026-12-28 (owner: «También por correo»), with the same token as a
+// link. `emailTo` is chosen by the caller and the choice is the whole point:
+//   - a number change: the account email, which did not change;
+//   - an email change: the OLD email. Sent to the new one, a thief who swapped it would be
+//     warning himself.
+// An account with no WhatsApp number is now warned too, by email alone.
+//
 // BUSINESS QUESTION: «¿cuántos cambios de número o de correo no los hizo el dueño?». If
 // `Session Revoked By Owner` ever follows one of these, the password alone was not enough
 // and the password-only rule for changing the number (owner's decision) needs revisiting.
@@ -462,8 +506,10 @@ export async function notifyAccountChange(opciones: {
   ownerCountry: string | null;
   what: "number" | "email";
   newValueMasked: string;
+  emailTo?: string | null;
 }): Promise<boolean> {
-  if (process.env.ACCOUNT_CHANGE_ALERTS !== "on" || !opciones.to) return false;
+  const emailTo = deliverableEmail(opciones.emailTo) ? opciones.emailTo!.trim() : null;
+  if (process.env.ACCOUNT_CHANGE_ALERTS !== "on" || (!opciones.to && !emailTo)) return false;
   try {
     const service = createServiceClient();
     const token = randomBytes(24).toString("base64url");
@@ -477,20 +523,44 @@ export async function notifyAccountChange(opciones: {
       return false;
     }
     const now = new Date().toISOString();
-    const envio = await enviarAvisoAlDueno({
-      ownerId: (await securityAccount(opciones.ownerId)).businessOwnerId,
-      to: opciones.to,
-      plantilla: "account_change_alert",
-      periodKey: `${opciones.what}:${now}`,
-      parametrosCuerpo: [
-        { nombre: "what", texto: opciones.what === "number" ? "el número de WhatsApp" : "el correo" },
-        { nombre: "new_value", texto: templateSafe(opciones.newValueMasked) },
-        { nombre: "when", texto: templateSafe(whenText(now, opciones.ownerCountry)) },
-      ],
-      parametroBoton: { nombre: "1", texto: token },
-    });
-    const sent = envio.estado === "enviado";
-    if (sent) await trackAccount("Account Change Alert Sent", opciones.ownerId, { what: opciones.what }, opciones.email);
+    const what = opciones.what === "number" ? "el número de WhatsApp" : "el correo";
+    const when = whenText(now, opciones.ownerCountry);
+    let byWhatsapp = false;
+    if (opciones.to) {
+      const envio = await enviarAvisoAlDueno({
+        ownerId: (await securityAccount(opciones.ownerId)).businessOwnerId,
+        to: opciones.to,
+        plantilla: "account_change_alert",
+        periodKey: `${opciones.what}:${now}`,
+        parametrosCuerpo: [
+          { nombre: "what", texto: what },
+          { nombre: "new_value", texto: templateSafe(opciones.newValueMasked) },
+          { nombre: "when", texto: templateSafe(when) },
+        ],
+        parametroBoton: { nombre: "1", texto: token },
+      });
+      byWhatsapp = envio.estado === "enviado";
+    }
+    let byEmail = false;
+    if (emailTo) {
+      const mail = accountChangeAlertEmail({
+        when,
+        what,
+        newValue: opciones.newValueMasked,
+        notMeUrl: `${siteUrl()}/cuenta/no-fui-yo/${token}`,
+      });
+      const envio = await sendEmail({
+        to: emailTo,
+        subject: mail.subject,
+        text: mail.text,
+        idempotencyKey: `account-change:${opciones.ownerId}:${opciones.what}:${now}`,
+        tag: "aviso_cambio_de_cuenta",
+      });
+      byEmail = envio.ok;
+    }
+    const sent = byWhatsapp || byEmail;
+    // `by_whatsapp` / `by_email` since 2026-12-28: which road the alert took.
+    if (sent) await trackAccount("Account Change Alert Sent", opciones.ownerId, { what: opciones.what, by_whatsapp: byWhatsapp, by_email: byEmail }, opciones.email);
     return sent;
   } catch (e) {
     console.error("[cambio de cuenta]:", e instanceof Error ? e.message : e);

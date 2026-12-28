@@ -128,6 +128,8 @@ export async function accionCambiarCorreo(_prev: AdminSecurityState, formData: F
     ownerCountry: cuenta.country,
     what: "email",
     newValueMasked: maskEmail(nuevo),
+    // To the OLD address (2026-12-28): the new one may be a thief's.
+    emailTo: cuenta.email,
   });
   // HOW OFTEN AN ACCOUNT'S EMAIL HAS TO BE CHANGED BY HAND, and on what proof. If `other`
   // dominates, the WhatsApp check is not reachable for the people who need it. Filed under

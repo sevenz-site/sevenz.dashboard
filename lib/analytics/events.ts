@@ -565,7 +565,9 @@ export type EventProps = {
   // C1 of PL-22: the optional code by WhatsApp (email as fallback). `purpose` is which door
   // asked for it; `reason` is why a code was refused: `expired` growing means WhatsApp
   // arrives late, `locked` means somebody is guessing, `send_failed` means Kapso or Resend.
-  "Second Factor Code Sent": { purpose: CodePurpose; channel: CodeChannel };
+  // `email_copy` / `whatsapp_delivered` since 2026-12-28: a WhatsApp code also goes by email
+  // (lib/security/code-text.ts). `whatsapp_delivered` is null for a code sent by email alone.
+  "Second Factor Code Sent": { purpose: CodePurpose; channel: CodeChannel; email_copy: boolean; whatsapp_delivered: boolean | null };
   "Second Factor Code Verified": { purpose: CodePurpose; channel: CodeChannel };
   "Second Factor Code Rejected": {
     purpose: CodePurpose;
@@ -579,7 +581,7 @@ export type EventProps = {
   "Account Deletion Requested": { source: "app" | "web" };
   "Account Deletion Cancelled": Record<string, never>;
   "WhatsApp Number Changed": { had_number: boolean };
-  "Account Change Alert Sent": { what: "number" | "email" };
+  "Account Change Alert Sent": { what: "number" | "email"; by_whatsapp: boolean; by_email: boolean };
   "Owner Email Changed By Admin": { verified_by: "whatsapp_code" | "other" };
   "Recovery Email Resent By Admin": Record<string, never>;
   // The KAM of an account (migration 198). The commission stays out on purpose: what a
@@ -587,7 +589,8 @@ export type EventProps = {
   "KAM Assignment Changed": { action: "kam_assigned" | "kam_changed" | "kam_removed" };
   "Account Feedback Logged": { kind: "complaint" | "suggestion" | "praise" | "question"; has_attachment: boolean };
   // C2 of PL-22: an account opened from a device Sevenz did not know, and what came of it.
-  "New Device Alert Sent": { known_devices: number };
+  // `by_whatsapp` / `by_email` since 2026-12-28: the alert also goes by email.
+  "New Device Alert Sent": { known_devices: number; by_whatsapp: boolean; by_email: boolean };
   "Session Revoked By Owner": { reason: "not_me" };
   "Login Blocked Pending Reset": Record<string, never>;
   "Logout Completed": { scope: "local" | "global" };

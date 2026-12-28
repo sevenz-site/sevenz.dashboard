@@ -35,12 +35,17 @@ export function CodeForm({
   resends,
   hasWhatsapp,
   maskedEmail,
+  emailCopy = false,
+  whatsappOk = true,
 }: {
   channel: "whatsapp" | "email";
   masked: string;
   resends: number;
   hasWhatsapp: boolean;
   maskedEmail: string;
+  // Since 2026-12-28 a WhatsApp code also goes to the email (lib/security/code-text.ts).
+  emailCopy?: boolean;
+  whatsappOk?: boolean;
 }) {
   const [verifyState, verifyAction, verifying] = useActionState(verifyLoginCode, initial);
   const [resendState, resendAction, resending] = useActionState(resendLoginCode, initial);
@@ -70,9 +75,13 @@ export function CodeForm({
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
             <p className="text-sm text-muted-foreground">
-              {channel === "whatsapp"
-                ? `Te enviamos un código al WhatsApp que termina en ${masked.replace("···· ", "")}.`
-                : `Te enviamos un código al correo ${masked}.`}{" "}
+              {channel === "email"
+                ? `Te enviamos un código al correo ${masked}.`
+                : !emailCopy
+                  ? `Te enviamos un código al WhatsApp que termina en ${masked.replace("···· ", "")}.`
+                  : !whatsappOk
+                    ? `Te enviamos un código al correo ${maskedEmail}.`
+                    : `Te enviamos un código al WhatsApp que termina en ${masked.replace("···· ", "")} y al correo ${maskedEmail}.`}{" "}
               Vale {CODE_TTL_MINUTES} minutos.
             </p>
 
@@ -99,8 +108,10 @@ export function CodeForm({
               <form action={resendAction} className="flex flex-col gap-1">
                 <input type="hidden" name="channel" value="email" />
                 <p className="text-sm text-muted-foreground">¿No te llega?</p>
+                {/* Kept when the copy already went (owner's rule: never remove what a screen does):
+                    it sends a new code to the email alone, for a WhatsApp that keeps failing. */}
                 <Button type="submit" variant="ghost" className="w-full" disabled={resending}>
-                  Enviarlo al correo {maskedEmail}
+                  {emailCopy ? `Enviarlo solo al correo ${maskedEmail}` : `Enviarlo al correo ${maskedEmail}`}
                 </Button>
               </form>
             ) : null}

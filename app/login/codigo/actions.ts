@@ -67,7 +67,7 @@ export async function verifyLoginCode(_prev: CodeState, formData: FormData): Pro
       prevTicket: ticket.ticket,
     });
     if (!sent.ok) return { error: `Ese código caducó. ${rejectionText(sent.code)}`, notice: null };
-    await setLoginTicket({ ...ticket, ticket: sent.ticket, resends: ticket.resends + 1 });
+    await setLoginTicket({ ...ticket, ticket: sent.ticket, resends: ticket.resends + 1, emailCopy: Boolean(sent.emailCopy), whatsappOk: sent.whatsappOk });
     return { error: null, notice: rejectionText("expired") };
   }
 
@@ -101,8 +101,10 @@ export async function resendLoginCode(_prev: CodeState, formData: FormData): Pro
     channel: sent.channel,
     masked: maskedTarget(sent.channel, sent.target),
     resends: ticket.resends + 1,
+    emailCopy: Boolean(sent.emailCopy),
+    whatsappOk: sent.whatsappOk,
   });
-  return { error: null, notice: sentToText(sent.channel, sent.target) };
+  return { error: null, notice: sentToText(sent.channel, sent.target, sent.emailCopy, sent.whatsappOk) };
 }
 
 export async function abandonLoginCode(): Promise<void> {

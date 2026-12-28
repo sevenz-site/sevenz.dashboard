@@ -41,11 +41,46 @@ export function maskEmail(email: string | null | undefined): string {
   return `${e[0]}***${e.slice(at)}`;
 }
 
-/** Where the code went, as the screen says it. */
-export function sentToText(channel: CodeChannel, target: string): string {
-  return channel === "whatsapp"
-    ? `Te enviamos un código al WhatsApp que termina en ${maskPhone(target).replace("···· ", "")}.`
-    : `Te enviamos un código al correo ${maskEmail(target)}.`;
+// THE CODE ALSO GOES BY EMAIL. Owner's decision of 2026-12-28 («También por correo»): a code
+// that leaves by WhatsApp leaves at the same time, the same six digits, to the account email.
+// Why: the owners' WhatsApp number now also carries the sales chat (D52 of
+// ../docs/WHATSAPP-CHAT-VENTAS-PLAN.md), and if Meta ever limits that number, the shopkeeper
+// must still be able to get into his account. One code, two roads; whichever arrives first.
+//
+// NOT FOR EVERY PURPOSE. Two codes exist to prove that a particular WhatsApp is reachable,
+// and a copy in the inbox would let them pass without it:
+//   - `number`: the code goes to the NEW number; typing it proves the number is his. With an
+//     email copy he could save a number he does not have, and every alert would go to a stranger.
+//   - `admin_email`: support asks for it to check the caller holds the account's WhatsApp
+//     before changing the email. Whoever asks for that change often lost the inbox, or someone
+//     else has it; a copy there would hand the proof to the wrong person.
+// `delete_account` already goes only by email.
+export const EMAIL_COPY_PURPOSES: readonly CodePurpose[] = ["login", "enable", "password"];
+
+export function emailCopyApplies(purpose: CodePurpose): boolean {
+  return EMAIL_COPY_PURPOSES.includes(purpose);
+}
+
+// Reserved test domains (RFC 2606 / 6761) never reach Resend: a bounce from a demo or QA
+// account counts against the sending domain the real codes leave from. A suite that
+// intercepts `fetch` sets QA_EMAIL_INTERCEPTED=1 to see what would have gone.
+export function deliverableEmail(email: string | null | undefined): boolean {
+  const e = String(email ?? "").trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return false;
+  if (process.env.QA_EMAIL_INTERCEPTED === "1") return true;
+  return !/\.(test|example|invalid|localhost)$/.test(e);
+}
+
+/**
+ * Where the code went, as the screen says it. `emailCopy` is the address the copy reached
+ * (null when there was none); `whatsappOk` false means only the copy arrived.
+ */
+export function sentToText(channel: CodeChannel, target: string, emailCopy: string | null = null, whatsappOk = true): string {
+  if (channel === "email") return `Te enviamos un código al correo ${maskEmail(target)}.`;
+  const phone = `al WhatsApp que termina en ${maskPhone(target).replace("···· ", "")}`;
+  if (!emailCopy) return `Te enviamos un código ${phone}.`;
+  if (!whatsappOk) return `Te enviamos un código al correo ${maskEmail(emailCopy)}.`;
+  return `Te enviamos un código ${phone} y al correo ${maskEmail(emailCopy)}.`;
 }
 
 /** The sentence for each way a code can be refused. `attemptsLeft` only matters for `mismatch`. */

@@ -104,6 +104,8 @@ export async function login(_prevState: AuthState, formData: FormData): Promise<
       resends: 0,
       whatsapp: gate.whatsapp ?? null,
       ownerCountry: gate.owner_country ?? null,
+      emailCopy: Boolean(sent.emailCopy),
+      whatsappOk: sent.whatsappOk,
     });
     redirect("/login/codigo");
   }

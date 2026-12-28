@@ -5,12 +5,16 @@ import { cookies, headers } from "next/headers";
 import { createServiceClient } from "@/lib/supabase/service";
 import { securityAccount, trackAccount } from "@/lib/security/account";
 import { enviarAvisoAlDueno } from "@/lib/whatsapp/send";
+import { sendEmail } from "@/lib/email/resend";
+import { deliverableEmail } from "@/lib/security/code-text";
+import { siteUrl } from "@/lib/site-url";
 import { scheduleAccountReady } from "@/lib/whatsapp/account-ready";
 import {
   DEVICE_COOKIE,
   NOT_ME_TOKEN_HOURS,
   deviceText,
   identityFromHeaders,
+  newDeviceAlertEmail,
   placeText,
   templateSafe,
   whenText,
@@ -41,6 +45,11 @@ import { isNewDeviceAlertExempt } from "@/lib/security/alert-exempt";
 // WhatsApp number in an earlier session would already own the account; this alert is for the
 // moment they come in. Changing the number also notifies the old one (TODO with C2's second
 // cut, see PL-18).
+//
+// AND BY EMAIL, since 2026-12-28 (owner: «También por correo»). The same alert, with the same
+// one-use token as a link, goes to the email of the person signing in, so an account without a
+// WhatsApp number is now warned too, and so is one whose WhatsApp Meta refuses. One token for
+// both roads: whichever is tapped first closes the sessions, and the other then reads «ya usado».
 //
 // BUSINESS QUESTIONS, in the owner's words of 2026-11-05: «¿fuiste tú?». `New Device Alert
 // Sent` says how often an owner's account is opened from an unknown device; `Session Revoked
@@ -107,7 +116,8 @@ export async function recordLoginDevice(user: { id: string; email: string | null
     if (r.first_ever && !account.isMember) await scheduleAccountReady(user.id);
     if (r.known || r.first_ever) return { isNew: !r.known, alerted: false };
 
-    if (!alertsEnabled() || !r.whatsapp) return { isNew: true, alerted: false };
+    const toEmail = deliverableEmail(user.email) ? user.email!.trim() : null;
+    if (!alertsEnabled() || (!r.whatsapp && !toEmail)) return { isNew: true, alerted: false };
     // Google Play's review account: see lib/security/alert-exempt.ts. Checked before the
     // «No fui yo» token is created, so no unused button is left behind either.
     if (isNewDeviceAlertExempt(user.id, process.env.NEW_DEVICE_ALERTS_EXEMPT_OWNERS)) {
@@ -126,24 +136,48 @@ export async function recordLoginDevice(user: { id: string; email: string | null
     }
 
     const now = new Date().toISOString();
-    const envio = await enviarAvisoAlDueno({
-      // Counted on the business, sent to the person's own phone (276).
-      ownerId: account.businessOwnerId,
-      to: r.whatsapp,
-      plantilla: "new_device_login_alert",
-      // One alert per device and day: a flaky connection that signs in three times in a
-      // morning must not send three messages.
-      periodKey: `${now.slice(0, 10)}:${sha256(raw).slice(0, 12)}`,
-      parametrosCuerpo: [
-        { nombre: "when", texto: templateSafe(whenText(now, r.owner_country ?? null)) },
-        { nombre: "device", texto: templateSafe(deviceText(identity)) },
-        { nombre: "place", texto: templateSafe(placeText(identity)) },
-      ],
-      parametroBoton: { nombre: "1", texto: token },
-    });
-    const alerted = envio.estado === "enviado";
+    // One alert per device and day, on both roads: a flaky connection that signs in three times
+    // in a morning must not send three messages.
+    const period = `${now.slice(0, 10)}:${sha256(raw).slice(0, 12)}`;
+    const when = whenText(now, r.owner_country ?? null);
+    let byWhatsapp = false;
+    if (r.whatsapp) {
+      const envio = await enviarAvisoAlDueno({
+        // Counted on the business, sent to the person's own phone (276).
+        ownerId: account.businessOwnerId,
+        to: r.whatsapp,
+        plantilla: "new_device_login_alert",
+        periodKey: period,
+        parametrosCuerpo: [
+          { nombre: "when", texto: templateSafe(when) },
+          { nombre: "device", texto: templateSafe(deviceText(identity)) },
+          { nombre: "place", texto: templateSafe(placeText(identity)) },
+        ],
+        parametroBoton: { nombre: "1", texto: token },
+      });
+      byWhatsapp = envio.estado === "enviado";
+    }
+    let byEmail = false;
+    if (toEmail) {
+      const mail = newDeviceAlertEmail({
+        when,
+        device: deviceText(identity),
+        place: placeText(identity),
+        notMeUrl: `${siteUrl()}/cuenta/no-fui-yo/${token}`,
+      });
+      const envio = await sendEmail({
+        to: toEmail,
+        subject: mail.subject,
+        text: mail.text,
+        idempotencyKey: `device-alert:${user.id}:${period}`,
+        tag: "aviso_aparato_nuevo",
+      });
+      byEmail = envio.ok;
+    }
+    const alerted = byWhatsapp || byEmail;
     if (alerted) {
-      await trackAccount("New Device Alert Sent", user.id, { known_devices: r.known_devices ?? 0 }, user.email);
+      // `by_whatsapp` / `by_email` since 2026-12-28: which road the alert took.
+      await trackAccount("New Device Alert Sent", user.id, { known_devices: r.known_devices ?? 0, by_whatsapp: byWhatsapp, by_email: byEmail }, user.email);
     }
     return { isNew: true, alerted };
   } catch (e) {

@@ -82,7 +82,7 @@ export function ChangePasswordForm({ secondFactor, onSuccess }: { secondFactor: 
     return (
       <div className="flex max-w-sm flex-col gap-3">
         <p className="text-sm text-muted-foreground">
-          Por seguridad, antes de cambiarla te enviamos un código a tu WhatsApp.
+          Por seguridad, antes de cambiarla te enviamos un código a tu WhatsApp y a tu correo.
         </p>
         <form action={codeAction} className="flex flex-col gap-2">
           <input type="hidden" name="channel" value="whatsapp" />
