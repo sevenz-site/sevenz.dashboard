@@ -3,6 +3,7 @@ import { readImageWithGemini } from "@/lib/ai/gemini-vision";
 import { mensajeDeError } from "@/lib/errores-legibles";
 import {
   normalizeReading,
+  undoThousandDots,
   similarProduct,
   productReadingPrompt,
   type AiReading,
@@ -67,9 +68,10 @@ export async function POST(request: Request) {
   }
 
   let reading: AiReading;
+  const country = await readOwnerCountry(supabase, user.id);
   try {
     const { json } = await readImageWithGemini(dataUrl, productReadingPrompt());
-    reading = normalizeReading(json);
+    reading = normalizeReading(undoThousandDots(json, country));
   } catch (error) {
     trackServer("Product Photo Read", user.id, { result: "failed" }, user.email);
     return NextResponse.json({ error: mensajeDeError("leer la foto", error, "extract-productos") }, { status: 502 });
@@ -79,7 +81,6 @@ export async function POST(request: Request) {
   // Set before it is kept, so the kept invoice, its total and the products' costs say the same. A
   // product's photo with no price currency stays without one: its cost is left out, as before.
   const currencySeen = reading.comprobante.moneda != null;
-  const country = await readOwnerCountry(supabase, user.id);
   if (country === "CO" && (currencySeen || reading.tipo !== "producto")) reading.comprobante.moneda = "COP";
 
   // A failed catalogue read must not lose a reading the owner waited for: the lines still

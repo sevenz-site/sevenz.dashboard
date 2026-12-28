@@ -199,6 +199,54 @@ export function looksAbbreviated(name: string): boolean {
   return words.length > 0 && words.every((p) => p.replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ]/g, "").length <= 2);
 }
 
+// ── «9.000» IS NINE THOUSAND ───────────────────────────────────────────────
+//
+// THE MODEL COPIES IT AS IT IS, and in JSON 9.000 is 9. Seen 2026-12-27 on a Colombian invoice: coffee
+// at «9.000» was read as 9 pesos and the total of 164.400 as 164,40, although the prompt says that three
+// digits after the dot are thousands. Everything adds up (10 × 9 = 90), so no warning fired, and since
+// that day the cost goes onto the product. Undone here with the characters of the line itself.
+//
+// ONLY PESOS AND BOLÍVARES. In dollars and euros «5.125» can be a real third decimal, and those do
+// not come in thousands per unit.
+const PESO_FLOOR = 50; // the smallest coin: no unit costs less, whatever the line's text shows
+
+/** Runs on the model's own JSON, before `normalizeReading`, so its sums are checked on the right figures. */
+export function undoThousandDots(raw: unknown, country: "VE" | "CO" | null): unknown {
+  if (!raw || typeof raw !== "object") return raw;
+  const r = structuredClone(raw) as Record<string, unknown>;
+  const box = (k: string) => (r[k] && typeof r[k] === "object" ? (r[k] as Record<string, unknown>) : {});
+  const header = box("comprobante"), purchase = box("compra");
+  const pesos = country === "CO" || cleanText(header.moneda)?.toUpperCase() === "COP";
+  if (!pesos && cleanText(header.moneda)?.toUpperCase() !== "VES") return raw;
+  // «1.234.567» does not fit a JSON number, so it comes as text.
+  const whole = (v: unknown) => (typeof v === "string" && /^\d{1,3}(\.\d{3}){2,}$/.test(v.trim()) ? Number(v.trim().replaceAll(".", "")) : toNumber(v));
+  const seen = Array.isArray(r.textos_visibles) ? r.textos_visibles.join(" ") : "";
+  let fixed = 0, sum = 0;
+  for (const l of Array.isArray(r.productos) ? r.productos : []) {
+    if (!l || typeof l !== "object") continue;
+    const text = `${cleanText(l.texto_crudo) ?? ""} ${seen}`;
+    const written = (v: number) => new RegExp(`(?<![\\d.,])${v.toFixed(3).replace(".", "\\.")}(?![\\d.]|,\\d{3})`).test(text);
+    const unit = whole(l.costo_unitario), total = whole(l.costo_total), quantity = toNumber(l.cantidad);
+    const wrong = (v: number | null) => v != null && v > 0 && v < 1000 && (written(v) || (pesos && v < PESO_FLOOR));
+    l.costo_unitario = unit != null && wrong(unit) ? Math.round(unit * 1000) : unit ?? l.costo_unitario;
+    l.costo_total = total != null && wrong(total) ? Math.round(total * 1000) : total ?? l.costo_total;
+    if (l.costo_unitario !== unit || l.costo_total !== total) fixed++;
+    sum += Number(l.costo_total ?? (quantity ?? 0) * Number(l.costo_unitario ?? 0)) || 0;
+  }
+  if (fixed === 0) return r;
+  // The header has no line to look at: its figures are measured against what the lines add up to now.
+  for (const [o, k] of [[header, "total"], [purchase, "subtotal"]] as const) {
+    const v = whole(o[k]);
+    if (v != null && v > 0 && v < 1000 && v * 1000 > sum * 0.5 && v * 1000 < sum * 2) o[k] = Math.round(v * 1000);
+    else if (v != null) o[k] = v;
+  }
+  for (const k of ["monto_iva", "monto_descuento"]) {
+    const v = whole(purchase[k]);
+    if (v != null && v > 0 && v < 1000 && v * 1000 < sum) purchase[k] = Math.round(v * 1000);
+  }
+  return r;
+}
+
 /**
  * Turns whatever the model returned into a `AiReading`, never trusting its types, and
  * flags every line that needs the owner's eye. `ids` makes the line ids deterministic in

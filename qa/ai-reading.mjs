@@ -9,6 +9,7 @@
 
 import {
   normalizeReading,
+  undoThousandDots,
   receiptKeyOf,
   similarProduct,
   currentMatch,
@@ -95,6 +96,27 @@ check("3e. costos sin moneda visible lo dicen", sinMoneda.observaciones.includes
 const negativa = normalizeReading({ tipo: "factura", productos: [{ nombre: "Café Fama de América", cantidad: -2, costo_unitario: 3, confianza: "alta" }] }, ids);
 check("3f. una cantidad negativa no entra como número", negativa.productos[0].cantidad === null && negativa.productos[0].requiere_revision);
 
+// «9.000» copied as it is into JSON (2026-12-27).
+{
+  const co = (productos, comprobante = { moneda: "USD", total: 164.4 }, compra = {}) => normalizeReading(undoThousandDots({ tipo: "factura", comprobante, compra, productos }, "CO"), ids);
+  const cafe = { nombre: "Café", texto_crudo: "CAFÉ MOLIDO 500 G 10 9.000 90.000", cantidad: 10, costo_unitario: 9, costo_total: 90, confianza: "alta" };
+  const azucar = { nombre: "Azúcar blanca", texto_crudo: "AZÚCAR 1 KG 12 3.200 38.400", cantidad: 12, costo_unitario: 3.2, costo_total: 38.4, confianza: "alta" };
+  const panela = { nombre: "Panela", texto_crudo: "PANELA 8 4.500 36.000", cantidad: 8, costo_unitario: 4.5, costo_total: 36, confianza: "alta" };
+  let r = co([cafe, azucar, panela], { moneda: "USD", total: 164.4 }, { subtotal: 138.151, monto_iva: 26.249 });
+  check("3h. en pesos «9.000» son nueve mil, en la línea, el total y el IVA", r.productos[0].costo_unitario === 9000 && r.productos[0].costo_total === 90000 && r.productos[1].costo_unitario === 3200 && r.comprobante.total === 164400 && r.compra.monto_iva === 26249 && r.compra.subtotal === 138151 && r.observaciones.length === 0, JSON.stringify(r));
+  r = co([{ ...cafe, costo_unitario: 9000, costo_total: 90000 }], { moneda: "COP", total: 90000 });
+  check("3i. lo bien leído no se toca", r.productos[0].costo_unitario === 9000 && r.comprobante.total === 90000);
+  r = co([{ ...cafe, costo_unitario: 9, costo_total: 90000 }], { moneda: "COP", total: 90000 });
+  check("3j. a medias: solo se corrige la que estaba mal", r.productos[0].costo_unitario === 9000 && r.productos[0].costo_total === 90000 && r.comprobante.total === 90000 && !r.productos[0].requiere_revision);
+  r = co([{ nombre: "Bolsa plástica", texto_crudo: "BOLSA 100 150 15.000", cantidad: 100, costo_unitario: 150, costo_total: 15, confianza: "alta" }], { moneda: "COP", total: 15 });
+  check("3k. un costo de 150 pesos es de 150 pesos", r.productos[0].costo_unitario === 150 && r.productos[0].costo_total === 15000 && r.comprobante.total === 15000, JSON.stringify(r.productos[0]));
+  r = co([{ ...cafe, costo_total: "1.090.000" }], { moneda: "COP", total: "1.090.000" });
+  check("3l. un millón, que no cabe en un número JSON", r.productos[0].costo_total === 1090000 && r.comprobante.total === 1090000, JSON.stringify(r));
+  const ve = (moneda) => normalizeReading(undoThousandDots({ tipo: "factura", comprobante: { moneda, total: 90 }, productos: [cafe] }, "VE"), ids).productos[0].costo_unitario;
+  check("3m. en Venezuela: en bolívares sí, en dólares no", ve("VES") === 9000 && ve("USD") === 9);
+  const suelto = normalizeReading(undoThousandDots({ tipo: "factura", comprobante: { moneda: "VES", total: 12.5 }, productos: [{ nombre: "Caramelo", texto_crudo: "CARAMELO 1 12,50 12,50", cantidad: 1, costo_unitario: 12.5, costo_total: 12.5, confianza: "alta" }] }, "VE"), ids);
+  check("3n. Bs. 12,50 sigue siendo 12,50", suelto.productos[0].costo_unitario === 12.5 && suelto.comprobante.total === 12.5);
+}
 const decimales = normalizeReading({ tipo: "factura", comprobante: { moneda: "USD" }, productos: [{ nombre: "Salsa de tomate Pampero 397 g", cantidad: 6, costo_unitario: 1.5, costo_total: 10, confianza: "alta" }] }, ids);
 check("3g. el aviso escribe los decimales con coma, como los lee el dueño", decimales.productos[0].observaciones.includes("La cuenta no cuadra: 6 × 1,5 no da 10."), JSON.stringify(decimales.productos[0].observaciones));
 
