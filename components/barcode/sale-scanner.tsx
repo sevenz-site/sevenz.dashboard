@@ -28,11 +28,20 @@ const QuickProductSheet = dynamic(
 //
 // FULL SCREEN SINCE 2026-12-17 (owner: «Todos los botones para abrir el scaner abrirán el scaner
 // en pantalla completa», frame `2703:22643`). Until then the sale's camera was a 200px strip at
-// the top of the cart. It is now the same `CameraOverlay` Home and the orders use, in its
-// continuous mode: it STAYS OPEN after each read, saying what the read did («Aceite vegetal 1 L ·
-// ahora 1»), so a counter of products is scanned without reopening it, and its ✕ leaves the
-// shopkeeper on the cart (owner's answer of 2026-12-17, option a). The strip's flashlight, its
-// «aleja el teléfono» hint and its message for a refused camera are the overlay's own.
+// the top of the cart. It is now the same `CameraOverlay` Home and the orders use, and its ✕
+// leaves the shopkeeper on the cart (owner's answer of 2026-12-17, option a). The strip's
+// flashlight, its «aleja el teléfono» hint and its message for a refused camera are the overlay's
+// own.
+//
+// ONE READ CLOSES IT, since 2026-12-28. Owner: «el escaner queda abierto, usuarios mencionan que
+// es confuso porque no saben si se escaneó o no el producto (…) al escanear el producto el escaner
+// debe cerrarse». From 2026-11-23 to then it stayed open after each read (continuous mode, so a
+// counter of products was scanned without reopening it) with «Aceite vegetal 1 L · ahora 1» over
+// the picture; shopkeepers did not read that line as proof. Now the read closes the camera at
+// once, BEFORE the server answers (so a second frame of the same code cannot add a second unit),
+// and the proof is the cart itself plus the same «· ahora 1» pill the gun shows. What this costs,
+// and the owner chose it: ten products are ten taps on the scan button. An order's «Detalle del
+// pedido» keeps its continuous mode (`order-scanner.tsx`); the request named only the sale.
 //
 // TWO DOORS, ONE PATH. The camera (opened with «Escanear productos») and the gun
 // (through the scanner provider, which hands every code to the sale while it is mounted)
@@ -170,14 +179,17 @@ export function SaleScanner({
       {/* MOUNTED ONLY WHILE OPEN: a camera overlay left mounted is a camera left on. */}
       {cartOpen && camera ? (
         <CameraOverlay
-          onCode={(code) => void leer(code, "camera")}
+          onCode={(code) => {
+            // Closed first (see the header): the answer, good or bad, is read on the cart.
+            setCamera(false);
+            void leer(code, "camera");
+          }}
           onClose={() => {
             setCamera(false);
             // ON THE CART, as the owner chose; with nothing scanned there is no cart to show, and
             // the shopkeeper stays where he opened it.
             if (lineasRef.current.length > 0) onIrAlCarrito();
           }}
-          aviso={ultimo}
         />
       ) : null}
 
@@ -200,7 +212,7 @@ export function SaleScanner({
         </button>
       ) : null}
 
-      {/* THE GUN'S «· AHORA 3». With the camera open the overlay says it over the picture. */}
+      {/* «· AHORA 3», for the gun and, since one read closes the camera, for the camera too. */}
       {ultimo && !camera ? (
         <div
           role="status"
