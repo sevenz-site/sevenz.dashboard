@@ -2172,6 +2172,36 @@ ya cargó clientes o productos, recibe `negocio_estado` el lunes, máximo tres s
 **No cuentan para el tope**: el código de acceso, el aviso de aparato nuevo y el de cambio
 de número o correo. Los pide el propio dueño o protegen su cuenta, y no pueden esperar.
 
+### La excepción: el chat de ventas por WhatsApp
+
+**Regla del dueño, 2026-12-28**: *«Escribe la regla de los dos mensajes en claude a excepción
+del chat»*. El chat de ventas (`MS-58`, `../docs/WHATSAPP-CHAT-VENTAS-PLAN.md`) **no cuenta para
+el tope de dos**, ni sus mensajes ocupan el lunes o el jueves.
+
+**Lo que queda fuera del tope, y nada más:**
+
+1. **Sus tres mensajes diarios**: el saludo de las 8:00 a. m. (`sales_day_start`), el cierre
+   parcial de las 2:00 p. m. (`sales_partial_close`) y el cierre del día de las 5:00 p. m.
+   (`sales_daily_close`), en la hora del negocio.
+2. **Las respuestas del chat a lo que el dueño o su vendedor le escriben.** Las pide quien las
+   recibe.
+
+**Por qué esta excepción no rompe la razón de la regla.** El temor del dueño era que un exceso
+de mensajes hiciera bloquear el número y dañara el canal entero. Estos salen de **un número
+propio, el tercero de Kapso**, decisión del dueño del 2026-12-28 (*«con este sería el 3/3»*):
+si un dueño se harta y lo bloquea, cae la calidad de ese número y no la del que lleva los
+resúmenes de lunes y jueves ni la del que manda los recibos a los clientes. **Por eso la
+excepción vale solo mientras salgan de ese número.** Mandar uno de estos mensajes por el número
+de los dueños los vuelve a meter en el tope.
+
+**Y se activa con consentimiento propio**: los Términos al registrarse, un interruptor en Mi
+negocio que arranca encendido y una modal que pide activarlo (decisiones del dueño del
+2026-12-28). Quien lo apaga no recibe ninguno de los tres; los lunes y jueves siguen igual.
+
+**No es un cupo nuevo para otras plantillas.** Una plantilla que no sea de este chat sigue la
+regla de arriba entera, aunque hable de ventas. Ampliar la excepción a otra se le pregunta al
+dueño antes.
+
 ### Cada cambio en Reportes se evalúa contra las plantillas
 
 **Regla del dueño, 2026-11-06**: el botón de cada plantilla lleva a la sección de Reportes que
