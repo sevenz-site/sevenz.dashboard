@@ -129,7 +129,7 @@ export default async function DashboardPage({
     // as «none», like the trial date above.
     supabase.rpc("my_account_deletion"),
     // The Mostrador, so its row and menu drop what it cannot use (owner, 2026-12-27).
-    readWalkInClientId(supabase, ctx.ownerId),
+    readWalkInClientId(supabase, user!.id),
   ]);
   const trialDays = trialDaysLeft(trialEndsAt as string | null, owner?.country);
   const deletionUntil = deletionDateText(deletionAt, owner?.country);
