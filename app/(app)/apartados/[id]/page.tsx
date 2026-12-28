@@ -70,8 +70,19 @@ export default async function ApartadoDetallePage({
   const [lineas, pagos, cuotas, cambios, cancelaciones, retenciones, ventas, abiertos, escribe, tasa] = await Promise.all([
     supabase
       .from("layaway_lines")
+      // THE ORDER LINE IS READ EVEN IF THE SHOPKEEPER REMOVED IT FROM THE ORDER (`deleted_at` set,
+      // migration 161), on purpose. A layaway line only gets its `catalog_order_item_id` from a
+      // live order line (`selladas` in `registrarVenta` filters them), so a removed one here was
+      // removed AFTER the layaway existed, which today only a stale tab of the order can do:
+      // `quitarLineaDelPedido` does not ask whether that currency is already set aside. The
+      // product is still in the layaway and the customer still ordered it at that price, so the
+      // note «Lo pediste a…» stays true. Filtering would drop it and leave the higher price with
+      // nothing explaining it, and the customer's face (`layaway_as_json`, migration 298, which
+      // reads this table unfiltered) would keep showing the note: the two faces would disagree.
+      // Checked in DEV on 2026-12-27. `deleted_at` is listed so `qa:lineas-borradas` sees this
+      // read is deliberate; nothing below uses it.
       .select(
-        "id, product_id, name, quantity, unit_price, currency, tier, list_price, promo_percent, delivered_at, released_at, sale_id, charged_amount, stock_added, created_at, catalog_order_items(id, quantity, unit_price, promo_percent, currency)",
+        "id, product_id, name, quantity, unit_price, currency, tier, list_price, promo_percent, delivered_at, released_at, sale_id, charged_amount, stock_added, created_at, catalog_order_items(id, quantity, unit_price, promo_percent, currency, deleted_at)",
       )
       .eq("layaway_id", apartado.id)
       .order("created_at")
