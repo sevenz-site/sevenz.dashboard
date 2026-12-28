@@ -116,6 +116,8 @@ try {
   const screens = [
     "/dashboard", "/clients", `/clients/${cli.id}`, "/reportes", "/malas-pagas", "/papelera",
     "/productos", "/productos/ordenes", "/productos/promociones", "/apartados", "/profile",
+    "/profile/datos", "/profile/metodos-de-pago", "/profile/tasa-y-decimales", "/profile/notificaciones",
+    "/profile/codigos-de-barras", "/profile/seguridad",
     "/import", "/ventas/nueva", "/clients/nuevo", "/productos/nuevo", "/productos/personalizar",
     `/abonos/nuevo?cliente=${cli.id}`,
   ];

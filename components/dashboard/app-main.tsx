@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { IMPORT_SHEET_ROUTE, isCatalogBrandingRoute, isProductIntakeRoute, isProductDetailRoute, isPromotionsRoute } from "@/lib/products/routes";
 import { isSupplierInvoiceRoute } from "@/lib/suppliers/routes";
+import { isMiNegocioFormRoute, isMiNegocioMenuScreen } from "@/lib/mi-negocio/routes";
 import { useRevisionEnCurso } from "@/components/import/revision-en-curso";
 
 // Wraps <main> purely so the bottom padding can follow whether MobileNav
@@ -96,7 +97,8 @@ export function AppMain({ children }: { children: React.ReactNode }) {
     !pathname.startsWith("/transacciones") &&
     !enAsistenteDeVenta &&
     !revisando &&
-    pathname !== "/profile";
+    // Since 2026-12-28 Mi negocio is a menu with six screens under it, all without the bar.
+    !isMiNegocioMenuScreen(pathname);
 
   // ── CUÁNTO AIRE DEBAJO DEL ÚLTIMO BOTÓN ────────────────────────────
   //
@@ -181,8 +183,9 @@ export function AppMain({ children }: { children: React.ReactNode }) {
     /^\/transacciones\/venta\/[^/]+\/[^/]+$/.test(pathname) ||
     // "MI NEGOCIO", since 2026-11-02: its "Guardar cambios" moved into
     // `StickyActions` at the owner's request («Fijo abajo, siempre visible»),
-    // and that bar brings its own 40px.
-    pathname === "/profile";
+    // and that bar brings its own 40px. Since 2026-12-28 the button lives on the two screens
+    // of the menu that hold a form, Datos del negocio and Tasa y decimales.
+    isMiNegocioFormRoute(pathname);
   // ═══════════════════════════════════════════════════════════════════════
   // LAS PANTALLAS DE «SALIÓ BIEN» QUE ADEMÁS LLEVAN EL BOTÓN FLOTANTE
   //

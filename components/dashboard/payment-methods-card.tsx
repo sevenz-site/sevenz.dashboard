@@ -36,16 +36,21 @@ const LIMIT = 10;
 // events through portals, so a dialog rendered from inside the form would mark
 // the form dirty with every keystroke and its submit would reach the form's
 // own handler.
+//
+// SINCE 2026-12-28 IT IS THE WHOLE OF ITS SCREEN in the Mi negocio menu (frame MP-03), under a
+// title that already reads «Métodos de pago». So it lost its own border and its own «Métodos de
+// pago» label: a card titled like the screen it sits on is the «tarjetas con títulos dentro» the
+// owner asked to end that day. The «Agregar» button of the filled list stays where it was, at the
+// top right, now alone on its row. The filled state is not drawn in MP-03.
 export function PaymentMethodsCard({ initialMethods }: { initialMethods: PaymentMethod[] }) {
   const [methods, setMethods] = useState(initialMethods);
   const [adding, setAdding] = useState(false);
   const atLimit = methods.length >= LIMIT;
 
   return (
-    <section className="flex flex-col gap-6 rounded-[10px] border p-4">
+    <section className="flex flex-col gap-4">
       {methods.length === 0 ? (
         <>
-          <p className="text-sm">Métodos de pago</p>
           <EmptyState
             title="Aún no tienes métodos de pagos registrados"
             subtitle="Agrega un método de pago para compartirlos con tus clientes"
@@ -63,8 +68,7 @@ export function PaymentMethodsCard({ initialMethods }: { initialMethods: Payment
         </>
       ) : (
         <>
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-sm">Métodos de pago</p>
+          <div className="flex items-center justify-end gap-2">
             {atLimit ? null : (
               <Button
                 type="button"

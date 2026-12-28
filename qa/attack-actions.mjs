@@ -336,6 +336,9 @@ try {
     ["/productos/ordenes", A.cookie], [`/productos/ordenes/${ctx.oA}`, A.cookie], [`/productos/ordenes/${ctx.oA}/registrar`, A.cookie],
     ["/ventas/nueva", A.cookie], [`/ventas/${ctx.sA}`, A.cookie], ["/abonos/nuevo", A.cookie], [`/abonos/nuevo/${ctx.mA}`, A.cookie],
     [`/abonos/nuevo/${ctx.mA}/monto`, A.cookie], [`/abonos/${ctx.mA}`, A.cookie], ["/import", A.cookie], ["/profile", A.cookie], ["/productos/personalizar", A.cookie],
+    // Mi negocio became a menu on 2026-12-28: its actions are imported by the screens it opens.
+    ["/profile/datos", A.cookie], ["/profile/metodos-de-pago", A.cookie], ["/profile/tasa-y-decimales", A.cookie],
+    ["/profile/notificaciones", A.cookie], ["/profile/codigos-de-barras", A.cookie], ["/profile/seguridad", A.cookie],
     ["/reportes", A.cookie], ["/malas-pagas", A.cookie], ["/papelera", A.cookie], ["/notificaciones", A.cookie], [`/transacciones/${ctx.mA}`, A.cookie],
     ["/admin", SA], ["/admin/cuentas", SA], [`/admin/cuentas/${A.id}`, SA],
     [`/s/${ctx.tokB}`, null], [`/s/${ctx.tokB}/perfil`, null], [`/c/${ctx.linkB}`, null], [`/c/${ctx.linkB}/carrito`, null],
@@ -404,6 +407,8 @@ try {
   const S = "app/s/[token]/actions.ts";
   const C = "app/c/[token]/actions.ts";
   const P = (f) => `app/(app)/${f}`;
+  // What B had before the control of `updateUsdEurDecimals` moved A: B must keep it.
+  let decimalesDeB = null;
   const T = [
     // ── FASE 1 ──
     adminAccion("accionDarDemo", { dias: 30, notas: "zz", precio: "", periodicidad: "" }),
@@ -609,6 +614,16 @@ try {
     { clave: P("profile/actions.ts#guardarCodigosDeBarras"), fase: 2, ataques: [["un anónimo la llama", null, () => [false]]], control: [A.cookie, () => [false]],
       exitoAsync: async (r) => funciono(r) && (await svc.from("owners").select("barcodes_enabled").eq("id", A.id).single()).data?.barcodes_enabled === false
         && (await svc.from("owners").select("barcodes_enabled").eq("id", B.id).single()).data?.barcodes_enabled === true },
+    // «Tasa y decimales» (2026-12-28): the one column, only the session's own business. A is
+    // Venezuelan; the control moves A to 3 and B, never named, must keep what it had.
+    { clave: P("profile/actions.ts#updateUsdEurDecimals"), fase: 2, ataques: [["un anónimo la llama", null, () => [3]]],
+      control: [A.cookie, async () => {
+        const { data } = await svc.from("owners").select("usd_eur_decimals").eq("id", B.id).single();
+        decimalesDeB = data?.usd_eur_decimals ?? null;
+        return [3];
+      }],
+      exitoAsync: async (r) => funciono(r) && (await svc.from("owners").select("usd_eur_decimals").eq("id", A.id).single()).data?.usd_eur_decimals === 3
+        && (await svc.from("owners").select("usd_eur_decimals").eq("id", B.id).single()).data?.usd_eur_decimals === decimalesDeB },
     { clave: P("profile/actions.ts#guardarConsejosSevenz"), fase: 2, ataques: [["un anónimo la llama", null, () => [false]]], control: [A.cookie, () => [true]] },
     // Payment methods (migration 179, 2026-11-02). The controls run with A's
     // own cookie, so a missing grant on the new table shows up here as a

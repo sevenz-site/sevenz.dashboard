@@ -117,7 +117,7 @@ export async function subscribePush(
     return { error: "No pudimos activar los avisos. Intenta de nuevo." };
   }
   trackServer("Push Enabled", user.id, { source: source === "play" ? "play" : "web", entry_point: entryPoint }, user.email);
-  revalidatePath("/profile");
+  revalidatePath("/profile", "layout");
   return { error: null };
 }
 
@@ -144,7 +144,7 @@ export async function unsubscribePush(endpoint: string): Promise<{ error: string
   // call, so another owner's endpoint, or a device already off, inflated the «se envía
   // demasiado» numerator of the push plan.
   if (off?.length) trackServer("Push Disabled", user.id, { entry_point: "settings" }, user.email);
-  revalidatePath("/profile");
+  revalidatePath("/profile", "layout");
   return { error: null };
 }
 
@@ -178,6 +178,6 @@ export async function setStockAlerts(endpoint: string, on: boolean): Promise<{ e
   // that choice is too loud and the notices should be grouped; if almost nobody does, it is doing
   // its job. Filed under the owner (the session's user); it counts devices, not businesses.
   trackServer("Push Stock Alerts Changed", user.id, { enabled: on }, user.email);
-  revalidatePath("/profile");
+  revalidatePath("/profile", "layout");
   return { error: null };
 }

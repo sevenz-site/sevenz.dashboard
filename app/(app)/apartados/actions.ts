@@ -902,6 +902,6 @@ export async function cambiarAvisosDeApartado(
   // timing are wrong and get reopened. `source` says whether it was the Mi negocio switch or the
   // box in the payment (1g). Filed under the owner; sent after the write, so it is a count.
   trackAs(a, "Layaway Notices Changed", { enabled: activar, source });
-  revalidatePath("/profile");
+  revalidatePath("/profile", "layout");
   return { error: null };
 }

@@ -90,12 +90,12 @@ try {
   check("Preparación: el archivo de B existe", await existe("logos", victima));
 
   // ── 1. signUpload ─────────────────────────────────────────────────────────
-  const idSign = await idDeLaAccion(BASE, "/profile", "signUpload", cookieA);
-  const idRemove = await idDeLaAccion(BASE, "/profile", "removeUploads", cookieA);
-  check("Se encontraron los ids de signUpload y removeUploads en /profile", Boolean(idSign && idRemove));
+  const idSign = await idDeLaAccion(BASE, "/profile/datos", "signUpload", cookieA);
+  const idRemove = await idDeLaAccion(BASE, "/profile/datos", "removeUploads", cookieA);
+  check("Se encontraron los ids de signUpload y removeUploads en /profile/datos", Boolean(idSign && idRemove));
 
   const propio = `${A.id}/qa-${Date.now()}.png`;
-  const r1 = await llamarAccion(BASE, "/profile", idSign, cookieA, ["logos", propio]);
+  const r1 = await llamarAccion(BASE, "/profile/datos", idSign, cookieA, ["logos", propio]);
   const subida = r1.ok ? await anon().storage.from("logos").uploadToSignedUrl(propio, r1.value.token, PNG, { contentType: "image/png" }) : { error: { message: r1.error } };
   const control = r1.ok && !subida.error && (await existe("logos", propio));
   check("1a. CONTROL: A firma y sube en SU carpeta", control, subida.error?.message ?? "");
@@ -108,12 +108,12 @@ try {
     ["1f. A pide la carpeta sin archivo: rechazado", ["logos", `${A.id}/`]],
   ];
   for (const [n, args] of ataques) {
-    const r = await llamarAccion(BASE, "/profile", idSign, cookieA, args);
+    const r = await llamarAccion(BASE, "/profile/datos", idSign, cookieA, args);
     check(control ? n : n.replace(/rechazado$/, "SIN PROBAR (el control falló)"), veredicto(r), r.ok ? "¡firmó!" : r.error);
   }
   check("1g. El archivo de B sigue intacto tras los intentos de firma", await existe("logos", victima));
   // Without a session the proxy sends the POST to /login before any action runs.
-  const sinSesion = await fetch(`${BASE}/profile`, {
+  const sinSesion = await fetch(`${BASE}/profile/datos`, {
     method: "POST",
     redirect: "manual",
     headers: { "Next-Action": idSign, "Content-Type": "text/plain;charset=UTF-8" },
@@ -123,11 +123,11 @@ try {
   check("1h. Sin sesión no se firma nada", !cuerpo.includes('"token"'), `HTTP ${sinSesion.status}`);
 
   // ── 2. removeUploads ──────────────────────────────────────────────────────
-  await llamarSinResultado("/profile", idRemove, cookieA, ["logos", [victima]]);
+  await llamarSinResultado("/profile/datos", idRemove, cookieA, ["logos", [victima]]);
   check("2a. A borra el archivo de B por su ruta: sigue ahí", await existe("logos", victima));
-  await llamarSinResultado("/profile", idRemove, cookieA, ["logos", [`${A.id}/../${victima}`]]);
+  await llamarSinResultado("/profile/datos", idRemove, cookieA, ["logos", [`${A.id}/../${victima}`]]);
   check("2b. A borra el archivo de B subiendo con «..»: sigue ahí", await existe("logos", victima));
-  await llamarSinResultado("/profile", idRemove, cookieA, ["logos", [propio]]);
+  await llamarSinResultado("/profile/datos", idRemove, cookieA, ["logos", [propio]]);
   check("2c. CONTROL: A borra SU archivo: desaparece", control && !(await existe("logos", propio)));
 
   // ── 3. beginRecoverySession ───────────────────────────────────────────────

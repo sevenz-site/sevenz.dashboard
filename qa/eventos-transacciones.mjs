@@ -328,8 +328,8 @@ try {
   check("23h. restaurar: lleva su puerta en source", er?.source === "notification" && er?.sent_from === "server", JSON.stringify(er));
 
   // ── Mi negocio y el registro ─────────────────────────────────────────
-  const aMetodo = await id("/profile", "addPaymentMethod");
-  const m1 = await llamarAccion(BASE, "/profile", aMetodo, cookie, ["QA pago movil 0414"], '{"error":');
+  const aMetodo = await id("/profile/metodos-de-pago", "addPaymentMethod");
+  const m1 = await llamarAccion(BASE, "/profile/metodos-de-pago", aMetodo, cookie, ["QA pago movil 0414"], '{"error":');
   const em = await esperar("Payment Method Changed", (p) => p.action === "add");
   check("23i. método de pago: Payment Method Changed, sin su texto", m1.error === null && em && !JSON.stringify(em).includes("0414"), JSON.stringify(m1).slice(0, 120));
   // The table is `owner_payment_methods` (migration 179). This line named `payment_methods`,

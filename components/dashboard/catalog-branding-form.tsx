@@ -1,5 +1,6 @@
 "use client";
 
+import { ACCOUNT_SECURITY_ROUTE, BUSINESS_DATA_ROUTE } from "@/lib/mi-negocio/routes";
 import { useRef, useState, useTransition } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -343,7 +344,8 @@ export function CatalogBrandingForm(props: Props) {
             </p>
           ) : (
             <p className="text-xs leading-[17px] text-muted-foreground">
-              <Link href="/profile" className="underline underline-offset-2">
+              {/* The number lives in «Seguridad de la cuenta» since 2026-12-28. */}
+              <Link href={ACCOUNT_SECURITY_ROUTE} className="underline underline-offset-2">
                 Agrega tu número de WhatsApp en Mi negocio
               </Link>{" "}
               para mostrar el botón.
@@ -409,7 +411,7 @@ export function CatalogBrandingForm(props: Props) {
                 initials(props.businessName)
               )}
             </span>
-            <Link href="/profile" className="text-[13px] leading-[19px] text-muted-foreground hover:underline">
+            <Link href={BUSINESS_DATA_ROUTE} className="text-[13px] leading-[19px] text-muted-foreground hover:underline">
               Se cambia en Mi negocio
             </Link>
           </div>

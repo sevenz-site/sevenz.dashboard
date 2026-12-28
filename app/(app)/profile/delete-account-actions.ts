@@ -74,7 +74,7 @@ export async function confirmAccountDeletion(_prev: DeletionState, formData: For
     return { error: "No pudimos registrar tu pedido. Inténtalo de nuevo.", notice: null, step: "sent" };
   }
 
-  revalidatePath("/profile");
+  revalidatePath("/profile", "layout");
   revalidatePath("/dashboard");
   return { error: null, notice: `Listo. Tu cuenta se eliminará el ${recorded.date}.`, step: "done" };
 }
@@ -91,7 +91,7 @@ export async function cancelAccountDeletion(): Promise<DeletionState> {
     await logSecurityAudit(user.id, "account_deletion_cancelled", "owner", {});
     trackServer("Account Deletion Cancelled", user.id, {}, user.email);
   }
-  revalidatePath("/profile");
+  revalidatePath("/profile", "layout");
   revalidatePath("/dashboard");
   return { error: null, notice: "Listo, tu cuenta ya no se eliminará.", step: "done" };
 }

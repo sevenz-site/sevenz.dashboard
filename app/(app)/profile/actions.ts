@@ -196,7 +196,7 @@ export async function updateBusinessSettings(
     if (removeError) console.error("updateBusinessSettings: remove old logo", removeError);
   }
 
-  revalidatePath("/profile");
+  revalidatePath("/profile", "layout");
   revalidatePath("/dashboard");
   // Every screen writes its amounts with this, so none may keep a copy made with the old number.
   const decimalsChanged = usdEurDecimals != null && asUsdEurDecimals(before?.usd_eur_decimals) !== usdEurDecimals;
@@ -242,6 +242,54 @@ export async function updateBusinessSettings(
     },
     user.email,
   );
+  return { error: null, success: true };
+}
+
+// «TASA Y DECIMALES», since 2026-12-28 its own screen of the Mi negocio menu with its own «Guardar
+// cambios». Until then the two or three decimals travelled in `updateBusinessSettings` with the
+// business's name and address; on a screen of their own they would have had to resend fields
+// that screen does not show, and a stale copy of the name could overwrite a newer one. So this
+// writes the one column, and the form of «Datos del negocio» no longer sends it.
+//
+// Venezuela only, like the screen: a Colombian business works in pesos (owner's request of
+// 2026-12-18 for the option, «cada negocio puede seleccionar si trabajar con 2 ó 3 decimales
+// para dólares y euros»). The owner is read from the session and the update names his id; RLS
+// is the second line.
+//
+// ANALYTICS: the change no longer passes through «Business Profile Saved», whose
+// `usd_eur_decimals` property answered «how many businesses want three decimals?». That
+// property still reports the current value on every save of «Datos del negocio»; a change made
+// here alone is not counted, which the owner was told on 2026-12-28.
+export async function updateUsdEurDecimals(value: number): Promise<ProfileState> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: "Sesión expirada, vuelve a entrar.", success: false };
+  if (value !== 2 && value !== 3) return { error: "Elige 2 o 3 decimales.", success: false };
+  const decimals = asUsdEurDecimals(value);
+
+  const { data: before } = await supabase
+    .from("owners")
+    .select("country, usd_eur_decimals")
+    .eq("id", user.id)
+    .single();
+  if (!before) return { error: mensajeDeGuardado(null), success: false };
+  if (before.country !== "VE") return { error: "Los decimales en dólares y euros son solo para Venezuela.", success: false };
+
+  const { error } = await supabase.from("owners").update({ usd_eur_decimals: decimals }).eq("id", user.id);
+  if (error) return { error: mensajeDeGuardado(error), success: false };
+
+  if (asUsdEurDecimals(before.usd_eur_decimals) !== decimals) {
+    // Every screen writes its amounts with this, so none may keep a copy made with the old number.
+    revalidatePath("/", "layout");
+    // Same history line as when it saved with the business's data: WHICH field, never its value.
+    await logSecurityAudit(user.id, "business_profile_changed", "owner", { fields: ["decimales en dólares y euros"] }).catch((e) =>
+      console.error("updateUsdEurDecimals: audit", e),
+    );
+  } else {
+    revalidatePath("/profile", "layout");
+  }
   return { error: null, success: true };
 }
 
@@ -302,7 +350,7 @@ export async function addPaymentMethod(body: string): Promise<PaymentMethodResul
     return { error: mensajeDeError("guardar el método de pago", error, "payment_method") };
   }
 
-  revalidatePath("/profile");
+  revalidatePath("/profile", "layout");
   // DO BUSINESSES WRITE DOWN HOW THEY GET PAID? The client sees it when paying. The
   // text itself never travels. Filed under the owner.
   trackServer("Payment Method Changed", user.id, { action: "add" }, user.email);
@@ -332,7 +380,7 @@ export async function updatePaymentMethod(id: string, body: string): Promise<Pay
   if (error) return { error: mensajeDeError("guardar el método de pago", error, "payment_method") };
   if (!data) return { error: "Este método de pago ya no existe. Recarga la pantalla." };
 
-  revalidatePath("/profile");
+  revalidatePath("/profile", "layout");
   trackServer("Payment Method Changed", user.id, { action: "update" }, user.email);
   await logSecurityAudit(user.id, "payment_method_changed", "owner", { note: "editado" }).catch((e) =>
     console.error("payment method: audit", e),
@@ -356,7 +404,7 @@ export async function deletePaymentMethod(id: string): Promise<{ error: string |
   if (error) return { error: mensajeDeError("borrar el método de pago", error, "payment_method") };
   if (!data?.length) return { error: "Este método de pago ya no existe. Recarga la pantalla." };
 
-  revalidatePath("/profile");
+  revalidatePath("/profile", "layout");
   trackServer("Payment Method Changed", user.id, { action: "delete" }, user.email);
   await logSecurityAudit(user.id, "payment_method_changed", "owner", { note: "eliminado" }).catch((e) =>
     console.error("payment method: audit", e),
@@ -504,7 +552,7 @@ export async function guardarAvisosWhatsapp(
 
   // HOW MANY OWNERS ACCEPT THE WHATSAPP NOTICES. Filed under the owner.
   trackServer("Owner Notices Changed", user.id, { enabled: activar }, user.email);
-  revalidatePath("/profile");
+  revalidatePath("/profile", "layout");
   return { error: null };
 }
 
@@ -547,7 +595,7 @@ export async function guardarConsejosSevenz(activar: boolean): Promise<{ error: 
   // moves. Filed under the owner. The email's unsubscribe link sends the same event with
   // `source: "email_link"` (lib/inactivity-nudge/unsubscribe.ts).
   trackServer("Product Tips Changed", user.id, { enabled: activar, source: "settings" }, user.email);
-  revalidatePath("/profile");
+  revalidatePath("/profile", "layout");
   return { error: null };
 }
 

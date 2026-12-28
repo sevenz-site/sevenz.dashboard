@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { ChevronDown, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -13,7 +13,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { guardarAvisosWhatsapp, guardarConsejosSevenz } from "@/app/(app)/profile/actions";
@@ -27,12 +26,12 @@ import { layawayNoticesEffectiveOn, type LayawayNoticesSetting } from "@/lib/lay
 import { layawayWords } from "@/lib/layaways/naming";
 import { PushSettingsSection } from "@/components/dashboard/push-settings";
 
-// "Notificaciones", plegado por defecto.
-//
-// Va plegado y al final de Mi negocio a propósito: es un ajuste que se toca
-// una vez y no se vuelve a mirar, y arriba compite con los datos que el dueño
-// sí viene a cambiar. La cabecera dice el estado —activados / desactivados—
-// para que plegarlo no esconda la única información que importa de un vistazo.
+// Mi negocio › «Notificaciones», its own screen since 2026-12-28 (owner's choice, «Menú que
+// abre pantallas»; Figma section «Mi negocio · propuesta: un menú que abre pantallas
+// (2026-12-28)», frame MP-05). It was a folded accordion at the end of Mi negocio until then,
+// whose header carried the on/off state; that line now lives on the menu row
+// (`notificationsSummary` in lib/mi-negocio/summaries.ts), so opening the screen is a choice
+// and the state is still readable at a glance.
 //
 // EL INTERRUPTOR GUARDA SOLO, no espera al botón "Guardar cambios" del
 // formulario de arriba. Son dos cosas distintas: aquel guarda datos del
@@ -40,10 +39,9 @@ import { PushSettingsSection } from "@/components/dashboard/push-settings";
 // cada vez que el dueño corrigiera su dirección se reescribiría la fecha en
 // que aceptó recibir mensajes, y esa fecha es evidencia ante Meta.
 
-export function NotificacionesAccordion({ owner }: { owner: Owner }) {
+export function NotificationSettings({ owner }: { owner: Owner }) {
   const activoInicial = aceptaAvisosWhatsapp(owner);
   const [activo, setActivo] = useState(activoInicial);
-  const [abierto, setAbierto] = useState(false);
   const [confirmandoBaja, setConfirmandoBaja] = useState(false);
   const [guardando, startTransition] = useTransition();
   const guardia = useGuardiaDeCuentaPausada();
@@ -70,9 +68,6 @@ export function NotificacionesAccordion({ owner }: { owner: Owner }) {
     };
   }, []);
   const apartadoEncendido = apartado ? layawayNoticesEffectiveOn(apartado) : false;
-  // MS-5: whether push is on in THIS device, reported by the section once it has read the
-  // browser. Only feeds the header line (frame 3).
-  const [telefono, setTelefono] = useState(false);
 
   function cambiarApartado(siguiente: boolean) {
     if (!apartado) return;
@@ -179,143 +174,103 @@ export function NotificacionesAccordion({ owner }: { owner: Owner }) {
 
   return (
     <section className="flex flex-col gap-4">
-      <Collapsible open={abierto} onOpenChange={setAbierto}>
-        {/* Padding, radius and weight from frame `1927:24445` (2026-11-02),
-            so it reads as a sibling of the "Métodos de pago" and
-            "Contraseña" cards around it: 74px tall, like them. */}
-        <CollapsibleTrigger className="flex w-full items-start justify-between gap-2 rounded-[10px] border p-4 text-left transition-colors hover:bg-muted">
-          <div className="flex flex-col gap-1">
-            <span className="text-sm">Notificaciones</span>
-            <span className="text-xs text-muted-foreground">
-              {/* Frame 28b: «Avisos por WhatsApp y de apartado activados» when both are on. */}
-              {/* Frame 3 of 2636:42150 (MS-5): «Avisos en este teléfono, por WhatsApp y de
-                  apartado activados» when the three are on. */}
-              {telefono
-                ? activo && apartadoEncendido
-                  ? `Avisos en este teléfono, por WhatsApp y de ${palabras.lower} activados`
-                  : activo
-                    ? "Avisos en este teléfono y por WhatsApp activados"
-                    : apartadoEncendido
-                      ? `Avisos en este teléfono y de ${palabras.lower} activados`
-                      : "Avisos en este teléfono activados"
-                : activo && apartadoEncendido
-                  ? `Avisos por WhatsApp y de ${palabras.lower} activados`
-                  : activo
-                    ? "Avisos por WhatsApp activados"
-                    : apartadoEncendido
-                      ? `Avisos de ${palabras.lower} activados`
-                      : "Avisos por WhatsApp desactivados"}
-            </span>
+      <div className="flex flex-col gap-3 rounded-[10px] border p-4">
+        {/* MS-5, frame 3: push to this device, above the WhatsApp notices. */}
+        <PushSettingsSection />
+        <div className="flex items-start justify-between gap-4">
+          <Label htmlFor="avisos-whatsapp" className="text-sm font-normal">
+            Avisos por WhatsApp
+          </Label>
+          <div className="flex shrink-0 items-center gap-2">
+            {guardando ? <Loader2 className="size-3.5 animate-spin text-muted-foreground" /> : null}
+            <Switch
+              id="avisos-whatsapp"
+              checked={activo}
+              onCheckedChange={cambiar}
+              disabled={guardando}
+            />
           </div>
-          <ChevronDown
-            className={`size-4 shrink-0 text-muted-foreground transition-transform ${abierto ? "rotate-180" : ""}`}
-          />
-        </CollapsibleTrigger>
+        </div>
 
-        {/* forceMount (MS-5): the push section reads this device on mount and reports it to the
-            header line, which must be right while folded too. With forceMount Radix does NOT hide
-            the closed content (seen on screen 2026-12-12: folded, and the switches showing), so
-            the class does. */}
-        <CollapsibleContent forceMount className="data-[state=closed]:hidden">
-          <div className="flex flex-col gap-3 rounded-lg border border-t-0 px-4 pt-4 pb-4">
-            {/* MS-5, frame 3: push to this device, above the WhatsApp notices. */}
-            <PushSettingsSection onStateChange={setTelefono} />
+        {/* El mismo string que se guarda en la ficha al aceptar. No es una
+            paráfrasis del consentimiento: es el consentimiento. */}
+        <p className="text-xs leading-relaxed text-muted-foreground">{TEXTO_AVISOS_WHATSAPP_V2}</p>
+
+        {/* The Monday and Thursday WhatsApp gives way to the push for an owner with any device
+            on (migration 291, owner, 2026-12-22), so the line above alone would send him to look
+            for a message that never comes. Asked of the owner on 2026-12-27: «Corrígelo». A line
+            of its own, NOT inside the constant: that text is stored as the consent he gave. */}
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          Si tienes encendidos los avisos en tu teléfono, el resumen te llega ahí y no por WhatsApp.
+        </p>
+
+        <p className="text-xs text-muted-foreground">
+          {owner.whatsapp?.trim()
+            ? `Los recibirás en el ${owner.whatsapp}.`
+            : "Agrega tu WhatsApp en «Seguridad de la cuenta» antes de activarlos."}
+        </p>
+
+        {/* «CONSEJOS DE SEVENZ», the inactivity nudges (MS-53). Owner's decision of
+            2026-11-17, «Switch nuevo»: apart from the notices above, so turning tips off
+            keeps the Monday summary. It covers WhatsApp and email at once. */}
+        <div className="flex items-start justify-between gap-4 border-t pt-3">
+          <Label htmlFor="consejos-sevenz" className="text-sm font-normal">
+            Consejos de Sevenz
+          </Label>
+          <div className="flex shrink-0 items-center gap-2">
+            {guardandoConsejos ? <Loader2 className="size-3.5 animate-spin text-muted-foreground" /> : null}
+            <Switch
+              id="consejos-sevenz"
+              checked={consejos}
+              onCheckedChange={cambiarConsejos}
+              disabled={guardandoConsejos}
+            />
+          </div>
+        </div>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          Si llevas días sin registrar ventas durante tu prueba, cada 3 semanas te enviamos por
+          WhatsApp y por correo ideas para sacarle provecho a Sevenz.
+        </p>
+
+        {/* Drawn when paused too: switching OFF stays open (owner, 2026-12-03). */}
+        {apartado ? (
+          <div className="flex flex-col gap-2 border-t pt-3">
             <div className="flex items-start justify-between gap-4">
-              <Label htmlFor="avisos-whatsapp" className="text-sm font-normal">
-                Avisos por WhatsApp
+              <Label htmlFor="avisos-apartado" className="text-sm font-normal">
+                Notificaciones de {palabras.lower}
               </Label>
               <div className="flex shrink-0 items-center gap-2">
-                {guardando ? <Loader2 className="size-3.5 animate-spin text-muted-foreground" /> : null}
+                {guardandoApartado ? <Loader2 className="size-3.5 animate-spin text-muted-foreground" /> : null}
                 <Switch
-                  id="avisos-whatsapp"
-                  checked={activo}
-                  onCheckedChange={cambiar}
-                  disabled={guardando}
-                />
-              </div>
-            </div>
-
-            {/* El mismo string que se guarda en la ficha al aceptar. No es una
-                paráfrasis del consentimiento: es el consentimiento. */}
-            <p className="text-xs leading-relaxed text-muted-foreground">{TEXTO_AVISOS_WHATSAPP_V2}</p>
-
-            {/* The Monday and Thursday WhatsApp gives way to the push for an owner with any device
-                on (migration 291, owner, 2026-12-22), so the line above alone would send him to look
-                for a message that never comes. Asked of the owner on 2026-12-27: «Corrígelo». A line
-                of its own, NOT inside the constant: that text is stored as the consent he gave. */}
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              Si tienes encendidos los avisos en tu teléfono, el resumen te llega ahí y no por WhatsApp.
-            </p>
-
-            <p className="text-xs text-muted-foreground">
-              {owner.whatsapp?.trim()
-                ? `Los recibirás en el ${owner.whatsapp}.`
-                : "Escribe tu WhatsApp arriba y guarda antes de activarlos."}
-            </p>
-
-            {/* «CONSEJOS DE SEVENZ», the inactivity nudges (MS-53). Owner's decision of
-                2026-11-17, «Switch nuevo»: apart from the notices above, so turning tips off
-                keeps the Monday summary. It covers WhatsApp and email at once. */}
-            <div className="flex items-start justify-between gap-4 border-t pt-3">
-              <Label htmlFor="consejos-sevenz" className="text-sm font-normal">
-                Consejos de Sevenz
-              </Label>
-              <div className="flex shrink-0 items-center gap-2">
-                {guardandoConsejos ? <Loader2 className="size-3.5 animate-spin text-muted-foreground" /> : null}
-                <Switch
-                  id="consejos-sevenz"
-                  checked={consejos}
-                  onCheckedChange={cambiarConsejos}
-                  disabled={guardandoConsejos}
+                  id="avisos-apartado"
+                  checked={apartadoEncendido}
+                  onCheckedChange={cambiarApartado}
+                  disabled={guardandoApartado}
                 />
               </div>
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Si llevas días sin registrar ventas durante tu prueba, cada 3 semanas te enviamos por
-              WhatsApp y por correo ideas para sacarle provecho a Sevenz.
+              Les llegan a tus clientes, por WhatsApp, solo a los que aceptaron recibir avisos:
             </p>
-
-            {/* Drawn when paused too: switching OFF stays open (owner, 2026-12-03). */}
-            {apartado ? (
-              <div className="flex flex-col gap-2 border-t pt-3">
-                <div className="flex items-start justify-between gap-4">
-                  <Label htmlFor="avisos-apartado" className="text-sm font-normal">
-                    Notificaciones de {palabras.lower}
-                  </Label>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {guardandoApartado ? <Loader2 className="size-3.5 animate-spin text-muted-foreground" /> : null}
-                    <Switch
-                      id="avisos-apartado"
-                      checked={apartadoEncendido}
-                      onCheckedChange={cambiarApartado}
-                      disabled={guardandoApartado}
-                    />
-                  </div>
-                </div>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  Les llegan a tus clientes, por WhatsApp, solo a los que aceptaron recibir avisos:
-                </p>
-                <ul className="flex flex-col gap-1 text-xs leading-relaxed text-muted-foreground">
-                  <li>• Al {palabras.verb.toLowerCase()}: el resumen del {palabras.lower}, con lo que pasa si cancela.</li>
-                  <li>• Antes de cada cuota: cuánto toca pagar y cuánto falta para retirar.</li>
-                  <li>• Al completar el pago: que ya puede pasar a retirar sus productos.</li>
-                </ul>
-                {notaApartado ? (
-                  <p
-                    className={`rounded-md px-2.5 py-2 text-xs ${
-                      notaApartado.verde
-                        ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400"
-                        : "bg-muted text-foreground/85"
-                    }`}
-                  >
-                    {notaApartado.texto}
-                  </p>
-                ) : null}
-              </div>
+            <ul className="flex flex-col gap-1 text-xs leading-relaxed text-muted-foreground">
+              <li>• Al {palabras.verb.toLowerCase()}: el resumen del {palabras.lower}, con lo que pasa si cancela.</li>
+              <li>• Antes de cada cuota: cuánto toca pagar y cuánto falta para retirar.</li>
+              <li>• Al completar el pago: que ya puede pasar a retirar sus productos.</li>
+            </ul>
+            {notaApartado ? (
+              <p
+                className={`rounded-md px-2.5 py-2 text-xs ${
+                  notaApartado.verde
+                    ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400"
+                    : "bg-muted text-foreground/85"
+                }`}
+              >
+                {notaApartado.texto}
+              </p>
             ) : null}
           </div>
-        </CollapsibleContent>
-      </Collapsible>
+        ) : null}
+      </div>
 
       {/* NO ES UN DIÁLOGO DE RETENCIÓN. Dice qué deja de llegar y en qué día,
           y punto: sin "¿estás seguro?", sin insistir, y con los dos botones

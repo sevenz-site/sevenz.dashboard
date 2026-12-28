@@ -81,7 +81,9 @@ try {
     const email = `zz-decimales-${country.toLowerCase()}${owners.length}-${tag}@example.com`;
     const u = must(await admin.auth.admin.createUser({ email, email_confirm: true, user_metadata: { business_name: `ZZ QA decimales ${country}`, first_name: "Rosa", last_name: "QA", country, whatsapp: "584140000001" } }), "createUser").user;
     owners.push(u.id);
-    must(await admin.from("owners").update({ country }).eq("id", u.id), "owners");
+    // `onboarding_completed_at` (2026-12-28): without it a new owner gets the welcome carousel
+    // instead of every screen, so no action id was found and the run stopped at the fixture.
+    must(await admin.from("owners").update({ country, onboarding_completed_at: new Date().toISOString() }).eq("id", u.id), "owners");
     const link = must(await admin.auth.admin.generateLink({ type: "magiclink", email }), "generateLink");
     const { session } = must(await anon.auth.verifyOtp({ type: "magiclink", token_hash: link.properties.hashed_token }), "verifyOtp");
     const value = "base64-" + Buffer.from(JSON.stringify(session), "utf8").toString("base64url");
@@ -231,9 +233,14 @@ try {
 
   // ── 7. Colombia ──────────────────────────────────────────────────────
   const C = await newOwner("CO");
-  const perfilCo = await texto("/profile", C.cookie);
-  const perfilVe = await texto("/profile", A.cookie);
+  // Since 2026-12-28 the option is on «Tasa y decimales», a screen of the Mi negocio menu. A
+  // Colombian business has no row for it, and its address sends it back to the menu.
+  const menuCo = await texto("/profile", C.cookie);
+  const menuVe = await texto("/profile", A.cookie);
+  const perfilCo = await texto("/profile/tasa-y-decimales", C.cookie);
+  const perfilVe = await texto("/profile/tasa-y-decimales", A.cookie);
   check("7a. el negocio colombiano no ve la opción; el venezolano sí", !perfilCo.includes("Decimales en dólares y euros") && perfilVe.includes("Decimales en dólares y euros"), `CO ${perfilCo.length} · VE ${perfilVe.length} caracteres`);
+  check("7b. el menú de Mi negocio tiene «Tasa y decimales» solo en Venezuela", !menuCo.includes("Tasa y decimales") && menuVe.includes("Tasa y decimales"));
 } catch (e) {
   check("ERROR: la corrida se detuvo", false, e instanceof Error ? e.message : String(e));
 } finally {

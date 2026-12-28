@@ -1,5 +1,6 @@
 "use client";
 
+import { NOTIFICATION_SETTINGS_ROUTE } from "@/lib/mi-negocio/routes";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -48,7 +49,9 @@ export function AvisoResumenWhatsappDialog() {
         </DialogHeader>
         <DialogFooter>
           <Button asChild variant="outline" className="w-full sm:w-auto">
-            <Link href="/profile" onClick={() => setAbierto(false)}>
+            {/* Straight to the switch since 2026-12-28, when Mi negocio became a menu: the
+                notices are one of its screens. */}
+            <Link href={NOTIFICATION_SETTINGS_ROUTE} onClick={() => setAbierto(false)}>
               Ir a Mi negocio
             </Link>
           </Button>

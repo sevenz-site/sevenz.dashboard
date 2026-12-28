@@ -82,6 +82,10 @@ async function newOwner(tag) {
   });
   if (error) throw error;
   remember(data.user.id);
+  // Since the welcome carousel (2026-12-22) a new owner sees it instead of every screen, so
+  // the owner's screen checks of this suite read the carousel. Found on 2026-12-28.
+  const { error: e2 } = await svc.from("owners").update({ onboarding_completed_at: new Date().toISOString() }).eq("id", data.user.id);
+  if (e2) throw e2;
   return { id: data.user.id, email };
 }
 // Like the admin's plan change (058/062): the subscription takes the plan's
@@ -194,8 +198,9 @@ try {
   const aS = await session(a.email);
   const ac = cookieOf(aS);
   const prof = await get("/profile", ac);
-  check("Dueña: Mi negocio trae el bloque «Equipo y permisos» con «2 de 2 personas»",
-    prof.status === 200 && prof.text.includes("Equipo y permisos") && prof.text.includes("2 de 2 personas") && prof.text.includes("Ver equipo"));
+  // Since 2026-12-28 Mi negocio is a menu: the team is one row, with its count, opening the list.
+  check("Dueña: Mi negocio trae la fila «Equipo y permisos» con «2 de 2 personas»",
+    prof.status === 200 && prof.text.includes("Equipo y permisos") && prof.text.includes("2 de 2 personas") && prof.text.includes('href="/profile/equipo"'));
   const list = await get("/profile/equipo", ac);
   const listParts = ["Plan Pro: hasta 2 personas además de ti.", "Activo", "Invitación enviada",
     "Tu equipo está completo: 2 de 2 personas en tu plan Pro."];

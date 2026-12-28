@@ -275,11 +275,12 @@ export async function edges(c) {
   out.push(["cancelada la venta de un cliente recién creado, sale a Inicio y no al cliente", (await c.where()) === "/dashboard", await c.where()]);
 
   // The warning of «Mi negocio» about unsaved changes uses the history too, and still stops «<».
-  await c.visit("/profile");
+  // On «Datos del negocio» since 2026-12-28, when Mi negocio became a menu.
+  await c.visit("/profile/datos");
   await c.type("#business_name", "ZZ otro nombre");
   await c.sleep(500);
   await back();
-  out.push(["«Mi negocio» con cambios sin guardar sigue avisando antes de salir", (await c.where()) === "/profile" && (await c.evaluate("!!document.querySelector('[role=alertdialog],[role=dialog]')")), await c.where()]);
+  out.push(["«Mi negocio» con cambios sin guardar sigue avisando antes de salir", (await c.where()) === "/profile/datos" && (await c.evaluate("!!document.querySelector('[role=alertdialog],[role=dialog]')")), await c.where()]);
 
   // The flow opened from scratch, as from a link: the history before it belongs to another page.
   await c.open("/dashboard");

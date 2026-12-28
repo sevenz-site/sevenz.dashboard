@@ -3095,6 +3095,37 @@ es; `grep leerUnaVezAlEntrar` las enumera todas.
 - ✅ Algo escrito en **otra** página, antes de que el componente existiera.
 - ❌ **Nunca** una cifra dibujada que otra parte de la misma pantalla toca.
 
+## MI NEGOCIO ES UN MENÚ: TODA OPCIÓN NUEVA ES UNA FILA QUE ABRE SU PANTALLA
+
+**Decisión del dueño el 2026-12-28.** Pidió arreglar Mi negocio porque *«hay tarjetas con
+títulos dentro, otras con títulos fuera, otros que son inputs sueltos, etc. debe ser todo
+consistente para que deje de ser confuso el buscar opciones dentro de esa sección»*, y eligió
+**«Menú que abre pantallas»**. Figma: archivo Sevenz.site, página Foundations, sección «Mi
+negocio · propuesta: un menú que abre pantallas (2026-12-28)».
+
+**La regla**: `/profile` solo tiene filas (`components/dashboard/mi-negocio-menu.tsx`): icono,
+nombre, una línea con su estado y la flecha, agrupadas bajo «Tu negocio», «Ajustes» y «Tu
+cuenta». **Un ajuste nuevo —un interruptor, un campo, una tarjeta— no se pega en el menú.** Va
+como una fila más, que abre su propia pantalla bajo `/profile/…`, con la flecha de volver al
+menú y el título de la fila como título de la pantalla.
+
+- **Dentro, sin título repetido.** El bloque no lleva otro rótulo con el nombre de la pantalla:
+  así nació la «tarjeta con título dentro» que el dueño pidió quitar (`PaymentMethodsCard` y
+  `CodigosDeBarrasCard` lo perdieron ese día).
+- **La línea de la fila dice el estado**, calculado en el servidor
+  (`lib/mi-negocio/summaries.ts`): «Activado», «2 de 2 personas · Plan Pro». Si algo pide
+  atención, como una eliminación de cuenta pedida, la línea va en rojo.
+- **Una pantalla con formulario** lleva su propio «Guardar cambios» en `StickyActions` y la
+  flecha con guardia (`CarteraBackButton` con `href`). Las demás guardan al instante, como antes.
+- **Su ruta entra en `lib/mi-negocio/routes.ts`**, que es de donde leen `app-main.tsx` (sin barra
+  de abajo y sin el relleno doble del pie) y las puertas desde otras pantallas.
+- **Lo que llega de otro sitio va a su pantalla, no al menú**: el aviso del resumen semanal
+  abre Notificaciones, y los enlaces de Personalizar catálogo abren Datos del negocio o Seguridad.
+
+**El primer candidato ya está anunciado**: el interruptor del chat de ventas por WhatsApp
+(`MS-58`) va «en Mi negocio». Según esta regla es una fila, probablemente dentro de
+Notificaciones o con su propia pantalla, y se le pregunta al dueño cuál.
+
 ## Contrast floor
 
 Text must clear **4.5:1** against the surface it actually sits on, and UI

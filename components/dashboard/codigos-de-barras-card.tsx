@@ -26,8 +26,7 @@ export function CodigosDeBarrasCard({ initial }: { initial: boolean }) {
   const router = useRouter();
   const [enabled, setEnabled] = useState(initial);
   const [saving, startSaving] = useTransition();
-  // Mi negocio renders its form twice (the phone and the desktop layout, one hidden), so the
-  // copy that did not move follows the saved value when the page refreshes.
+  // Follows the saved value when the page refreshes after another device changed it.
   const [savedInitial, setSavedInitial] = useState(initial);
   if (initial !== savedInitial) {
     setSavedInitial(initial);
@@ -49,9 +48,9 @@ export function CodigosDeBarrasCard({ initial }: { initial: boolean }) {
   }
 
   return (
-    <section className="flex flex-col gap-4">
-      <h2 className="text-base font-semibold">Códigos de barras</h2>
-      <div className="flex flex-col gap-3 rounded-[10px] border p-4">
+    // No heading of its own since 2026-12-28: the card is the whole of its screen in the Mi
+    // negocio menu, whose title already reads «Códigos de barras».
+    <section className="flex flex-col gap-3 rounded-[10px] border p-4">
         <div className="flex items-start justify-between gap-4">
           <Label htmlFor="codigos-de-barras" className="text-sm font-normal">
             Trabajar con códigos de barras
@@ -66,7 +65,6 @@ export function CodigosDeBarrasCard({ initial }: { initial: boolean }) {
             ? "Escanea tus productos con la cámara del teléfono o con una pistola lectora. Ya tienes el botón para escanear, el campo «Código de barras» en tus productos, y la pistola funciona en las pantallas donde está «Registrar»."
             : "Escanea tus productos con la cámara del teléfono o con una pistola lectora para venderlos más rápido. Si no trabajas con códigos, todo sigue igual."}
         </p>
-      </div>
     </section>
   );
 }

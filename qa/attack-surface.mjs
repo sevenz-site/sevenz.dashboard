@@ -796,6 +796,7 @@ export const MANIFEST = {
     // v0.6.0 (202): marks the «tu resumen cambia» notice as seen. Writes only the caller's own row.
     "app/(app)/profile/actions.ts#registrarAvisoDelResumen": "atacada",
     "app/(app)/profile/actions.ts#updateBusinessSettings": "atacada",
+    "app/(app)/profile/actions.ts#updateUsdEurDecimals": "atacada",
     "app/(app)/reportes/actions.ts#calificarAsistente": "atacada",
     // v0.13.0: the red dot on «Reportes». No argument: it resolves the session itself.
     "app/(app)/reportes/actions.ts#getAssistantNoteUnread": "atacada",

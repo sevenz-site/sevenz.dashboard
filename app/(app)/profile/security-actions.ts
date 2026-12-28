@@ -74,7 +74,7 @@ export async function confirmSecondFactorEnable(_prev: SecurityState, formData: 
   await logSecurityAudit(user.id, "second_factor_enabled", "owner", { channel: "whatsapp", target: maskPhone(result.target) });
   // DOES ANYBODY TURN THE OPTIONAL FACTOR ON, and from where? Filed under the owner.
   await trackAccount("Second Factor Enabled", user.id, {}, user.email);
-  revalidatePath("/profile");
+  revalidatePath("/profile", "layout");
   revalidatePath("/equipo/perfil");
   return { error: null, notice: "Listo: desde ahora, al entrar desde un aparato nuevo te pediremos un código.", step: "done" };
 }
@@ -90,7 +90,7 @@ export async function disableSecondFactor(_prev: SecurityState, formData: FormDa
   if (!(await setSecondFactor(user.id, false))) return { ...idle, error: "No pudimos desactivarla. Inténtalo de nuevo." };
   await logSecurityAudit(user.id, "second_factor_disabled", "owner", {});
   await trackAccount("Second Factor Disabled", user.id, {}, user.email);
-  revalidatePath("/profile");
+  revalidatePath("/profile", "layout");
   revalidatePath("/equipo/perfil");
   return { error: null, notice: "La verificación en dos pasos quedó desactivada.", step: "done" };
 }
@@ -161,7 +161,7 @@ export async function confirmNumberChange(_prev: SecurityState, formData: FormDa
   });
   // HOW OFTEN THE NUMBER CHANGES, and whether a «No fui yo» ever follows. Filed under the owner.
   await trackAccount("WhatsApp Number Changed", user.id, { had_number: Boolean(previous) }, user.email);
-  revalidatePath("/profile");
+  revalidatePath("/profile", "layout");
   revalidatePath("/equipo/perfil");
   revalidatePath("/dashboard");
   return { error: null, notice: "Número guardado.", step: "done" };
