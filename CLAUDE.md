@@ -143,10 +143,17 @@ servidor.
   versión nueva y la página se recarga entera (Next 16.2 o más; este repo usa 16.3).
 - **No se ha probado** con una pestaña abierta durante un despliegue real.
 
+**«Maximum Age» se queda en 12 horas. Decisión del dueño el 2026-12-28**: *«dejalo
+12 horas»*. La tomó con las dos opciones delante. En 12 horas, una venta armada
+durante un despliegue de día falla y hay que repetirla: se ve en el momento. Subido
+a varios días, esa venta se guarda, pero un teléfono que no cierra la app sigue
+todo ese tiempo con la versión vieja, y un arreglo de dinero no le llega sin que
+nada avise. Quien proponga subirlo le recuerda esto primero.
+
 **La ventana sigue en pie.** La regla es del dueño y su frase no nombraba el plan:
-no quiere desplegar de día mientras usan la app. Y con el valor por defecto de
-arriba, la razón técnica tampoco cambió. Solo él la cambia; hasta entonces se
-lanza de noche.
+no quiere desplegar de día mientras usan la app. Y con «Maximum Age» en 12 horas,
+la razón técnica tampoco cambió. Solo él la cambia; hasta entonces se lanza de
+noche.
 
 **La ventana: 22:00 a 23:00, hora de Venezuela (21:00 en Colombia).** Medido en
 producción el 2026-11-09, ventas y movimientos de 30 días por hora: a las 22h hubo
