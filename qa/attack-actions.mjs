@@ -214,7 +214,7 @@ try {
   for (const [quien, o] of [["A", A], ["B", B]]) {
     ctx[`c${quien}`] = await nuevoCliente(o.id, `Cliente de ${quien}`);
     ctx[`m${quien}`] = (await svc.from("movements").insert({ client_id: ctx[`c${quien}`], created_by: o.id, type: "charge", amount: 100, currency: "USD", source: "manual", description: `Fiado de ${quien}` }).select("id, transaction_code").single()).data;
-    ctx[`p${quien}`] = (await svc.from("products").insert({ owner_id: o.id, name: `Producto de ${quien}`, base_currency: "USD", price_retail: 10, published_retail: true }).select("id").single()).data.id;
+    ctx[`p${quien}`] = (await svc.from("products").insert({ owner_id: o.id, name: `Producto de ${quien}`, base_currency: "USD", price_retail: 10, cost: 5, cost_currency: "USD", published_retail: true }).select("id").single()).data.id;
     ctx[`s${quien}`] = (await svc.from("sales").insert({ owner_id: o.id, client_id: ctx[`c${quien}`] }).select("id").single()).data.id;
     await svc.from("sale_lines").insert({ sale_id: ctx[`s${quien}`], name: `Línea de ${quien}`, quantity: 1, unit_price: 10, currency: "USD" });
     await svc.from("sale_payments").insert({ sale_id: ctx[`s${quien}`], amount: 10, currency: "USD" });
@@ -503,6 +503,9 @@ try {
     { clave: P("productos/actions.ts#updateProductFromSheet"), fase: 2, ataques: [["cambia precio y cantidad del producto de B", A.cookie, () => [ctx.pB, { price: 1, priceCurrency: "USD", stock: 99 }]], ["un anónimo los cambia", null, () => [ctx.pB, { price: 1, priceCurrency: "USD", stock: 99 }]]], control: [A.cookie, () => [ctx.pA, { price: null, priceCurrency: "USD", stock: 7 }]] },
     // «Crear con AI» (CT-195). Its control needs migration 268: without it the row says SIN PROBAR.
     { clave: P("productos/crear-con-ai/actions.ts#addStockFromReading"), fase: 2, ataques: [["suma inventario al producto de B", A.cookie, () => [sumaDeFactura(ctx.pB)]], ["un anónimo lo suma", null, () => [sumaDeFactura(ctx.pB)]]], control: [A.cookie, () => [sumaDeFactura(ctx.pA)]] },
+    // CT-194 (b), migration 299. The first purchase of a product just created, and the costs behind the card.
+    { clave: P("productos/crear-con-ai/actions.ts#recordFirstPurchase"), fase: 2, ataques: [["escribe una compra en el producto de B", A.cookie, () => [primeraCompra(ctx.pB)]], ["un anónimo la escribe", null, () => [primeraCompra(ctx.pB)]]], juzgar: async () => (await svc.from("stock_entries").select("id").eq("product_id", ctx.pB)).data?.length === 0, control: [A.cookie, () => [primeraCompra(ctx.pA)]], exitoAsync: async () => { const { data } = await svc.from("stock_entries").select("invoice_id").eq("product_id", ctx.pA).eq("raw_text", "HACKED"); return data?.length === 1 && data[0].invoice_id === null; } },
+    { clave: P("productos/crear-con-ai/actions.ts#pricingForReadings"), fase: 2, ataques: [["pide el costo del producto de B", A.cookie, () => [[ctx.pB]]], ["un anónimo lo pide", null, () => [[ctx.pB]]]], juzgar: (r) => r.status !== 200 || r.valor === null || r.valor instanceof Error || !JSON.stringify(r.valor?.products ?? {}).includes(ctx.pB), control: [A.cookie, () => [[ctx.pA]]], exito: (r) => funciono(r) && Boolean(r.valor?.products?.[ctx.pA]) },
     // CT-197 (migration 285). v0.22.0 has no team (PL-52 stays in dev), so no employee attack here.
     { clave: P("proveedores/actions.ts#correctInvoice"), fase: 2, ataques: [["corrige la factura de B", A.cookie, () => [ctx.fB, { warranty: "HACKED" }]], ["un anónimo la corrige", null, () => [ctx.fB, { warranty: "HACKED" }]]], juzgar: async () => (await svc.from("supplier_records").select("id").eq("id", ctx.fB).eq("warranty", "HACKED")).data?.length !== 1, control: [A.cookie, () => [ctx.fA, { warranty: "6 meses" }]], exitoAsync: async () => (await svc.from("supplier_records").select("warranty").eq("id", ctx.fA).single()).data?.warranty === "6 meses" },
     { clave: P("proveedores/actions.ts#deleteInvoice"), fase: 2, ataques: [["elimina la factura de B", A.cookie, () => [ctx.fB]], ["un anónimo la elimina", null, () => [ctx.fB]]], juzgar: async () => (await svc.from("supplier_records").select("id").eq("id", ctx.fB)).data?.length === 1, control: [A.cookie, () => [ctx.fA2]], exitoAsync: async () => (await svc.from("supplier_records").select("id").eq("id", ctx.fA2)).data?.length === 0 },
@@ -646,6 +649,10 @@ try {
   ];
   function filaDeExcel(id, name) {
     return { id, name, price: 3, priceCurrency: "USD", wholesale: null, wholesaleCurrency: "USD", cost: 2, costCurrency: "USD", stock: 4, barcode: null, supplier: null, category: null, description: null };
+  }
+  // With B's invoice on purpose: on A's own product it must be saved without it.
+  function primeraCompra(productId) {
+    return { productId, quantity: 1, invoiceId: ctx.fB, supplierName: "HACKED", documentNumber: null, documentDate: null, currency: "USD", unitCost: 1, rawText: "HACKED" };
   }
   function sumaDeFactura(productId) {
     return { productId, quantity: 5, source: "invoice", receiptKey: null, supplierName: null, documentNumber: null, documentDate: null, currency: "USD", unitCost: 1, rawText: null };
