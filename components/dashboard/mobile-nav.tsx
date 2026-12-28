@@ -19,6 +19,7 @@ import { useSearchFocus } from "@/components/dashboard/search-focus-context";
 import { useKeyboardOpen } from "@/hooks/use-keyboard-open";
 import { usePantallaVacia } from "@/components/dashboard/pantalla-vacia";
 import { UnreadReportDot } from "@/components/dashboard/unread-report-context";
+import { AssistantFab } from "@/components/dashboard/assistant-fab";
 
 // The four places the bar navigates to, in order, before Menú. Exact pathname
 // matching, not startsWith, with ONE exception since 2026-12-11: a client's ficha
@@ -586,6 +587,9 @@ function MobileNavBar({ onRegistrar, onCrearProducto }: { onRegistrar: () => voi
   // esto mismo, y el 2026-10-24 el dueño lo devolvió a las pantallas de éxito
   // sabiendo que allí tapa botones en reposo.
   const enReportes = pathname === "/reportes";
+  // Inicio: where the assistant's floating button lives and the scan button does not (D56; see
+  // `assistant-fab.tsx`). The scanner moved up to `HomeHeader` there.
+  const enInicio = pathname === "/dashboard";
 
   // EL DETALLE DE UNA TRANSACCIÓN: NI BARRA NI BOTÓN.
   //
@@ -777,7 +781,7 @@ function MobileNavBar({ onRegistrar, onCrearProducto }: { onRegistrar: () => voi
           accepted by the owner («La tarjeta de pedidos es clickeable entera»), and on the
           catalogue it covers more of the right column's share buttons than `CT-150`
           already measured. A list scrolls out from under it. */}
-      {scanner.enabled && !enSubirLibreta && !enMiNegocio && !enPedidos && !pantallaVacia && !enAbonoRegistrado && !enVentaRegistrada && !enReportes && !enFichaDeCliente && (
+      {scanner.enabled && !enInicio && !enSubirLibreta && !enMiNegocio && !enPedidos && !pantallaVacia && !enAbonoRegistrado && !enVentaRegistrada && !enReportes && !enFichaDeCliente && (
         <button
           type="button"
           aria-label="Escanear código"
@@ -794,6 +798,19 @@ function MobileNavBar({ onRegistrar, onCrearProducto }: { onRegistrar: () => voi
         >
           <ScanBarcode className="size-6" aria-hidden="true" />
         </button>
+      )}
+      {/* THE ASSISTANT (MS-58, D54/D57), on Inicio only. On the phone it takes the scan button's
+          spot: 48px, right-aligned with «Registrar» and 16px above it, as in the owner's frame.
+          With Inicio's empty state «Registrar» is not drawn, and the button goes with it rather
+          than float over nothing. From md up, bottom right, where nothing else floats. */}
+      {enInicio && (
+        <AssistantFab
+          className={cn(
+            "right-4 bottom-[calc(var(--nav-bar-h)+env(safe-area-inset-bottom)+1rem+3.5rem+1rem)]",
+            "md:right-6 md:bottom-6",
+            pantallaVacia && "max-md:hidden",
+          )}
+        />
       )}
       {!enSubirLibreta && !enMiNegocio && !enPedidos && !pantallaVacia && !enAbonoRegistrado && !enVentaRegistrada && !enReportes && !enFichaDeCliente && (
       <button
