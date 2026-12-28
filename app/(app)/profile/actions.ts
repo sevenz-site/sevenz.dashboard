@@ -256,17 +256,25 @@ export async function updateBusinessSettings(
 // para dólares y euros»). The owner is read from the session and the update names his id; RLS
 // is the second line.
 //
-// ANALYTICS: the change no longer passes through «Business Profile Saved», whose
-// `usd_eur_decimals` property answered «how many businesses want three decimals?». That
-// property still reports the current value on every save of «Datos del negocio»; a change made
-// here alone is not counted, which the owner was told on 2026-12-28.
+// ANALYTICS: the change no longer passes through «Business Profile Saved», so it has its own
+// event, «Decimals Setting Changed» (owner's request of 2026-12-28, «cambio de decimales: añade
+// evento en mixpanel»). «Business Profile Saved» keeps its `usd_eur_decimals` property, which
+// now only reports the current value whenever «Datos del negocio» is saved.
 export async function updateUsdEurDecimals(value: number): Promise<ProfileState> {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return { error: "Sesión expirada, vuelve a entrar.", success: false };
-  if (value !== 2 && value !== 3) return { error: "Elige 2 o 3 decimales.", success: false };
+  // WHY A SAVE OF THE DECIMALS FAILED, as a code. Only a tampered request or a stale tab gets
+  // the first two (the screen offers 2 and 3, and only to a Venezuelan business); `db_error`
+  // is the one a shopkeeper can meet. Filed under the owner.
+  const reject = (reason: "invalid_value" | "not_venezuela" | "db_error") =>
+    trackServer("Decimals Setting Rejected", user.id, { reason }, user.email);
+  if (value !== 2 && value !== 3) {
+    reject("invalid_value");
+    return { error: "Elige 2 o 3 decimales.", success: false };
+  }
   const decimals = asUsdEurDecimals(value);
 
   const { data: before } = await supabase
@@ -274,13 +282,31 @@ export async function updateUsdEurDecimals(value: number): Promise<ProfileState>
     .select("country, usd_eur_decimals")
     .eq("id", user.id)
     .single();
-  if (!before) return { error: mensajeDeGuardado(null), success: false };
-  if (before.country !== "VE") return { error: "Los decimales en dólares y euros son solo para Venezuela.", success: false };
+  if (!before) {
+    reject("db_error");
+    return { error: mensajeDeGuardado(null), success: false };
+  }
+  if (before.country !== "VE") {
+    reject("not_venezuela");
+    return { error: "Los decimales en dólares y euros son solo para Venezuela.", success: false };
+  }
 
   const { error } = await supabase.from("owners").update({ usd_eur_decimals: decimals }).eq("id", user.id);
-  if (error) return { error: mensajeDeGuardado(error), success: false };
+  if (error) {
+    reject("db_error");
+    return { error: mensajeDeGuardado(error), success: false };
+  }
 
-  if (asUsdEurDecimals(before.usd_eur_decimals) !== decimals) {
+  const previous = asUsdEurDecimals(before.usd_eur_decimals);
+  if (previous !== decimals) {
+    // «¿Cuántos negocios prefieren 3 decimales?» The owner's question since the option was born on
+    // 2026-12-18 («usuarios mencionan que trabajar con 3 decimales en dólares y euros es confuso»):
+    // if nobody moves to three, the option can go and everything stays at two; if many move
+    // back to two, three was the confusing one. Sent only when the number actually changes, so
+    // a save that keeps it is not a vote. Filed under the owner; a gesture in settings, so an
+    // exact count, not a floor. Every business starts at 2, so `previous_decimals` says whether
+    // this is a first move to three or a return to two.
+    trackServer("Decimals Setting Changed", user.id, { usd_eur_decimals: decimals, previous_decimals: previous }, user.email);
     // Every screen writes its amounts with this, so none may keep a copy made with the old number.
     revalidatePath("/", "layout");
     // Same history line as when it saved with the business's data: WHICH field, never its value.

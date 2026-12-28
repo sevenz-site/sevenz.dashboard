@@ -605,6 +605,10 @@ export type EventProps = {
     usd_eur_decimals: UsdEurDecimals;
   };
   "Business Profile Rejected": { reason: "required_field" | "invalid_whatsapp" | "invalid_country" | "logo_gone" | "db_error" };
+  // 2026-12-28: the two or three decimals in dollars and euros, saved on their own screen of Mi
+  // negocio («Tasa y decimales»). Sent only when the number changes.
+  "Decimals Setting Changed": { usd_eur_decimals: 2 | 3; previous_decimals: 2 | 3 };
+  "Decimals Setting Rejected": { reason: "invalid_value" | "not_venezuela" | "db_error" };
   // CT-170: «Personalizar catálogo». Yes / no per part and what changed; never a value.
   "Catalog Customized": {
     has_color: boolean;
