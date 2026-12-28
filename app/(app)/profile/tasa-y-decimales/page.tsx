@@ -19,7 +19,7 @@ export default async function CurrencySettingsPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-6">
-      <ScreenBackRow>
+      <ScreenBackRow soloEnTelefono={false}>
         <CarteraBackButton href={MI_NEGOCIO_ROUTE} label="Volver a Mi negocio" push />
       </ScreenBackRow>
       <ScreenTitle>Tasa y decimales</ScreenTitle>

@@ -3117,6 +3117,10 @@ menú y el título de la fila como título de la pantalla.
   atención, como una eliminación de cuenta pedida, la línea va en rojo.
 - **Una pantalla con formulario** lleva su propio «Guardar cambios» en `StickyActions` y la
   flecha con guardia (`CarteraBackButton` con `href`). Las demás guardan al instante, como antes.
+- **La flecha de volver sale a TODAS las anchuras** (`ScreenBackRow soloEnTelefono={false}`), y la barra
+  de la app se esconde ahí también en pantalla ancha: una sola barra. Pedido por el dueño el 2026-12-28,
+  *«Pon la flecha de volver también en pantalla ancha»*. Equipo y sus pantallas, igual. El menú no la
+  lleva en pantalla ancha: allí es un destino del menú lateral.
 - **Su ruta entra en `lib/mi-negocio/routes.ts`**, que es de donde leen `app-main.tsx` (sin barra
   de abajo y sin el relleno doble del pie) y las puertas desde otras pantallas.
 - **Lo que llega de otro sitio va a su pantalla, no al menú**: el aviso del resumen semanal

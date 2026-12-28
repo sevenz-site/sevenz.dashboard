@@ -37,3 +37,13 @@ export function isMiNegocioMenuScreen(pathname: string): boolean {
     pathname === ACCOUNT_SECURITY_ROUTE
   );
 }
+
+// Every screen Mi negocio opens, the team screens included, draws its back-arrow row at EVERY
+// width, and the app bar hides itself there at every width too: one bar, never two. Owner's
+// request of 2026-12-28, after the menu shipped to dev: «Pon la flecha de volver también en
+// pantalla ancha». Until then the arrow was phone-only, so on a wide screen the only way back
+// was the sidebar. Same shape as /transacciones, which made this choice on 2026-10-19.
+// The menu itself (/profile) is not included: on a wide screen it is a sidebar destination.
+export function isMiNegocioSubScreen(pathname: string): boolean {
+  return pathname.startsWith(`${MI_NEGOCIO_ROUTE}/`);
+}

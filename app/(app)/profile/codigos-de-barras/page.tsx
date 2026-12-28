@@ -13,7 +13,7 @@ export default async function BarcodeSettingsPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-6">
-      <ScreenBackRow href={MI_NEGOCIO_ROUTE} label="Volver a Mi negocio" />
+      <ScreenBackRow soloEnTelefono={false} href={MI_NEGOCIO_ROUTE} label="Volver a Mi negocio" />
       <ScreenTitle>Códigos de barras</ScreenTitle>
       <div className="w-full max-w-lg">
         <CodigosDeBarrasCard initial={owner?.barcodes_enabled === true} />

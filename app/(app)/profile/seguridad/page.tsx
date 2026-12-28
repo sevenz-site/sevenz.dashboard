@@ -33,7 +33,7 @@ export default async function AccountSecurityPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-6">
-      <ScreenBackRow href={MI_NEGOCIO_ROUTE} label="Volver a Mi negocio" />
+      <ScreenBackRow soloEnTelefono={false} href={MI_NEGOCIO_ROUTE} label="Volver a Mi negocio" />
       <ScreenTitle>Seguridad de la cuenta</ScreenTitle>
       <div className="flex w-full max-w-lg flex-col gap-4">
         {/* The second line is NOT in frame 1928:24764. Owner's decision on 2026-11-02 (phase 3,

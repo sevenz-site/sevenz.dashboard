@@ -19,7 +19,7 @@ export default async function ChoosePage() {
   const who = plan.cap === 1 ? "1 persona" : `${plan.cap} personas`;
   return (
     <div className="flex flex-1 flex-col gap-6">
-      <ScreenBackRow href="/profile/equipo" label="Volver a Equipo y permisos" />
+      <ScreenBackRow soloEnTelefono={false} href="/profile/equipo" label="Volver a Equipo y permisos" />
       <div className="flex flex-col gap-1">
         <ScreenTitle>Elige quién sigue</ScreenTitle>
         <p className="text-sm text-muted-foreground">

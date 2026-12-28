@@ -3,6 +3,7 @@
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 import { isProductDetailRoute, isProductIntakeRoute } from "@/lib/products/routes";
+import { isMiNegocioSubScreen } from "@/lib/mi-negocio/routes";
 
 // Several screens get a contextual bar of their own — a "← back" row, or a
 // whole dark header — so this one would be a second bar competing for the
@@ -128,7 +129,9 @@ export function AppHeader({ children }: { children: React.ReactNode }) {
     // «Crear con AI» (2026-12-13) and «Importar excel» (2026-12-18): their own back row, written
     // here BEFORE the screens.
     isProductIntakeRoute(pathname) ||
-    /^\/productos\/[^/]+\/editar$/.test(pathname);
+    /^\/productos\/[^/]+\/editar$/.test(pathname) ||
+    // The screens Mi negocio opens (2026-12-28): their back row shows at every width.
+    isMiNegocioSubScreen(pathname);
 
   // Screens that do not need this bar on a phone, for either of two reasons:
   // most carry their own contextual "← back" row, and `/reportes` carries

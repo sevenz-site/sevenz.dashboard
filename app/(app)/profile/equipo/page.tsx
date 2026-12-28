@@ -60,7 +60,7 @@ export default async function TeamPage({
 
   return (
     <div className="flex flex-1 flex-col gap-6">
-      <ScreenBackRow href="/profile" label="Volver a Mi negocio" />
+      <ScreenBackRow soloEnTelefono={false} href="/profile" label="Volver a Mi negocio" />
       <div className="flex flex-col gap-1">
         <ScreenTitle>Equipo y permisos</ScreenTitle>
         <p className="text-sm text-muted-foreground">{teamPlanLine(plan)}</p>

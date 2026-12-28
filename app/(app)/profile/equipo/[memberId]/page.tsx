@@ -29,7 +29,7 @@ export default async function EditMemberPage({ params }: { params: Promise<{ mem
 
   return (
     <div className="flex flex-1 flex-col gap-6">
-      <ScreenBackRow href="/profile/equipo" label="Volver a Equipo y permisos" />
+      <ScreenBackRow soloEnTelefono={false} href="/profile/equipo" label="Volver a Equipo y permisos" />
       <div className="flex flex-col gap-1">
         <ScreenTitle>
           {member.firstName} {member.lastName}
