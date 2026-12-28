@@ -35,7 +35,13 @@ try {
   await click("Abrir menú", { wait: 1500 });
   await shot(S, 1, "js:[...document.querySelectorAll('a')].find(a=>a.textContent.trim()==='Mi negocio')", { crop: 0 });
 
+  // Since dashboard fa582a26 (2026-12-28) security is a screen of its own, opened from a row of
+  // the Mi negocio menu. Picture 7 is that row; «Eliminar tu cuenta» uses it too.
   await go("/profile", 5000);
+  const ROW = "[...document.querySelectorAll('main a')].find(a=>a.getBoundingClientRect().height>0&&[...a.querySelectorAll('span')].some(s=>s.textContent.trim()==='Seguridad de la cuenta'))";
+  await waitFor(`!!${ROW}`, 30000);
+  await shot(S, 7, `js:${ROW}`);
+  await go("/profile/seguridad", 5000);
   await shot(S, 2, "js:[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Activar')", { pad: 8 });
   await click("js:[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Activar')", { wait: 1500 });
   await shot(S, 3, "Enviar código de prueba", { scope: DIALOG });
@@ -57,7 +63,9 @@ try {
   await shot(S, 6, CODE, { blur: false });
   console.log("pantalla del código:", await js("document.body.innerText.replace(/\\s+/g,' ').slice(0,160)"));
   await type(CODE, ultimoCodigo(), { wait: 500 });
-  await click("Confirmar", { wait: 7000 });
+  // The six digits submit the form by themselves (components/ui/code-input.tsx), so «Confirmar»
+  // may be gone by now: pressed only if it is still there.
+  await click("Confirmar", { wait: 7000 }).catch(() => null);
   console.log("tras el código:", await js("location.pathname"));
 } finally {
   await admin.rpc("set_second_factor", { p_owner_id: M.ownerId, p_enabled: false });

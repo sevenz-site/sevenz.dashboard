@@ -103,9 +103,10 @@ if (want("la-papelera")) {
   console.log("  papelera tras restaurar:", (await js("document.body.innerText")).includes("Tu papelera está vacía") ? "vacía ✓" : "¡CARMEN SIGUE EN LA PAPELERA!");
 }
 if (want("mi-negocio")) { await go("/profile", 5000); await snap("mi-negocio"); }
+// Since dashboard fa582a26 (2026-12-28) both cards live on «Seguridad de la cuenta», a screen of its own.
 if (want("verificacion-en-dos-pasos")) {
-  await go("/profile", 5000);
-  await top("[...document.querySelectorAll('h2')].find(h=>h.textContent.trim()==='Seguridad de la cuenta')");
+  await go("/profile/seguridad", 5000);
+  await top("[...document.querySelectorAll('h2,h3,p')].find(e=>e.textContent.trim()==='Verificación en dos pasos')", 110);
   await snap("verificacion-en-dos-pasos");
 }
 if (want("instalar-la-app-en-tu-telefono")) {
@@ -133,10 +134,13 @@ if (want("atajos-al-mantener-presionado")) {
   await snap("atajos-al-mantener-presionado");
 }
 // v0.15.0. Read only: the card in Mi negocio, on the demo business. Nothing is pressed.
+// The screen is short and does not scroll, so its last card never reaches the cover: the cover is
+// the confirmation window instead, opened and closed again. «Enviar código» is never pressed.
 if (want("eliminar-tu-cuenta")) {
-  await go("/profile", 5000);
-  await top("[...document.querySelectorAll('h2,h3,p')].find(e=>e.textContent.trim()==='Verificación en dos pasos')", 110);
+  await go("/profile/seguridad", 5000);
+  await click("js:[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Eliminar'&&b.getBoundingClientRect().height>0).pop()", { wait: 1500 });
   await snap("eliminar-tu-cuenta");
+  await js("(()=>{[...document.querySelectorAll('[role=dialog] button')].find(b=>b.textContent.trim()==='Cancelar')?.click(); return 1})()");
 }
 // v0.16.0 (CT-186). Read only: the list, and the detail of its first layaway.
 if (want("abonar-entregar-o-cancelar-un-apartado")) {

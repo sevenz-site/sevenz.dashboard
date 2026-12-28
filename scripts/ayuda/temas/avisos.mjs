@@ -24,21 +24,18 @@ await shot(S, 1, "Activar", { scope: WINDOW, crop: 0, blur: false });
 console.log("ventana:", await js(`${WINDOW}.innerText`));
 await click("Ahora no", { scope: WINDOW, wait: 1200 });
 
+
+// Since dashboard fa582a26 (2026-12-28) Mi negocio is a menu: «Notificaciones» is a row that opens
+// a screen of its own, with «Avisos en este teléfono» first. Nothing is switched there either.
+const ROW_LINK = "[...document.querySelectorAll('main a')].find(a=>a.getBoundingClientRect().height>0&&[...a.querySelectorAll('span')].some(s=>s.textContent.trim()==='Notificaciones'))";
 await go("/profile", 5000);
-// The card's own button, found by its heading inside the page: the header's bell is a button
-// called «Notificaciones» too, and it was the one this script opened at first.
-const NOTICES = "[...document.querySelectorAll('main button')].find(b=>[...b.querySelectorAll('*')].some(e=>!e.children.length&&e.textContent.trim()==='Notificaciones'))";
-await waitFor(`!!${NOTICES}`);
-// «Guardar cambios» is pinned to the bottom and the card can lie half under it: centre it first.
-await js(`(()=>{${NOTICES}.scrollIntoView({block:'center',behavior:'instant'}); return 1})()`);
-await sleep(400);
-await shot(S, 2, `js:${NOTICES}`);
-await click(`js:${NOTICES}`, { wait: 1200 });
+await waitFor(`!!${ROW_LINK}`, 30000);
+await shot(S, 2, `js:${ROW_LINK}`);
+await go("/profile/notificaciones", 5000);
 await waitFor("(()=>{const e=document.getElementById('avisos-telefono'); return !!e && e.getBoundingClientRect().height>0})()", 30000);
-const ROW = "document.getElementById('avisos-telefono').closest('div.flex.flex-col') || document.getElementById('avisos-telefono').parentElement.parentElement";
+// The switch's own row (its label and the switch), like the other two switches of the screen.
+const ROW = "document.getElementById('avisos-telefono').parentElement";
 await js(`(()=>{(${ROW}).scrollIntoView({block:'center',behavior:'instant'}); return 1})()`);
 await sleep(400);
 await shot(S, 3, `js:(${ROW})`, { pad: 4 });
 console.log("interruptor:", await js(`(${ROW}).innerText`), "| encendido:", await js("document.getElementById('avisos-telefono').getAttribute('aria-checked')"));
-// Closed again, as it was found. Nothing was switched, so the form is not dirty.
-await click(`js:${NOTICES}`, { wait: 600 });

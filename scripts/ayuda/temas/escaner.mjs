@@ -24,18 +24,15 @@ const gun = (code) => js(`(()=>{const t=document.activeElement||document.body;fo
 const { data: antes } = await admin.from("owners").select("barcodes_enabled").eq("id", M.ownerId).single();
 let filaCodigo = null;
 try {
-  // ── 1. The switch, in Mi negocio (also step 12 of «Mi negocio»). ──────────
+  // ── 1. The switch, on Mi negocio › «Códigos de barras». ─────────────────────
   // On by default since migration 221 (2026-11-26): the picture shows it on, as a new
-  // business finds it. Until then it showed it off, about to be pressed.
+  // business finds it. Until then it showed it off, about to be pressed. A screen of its own
+  // since dashboard fa582a26 (2026-12-28); the card's picture for «Mi negocio» is negocio.mjs's.
   await admin.from("owners").update({ barcodes_enabled: true }).eq("id", M.ownerId);
-  await go("/profile", 5000);
-  // Mi negocio renders its form twice (phone and desktop layouts, one hidden): the visible one.
+  await go("/profile/codigos-de-barras", 5000);
   const SWITCH = "js:[...document.querySelectorAll('#codigos-de-barras')].find(b=>b.getBoundingClientRect().height>0)";
-  const CARD = "js:[...document.querySelectorAll('h2')].find(h=>h.textContent.trim()==='Códigos de barras'&&h.getBoundingClientRect().height>0).parentElement";
-  await js(`(()=>{${CARD.slice(3)}.scrollIntoView({block:'center',behavior:'instant'});return 1})()`);
   await sleep(500);
   await shot(S, 1, SWITCH, { pad: 6 });
-  await shot("mi-negocio", 12, CARD, { pad: 6 });
 
   // ── 2. The scan button on Inicio. ──────────────────────────────────────────
   await go("/dashboard", 5000);

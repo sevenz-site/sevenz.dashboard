@@ -42,12 +42,14 @@ try {
   const { data: u, error } = await admin.auth.admin.createUser({ email, email_confirm: true, user_metadata: { business_name: "Mini abasto El Chino", first_name: "Ana", last_name: "Pérez", country: "VE", whatsapp: "584145550100", accepted_terms: true } });
   if (error) throw new Error(error.message);
   id = u.user.id;
+  // A new owner meets the welcome carousel (2026-12-22); this one has nothing to learn from it.
+  await admin.from("owners").update({ onboarding_completed_at: new Date().toISOString() }).eq("id", id);
   await call({ op: "login-as", email });
   await go("/dashboard", 8000);
   await skipTour();
 
-  // 1. The card in Mi negocio.
-  await go("/profile", 8000);
+  // 1. The card, in «Seguridad de la cuenta» since dashboard fa582a26 (2026-12-28).
+  await go("/profile/seguridad", 8000);
   await waitFor(`Boolean(${CARD})`);
   await centre(CARD);
   await shot(S, 1, BTN("Eliminar"), { pad: 8 });
@@ -66,7 +68,7 @@ try {
   await js(`(async()=>{const el=document.querySelector('input[autocomplete=one-time-code]'); el.focus(); document.execCommand('insertText', false, ${JSON.stringify(CODE)}); await new Promise(r=>setTimeout(r,1500)); return el.value})()`);
   if (!(await js("document.body.innerText.includes('Tu cuenta se eliminará el')"))) await click(BTN("Eliminar mi cuenta"), { wait: 1500 }).catch(() => null);
   await waitFor("document.body.innerText.includes('Tu cuenta se eliminará el')", 40000);
-  await waitFor(`Boolean(${BTN("Cancelar eliminación").slice(3)})`, 30000).catch(async () => { await go("/profile", 8000); });
+  await waitFor(`Boolean(${BTN("Cancelar eliminación").slice(3)})`, 30000).catch(async () => { await go("/profile/seguridad", 8000); });
   await js("document.querySelectorAll('[data-sonner-toaster]').forEach(e=>e.remove()); 1");
   await centre(BTN("Cancelar eliminación").slice(3));
   await shot(S, 4, BTN("Cancelar eliminación"), { pad: 8 });
