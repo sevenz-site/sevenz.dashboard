@@ -71,7 +71,7 @@ export default async function ApartadoDetallePage({
     supabase
       .from("layaway_lines")
       .select(
-        "id, product_id, name, quantity, unit_price, currency, tier, list_price, promo_percent, delivered_at, released_at, sale_id, charged_amount, stock_added, created_at, catalog_order_items(unit_price, promo_percent, currency)",
+        "id, product_id, name, quantity, unit_price, currency, tier, list_price, promo_percent, delivered_at, released_at, sale_id, charged_amount, stock_added, created_at, catalog_order_items(id, quantity, unit_price, promo_percent, currency)",
       )
       .eq("layaway_id", apartado.id)
       .order("created_at")
@@ -333,7 +333,16 @@ export default async function ApartadoDetallePage({
 // The embedded order item comes as an object, or as a one-item array depending on how the
 // relation is typed: either way it is one row or none.
 function orderedFromRow(v: unknown): OrderedLine | null {
-  const row = (Array.isArray(v) ? v[0] : v) as { unit_price?: unknown; promo_percent?: unknown; currency?: unknown } | null | undefined;
+  const row = (Array.isArray(v) ? v[0] : v) as
+    | { id?: unknown; quantity?: unknown; unit_price?: unknown; promo_percent?: unknown; currency?: unknown }
+    | null
+    | undefined;
   if (!row || row.unit_price == null) return null;
-  return { unitPrice: Number(row.unit_price), promoPercent: row.promo_percent == null ? null : Number(row.promo_percent), currency: String(row.currency ?? "") };
+  return {
+    itemId: row.id == null ? null : String(row.id),
+    quantity: row.quantity == null ? null : Number(row.quantity),
+    unitPrice: Number(row.unit_price),
+    promoPercent: row.promo_percent == null ? null : Number(row.promo_percent),
+    currency: String(row.currency ?? ""),
+  };
 }
