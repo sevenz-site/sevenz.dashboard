@@ -1,25 +1,22 @@
-// THE SCREENS THE APP LOADS AT OPEN AND KEEPS FOR THE SESSION.
+// WHAT THE APP LOADS BY ITSELF, AND WHAT IT KEEPS.
 //
-// Owner's request of 2026-12-27: «el resto del app es lenta (…) los elementos dinámicos como montos,
-// usuarios y sus datos deben cargarse al abrir el app y mantenerse durante la sesión sin reiniciarse
-// al salir de la página respectiva». Measured in DEV that day at 375 px with 300 ms of added latency:
-// each tab took 1.6 to 5.6 s with the skeleton, on every visit; prefetched and kept, 37 to 143 ms.
+// THE SALE IS THE ONLY SCREEN LOADED AT OPEN, since 2026-12-28 (v0.23.1). That day «Mj» (277
+// clients) saw «Por cobrar $0,00» in production: v0.23.0 asked for the sale, Inicio, Clientes,
+// Catálogo and Reportes in the background at open and again after every save, each reading every
+// client's balance at once, and the database cut them at its 8-second limit. The owner's decision,
+// with that case and its cost in front of him: «el único que carga el flujo completo al abrir el app
+// es el flujo de "Ventas"». His rule of 2026-12-22 for the sale («debes cargar el flujo completo al
+// abrir la aplicación y mantenerlo hasta cerrarla») stands.
 //
-// THE ORDER IS THE ORDER THEY ARE ASKED FOR. The sale first (it was already loaded at open, rule
-// «LA BÚSQUEDA DE PRODUCTOS SE HACE EN EL TELÉFONO»), then the bottom bar's tabs, and Reportes LAST:
-// its server render took 4 to 10 s in that measurement, and asked first it held the line while the
-// light tabs waited behind it.
+// This displaces his rule of 2026-12-27 for the other tabs («deben cargarse al abrir el app y
+// mantenerse durante la sesión»), and he decided it knowing so. Its reason was speed: measured that
+// day in DEV at 375 px with 300 ms added, each tab took 1.6 to 5.6 s with the loading screen.
+// That is now the price of each tab's FIRST visit in a session.
 export const SALE_ROUTE = "/ventas/nueva";
-//
-// REPORTES IS NO LONGER ONE OF THEM, since 2026-12-28 (v0.23.1). That day «Mj» (277 clients) saw
-// «Por cobrar $0,00» in production: Inicio, Clientes, the sale and Reportes were asked for at
-// open and again after every save, each reading every client's balance at the same moment, and
-// the database cut them at its 8-second limit. The owner chose, with that case in front of him:
-// after a sale only Inicio and Clientes load by themselves, one after the other, and Reportes
-// loads when it is opened, as in v0.22.0. Its first visit shows the loading screen again.
-export const SESSION_TABS = [SALE_ROUTE, "/dashboard", "/clients", "/productos"] as const;
 
-// THE TABS LOADED AGAIN BY THEMSELVES AFTER A SAVE DROPS THEM: Inicio and Clientes only (owner,
-// 2026-12-28, «Only Inicio and Clientes»). Catálogo is loaded at open and when the app comes
-// back to the screen, not after every save.
-export const REFILL_TABS = ["/dashboard", "/clients"] as const;
+// THE TABS KEPT AFTER THEIR FIRST VISIT: loaded when opened, kept for the session from then on
+// (asked again once, in the background, when the shopkeeper leaves them; the copy a visit leaves
+// lives 0 s), and kept up to date by LiveSync. Owner, 2026-12-28: Catálogo «Same as Clientes».
+// After a save drops them they are NOT loaded again by themselves: the next visit loads them, with
+// its loading screen (owner, the same day, «Loads when she opens it»).
+export const KEPT_AFTER_VISIT = ["/dashboard", "/clients", "/productos", "/reportes"] as const;

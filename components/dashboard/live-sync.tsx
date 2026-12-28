@@ -6,7 +6,8 @@ import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
 import { createSessionlessBrowserClient } from "@/lib/supabase/client";
 import { FLOW_ROUTES } from "@/lib/navigation/finished-flows";
 import { ORIGIN_COOKIE, cleanOrigin } from "@/lib/live/origin";
-import { SESSION_TABS } from "@/lib/live/tabs";
+import { SALE_ROUTE } from "@/lib/live/tabs";
+import { noteExpectedDrop, runAlone, watchScreenReads } from "@/lib/live/one-at-a-time";
 import { forgetKeptScreens } from "@/app/(app)/live/actions";
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════
@@ -63,7 +64,9 @@ const CHECK_EVERY_MS = 60_000;
 const RELEASE_HIDDEN_MS = 2 * 60_000;
 
 const inFlow = (path: string) => Object.values(FLOW_ROUTES).some((re) => re.test(path));
-const PREFETCHED = new Set<string>(SESSION_TABS);
+// Screens loaded in the background before their first visit. Only the sale since 2026-12-28
+// (lib/live/tabs.ts); a kept tab is visited first, and that visit records what it saw.
+const PREFETCHED = new Set<string>([SALE_ROUTE]);
 
 function ensureOrigin(): string {
   const found = cleanOrigin(
@@ -112,6 +115,9 @@ export function LiveSync({
   // owner to leave the flow.
   const forgetLater = useRef(false);
 
+  // Count screen reads from the first one, so background work can step aside (one-at-a-time.ts).
+  useEffect(() => watchScreenReads(), []);
+
   // The server render carries the newest change it already includes. The first one sets where the
   // device starts. A LATER, NEWER one is itself news: the screen it came with is up to date, but the
   // other kept screens are not. Taking it silently, as this did until 2026-12-27, swallowed the
@@ -142,7 +148,16 @@ export function LiveSync({
     }
     const known = seen.current.get(pathname) ?? (PREFETCHED.has(pathname) ? 0 : version.current);
     // A flow is never refreshed by this component (case 3); the sale reloads its own products.
-    if (known < version.current || (blind.current && !inFlow(pathname))) router.refresh();
+    // Behind any screen read already running (lib/live/one-at-a-time.ts, 2026-12-28): the kept copy is
+    // on screen meanwhile, so waiting costs the shopkeeper nothing.
+    if (known < version.current || (blind.current && !inFlow(pathname))) {
+      const path = pathname;
+      void runAlone(path, () => {
+        if (pathRef.current !== path) return false;
+        noteExpectedDrop();
+        router.refresh();
+      });
+    }
     seen.current.set(pathname, version.current);
   }, [pathname, router]);
 
@@ -207,12 +222,22 @@ export function LiveSync({
     let checking = false;
     let again = false;
 
+    // A change from another device never refreshes alongside another screen read (owner, 2026-12-28,
+    // «Mientras "Ventas" carga, más nada carga en paralelo»): it waits its turn.
     const refreshFront = () => {
       const path = pathRef.current;
       if (document.visibilityState !== "visible") return;
       if (inFlow(path)) return;
-      router.refresh();
       seen.current.set(path, version.current);
+      void runAlone(path, () => {
+        if (pathRef.current !== path || document.visibilityState !== "visible") {
+          // Left before its turn: it refreshes when opened again.
+          seen.current.set(path, -1);
+          return false;
+        }
+        noteExpectedDrop();
+        router.refresh();
+      });
     };
 
     const applyChange = () => {
