@@ -16,7 +16,7 @@ export function InvoiceRows({ invoices, fromReports = false }: { invoices: Invoi
     <ul className="flex flex-col gap-2">
       {invoices.map((i) => (
         <li key={i.id}>
-          <Link href={invoiceHref(i.id, fromReports)} className="flex items-center gap-3 rounded-[10px] border p-3 transition-colors active:bg-accent">
+          <Link href={invoiceHref(i.id, fromReports ? "reportes" : null)} className="flex items-center gap-3 rounded-[10px] border p-3 transition-colors active:bg-accent">
             <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground" aria-hidden>
               <ReceiptText className="size-5" />
             </span>

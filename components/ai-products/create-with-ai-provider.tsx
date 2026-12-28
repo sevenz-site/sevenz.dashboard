@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { fileToResizedDataUrlForOcr } from "@/lib/image";
+import type { CostChange } from "@/lib/products/cost-change";
 import type { PackChoice } from "@/lib/products/pack";
 import type { ReadCurrency } from "@/lib/products/ai-reading";
 import type { ReadingResponse } from "@/app/api/extract-productos/route";
@@ -31,7 +32,7 @@ export type AiJob = {
 
 export type LineOutcome =
   | { status: "created"; productId: string | null }
-  | { status: "added"; productId: string; stock: number; productName: string };
+  | { status: "added"; productId: string; stock: number; productName: string; change: CostChange | null };
 
 type Value = {
   jobs: AiJob[];

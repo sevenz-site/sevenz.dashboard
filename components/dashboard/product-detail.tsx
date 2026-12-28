@@ -1,5 +1,8 @@
 "use client";
 
+import { PurchaseRows } from "@/components/products/purchase-rows";
+import type { Purchase } from "@/lib/products/purchase";
+import type { InvoiceOrigin } from "@/lib/suppliers/routes";
 import { useUsdEurDecimals } from "@/components/money-decimals";
 import { costoDeLaFicha } from "@/lib/products/margin-price";
 import { useState } from "react";
@@ -77,7 +80,13 @@ export function ProductDetail({
   overrides = { retail: {}, wholesale: {} },
   currencies,
   promocion = null,
+  purchases = [],
+  invoiceOrigin = null,
 }: {
+  // Each time he bought it, with its cost and invoice (owner, 2026-12-27). Empty for an employee who
+  // may not see costs.
+  purchases?: Purchase[];
+  invoiceOrigin?: InvoiceOrigin;
   // CT-184: the active promotion's name and this product's % per tier, when it is in it.
   promocion?: { name: string; retail: number | null; wholesale: number | null } | null;
   product: ProductRow;
@@ -307,6 +316,17 @@ export function ProductDetail({
           monedas={currencies?.wholesale}
           enTarjeta
         />
+
+        {/* «COMPRAS»: how its cost has moved, purchase by purchase, each opening its invoice (owner,
+            2026-12-27: «ver cómo el proveedor ha variado sus precios a los largo del tiempo»). Not in
+            any frame of this screen before that day. Nothing is drawn until there is a purchase:
+            most products were typed by hand and never had one. */}
+        {purchases.length > 0 ? (
+          <div className="flex flex-col gap-1 rounded-[10px] border p-3">
+            <span className="text-sm font-semibold">Compras ({purchases.length})</span>
+            <PurchaseRows purchases={purchases} origin={invoiceOrigin} showSupplier />
+          </div>
+        ) : null}
 
         <TarjetaDePublicacion
           publicando={publicando}

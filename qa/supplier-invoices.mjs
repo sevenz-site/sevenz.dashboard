@@ -8,7 +8,7 @@
 
 import { normalizeReading, productReadingPrompt, supplierRecordOf } from "../lib/products/ai-reading.ts";
 import { ALL_FIELDS, documentKeyOf, invoiceTitle, isSameInvoice, mergeInvoice, stockReceiptKeys, readCorrection, supplierKeyOrNull } from "../lib/suppliers/invoice.ts";
-import { invoiceBack, supplierHref, isSupplierInvoiceRoute } from "../lib/suppliers/routes.ts";
+import { invoiceBack, invoiceOriginFrom, supplierHref, isSupplierInvoiceRoute } from "../lib/suppliers/routes.ts";
 import { parseMoneyInput } from "../lib/products/price.ts";
 
 const filas = [];
@@ -100,7 +100,7 @@ check("4h. en Colombia la moneda solo se corrige a pesos", !readCorrection({ doc
 
 check("5a. las claves salen del dato corregido", documentKeyOf("N° 00-123") === "n00123" && supplierKeyOrNull("Distribuidora Andina C.A.") === "distribuidora andina" && supplierKeyOrNull(" ") === null);
 check("5b. «N°» no sale dos veces en el título", invoiceTitle({ document_kind: "factura", document_number: "N° 123" }) === "Factura N° 123" && invoiceTitle({ document_kind: "ticket", document_number: null }) === "Ticket sin número");
-check("5c. volver regresa a donde se entró", invoiceBack("reportes", "makro").href === "/reportes?tab=proveedores&abrir=proveedor-makro" && invoiceBack("https://otro.com", "makro").href === "/proveedores/makro" && invoiceBack(undefined, null).href === "/proveedores/sin-proveedor");
+check("5c. volver regresa a donde se entró", invoiceBack(invoiceOriginFrom({ volver: "reportes" }), "makro").href === "/reportes?tab=proveedores&abrir=proveedor-makro" && invoiceBack(invoiceOriginFrom({ volver: "https://otro.com" }), "makro").href === "/proveedores/makro" && invoiceBack(invoiceOriginFrom({}), null).href === "/proveedores/sin-proveedor");
 check("5d. la lista conserva la barra y la factura no", !isSupplierInvoiceRoute("/proveedores") && !isSupplierInvoiceRoute(supplierHref("facturas")) && isSupplierInvoiceRoute("/proveedores/facturas/x"));
 
 const malas = filas.filter((x) => !x).length;
