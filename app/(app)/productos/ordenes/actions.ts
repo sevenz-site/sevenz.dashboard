@@ -12,7 +12,7 @@ import { createClient } from "@/lib/supabase/server";
 // módulo de acciones importando lo de dentro de otro es cómo dos funciones
 // acaban soldadas; «qué queda por cobrar» no es una acción, es una pregunta
 // sobre los datos.
-import { monedaDeLinea, monedasPendientes } from "@/lib/orders/monedas-pendientes";
+import { monedaDeLinea, monedasPendientes, monedasRegistradas } from "@/lib/orders/monedas-pendientes";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
 import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
 import { readOwnerCountry } from "@/lib/owner-country";
@@ -897,6 +897,22 @@ async function pedidoDelDueno(
   return { pedido: data, error: null };
 }
 
+// THE ERROR FOR A PART ALREADY REGISTERED, or null if the currencies are all still open. The copy
+// is the one `registrarVenta` already gives for the same stale tab («order_part_registered»), so
+// the shopkeeper reads one sentence for one situation.
+async function parteYaRegistrada(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  pedidoId: string,
+  monedas: string[],
+): Promise<string | null> {
+  const registradas = await monedasRegistradas(supabase, pedidoId);
+  if (!registradas) {
+    console.error("[pedido] no se pudo leer qué partes están registradas", { pedidoId });
+    return "No pudimos leer el pedido. Vuelve a intentarlo.";
+  }
+  return monedas.some((m) => registradas.has(m)) ? "Esa parte del pedido ya se registró." : null;
+}
+
 // ═══════════════════════════════════════════════════════════════════════
 // QUITAR UNA SOLA LINEA DEL PEDIDO
 //
@@ -950,6 +966,10 @@ export async function quitarLineaDelPedido(
   // QUE LA LINEA SEA DE ESTE PEDIDO se comprueba por estar en esta lista, que
   // ya viene filtrada por `order_id`. Una linea de otro pedido no aparece.
   if (!esta) return { ok: false, error: "Ese producto ya no está en el pedido." };
+  // ITS CURRENCY MAY ALREADY BE SOLD OR SET ASIDE (`monedasRegistradas`): a stale tab of an
+  // order of two currencies still shows this line after the other tab registered it.
+  const registradaLinea = await parteYaRegistrada(supabase, pedido.id, [String(esta.currency ?? "")]);
+  if (registradaLinea) return { ok: false, error: registradaLinea };
   if ((vivas ?? []).length <= 1) {
     return {
       ok: false,
@@ -1051,6 +1071,9 @@ export async function quitarMonedaDelPedido(
   if (!monedasVivas.has(moneda)) {
     return { ok: false, error: "Ese pedido ya no tiene esa moneda." };
   }
+  // Same stale tab, one block at a time: «Eliminar» on a currency already registered.
+  const registradaMoneda = await parteYaRegistrada(supabase, pedido.id, [moneda]);
+  if (registradaMoneda) return { ok: false, error: registradaMoneda };
   if (monedasVivas.size <= 1) {
     return {
       ok: false,
@@ -1173,6 +1196,10 @@ export async function restaurarMonedaDelPedido(
   if (aDevolver.length === 0) {
     return { ok: false, error: "No hay nada que restaurar en esa moneda." };
   }
+  // A line removed BEFORE its currency was registered, restored after: it would come back into an
+  // order whose sale or layaway never had it.
+  const registradaRestaurar = await parteYaRegistrada(supabase, pedido.id, [moneda]);
+  if (registradaRestaurar) return { ok: false, error: registradaRestaurar };
 
   const { error: errorDevolver } = await supabase
     .from("catalog_order_items")

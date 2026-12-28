@@ -79,8 +79,8 @@ export async function monedasPendientes(
 async function monedasYaCubiertas(
   supabase: SupabaseClient,
   pedidoId: string,
-): Promise<{ vendidas: Set<string>; hayVentas: boolean; hayApartados: boolean }> {
-  const { data: ventasDelPedido } = await supabase
+): Promise<{ vendidas: Set<string>; hayVentas: boolean; hayApartados: boolean; readFailed: boolean }> {
+  const { data: ventasDelPedido, error: salesError } = await supabase
     .from("sales")
     .select("id, sale_lines(currency)")
     .eq("catalog_order_id", pedidoId)
@@ -98,7 +98,7 @@ async function monedasYaCubiertas(
   // if the two disagreed, the order would offer «Registrar» on a currency the server then
   // refuses. The layaway's own delivery sales do NOT carry `catalog_order_id` (migration 237), so
   // nothing is counted twice.
-  const { data: apartadosDelPedido } = await supabase
+  const { data: apartadosDelPedido, error: layawaysError } = await supabase
     .from("layaways")
     .select("id, layaway_lines(currency)")
     .eq("catalog_order_id", pedidoId)
@@ -113,7 +113,35 @@ async function monedasYaCubiertas(
     vendidas,
     hayVentas: (ventasDelPedido ?? []).length > 0,
     hayApartados: (apartadosDelPedido ?? []).length > 0,
+    // Only `monedasRegistradas` reads this: the older callers were written to carry on with what
+    // they could read, and that is unchanged.
+    readFailed: !!salesError || !!layawaysError,
   };
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// A PART OF THE ORDER ALREADY REGISTERED IS NOT EDITED ANY MORE
+//
+// 2026-12-27. `pedidoDelDueno` refuses an order that is fully registered, but an order of two
+// currencies registers one at a time, and in between it is still `new`. So a stale tab of the
+// order could remove a line, remove a whole currency or restore one that a live sale or layaway
+// already holds. Nothing errored: the order then said the customer did not order what she paid
+// for (or did order what she was never charged), and a layaway's line pointed at an order line
+// marked removed. The three actions in `productos/ordenes/actions.ts` ask this before writing.
+//
+// THE SAME QUESTION AS `monedasPendientes`, from the other side, so the two cannot disagree on
+// what counts as registered. Returns null when it could not be read: a guard that cannot see
+// lets nothing through, the opposite of the callers above.
+//
+// ITS LIMIT, said so nobody rediscovers it: it goes by currency, because a sale line keeps no
+// link to the order line it came from. A line the shopkeeper moved to another currency with
+// «Editar» before registering is judged by the currency it was ordered in.
+export async function monedasRegistradas(
+  supabase: SupabaseClient,
+  pedidoId: string,
+): Promise<Set<string> | null> {
+  const { vendidas, readFailed } = await monedasYaCubiertas(supabase, pedidoId);
+  return readFailed ? null : vendidas;
 }
 
 // ═══════════════════════════════════════════════════════════════════════
