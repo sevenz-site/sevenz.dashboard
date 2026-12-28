@@ -458,6 +458,11 @@ check(
   formatPriceAmount(12, "USDT", 3),
 );
 
+// ── COLOMBIA: NO RATES (2026-12-27) ──
+check("10a. en pesos el costo da el precio sin ninguna tasa", priceFromCost(3000, "COP", 30, "COP", null, 2) === 3900 && marginFromPrice(3000, "COP", 3900, "COP", null) === 30, priceFromCost(3000, "COP", 30, "COP", null, 2));
+check("10b. de dólares a pesos, sin tasa, no se inventa", priceFromCost(1, "USD", 30, "COP", null, 2) === null);
+check("10c. en dólares sin tasas también se calcula, y con ellas da lo mismo", priceFromCost(1.1, "USD", 30, "USD", null, 2) === 1.43 && priceFromCost(1.1, "USD", 30, "USD", TASAS, 2) === 1.43);
+
 const fallos = filas.filter((f) => !f.pasa).length;
 console.log(`\n${filas.length - fallos}/${filas.length} pasan.`);
 if (fallos) process.exitCode = 1;
