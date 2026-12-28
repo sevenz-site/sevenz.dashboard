@@ -97,9 +97,12 @@ export function costCurrencyOptions(
   official: OfficialRate | null,
   country: "VE" | "CO" | null,
 ): CostCurrencyOption[] {
+  // COLOMBIA: PESOS, AND NOTHING TO ASK. Owner, 2026-12-27, asked whether an invoice there may still be
+  // marked in dollars: «Solo pesos». He was told the cost of it: an invoice of US$20 is kept as $20 pesos.
+  if (country === "CO") return [{ currency: "COP", factor: 1, source: "printed", rate: null }];
   const { moneda: printed, tasa } = receipt;
   if (printed === null) {
-    const all: ReadCurrency[] = country === "CO" ? ["COP", "USD"] : ["USD", "VES", "EUR"];
+    const all: ReadCurrency[] = ["USD", "VES", "EUR"];
     return all.map((currency) => ({ currency, factor: 1, source: "assumed", rate: null }));
   }
   const options: CostCurrencyOption[] = [{ currency: printed, factor: 1, source: "printed", rate: null }];
@@ -107,7 +110,7 @@ export function costCurrencyOptions(
     if (tasa != null) options.push({ currency: "USD", factor: 1 / tasa, source: "invoice", rate: tasa });
     else if (official) options.push({ currency: "USD", factor: 1 / official.usd, source: "official", rate: official.usd });
     if (official) options.push({ currency: "EUR", factor: 1 / official.eur, source: "official", rate: official.eur });
-  } else if ((printed === "USD" || printed === "EUR") && official && country !== "CO") {
+  } else if ((printed === "USD" || printed === "EUR") && official) {
     const rate = printed === "USD" ? official.usd : official.eur;
     options.push({ currency: "VES", factor: rate, source: "official", rate });
   }

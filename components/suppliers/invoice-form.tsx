@@ -17,7 +17,7 @@ import { useUnsavedChangesGuard } from "@/components/unsaved-changes-context";
 import { correctInvoice } from "@/app/(app)/proveedores/actions";
 import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
 import { formatAmountForInput, type PriceCurrency } from "@/lib/products/price";
-import { ALL_FIELDS, PURCHASE_FIELDS, SUPPLIER_FIELDS, TAX_LABEL, TERMS_FIELDS, fieldLabel, type FieldDef, type SupplierInvoice } from "@/lib/suppliers/invoice";
+import { ALL_FIELDS, PURCHASE_FIELDS, SUPPLIER_FIELDS, TAX_LABEL, TERMS_FIELDS, currenciesFor, fieldLabel, type FieldDef, type SupplierInvoice } from "@/lib/suppliers/invoice";
 
 // «CORREGIR DATOS» (CT-197). Owner's answer of 2026-12-20, with the AI reading «6 meses» where the
 // paper says «6 días». The photo stays on this screen, so he corrects looking at it.
@@ -69,7 +69,9 @@ export function InvoiceForm({ invoice, photos, backHref, country }: { invoice: S
     const id = `invoice-${f.key}`;
     const value = values[f.key];
     const set = (v: string) => setValues((prev) => ({ ...prev, [f.key]: v }));
-    const choices = CHOICES[f.kind];
+    // What the invoice already has stays on the list, so one kept in dollars before still shows it.
+    const allowed = [...currenciesFor(country), initial[f.key] || NONE];
+    const choices = f.kind === "currency" && country === "CO" ? CHOICES.currency!.filter(([v]) => allowed.includes(v)) : CHOICES[f.kind];
     return (
       <div key={f.key} className="flex min-w-0 flex-col gap-2">
         <Label htmlFor={id}>{fieldLabel(f, country)}</Label>
