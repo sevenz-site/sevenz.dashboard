@@ -33,14 +33,31 @@
 -- `(select auth.uid())` and not `auth.uid()`: wrapped, it is computed once per statement instead of
 -- once per row (Supabase's own advice for policies).
 --
--- RE-RUNNABLE: drop if exists + create.
+-- WHO "THE OWNER" IS DEPENDS ON THE DATABASE, and the policy is written for each one. Where the
+-- employees work exists (migration 262, PL-52: on the dev branch, not yet in production), every
+-- policy compares against `public.current_owner_id()`, which answers the business's owner for an
+-- employee too. The first version of this file wrote `auth.uid()` in both, and on the dev branch
+-- that quietly took the employees' read of movements away (caught 2026-12-28, before the merge into
+-- dev). Without that function (production today) it stays `auth.uid()`, as the policy it replaces
+-- said; when 262 reaches production, its loop rewrites this policy like every other.
+--
+-- RE-RUNNABLE: drop if exists + create, inside one block. Running it again on the dev branch is how
+-- the first version is corrected there.
 
-drop policy if exists "owners read own movements" on public.movements;
-
-create policy "owners read own movements" on public.movements
-  for select using (
-    (select c.owner_id from public.clients c where c.id = client_id) = (select auth.uid())
+do $$
+declare
+  v_owner constant text := case
+    when to_regprocedure('public.current_owner_id()') is not null then '(select public.current_owner_id())'
+    else '(select auth.uid())'
+  end;
+begin
+  drop policy if exists "owners read own movements" on public.movements;
+  execute format(
+    'create policy "owners read own movements" on public.movements for select using ('
+    '(select c.owner_id from public.clients c where c.id = client_id) = %s)',
+    v_owner
   );
+end $$;
 
 insert into public.schema_migrations (key, description)
 values (
