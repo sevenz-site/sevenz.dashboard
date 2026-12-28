@@ -77,9 +77,11 @@ export const DOS_VENTAS =
   "¿Son dos ventas? Te abro la primera en el formulario corto. Cuando la registres, escríbeme la segunda.";
 export const BOTON_REGISTRAR = "Registrar venta";
 
-// C3.
-export const LIMITE_ALCANZADO =
-  "Ya usaste tus 7 preguntas de hoy por WhatsApp. Sigue preguntando en Sevenz, ahí no tienen límite. Mañana vuelves a tener 7.";
+/** The assistant's questions a day (D80, «límite más amplio»); why 100 is in `assistant.ts`. */
+export const ASISTENTE_POR_DIA = 100;
+
+// C3. Until 2026-12-28 it said «ahí no tienen límite», false once the assistant got its caps.
+export const LIMITE_ALCANZADO = `Ya usaste tus 7 preguntas de hoy por WhatsApp. Sigue preguntando en el asistente de Sevenz, ahí tienes hasta ${ASISTENTE_POR_DIA} al día. Mañana vuelves a tener 7.`;
 export const BOTON_ASISTENTE = "Abrir el asistente";
 
 // C4.
@@ -168,7 +170,10 @@ export const AYUDA_APP =
 export const BIENVENIDA_APP =
   "Hola, soy tu asistente de ventas. Pregúntame cómo van tus ventas de hoy, de ayer, de la semana o del mes. También puedo armarte una venta con lo que me escribas o con sus fotos.";
 export const PREGUNTAS_DE_BIENVENIDA = ["¿Cuánto llevo hoy?", "¿Cuánto vendí esta semana?", "¿Cuánto vendí este mes?"] as const;
-export const APP_DEMASIADAS = "Me escribiste muchas veces seguidas. Espera unos minutos y vuelve a intentarlo.";
+export const APP_DEMASIADAS = "Me escribiste muchas veces en la última hora. Vuelve a intentarlo en un rato.";
+// NOT IN ANY FRAME, written 2026-12-28 with the caps of `assistant.ts` (100 a day, the platform's minute).
+export const APP_LIMITE_DEL_DIA = `Ya hiciste tus ${ASISTENTE_POR_DIA} preguntas de hoy en el asistente. Mañana vuelves a tener ${ASISTENTE_POR_DIA}.`;
+export const APP_OCUPADO = "Hay muchas preguntas en Sevenz en este momento. Inténtalo otra vez en un minuto.";
 export const APP_VACIO = "Escribe tu pregunta o adjunta una foto.";
 export const APP_FOTOS_INVALIDAS = "No pude adjuntar esas fotos. Vuelve a elegirlas.";
 
