@@ -251,6 +251,7 @@ check("9c. sin REF, dólares al BCV del día de la factura", costCurrencyOptions
 check("9d. sin REF ni tasa conocida, no se inventa un cambio", costCurrencyOptions({ moneda: "VES", tasa: null }, null, "VE").length === 1);
 check("9e. sin moneda a la vista se pregunta cuál es, sin convertir", costCurrencyOptions({ moneda: null, tasa: null }, bcv, "VE").every((o) => o.factor === 1 && o.source === "assumed"));
 check("9f. un negocio colombiano en pesos no tiene nada que elegir", costCurrencyOptions({ moneda: "COP", tasa: null }, null, "CO").length === 1);
+check("9f-bis. en Colombia, sin moneda a la vista o en dólares, también pesos y sin preguntar", [null, "USD"].every((moneda) => { const o = costCurrencyOptions({ moneda, tasa: null }, bcv, "CO"); return o.length === 1 && o[0].currency === "COP" && o[0].factor === 1; }));
 check("9g. una REF mal leída se nota contra el BCV", rateLooksOff(94.8, bcv) && !rateLooksOff(948.96, bcv) && !rateLooksOff(null, bcv));
 check("9h. la tasa escrita manda y si no cuadra con la REF se avisa", (() => { const r = normalizeReading({ tipo: "factura", comprobante: { moneda: "VES", total: 1000, total_ref: 2, tasa_de_cambio: 900 }, productos: [] }, ids); return r.comprobante.tasa === 900 && r.observaciones.some((o) => o.includes("no coinciden")); })());
 check("9i. una factura en dólares no toma tasa del papel", normalizeReading({ tipo: "factura", comprobante: { moneda: "USD", total: 10, total_ref: 10 }, productos: [] }, ids).comprobante.tasa === null);

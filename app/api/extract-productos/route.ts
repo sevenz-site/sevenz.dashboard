@@ -73,6 +73,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: mensajeDeError("leer la foto", error, "extract-productos") }, { status: 502 });
   }
 
+  // IN COLOMBIA THE INVOICE IS IN PESOS, whatever was read (owner, 2026-12-27; `costCurrencyOptions`).
+  // Set before it is kept, so the kept invoice, its total and the products' costs say the same. A
+  // product's photo with no price currency stays without one: its cost is left out, as before.
+  const currencySeen = reading.comprobante.moneda != null;
+  const country = await readOwnerCountry(supabase, user.id);
+  if (country === "CO" && (currencySeen || reading.tipo !== "producto")) reading.comprobante.moneda = "COP";
+
   // A failed catalogue read must not lose a reading the owner waited for: the lines still
   // come back, just without the «Ya tienes …» hint, and the failure is logged.
   const matches: Record<string, CatalogProduct> = {};
@@ -124,7 +131,6 @@ export async function POST(request: Request) {
     alreadyAddedAt = data?.created_at ?? null;
   }
 
-  const country = await readOwnerCountry(supabase, user.id);
   const officialRate = country === "CO" || reading.tipo === "producto" ? null : await officialRateOn(supabase, reading.comprobante.fecha);
 
   // ── «PRODUCT PHOTO READ», ONE PER PHOTO ──
@@ -151,7 +157,7 @@ export async function POST(request: Request) {
       lines_to_review: reading.productos.filter((l) => l.requiere_revision).length,
       lines_matched: reading.productos.filter((l) => matches[l.id] || matches[`${l.id}:unit`]).length,
       lines_in_packs: reading.productos.filter((l) => packOptions(l).length > 0).length,
-      currency_seen: reading.comprobante.moneda != null,
+      currency_seen: currencySeen,
       already_added: alreadyAddedAt != null,
       ...(invoice ? { invoice } : {}),
     },

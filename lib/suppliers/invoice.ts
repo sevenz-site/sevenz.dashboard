@@ -61,6 +61,9 @@ export const SUPPLIER_FIELDS: readonly FieldDef[] = [
 ];
 export const ALL_FIELDS: readonly FieldDef[] = [...PURCHASE_FIELDS, ...TERMS_FIELDS, ...SUPPLIER_FIELDS];
 
+/** The currencies an invoice may be corrected to. In Colombia, only pesos (owner, 2026-12-27). */
+export const currenciesFor = (country: string | null): readonly string[] => (country === "CO" ? ["COP"] : CURRENCIES);
+
 /** Colombia writes NIT where Venezuela writes RIF. */
 export const fieldLabel = (f: FieldDef, country: string | null) => (country === "CO" ? f.label.replace("RIF", "NIT") : f.label);
 
@@ -199,6 +202,7 @@ export function readCorrection(
   input: Record<string, string>,
   current: InvoiceValues,
   parseAmount: (s: string) => number | null,
+  country: string | null = null,
 ): { ok: true; changed: Partial<Record<InvoiceField, unknown>> } | { ok: false; error: string } {
   const changed: Partial<Record<InvoiceField, unknown>> = {};
   for (const f of ALL_FIELDS) {
@@ -217,7 +221,7 @@ export function readCorrection(
         }
         value = typed;
       } else if (f.kind === "currency") {
-        if (!CURRENCIES.includes(typed)) return { ok: false, error: "Elige la moneda de la factura." };
+        if (!currenciesFor(country).includes(typed)) return { ok: false, error: "Elige la moneda de la factura." };
         value = typed;
       } else if (f.kind === "tax") {
         if (!Object.hasOwn(TAX_LABEL, typed)) return { ok: false, error: "Elige si la factura lleva IVA." };

@@ -96,6 +96,8 @@ check("4e. rechaza un monto con letras, una fecha imposible y opciones inventada
 check("4f. un campo que no es de la factura se ignora", (() => { const r = corregir({ owner_id: "otro", photo_paths: "x", id: "y" }); return r.ok && Object.keys(r.changed).length === 0; })());
 check("4g. rechaza un texto que no cabe", !corregir({ cashier: "x".repeat(201) }).ok);
 
+check("4h. en Colombia la moneda solo se corrige a pesos", !readCorrection({ document_currency: "USD" }, { ...f, document_currency: null }, parseMoneyInput, "CO").ok && readCorrection({ document_currency: "COP" }, { ...f, document_currency: null }, parseMoneyInput, "CO").changed?.document_currency === "COP" && readCorrection({ document_currency: "EUR" }, { ...f, document_currency: null }, parseMoneyInput, "VE").ok);
+
 check("5a. las claves salen del dato corregido", documentKeyOf("N° 00-123") === "n00123" && supplierKeyOrNull("Distribuidora Andina C.A.") === "distribuidora andina" && supplierKeyOrNull(" ") === null);
 check("5b. «N°» no sale dos veces en el título", invoiceTitle({ document_kind: "factura", document_number: "N° 123" }) === "Factura N° 123" && invoiceTitle({ document_kind: "ticket", document_number: null }) === "Ticket sin número");
 check("5c. volver regresa a donde se entró", invoiceBack("reportes", "makro").href === "/reportes?tab=proveedores&abrir=proveedor-makro" && invoiceBack("https://otro.com", "makro").href === "/proveedores/makro" && invoiceBack(undefined, null).href === "/proveedores/sin-proveedor");
