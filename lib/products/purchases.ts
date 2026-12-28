@@ -82,6 +82,18 @@ export async function ratesForCosts(supabase: SupabaseClient, ownerId: string): 
   return context ? getBolivarRates(context.effectiveRate) : null;
 }
 
+type PricedRow = {
+  id: string;
+  cost: number | null;
+  cost_currency: string | null;
+  price_retail: number | null;
+  price_wholesale: number | null;
+  base_currency_retail: string | null;
+  base_currency_wholesale: string | null;
+  margin_retail_pct: number | null;
+  margin_wholesale_pct: number | null;
+};
+
 /** Cost, prices, margins and latest purchase of these products. THROWS: the save depends on it. */
 export async function loadPricedProducts(supabase: SupabaseClient, ownerId: string, ids: string[]): Promise<Record<string, PricedProduct>> {
   const out: Record<string, PricedProduct> = {};
@@ -89,24 +101,36 @@ export async function loadPricedProducts(supabase: SupabaseClient, ownerId: stri
   for (let i = 0; i < ids.length; i += 100) {
     const some = ids.slice(i, i + 100);
     const [products, overrides, purchases] = await Promise.all([
-      supabase
-        .from("products")
-        .select("id, cost, cost_currency, price_retail, price_wholesale, base_currency_retail, base_currency_wholesale, margin_retail_pct, margin_wholesale_pct")
-        .eq("owner_id", ownerId)
-        .is("trashed_at", null)
-        .in("id", some),
-      supabase.from("product_price_overrides").select("product_id, tier, amount").in("product_id", some),
+      readAllPages<PricedRow>((from, to) =>
+        supabase
+          .from("products")
+          .select("id, cost, cost_currency, price_retail, price_wholesale, base_currency_retail, base_currency_wholesale, margin_retail_pct, margin_wholesale_pct", { count: "exact" })
+          .eq("owner_id", ownerId)
+          .is("trashed_at", null)
+          .in("id", some)
+          .order("id")
+          .range(from, to),
+      ),
+      // To the last one: a hand-written price missing here would let the invoice overwrite it.
+      readAllPages<{ product_id: string; tier: string; amount: number }>((from, to) =>
+        supabase
+          .from("product_price_overrides")
+          .select("product_id, tier, amount", { count: "exact" })
+          .in("product_id", some)
+          .order("product_id")
+          .order("tier")
+          .order("currency")
+          .range(from, to),
+      ),
       readAllPages<{ product_id: string; document_date: string | null; created_at: string }>((from, to) =>
         supabase.from("stock_entries").select("product_id, document_date, created_at").eq("owner_id", ownerId).in("product_id", some).order("id").range(from, to),
       ),
     ]);
-    if (products.error) throw new Error(products.error.message);
-    if (overrides.error) throw new Error(overrides.error.message);
-    for (const p of products.data) {
+    for (const p of products) {
       const tier = (t: "retail" | "wholesale"): PricedTier | null => {
         const price = p[`price_${t}`], currency = p[`base_currency_${t}`], margin = p[`margin_${t}_pct`];
         if (price == null || !currency) return null;
-        const typed = overrides.data.filter((o) => o.product_id === p.id && o.tier === t).map((o) => Number(o.amount));
+        const typed = overrides.filter((o) => o.product_id === p.id && o.tier === t).map((o) => Number(o.amount));
         return { price: Number(price), currency: currency as PriceCurrency, margin: margin == null ? null : Number(margin), pinned: hasPinnedPrice(Number(price), typed) };
       };
       const days = purchases.filter((e) => e.product_id === p.id).map((e) => purchaseDay(e.document_date, e.created_at));
