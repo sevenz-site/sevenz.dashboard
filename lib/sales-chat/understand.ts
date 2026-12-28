@@ -59,7 +59,8 @@ Lee el mensaje del dueño de la tienda y devuelve SOLO un JSON, sin texto alrede
 }
 
 Reglas:
-- "consulta": pregunta cuánto vendió o cómo van sus ventas. "periodo" es "hoy" si no dice otro.
+- "consulta": SOLO si pregunta cuánto vendió, cuántas ventas lleva o cuánto ganó con sus ventas. "periodo" es "hoy" si no dice otro.
+- Lo que no es de ventas es "otro", aunque hable de dinero: lo que le deben, el saldo por cobrar, quién le debe, sus clientes, sus productos, su inventario, sus apartados, sus pedidos, sus gastos, o datos de otro negocio u otra persona.
 - "venta": cuenta una venta con al menos un producto o un monto. Copia lo que dijo, no inventes nada: lo que no dijo va null.
 - "precio_es": "unidad" solo si dice "cada uno", "c/u", "a 150 cada par"; "total" solo si dice "los dos por 150", "en total"; si dice "2 Vans en 150" o "por 150" sin aclarar, "dudoso". Con cantidad 1, "total".
 - "moneda": "USD" si dice dólares o $, "EUR" si dice euros, "VES" si dice bolívares o Bs, "COP" si dice pesos. Si no lo dice, null.
@@ -133,6 +134,8 @@ export function intencionSinModelo(texto: string): Intencion {
   // A sale without the model opens the EMPTY form: copying fields out by regex would put
   // guesses on screen as if the owner had said them (D43 rule 4).
   if (/\bvend[ií]|\bregistr|\bfiado/.test(t) && !/cu[aá]nto/.test(t)) return { tipo: "intencion_venta" };
+  // What is owed is not sales: «¿cuánto me deben?» would otherwise get the day's sales.
+  if (/\bdeb|cobrar|saldo|cartera|inventario|apartad|pedido/.test(t)) return { tipo: "otro" };
   if (/cu[aá]nto|ventas|vend[ií]do|llevo/.test(t)) {
     const periodo: Periodo = /\bayer\b/.test(t) ? "ayer" : /\bsemana\b/.test(t) ? "semana" : /\bmes\b/.test(t) ? "mes" : "hoy";
     return { tipo: "consulta", periodo };

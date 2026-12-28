@@ -218,7 +218,7 @@ export async function responderEnLaApp(opts: {
         });
       } else {
         decir({
-          body: intencion.tipo === "venta" && intencion.masDeUna ? T.APP_DOS_VENTAS : T.appVentaArmada(fotos.length),
+          body: intencion.tipo === "venta" && intencion.masDeUna ? T.APP_DOS_VENTAS : T.appVentaArmada(fotos.length, Boolean(texto)),
           draftId,
           link: "registrar",
         });

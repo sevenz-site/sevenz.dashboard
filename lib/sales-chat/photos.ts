@@ -37,8 +37,11 @@ export type FotosLeidas = { tipos: FotoTipo[]; pago: PagoLeido | null; modelo: s
 
 const MODELOS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"] as const;
 
-const PROMPT = `Eres el lector de fotos del chat de ventas de Sevenz, una app de tiendas en Venezuela y Colombia.
-El dueño de la tienda adjuntó estas fotos al registrar una venta. Devuelve SOLO un JSON, sin texto alrededor:
+// `n` is said in the prompt because a single photo can SHOW two pictures (the owner's test of
+// 2026-12-28: a phone screen with a Tpago receipt above a shoe), and the model answered two labels
+// for one photo; the strict check then threw away a receipt it had read perfectly.
+const prompt = (n: number) => `Eres el lector de fotos del chat de ventas de Sevenz, una app de tiendas en Venezuela y Colombia.
+El dueño de la tienda adjuntó ${n === 1 ? "1 foto" : `${n} fotos`} al registrar una venta. Devuelve SOLO un JSON, sin texto alrededor:
 
 {
   "fotos": ["pago" | "producto", ...],
@@ -46,7 +49,7 @@ El dueño de la tienda adjuntó estas fotos al registrar una venta. Devuelve SOL
 }
 
 Reglas:
-- "fotos" tiene una entrada por foto, en el mismo orden en que llegan.
+- "fotos" tiene exactamente ${n} ${n === 1 ? "entrada" : "entradas"}, una por archivo adjunto, en el mismo orden en que llegan. Si una foto muestra varias cosas (por ejemplo, la pantalla de un teléfono con un comprobante y un producto), sigue siendo UNA entrada: "pago" si en ella se ve un comprobante.
 - "pago": una captura o foto de un comprobante de pago (pago móvil, transferencia, Zelle, Binance, recibo de punto de venta, Cashea). "producto": cualquier otra cosa (la mercancía, un estante, una factura de compra).
 - "pago" (el objeto) solo si alguna foto es un comprobante y su monto se lee sin dudas. Copia el monto como número, sin separadores de miles: "Bs. 133.000,00" es 133000. Si dudas de una cifra, "pago" va null.
 - "moneda": "VES" si dice Bs o bolívares, "USD" si dice $ o USD, "EUR" si dice €, "COP" si es un pago en pesos colombianos.
@@ -55,8 +58,14 @@ Reglas:
 function validar(bruto: unknown, n: number): { tipos: FotoTipo[]; pago: PagoLeido | null } | null {
   if (!bruto || typeof bruto !== "object") return null;
   const b = bruto as Record<string, unknown>;
-  if (!Array.isArray(b.fotos) || b.fotos.length !== n) return null;
-  const tipos = b.fotos.map((t) => (t === "pago" ? "pago" : "producto")) as FotoTipo[];
+  if (!Array.isArray(b.fotos)) return null;
+  let tipos = b.fotos.map((t) => (t === "pago" ? "pago" : "producto")) as FotoTipo[];
+  if (tipos.length !== n) {
+    // One photo with more than one label: it is «Pago» if any label says so. With several photos the
+    // labels cannot be matched to them, so the answer is dropped as before.
+    if (n !== 1) return null;
+    tipos = [tipos.includes("pago") ? "pago" : "producto"];
+  }
   let pago: PagoLeido | null = null;
   const p = b.pago as Record<string, unknown> | null | undefined;
   if (p && typeof p === "object" && tipos.includes("pago")) {
@@ -90,7 +99,7 @@ export async function leerFotos(imagenes: { mime: string; base64: string }[]): P
           contents: [
             {
               parts: [
-                { text: PROMPT },
+                { text: prompt(imagenes.length) },
                 ...imagenes.map((i) => ({ inline_data: { mime_type: i.mime, data: i.base64 } })),
               ],
             },

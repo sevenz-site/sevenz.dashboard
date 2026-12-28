@@ -119,15 +119,23 @@ export const NO_PUDE = "No pude consultar tus ventas ahora. Inténtalo en un mom
 // B1: the link under an answer with figures.
 export const VER_CIERRE = "Ver cierre del día";
 // NOT IN ANY FRAME, proposals of 2026-12-28 (the B9 note says the line is Claude's):
-export function appVentaArmada(fotos: number): string {
+// `conTexto` false: photos sent with no words, so «con tu mensaje» would name a message nobody wrote
+// (the owner's test of 2026-12-28 got exactly that).
+export function appVentaArmada(fotos: number, conTexto = true): string {
   if (fotos === 0) return "Armé la venta con tu mensaje. Revísala antes de registrarla.";
-  return `Armé la venta con tu mensaje y ${fotos === 1 ? "tu foto" : `tus ${fotos} fotos`}. Revísala antes de registrarla.`;
+  const lasFotos = fotos === 1 ? "tu foto" : `tus ${fotos} fotos`;
+  return conTexto
+    ? `Armé la venta con tu mensaje y ${lasFotos}. Revísala antes de registrarla.`
+    : `Armé la venta con ${lasFotos}. Revísala antes de registrarla.`;
 }
 export const APP_DOS_VENTAS =
   "¿Son dos ventas? Te abro la primera. Cuando la registres, escríbeme la segunda.";
 export const APP_FORMULARIO_VACIO = "Te abro el formulario para que registres la venta.";
+// What anything outside sales gets («saldo por cobrar», «¿quién me debe más?»). Until 2026-12-28 it
+// opened like a menu, and those questions were classified as sales and answered with the day's
+// sales instead: a figure about a different thing. Saying first that it does not know is the fix.
 export const AYUDA_APP =
-  "Puedo decirte cómo van tus ventas de hoy, de ayer, de la semana o del mes, y armarte una venta con lo que me escribas o con sus fotos. Pregúntame, por ejemplo: «¿Cuánto llevo hoy?».";
+  "Por ahora solo puedo contestarte sobre tus ventas: cómo van hoy, ayer, esta semana o este mes. También te armo una venta con lo que me escribas o con sus fotos. Pregúntame, por ejemplo: «¿Cuánto llevo hoy?».";
 // NOT IN ANY FRAME, proposed on 2026-12-28 at the owner's request: the welcome of an empty day and its
 // three questions, worded so the fallback without the model still reads them (`understand.ts`).
 export const BIENVENIDA_APP =
