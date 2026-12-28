@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { readImageWithGemini } from "@/lib/ai/gemini-vision";
 import { mensajeDeError } from "@/lib/errores-legibles";
 import {
-  receiptKeyOf,
   normalizeReading,
   similarProduct,
   productReadingPrompt,
@@ -12,6 +11,7 @@ import {
 import { createClient } from "@/lib/supabase/server";
 import { readAllPages } from "@/lib/supabase/read-all";
 import { trackServer } from "@/lib/mixpanel-server";
+import { stockReceiptKeys } from "@/lib/suppliers/invoice";
 import { saveInvoice } from "@/lib/suppliers/save-invoice";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
 import { readOwnerCountry } from "@/lib/owner-country";
@@ -97,19 +97,6 @@ export async function POST(request: Request) {
     console.error("[extract-productos] no se pudo leer el catálogo:", error);
   }
 
-  const receiptKey = receiptKeyOf(reading);
-  let alreadyAddedAt: string | null = null;
-  if (receiptKey) {
-    const { data, error } = await supabase
-      .from("stock_receipts")
-      .select("created_at")
-      .eq("owner_id", user.id)
-      .eq("receipt_key", receiptKey)
-      .maybeSingle();
-    if (error) console.error("[extract-productos] no se pudo mirar si la factura ya se sumó:", error);
-    alreadyAddedAt = data?.created_at ?? null;
-  }
-
   // ── THE INVOICE, KEPT WITH ITS PHOTO (CT-197; migrations 272 and 285) ──
   //
   // Owner's answer of 2026-12-20: «Guardar todas». Written here and not when a product is created,
@@ -120,7 +107,24 @@ export async function POST(request: Request) {
     : null;
   const invoice = kept === null ? null : "id" in kept ? "saved" : "failed";
 
-  const country = await readOwnerCountry(supabase, ctx.ownerId);
+  // AFTER KEEPING IT, not before: with no number on the paper, the kept invoice is what tells that
+  // this photo is of the one whose stock he already added.
+  const receipt = stockReceiptKeys(reading, kept && "id" in kept ? kept : null);
+  let alreadyAddedAt: string | null = null;
+  if (receipt.look.length > 0) {
+    const { data, error } = await supabase
+      .from("stock_receipts")
+      .select("created_at")
+      .eq("owner_id", user.id)
+      .in("receipt_key", receipt.look)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) console.error("[extract-productos] no se pudo mirar si la factura ya se sumó:", error);
+    alreadyAddedAt = data?.created_at ?? null;
+  }
+
+  const country = await readOwnerCountry(supabase, user.id);
   const officialRate = country === "CO" || reading.tipo === "producto" ? null : await officialRateOn(supabase, reading.comprobante.fecha);
 
   // ── «PRODUCT PHOTO READ», ONE PER PHOTO ──
@@ -154,5 +158,5 @@ export async function POST(request: Request) {
     user.email,
   );
 
-  return NextResponse.json({ reading, matches, receiptKey, alreadyAddedAt, invoice, officialRate, country } satisfies ReadingResponse);
+  return NextResponse.json({ reading, matches, receiptKey: receipt.add, alreadyAddedAt, invoice, officialRate, country } satisfies ReadingResponse);
 }

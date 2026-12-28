@@ -7,7 +7,7 @@
 // Run: npm run qa:supplier-invoices
 
 import { normalizeReading, productReadingPrompt, supplierRecordOf } from "../lib/products/ai-reading.ts";
-import { ALL_FIELDS, documentKeyOf, invoiceTitle, isSameInvoice, mergeInvoice, readCorrection, supplierKeyOrNull } from "../lib/suppliers/invoice.ts";
+import { ALL_FIELDS, documentKeyOf, invoiceTitle, isSameInvoice, mergeInvoice, stockReceiptKeys, readCorrection, supplierKeyOrNull } from "../lib/suppliers/invoice.ts";
 import { invoiceBack, supplierHref, isSupplierInvoiceRoute } from "../lib/suppliers/routes.ts";
 import { parseMoneyInput } from "../lib/products/price.ts";
 
@@ -78,6 +78,14 @@ check("6i. sin fecha, fotografiada otra vez el mismo día es la misma", misma(vi
 check("6j. sin total, tienen que coincidir todos los productos", misma(vieja({}, nota({}, { total: null })), nota({}, { total: null })) && !misma(vieja({}, nota({}, { total: null })), nota({ productos: cinco().slice(0, 4) }, { total: null })));
 check("6k. un ticket sin productos nunca se junta", !misma(vieja({}, nota({ productos: [] })), nota({ productos: [] })));
 check("6l. lo que el dueño corrigió a mano no la separa", misma(vieja({ document_total: 99, corrected_fields: ["document_total"] }), nota()));
+
+// ── STOCK ALREADY ADDED (2026-12-27) ──
+const lec = (numero) => ({ tipo: "nota_entrega", comprobante: { numero }, proveedor: { nombre: "Quesos La Pastora" } });
+const claves = (numero, kept) => stockReceiptKeys(lec(numero), kept);
+check("7a. sin número se anota con la factura guardada", claves(null, { id: "x", numberKey: null }).add === "invoice|x" && claves(null, null).add === null && claves(null, null).look.length === 0);
+check("7b. con número se anota con el número, como siempre", claves("88", { id: "x", numberKey: "quesos la pastora|88" }).add === "quesos la pastora|88" && claves("88", null).add === "quesos la pastora|88");
+check("7c. sumada sin número y luego una foto donde sí se lee, y al revés: se encuentra", claves("88", { id: "x", numberKey: "quesos la pastora|88" }).look.includes(claves(null, { id: "x", numberKey: null }).add) && claves(null, { id: "x", numberKey: "quesos la pastora|88" }).look.includes(claves("88", null).add));
+check("7d. otra factura no se confunde", !claves(null, { id: "y", numberKey: null }).look.includes("invoice|x"));
 
 const corregir = (x) => readCorrection(x, f, parseMoneyInput);
 check("4a. corrige la garantía y solo eso", (() => { const r = corregir({ warranty: "6 meses", cashier: "Luis" }); return r.ok && Object.keys(r.changed).join() === "warranty"; })());

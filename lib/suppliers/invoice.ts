@@ -1,7 +1,7 @@
 // A SUPPLIER'S INVOICE (CT-197): its fields, how two photos of one invoice become one, and what a
 // correction may hold. Pure, so `qa:supplier-invoices` checks it without a database or a model.
 
-import { supplierKey, normalizeName, type InvoiceLine, type SupplierRecordInsert } from "@/lib/products/ai-reading";
+import { receiptKeyOf, supplierKey, normalizeName, type InvoiceLine, type SupplierRecordInsert } from "@/lib/products/ai-reading";
 
 export type InvoiceValues = Omit<SupplierRecordInsert, "supplier_key" | "document_key" | "document_kind" | "lines" | "raw_text">;
 export type InvoiceField = keyof InvoiceValues;
@@ -142,6 +142,19 @@ export function isSameInvoice(stored: Comparable, read: SupplierRecordInsert, no
   }
   const most = Math.max(stored.lines.length, read.lines.length);
   return matched > 0 && matched / most >= (total === "same" ? 0.8 : 1);
+}
+
+/**
+ * WHAT TELLS THAT HIS STOCK FROM THIS INVOICE IS ALREADY IN (owner's order of 2026-12-27: the warning
+ * also with no number). `add` is written when he adds; `look` is everything it may have been written
+ * under: the number may be in one photo and not in the other, so the kept invoice joins them.
+ *
+ * THE NUMBER FIRST, when this photo shows it: it survives deleting the invoice, the id does not.
+ */
+export function stockReceiptKeys(reading: Parameters<typeof receiptKeyOf>[0], kept: { id: string; numberKey: string | null } | null): { add: string | null; look: string[] } {
+  const number = receiptKeyOf(reading);
+  const byId = kept ? `invoice|${kept.id}` : null;
+  return { add: number ?? kept?.numberKey ?? byId, look: [...new Set([number, kept?.numberKey ?? null, byId].filter((k) => k !== null))] };
 }
 
 /**

@@ -24,7 +24,7 @@ import { addStockFromReading, catalogueForReadings } from "@/app/(app)/productos
 import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
 import { CREATE_WITH_AI_LABEL, editFromAiHref } from "@/lib/products/routes";
 import { formatBs, formatDisplayCurrency, formatPlainAmount } from "@/lib/exchange-rate/format";
-import { formatCalendarDate, formatCurrency } from "@/lib/format";
+import { formatCalendarDate, formatCurrency, formatDate, zonaDelNegocio } from "@/lib/format";
 import { currentMatch, type AiReading, type CatalogProduct, type ReadCurrency, type ReadLine } from "@/lib/products/ai-reading";
 import { packOptions, plural, rateLooksOff, registrationOf, type CostCurrencyOption, type PackChoice, type Registration } from "@/lib/products/pack";
 import { costToKeep, currencyQuestion } from "@/lib/products/pack-cost";
@@ -421,7 +421,7 @@ function ReceiptBlock({
       {r.alreadyAddedAt ? (
         <p className="flex items-start gap-1.5 text-sm text-destructive">
           <CircleAlert className="mt-0.5 size-4 shrink-0" />
-          Ya sumaste inventario de esta factura el {formatCalendarDate(r.alreadyAddedAt)}. Si vuelves a sumar, se contará dos veces.
+          Ya sumaste inventario de esta factura el {formatDate(r.alreadyAddedAt, zonaDelNegocio(r.country))}. Si vuelves a sumar, se contará dos veces.
         </p>
       ) : null}
       {/* CT-197: every invoice read is kept, so he is told where, and told when its photo is not. */}
