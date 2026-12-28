@@ -128,6 +128,11 @@ export const APP_DOS_VENTAS =
 export const APP_FORMULARIO_VACIO = "Te abro el formulario para que registres la venta.";
 export const AYUDA_APP =
   "Puedo decirte cómo van tus ventas de hoy, de ayer, de la semana o del mes, y armarte una venta con lo que me escribas o con sus fotos. Pregúntame, por ejemplo: «¿Cuánto llevo hoy?».";
+// NOT IN ANY FRAME, proposed on 2026-12-28 at the owner's request: the welcome of an empty day and its
+// three questions, worded so the fallback without the model still reads them (`understand.ts`).
+export const BIENVENIDA_APP =
+  "Hola, soy tu asistente de ventas. Pregúntame cómo van tus ventas de hoy, de ayer, de la semana o del mes. También puedo armarte una venta con lo que me escribas o con sus fotos.";
+export const PREGUNTAS_DE_BIENVENIDA = ["¿Cuánto llevo hoy?", "¿Cuánto vendí esta semana?", "¿Cuánto vendí este mes?"] as const;
 export const APP_DEMASIADAS = "Me escribiste muchas veces seguidas. Espera unos minutos y vuelve a intentarlo.";
 export const APP_VACIO = "Escribe tu pregunta o adjunta una foto.";
 export const APP_FOTOS_INVALIDAS = "No pude adjuntar esas fotos. Vuelve a elegirlas.";

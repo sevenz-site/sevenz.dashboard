@@ -115,27 +115,6 @@ export function HomeHeader({
           />
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {/* THE SCAN BUTTON, UP HERE ON INICIO ONLY (MS-58, D56), owner on 2026-12-28: «el
-              scaner sube a la cabecera en solo en las pantallas de inicio, en el resto de las
-              pantallas queda igual flotante donde está». Its floating spot on Inicio went to
-              the assistant (`assistant-fab.tsx`). Phone only, like the floating one it
-              replaces: the computer never had a scan button. Same two guards as that one: only
-              with «Trabajar con códigos de barras» on, and a paused account gets its dialog
-              instead of the camera. NOT IN A FRAME: the owner's «Inicio» frame has no scanner;
-              placed from his words, left of Notificaciones, same 38px height. */}
-          {scanner.enabled ? (
-            <button
-              type="button"
-              aria-label="Escanear código"
-              onClick={() => {
-                if (guardia()) return;
-                scanner.openCamera();
-              }}
-              className="flex size-[38px] items-center justify-center rounded-md text-white outline-none transition-colors hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white/40 md:hidden"
-            >
-              <ScanBarcode className="size-6" aria-hidden="true" />
-            </button>
-          ) : null}
           {/* Desktop: the usual popover, with its list inside. Phone: a link to
               /notificaciones, because a 320px popover anchored to the corner of
               a 375px screen has nowhere to land. It is the same split the app
@@ -158,6 +137,28 @@ export function HomeHeader({
               <UnreadBadge />
             </span>
           </Link>
+          {/* THE SCAN BUTTON, UP HERE ON INICIO ONLY (MS-58, D56), owner on 2026-12-28: «el
+              scaner sube a la cabecera en solo en las pantallas de inicio, en el resto de las
+              pantallas queda igual flotante donde está». Its floating spot on Inicio went to
+              the assistant (`assistant-fab.tsx`). Phone only, like the floating one it
+              replaces: the computer never had a scan button. Same two guards as that one: only
+              with «Trabajar con códigos de barras» on, and a paused account gets its dialog
+              instead of the camera. NOT IN A FRAME: the owner's «Inicio» frame has no scanner;
+              RIGHT of Notificaciones, the owner's correction of
+              2026-12-28 («Scaner a la derecha de notificaciones, no a la izquierda»); same 38px height. */}
+          {scanner.enabled ? (
+            <button
+              type="button"
+              aria-label="Escanear código"
+              onClick={() => {
+                if (guardia()) return;
+                scanner.openCamera();
+              }}
+              className="flex size-[38px] items-center justify-center rounded-md text-white outline-none transition-colors hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-white/40 md:hidden"
+            >
+              <ScanBarcode className="size-6" aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
       </div>
 
