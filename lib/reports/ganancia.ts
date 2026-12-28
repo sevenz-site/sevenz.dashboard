@@ -126,6 +126,13 @@ export type LineaVendida = {
    * 2026-11-06: *«que no vuelva a ocurrir el error en ningún otro lado»*.
    */
   unitCost: number | null;
+  /**
+   * `sale_lines.commission` (migration 303): the «Comisiones e impuestos» of the whole line, in
+   * `currency`, typed in the assistant's form. Subtracted from the profit (D66, D76: *«Dueño sí,
+   * cliente no. También en reportes»*). Null on every other line. Required for the same reason as
+   * `unitCost`: a report that forgets the column would show a profit the owner never made.
+   */
+  commission: number | null;
 };
 
 /** Lo que de un producto hace falta para saber qué le costó. */
@@ -234,7 +241,7 @@ export function cuentasPorProducto(
     }
     const costo = costoUnidad * l.quantity;
     c.costo[l.currency] = (c.costo[l.currency] ?? 0) + costo;
-    c.ganancia[l.currency] = (c.ganancia[l.currency] ?? 0) + (ingreso - costo);
+    c.ganancia[l.currency] = (c.ganancia[l.currency] ?? 0) + (ingreso - costo - (l.commission ?? 0));
   }
   return out;
 }

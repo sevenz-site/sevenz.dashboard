@@ -158,6 +158,7 @@ export async function gananciaDeLaTransaccion(
     unitPrice: l.unitPrice,
     quantity: unidadesQueSeQuedo(l),
     unitCost: l.unitCost ?? null,
+    commission: l.commission ?? null,
   });
 
   // ── EL DETALLE DE CADA LÍNEA ────────────────────────────────────────

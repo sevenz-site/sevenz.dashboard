@@ -150,6 +150,8 @@ export async function returnedByLine(
 }
 
 // The lines of one book of a sale, with what the «⋮» of each needs.
+const numeroOnulo = (v: number | string | null | undefined): number | null => (v == null ? null : Number(v));
+
 export async function lineasDe(
   supabase: SupabaseClient,
   saleId: string | null,
@@ -181,12 +183,25 @@ export async function lineasDe(
   // not exist yet: every transaction card goes through here, and a missing column would empty
   // all of them, in a database where 271 has not run, not only the sales typed in bolívares.
   // Two literal strings, for the reason above.
-  const conTecleado = await supabase
-    .from("sale_lines")
-    .select(
-      "id, name, quantity, unit_price, currency, list_price, promo_percent, product_id, unit_cost, entry_currency, entry_amount, products(stock_opening, photo_path)",
-    )
-    .eq("sale_id", saleId);
+  // The assistant's columns (migration 303) are read only for the owner's face, and the read
+  // falls back to the one before them where 303 has not run, like the typed bolívares below.
+  const conCanal = opciones.conCosto
+    ? await supabase
+        .from("sale_lines")
+        .select(
+          "id, name, quantity, unit_price, currency, list_price, promo_percent, product_id, unit_cost, entry_currency, entry_amount, commission, catalog_price, catalog_cost, products(stock_opening, photo_path)",
+        )
+        .eq("sale_id", saleId)
+    : null;
+  const conTecleado =
+    conCanal && !conCanal.error
+      ? conCanal
+      : await supabase
+          .from("sale_lines")
+          .select(
+            "id, name, quantity, unit_price, currency, list_price, promo_percent, product_id, unit_cost, entry_currency, entry_amount, products(stock_opening, photo_path)",
+          )
+          .eq("sale_id", saleId);
   const { data } = conTecleado.error
     ? await supabase
         .from("sale_lines")
@@ -233,5 +248,12 @@ export async function lineasDe(
       : undefined,
     // Migration 271: the bolívares typed for a sale with no product, shown as typed.
     entryBs: bolivaresTecleadosDe(l as { entry_currency?: string | null; entry_amount?: number | string | null }),
+    ...(opciones.conCosto
+      ? {
+          commission: numeroOnulo((l as { commission?: number | string | null }).commission),
+          catalogPrice: numeroOnulo((l as { catalog_price?: number | string | null }).catalog_price),
+          catalogCost: numeroOnulo((l as { catalog_cost?: number | string | null }).catalog_cost),
+        }
+      : {}),
   }));
 }

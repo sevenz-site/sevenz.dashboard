@@ -297,6 +297,8 @@ export const MANIFEST = {
     sales_chat_messages: { via: "none" },
     sales_chat_drafts: { via: "none" },
     sales_chat_senders: { via: "none" },
+    // The day's conversation of the assistant (migration 302). Server only, through the functions below.
+    sales_chat_turns: { via: "none" },
     // 264 (MS-5): each device's push address, and one row per push sent. Server only: RLS on,
     // no policy and no grant. The actions read them with the service key AFTER checking the
     // session, filtered by `owner_id = user.id`.
@@ -342,6 +344,10 @@ export const MANIFEST = {
     sales_chat_create_draft: "service",
     sales_chat_answer_price: "service",
     sales_chat_mark_message: "service",
+    sales_chat_add_turn: "service",
+    sales_chat_turns_since: "service",
+    sales_chat_purge_turns: "service",
+    sales_chat_create_app_draft: "service",
     // The app's side: the signed-in owner's own draft, checked against auth.uid() inside.
     my_sales_chat_draft: "owner",
     use_my_sales_chat_draft: "owner",
@@ -654,6 +660,13 @@ export const MANIFEST = {
     "app/(app)/profile/equipo/actions.ts#chooseWhoStays": "atacada",
     "app/equipo/entrar/actions.ts#acceptInvite": "atacada",
     "app/equipo/perfil/actions.ts#saveMyName": "atacada",
+    "app/(app)/asistente/actions.ts#enviarAlAsistente": "atacada",
+    "app/(app)/asistente/actions.ts#contestarOpcion": "atacada",
+    "app/(app)/asistente/actions.ts#borradorDelFormulario": "atacada",
+    "app/(app)/asistente/actions.ts#clientesDelFormulario": "atacada",
+    "app/(app)/asistente/actions.ts#leerFotosDelFormularioAccion": "atacada",
+    "app/(app)/asistente/actions.ts#registrarVentaDelAsistente": "atacada",
+    "app/(app)/ventas/actions.ts#preciosParaElAsistente": "atacada",
     "app/(app)/abonos/actions.ts#registrarAbonoDirigido": "cubierta: qa:abono-accion, abono dirigido a un fiado de OTRO dueño",
     "app/(app)/abonos/actions.ts#registrarAbonoRepartido": "atacada",
     // CT-186: restores a layaway from the bin. It reads the row with `.eq("owner_id", user.id)`

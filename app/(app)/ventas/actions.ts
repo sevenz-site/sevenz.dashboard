@@ -975,6 +975,14 @@ export type LineaDeVentaEntrada = {
   // registered. See `pedidoId` below: it is how the SERVER finds the sealed
   // price, and the browser never sends a price of its own.
   orderItemId?: string;
+  /**
+   * The assistant's short form only (MS-58, migration 303), and only with `VentaEntrada.canal`
+   * set to "assistant" by the owner: a price and a cost for THIS sale (D74, D75), and the line's
+   * «Comisiones e impuestos» (D66, D76), all in `currency`. It is the one place a price travels
+   * from the browser, by the owner's decision of 2026-12-28; the catalogue's is kept next to it in
+   * `sale_lines.catalog_price`. Refused on any other sale.
+   */
+  canal?: { precio?: number | null; costo?: number | null; comision?: number | null };
 };
 
 // UN PAGO, Y AQUÍ SÍ MANDA EL NAVEGADOR LA CIFRA — porque es otra clase de
@@ -1100,6 +1108,13 @@ export type VentaEntrada = {
   // También sella `sale_id` y `registered_at` en el pedido cuando la venta
   // queda escrita, que es lo que impide registrarlo dos veces.
   pedidoId?: string;
+  /**
+   * "assistant": registered from the assistant's short form (MS-58). Opens `LineaDeVentaEntrada.
+   * canal` and `fotos`, owner only. Stored in `sales.channel` (migration 303).
+   */
+  canal?: "assistant";
+  /** The sale's photos with their label (D71), assistant only: at most 5, in the owner's chat folder. */
+  fotos?: { path: string; kind: "pago" | "producto" }[];
   // Which attempt this is and where it started. Only for the funnels: see
   // `flowContext`, which drops anything that is not the expected shape.
   analitica?: FlowInput;
@@ -1170,6 +1185,10 @@ export type LineaResuelta = {
   orderItemId?: string | null;
   // A sale with no product typed in bolívares: the figure as typed (migration 271).
   entryBs?: number | null;
+  // The assistant's short form (migration 303): what the browser asked for this line, applied in
+  // `registrarVenta` once the catalogue's price is known, and what the catalogue said.
+  canal?: LineaDeVentaEntrada["canal"];
+  catalogPrice?: number | null;
 };
 
 type LineasResueltas =
@@ -1544,10 +1563,70 @@ async function resolverLineasDeVenta(
       // Only an id the order really has: `selladas` holds this order's live lines, read with
       // its owner, so an id pasted from another business's order stores nothing.
       orderItemId: linea.orderItemId && selladas.has(linea.orderItemId) ? linea.orderItemId : null,
+      ...(linea.canal ? { canal: linea.canal } : {}),
     });
   }
 
   return { ok: true, lineas: lineasResueltas, ids };
+}
+
+// THE ASSISTANT'S FORM ASKS WHAT EACH LINE COSTS AND IS CHARGED (MS-58, frames B2 and B5). The
+// price is the one `registrarVenta` would charge, from the same `resolverLineasDeVenta` (tier,
+// today's promotion), so «unchanged» in the form means exactly «what the catalogue charges», and
+// the cost is the one it would freeze (`costoParaCongelar`). Read-only, owner only (D1).
+export type PrecioDelAsistente = { unitPrice: number | null; unitCost: number | null; stock: number | null };
+
+export async function preciosParaElAsistente(
+  lineas: { productId: string; quantity: number; currency: PriceCurrency }[],
+): Promise<PrecioDelAsistente[] | { error: string }> {
+  const a = await actionContext(null);
+  if (!a.ok) return { error: a.error };
+  const { supabase, ctx } = a;
+  if (!Array.isArray(lineas) || lineas.length === 0 || lineas.length > 60) return { error: "Revisa los productos." };
+  const usdEur = await ownerUsdEurDecimals(supabase, ctx.ownerId);
+  const contexto = await contextoDeVenta(supabase, ctx.ownerId);
+  if (!contexto.ok) return { error: contexto.error };
+  const out: PrecioDelAsistente[] = [];
+  // One line at a time: a line whose price cannot be resolved (no price in that currency, below
+  // the wholesale minimum) leaves its price empty for the shopkeeper instead of failing the rest.
+  for (const l of lineas) {
+    const r = await resolverLineasDeVenta(
+      supabase,
+      ctx.ownerId,
+      {
+        lineas: [{ productId: String(l.productId), quantity: Number(l.quantity), currency: l.currency }],
+        montosSinProducto: [],
+        descripcionSinProducto: null,
+        pedidoId: undefined,
+        rates: contexto.rates,
+        monedasDelLibro: contexto.monedasDelLibro,
+      },
+      usdEur,
+    );
+    const linea = r.ok ? r.lineas[0] : null;
+    out.push({ unitPrice: linea?.unitPrice ?? null, unitCost: null, stock: null });
+  }
+  // The costs and stock, read once for every product, owner-filtered.
+  const ids = [...new Set(lineas.map((l) => String(l.productId)))];
+  // bounded: the products on the lines of ONE sale (at most 60, checked above).
+  const { data: filas } = await supabase
+    .from("products")
+    .select("id, cost, cost_currency, stock_opening")
+    .eq("owner_id", ctx.ownerId)
+    .in("id", ids);
+  const porId = new Map((filas ?? []).map((f) => [f.id as string, f]));
+  lineas.forEach((l, i) => {
+    const f = porId.get(String(l.productId));
+    if (!f) return;
+    out[i].unitCost = costoParaCongelar(
+      { costo: f.cost == null ? null : Number(f.cost), monedaCosto: (f.cost_currency as string | null) ?? null },
+      l.currency,
+      contexto.rates,
+      usdEur,
+    );
+    out[i].stock = f.stock_opening == null ? null : Number(f.stock_opening);
+  });
+  return out;
 }
 
 export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVenta> {
@@ -1557,7 +1636,11 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
   const usdEur = await ownerUsdEurDecimals(supabase, ctx.ownerId);
 
   const flujo = flowContext(entrada.analitica);
-  const origin = entrada.pedidoId ? "catalog_order" : "wizard";
+  // "assistant" since MS-58: the short form of the Sevenz assistant. What it decides: «¿cuántas
+  // ventas entran por el chat y cuántas por el flujo de siempre?» — if the chat takes over, the
+  // long flow is the one to simplify; if almost none do, the chat is not saving the time it
+  // promised. A refused sale says "assistant" only when the form sent the channel.
+  const origin = entrada.pedidoId ? "catalog_order" : entrada.canal === "assistant" ? "assistant" : "wizard";
   // WHY A SALE DID NOT SAVE. Until now a refusal left no trace: the shopkeeper
   // read the red message and the attempt never happened, as far as anyone could
   // tell. Owner's request of 2026-11-04: *«entender dónde ocurren los drop-off de
@@ -1613,6 +1696,31 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
   const fotos = [...entrada.pagos, ...entrada.credito].map((p) => p.photoPath?.trim()).filter(Boolean) as string[];
   if (fotos.some((f) => !f.startsWith(`${ctx.ownerId}/`))) return { ok: false, error: "No pudimos guardar la foto." };
 
+  // THE ASSISTANT'S DOOR (MS-58, migration 303). A price, a cost or commissions from the browser,
+  // and the sale's photos, only on a sale the OWNER registers from the assistant: an employee has
+  // no assistant yet (D1), and on every other sale the price stays the server's alone.
+  const delAsistente = entrada.canal === "assistant";
+  const pideCanal = entrada.lineas.some((l) => l.canal != null) || (entrada.fotos?.length ?? 0) > 0;
+  if ((pideCanal || delAsistente) && (!delAsistente || !ctx.isOwner || entrada.pedidoId)) {
+    return rechazar("invalid_amount", "Esta venta no se puede registrar así.");
+  }
+  const cifraValida = (n: number | null | undefined, cero: boolean) =>
+    n == null || (Number.isFinite(n) && (cero ? n >= 0 : n > 0) && n <= 1e11);
+  for (const l of entrada.lineas) {
+    if (!l.canal) continue;
+    if (!cifraValida(l.canal.precio, false)) return rechazar("invalid_amount", "Revisa el precio de la venta.");
+    if (!cifraValida(l.canal.costo, true)) return rechazar("invalid_amount", "Revisa el costo de la venta.");
+    if (!cifraValida(l.canal.comision, true)) return rechazar("invalid_amount", "Revisa las comisiones e impuestos.");
+  }
+  const fotosDeVenta = Array.isArray(entrada.fotos) ? entrada.fotos : [];
+  const rutaDeChat = new RegExp(`^${ctx.ownerId}/chat/[0-9a-f-]{36}\\.(jpg|jpeg|png|webp)$`);
+  if (
+    fotosDeVenta.length > 5 ||
+    fotosDeVenta.some((f) => !f || typeof f.path !== "string" || !rutaDeChat.test(f.path) || (f.kind !== "pago" && f.kind !== "producto"))
+  ) {
+    return { ok: false, error: "No pudimos guardar las fotos." };
+  }
+
   const montosSinProducto = entrada.sinProducto?.montos ?? [];
   if (montosSinProducto.length > 0 && !can(ctx, "sales.no_product")) return sinPermiso("sales.no_product");
   if (montosSinProducto.length > 0) {
@@ -1654,6 +1762,19 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
   }, usdEur);
   if (!resueltas.ok) return rechazar(resueltas.reason, resueltas.error);
   const { lineas: lineasResueltas, ids } = resueltas;
+
+  // D74: the price typed in the assistant's form replaces the catalogue's for this sale only. A
+  // promotion goes with it: the shopkeeper wrote the figure he charged, and a struck-through price
+  // next to it would claim a discount nobody gave. The catalogue's figure is kept, unless equal.
+  for (const l of lineasResueltas) {
+    if (l.canal?.precio == null) continue;
+    const precio = redondear(l.canal.precio, l.currency, usdEur);
+    if (precio === l.unitPrice) continue;
+    l.catalogPrice = l.unitPrice;
+    l.unitPrice = precio;
+    l.listPrice = null;
+    l.promoPercent = null;
+  }
 
   // ── TOTALES Y RESTO, POR MONEDA ─────────────────────────────────────
   const totales = new Map<PriceCurrency, number>();
@@ -1922,6 +2043,9 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       // sin decir de cuál -- que es justo el hueco por el que se pierde el
       // rastro cuando el `update` de después falla.
       catalog_order_id: entrada.pedidoId ?? null,
+      ...(delAsistente
+        ? { channel: "assistant", photos: fotosDeVenta.length ? fotosDeVenta.map((f) => ({ path: f.path, kind: f.kind })) : null }
+        : {}),
     })
     .select("id")
     .single();
@@ -1970,6 +2094,19 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
     return costo ? costoParaCongelar(costo, currency, rates, usdEur) : null;
   };
 
+  // D75 and D76 (migration 303): a cost typed in the assistant's form is THIS sale's cost, the one
+  // Reportes subtracts; the catalogue's is kept beside it when it differs. Commissions as typed.
+  const costosDeLinea = (l: LineaResuelta) => {
+    const catalogo = costoDeLinea(l.productId, l.currency);
+    const tecleado = l.canal?.costo == null ? null : redondear(l.canal.costo, l.currency, usdEur);
+    const comision = l.canal?.comision ? redondear(l.canal.comision, l.currency, usdEur) : null;
+    return {
+      unit_cost: tecleado ?? catalogo,
+      ...(tecleado != null && catalogo !== tecleado ? { catalog_cost: catalogo } : {}),
+      ...(l.catalogPrice != null ? { catalog_price: l.catalogPrice } : {}),
+      ...(comision ? { commission: comision } : {}),
+    };
+  };
   const { error: errorLineas } = await supabase.from("sale_lines").insert(
     lineasResueltas.map((l) => ({
       sale_id: venta.id,
@@ -1979,7 +2116,7 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       unit_price: l.unitPrice,
       currency: l.currency,
       tier: l.tier,
-      unit_cost: costoDeLinea(l.productId, l.currency),
+      ...costosDeLinea(l),
       // CT-184 (migration 231): frozen, so an old sale shows that day's discount. Only sent when
       // the line carried a promotion, so a sale without one still saves where 231 has not run.
       ...(l.listPrice != null && l.promoPercent != null ? { list_price: l.listPrice, promo_percent: l.promoPercent } : {}),

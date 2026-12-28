@@ -127,6 +127,17 @@ export type SaleLineRow = {
    * to the ledger figure. BOTH FACES: the owner's and the client's link (owner's answer that day).
    */
   entryBs?: number | null;
+  /**
+   * A sale registered from the assistant (MS-58, migration 303). OWNER'S FACE ONLY, like
+   * `unitCost`: `lineasDe` fills them with `conCosto` and the client's pages never ask (D36, D76).
+   * `undefined` where not asked, `null` where the line has none.
+   *   · `commission`: «Comisiones e impuestos» of the whole line, in its currency (D66, D76).
+   *   · `catalogPrice` / `catalogCost`: what the catalogue said, when this sale used another
+   *     figure (D74, D75). `unitPrice` and `unitCost` are always what this sale used.
+   */
+  commission?: number | null;
+  catalogPrice?: number | null;
+  catalogCost?: number | null;
 };
 
 /** The typed bolívares of a line row, from either face's JSON; null when it has none. */

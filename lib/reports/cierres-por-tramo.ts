@@ -353,7 +353,7 @@ export async function leerTramo(
         (batch, from, to) =>
           supabase
             .from("sale_lines")
-            .select("id, sale_id, currency, quantity, unit_price, unit_cost", { count: "exact" })
+            .select("id, sale_id, currency, quantity, unit_price, unit_cost, commission", { count: "exact" })
             .in("sale_id", batch)
             .order("id")
             .range(from, to),

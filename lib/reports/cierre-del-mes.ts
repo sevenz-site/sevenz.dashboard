@@ -119,6 +119,11 @@ export type LineaDelCierre = {
   unitPrice: number;
   /** `sale_lines.unit_cost`, frozen at the sale (migration 194). Null when nothing was. */
   unitCost: number | null;
+  /**
+   * `sale_lines.commission` (migration 303), the whole line's «Comisiones e impuestos». Subtracted
+   * from the profit (D76). Required so the server's copy and the card cannot drift.
+   */
+  commission: number | null;
 };
 
 export type DevolucionDelCierre = {
@@ -193,7 +198,7 @@ export function calcularCierre(
       continue;
     }
     b.conCosto += 1;
-    b.ganancia += (l.unitPrice - l.unitCost) * l.quantity;
+    b.ganancia += (l.unitPrice - l.unitCost) * l.quantity - (l.commission ?? 0);
   }
   for (const d of devoluciones) {
     const b = book(d.currency);
@@ -249,7 +254,7 @@ export async function cargarCierreDelMes(
         (batch, from, to) =>
           supabase
             .from("sale_lines")
-            .select("id, sale_id, currency, quantity, unit_price, unit_cost", { count: "exact" })
+            .select("id, sale_id, currency, quantity, unit_price, unit_cost, commission", { count: "exact" })
             .in("sale_id", batch)
             .order("id")
             .range(from, to),
@@ -324,6 +329,7 @@ export function lineaDesdeFila(l: Record<string, unknown>): LineaDelCierre {
     quantity: Number(l.quantity),
     unitPrice: Number(l.unit_price),
     unitCost: l.unit_cost == null ? null : Number(l.unit_cost),
+    commission: l.commission == null ? null : Number(l.commission),
   };
 }
 

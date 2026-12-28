@@ -208,7 +208,7 @@ export async function cargarProveedores({
       readAllByIds<Record<string, unknown>>(idsDeVenta, (batch, from, to) =>
         supabase
           .from("sale_lines")
-          .select("product_id, quantity, currency, unit_price, unit_cost, supplier", { count: "exact" })
+          .select("product_id, quantity, currency, unit_price, unit_cost, commission, supplier", { count: "exact" })
           .in("sale_id", batch)
           .order("id")
           .range(from, to),
@@ -222,6 +222,7 @@ export async function cargarProveedores({
         unitPrice: Number(l.unit_price),
         quantity: Number(l.quantity),
         unitCost: l.unit_cost == null ? null : Number(l.unit_cost),
+        commission: l.commission == null ? null : Number(l.commission),
         supplier: (l.supplier as string | null) ?? null,
       });
     }

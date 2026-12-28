@@ -131,7 +131,9 @@ export function AppHeader({ children }: { children: React.ReactNode }) {
     isProductIntakeRoute(pathname) ||
     /^\/productos\/[^/]+\/editar$/.test(pathname) ||
     // The screens Mi negocio opens (2026-12-28): their back row shows at every width.
-    isMiNegocioSubScreen(pathname);
+    isMiNegocioSubScreen(pathname) ||
+    // The assistant (MS-58, frame B1): its own dark header at every width. Written BEFORE the screen.
+    pathname === "/asistente";
 
   // Screens that do not need this bar on a phone, for either of two reasons:
   // most carry their own contextual "← back" row, and `/reportes` carries

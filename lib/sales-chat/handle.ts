@@ -3,8 +3,9 @@ import { createHash } from "node:crypto";
 import { createServiceClient } from "@/lib/supabase/service";
 import { chatPhoneNumberIds, sendChatReply, type ChatReply } from "@/lib/whatsapp/kapso";
 import { usdEurDecimalsByOwner } from "@/lib/money/owner-decimals";
-import { cargarCierreDelMesServidor, diaDelNegocio, hoyDelNegocio, MONTHS, type MesCerrado } from "@/lib/reports/cierre-del-mes";
-import { spanOf } from "@/lib/push/closes";
+import { cargarCierreDelMesServidor, hoyDelNegocio } from "@/lib/reports/cierre-del-mes";
+import { spanOfPeriod, SIMBOLO } from "@/lib/sales-chat/periods";
+import { guardarTurno } from "@/lib/sales-chat/assistant";
 import { teamPlan } from "@/lib/team/plan";
 import { siteUrl } from "@/lib/site-url";
 import { entender, type Periodo } from "@/lib/sales-chat/understand";
@@ -40,7 +41,6 @@ type Owner = {
 
 type Service = ReturnType<typeof createServiceClient>;
 
-const SIMBOLO: Record<string, string> = { USD: "$", EUR: "€", VES: "Bs. ", COP: "$" };
 
 function hashPhone(phone: string): string {
   return createHash("sha256").update(`sales-chat:${phone}`).digest("hex").slice(0, 32);
@@ -50,17 +50,6 @@ function linkToAssistant(params?: Record<string, string>): string {
   const u = new URL("/asistente", siteUrl());
   for (const [k, v] of Object.entries(params ?? {})) u.searchParams.set(k, v);
   return u.toString();
-}
-
-/** The span a question asks about, shaped as the loader takes it. */
-function spanOfPeriod(periodo: Periodo, now: Date, country: string | null): MesCerrado {
-  if (periodo === "hoy") return spanOf("day_close", now, country);
-  if (periodo === "semana") return spanOf("week_close", now, country);
-  if (periodo === "mes") return spanOf("month_close", now, country);
-  const hoy = hoyDelNegocio(now, country);
-  const ayer = new Date(Date.UTC(hoy.year, hoy.month - 1, hoy.day) - 86_400_000);
-  const d = diaDelNegocio(ayer.getUTCFullYear(), ayer.getUTCMonth() + 1, ayer.getUTCDate(), country);
-  return { year: d.year, month: d.month, monthName: MONTHS[d.month - 1], desdeUtc: d.desdeUtc, hastaExclusivoUtc: d.hastaExclusivoUtc };
 }
 
 async function record(
@@ -109,7 +98,27 @@ export async function handleInbound(msg: Inbound, now = new Date()): Promise<Out
   if (!chatPhoneNumberIds().includes(msg.phoneNumberId)) return out("wrong_number", false);
   const service = createServiceClient();
   const replies: ChatReply[] = [];
+  // D68: once the owner is known and in the plan, what was said and answered goes into the
+  // day's conversation the assistant of Sevenz shows. Before that (a stranger, a free plan) the
+  // words are not kept.
+  let remember: Owner | null = null;
   const send = async (): Promise<boolean> => {
+    if (remember) {
+      const who = remember;
+      const said = msg.text.trim();
+      if (said) await guardarTurno(service, who.id, who.country, now, { role: "owner", source: "whatsapp", body: said });
+      for (const reply of replies) {
+        const draft = reply.kind === "link" ? /[?&]venta=([0-9a-f-]{36})/.exec(reply.url)?.[1] ?? null : null;
+        await guardarTurno(service, who.id, who.country, now, {
+          role: "assistant",
+          source: "whatsapp",
+          body: reply.body,
+          draftId: draft,
+          link: reply.kind === "link" && reply.url.includes("venta=") ? "registrar" : null,
+          choices: reply.kind === "buttons" ? reply.buttons : null,
+        });
+      }
+    }
     for (const reply of replies) {
       const r = await sendChatReply({ phoneNumberId: msg.phoneNumberId, to: msg.from, reply });
       if (!r.ok) {
@@ -179,6 +188,7 @@ export async function handleInbound(msg: Inbound, now = new Date()): Promise<Out
     return out("not_in_plan", await send());
   }
 
+  remember = owner;
   const usdEur = (await usdEurDecimalsByOwner(service))(owner.id);
   const answerQuestion = async (periodo: Periodo): Promise<void> => {
     const cierre = await cargarCierreDelMesServidor(service, owner!.id, owner!.country, spanOfPeriod(periodo, now, owner!.country), usdEur);

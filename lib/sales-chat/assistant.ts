@@ -1,0 +1,354 @@
+import "server-only";
+import { createServiceClient } from "@/lib/supabase/service";
+import { usdEurDecimalsByOwner } from "@/lib/money/owner-decimals";
+import { cargarCierreDelMesServidor, hoyDelNegocio } from "@/lib/reports/cierre-del-mes";
+import { entender, type VentaDicha } from "@/lib/sales-chat/understand";
+import { leerFotos, type FotoTipo, type PagoLeido } from "@/lib/sales-chat/photos";
+import { spanOfPeriod, SIMBOLO } from "@/lib/sales-chat/periods";
+import * as T from "@/lib/sales-chat/text";
+
+// THE ASSISTANT INSIDE SEVENZ (MS-58, frames B1, B8 and B9). The same understanding as the
+// WhatsApp chat (`understand.ts`), the same figures (the close Reportes and the push read), and
+// the same rule: the model classifies and copies, the server writes every number.
+//
+// WHAT IS DIFFERENT FROM WHATSAPP, each by a decision:
+//   · No seven a day (D25), but a cap per owner against a burst (the D25 «límite por demanda»):
+//     `POR_HORA` messages an hour, claimed before the model is called.
+//   · Photos (D70 to D73): they come only here. A message with photos is a sale.
+//   · The form opens right away (D64), instead of a button to tap.
+//
+// EVERY READ AND WRITE GOES THROUGH A FUNCTION (migrations 301 and 302): production gives the
+// service role no SELECT on the businesses' tables.
+
+const POR_HORA = 60;
+export const MAX_FOTOS = 5;
+
+type Service = ReturnType<typeof createServiceClient>;
+
+export type FotoDeVenta = { path: string; kind: FotoTipo };
+export type Opcion = { id: string; title: string };
+
+export type Turno = {
+  id: string;
+  at: string;
+  role: "owner" | "assistant";
+  source: "whatsapp" | "app";
+  body: string;
+  photos: FotoDeVenta[] | null;
+  draftId: string | null;
+  link: "cierre" | "registrar" | "venta" | null;
+  choices: Opcion[] | null;
+  /** B7: the sale a «Venta registrada» turn opens with «Ver venta» (migration 303). */
+  venta: { saleId: string; book: "usd" | "eur" | "cop" } | null;
+};
+
+/** What the form opens with: the draft's id, «nueva» for the empty form, or nothing. */
+export type Abrir = string | "nueva" | null;
+
+/** The fields a draft carries for the form: what was said, plus the photos and what was read. */
+export type CamposDelBorrador = VentaDicha & { fotos?: FotoDeVenta[]; pagoLeido?: PagoLeido | null };
+
+type TurnoNuevo = {
+  role: Turno["role"];
+  source: Turno["source"];
+  body: string;
+  photos?: FotoDeVenta[] | null;
+  draftId?: string | null;
+  link?: Turno["link"];
+  choices?: Opcion[] | null;
+  venta?: Turno["venta"];
+};
+
+export async function guardarTurno(service: Service, ownerId: string, country: string | null, now: Date, t: TurnoNuevo) {
+  const { error } = await service.rpc("sales_chat_add_turn", {
+    p_owner: ownerId,
+    p_since: hoyDelNegocio(now, country).desdeUtc,
+    p_source: t.source,
+    p_role: t.role,
+    p_body: t.body,
+    p_photos: t.photos ?? null,
+    p_draft: t.draftId ?? null,
+    p_link: t.link ?? null,
+    p_choices: t.choices ?? null,
+    p_sale: t.venta?.saleId ?? null,
+    p_sale_book: t.venta?.book ?? null,
+  });
+  // Losing a line of the day's history never costs the answer itself.
+  if (error) console.error("[chat] sales_chat_add_turn:", error.message);
+}
+
+type TurnoFila = {
+  id: string;
+  created_at: string;
+  source: Turno["source"];
+  role: Turno["role"];
+  body: string;
+  photos: FotoDeVenta[] | null;
+  draft_id: string | null;
+  link: Turno["link"];
+  choices: Opcion[] | null;
+  sale_id: string | null;
+  sale_book: "usd" | "eur" | "cop" | null;
+};
+
+export async function turnosDeHoy(ownerId: string, country: string | null, now = new Date()): Promise<Turno[]> {
+  const service = createServiceClient();
+  const { data, error } = await service.rpc("sales_chat_turns_since", {
+    p_owner: ownerId,
+    p_since: hoyDelNegocio(now, country).desdeUtc,
+  });
+  if (error) {
+    console.error("[chat] sales_chat_turns_since:", error.message);
+    return [];
+  }
+  return ((data ?? []) as TurnoFila[]).map((r) => ({
+    id: r.id,
+    at: r.created_at,
+    role: r.role,
+    source: r.source,
+    body: r.body,
+    photos: r.photos,
+    draftId: r.draft_id,
+    link: r.link,
+    choices: r.choices,
+    venta: r.sale_id && r.sale_book ? { saleId: r.sale_id, book: r.sale_book } : null,
+  }));
+}
+
+async function descargar(service: Service, path: string): Promise<{ mime: string; base64: string } | null> {
+  const { data, error } = await service.storage.from("attachments").download(path);
+  if (error || !data) {
+    console.error("[chat] foto:", error?.message);
+    return null;
+  }
+  return { mime: data.type || "image/jpeg", base64: Buffer.from(await data.arrayBuffer()).toString("base64") };
+}
+
+export type RespuestaApp =
+  | { ok: true; turnos: Turno[]; abrir: Abrir }
+  | { ok: false; error: string };
+
+/**
+ * One message written in the assistant of Sevenz. The caller checked the session and that it
+ * is the owner's (D1); `fotos` are paths the browser uploaded, checked again here.
+ */
+export async function responderEnLaApp(opts: {
+  ownerId: string;
+  country: string | null;
+  texto: string;
+  fotos: string[];
+  now?: Date;
+}): Promise<RespuestaApp> {
+  const now = opts.now ?? new Date();
+  const texto = opts.texto.trim().slice(0, 1000);
+  // Only the owner's own chat folder: a path from the browser is never trusted as it comes.
+  const rutas = opts.fotos.filter((p) => /^[0-9a-f-]{36}\/chat\/[0-9a-f-]{36}\.(jpg|jpeg|png|webp)$/i.test(p) && p.startsWith(`${opts.ownerId}/`));
+  if (rutas.length !== opts.fotos.length || rutas.length > MAX_FOTOS) return { ok: false, error: T.APP_FOTOS_INVALIDAS };
+  if (!texto && !rutas.length) return { ok: false, error: T.APP_VACIO };
+
+  const service = createServiceClient();
+  const { data: allowed } = await service.rpc("claim_rate_limit_quota", {
+    p_key: `sales_chat_app:${opts.ownerId}`,
+    p_limit: POR_HORA,
+    p_window_seconds: 3_600,
+  });
+  if (allowed !== true) return { ok: false, error: T.APP_DEMASIADAS };
+
+  const turnos: TurnoNuevo[] = [];
+  const decir = (t: Omit<TurnoNuevo, "role" | "source">) => turnos.push({ role: "assistant", source: "app", ...t });
+
+  // The photos first: their labels go into the owner's own turn.
+  let fotos: FotoDeVenta[] = [];
+  let pagoLeido: PagoLeido | null = null;
+  if (rutas.length) {
+    const imagenes = (await Promise.all(rutas.map((p) => descargar(service, p)))).filter((x) => x !== null);
+    const leidas = imagenes.length === rutas.length ? await leerFotos(imagenes) : null;
+    fotos = rutas.map((path, i) => ({ path, kind: leidas?.tipos[i] ?? (rutas.length === 1 ? "pago" : "producto") }));
+    pagoLeido = leidas?.pago ?? null;
+  }
+  turnos.push({ role: "owner", source: "app", body: texto, photos: fotos.length ? fotos : null });
+
+  let abrir: Abrir = null;
+  const { intencion } = texto ? await entender(texto) : { intencion: { tipo: "intencion_venta" as const } };
+
+  // A message with photos is a sale (D70), whatever its words were classified as.
+  if (intencion.tipo === "consulta" && !fotos.length) {
+    try {
+      const usdEur = (await usdEurDecimalsByOwner(service))(opts.ownerId);
+      const cierre = await cargarCierreDelMesServidor(service, opts.ownerId, opts.country, spanOfPeriod(intencion.periodo, now, opts.country), usdEur);
+      decir({ body: T.respuestaConsulta({ periodo: intencion.periodo, cierre, country: opts.country, now, usdEur }), link: "cierre" });
+    } catch (e) {
+      console.error("[chat] cierre:", e instanceof Error ? e.message : e);
+      decir({ body: T.NO_PUDE });
+    }
+  } else if (intencion.tipo === "venta" || fotos.length) {
+    const venta: VentaDicha =
+      intencion.tipo === "venta"
+        ? intencion.venta
+        : { productos: [], cliente: null, pago: null, metodo: null, moneda: null, nota: null };
+    const campos: CamposDelBorrador = { ...venta, fotos, pagoLeido };
+    const dudoso = venta.productos.findIndex((p) => p.precioEs === "dudoso" && p.precio != null && (p.cantidad ?? 1) > 1);
+    const { data: draftId, error } = await service.rpc("sales_chat_create_app_draft", {
+      p_owner: opts.ownerId,
+      p_fields: campos,
+      p_pending: dudoso >= 0 ? { producto: dudoso } : null,
+    });
+    if (error || typeof draftId !== "string") {
+      console.error("[chat] borrador:", error?.message);
+      decir({ body: T.APP_FORMULARIO_VACIO, link: "registrar" });
+      abrir = "nueva";
+    } else {
+      if (dudoso >= 0) {
+        // D48, the same question as on WhatsApp: the form opens once it is answered.
+        const q = T.preguntaPrecio(venta.productos[dudoso], SIMBOLO[venta.moneda ?? "USD"] ?? "$");
+        decir({
+          body: q.cuerpo,
+          draftId,
+          choices: [
+            { id: `precio:${draftId}:total`, title: q.total },
+            { id: `precio:${draftId}:unidad`, title: q.unidad },
+          ],
+        });
+      } else {
+        decir({
+          body: intencion.tipo === "venta" && intencion.masDeUna ? T.APP_DOS_VENTAS : T.appVentaArmada(fotos.length),
+          draftId,
+          link: "registrar",
+        });
+        abrir = draftId;
+      }
+    }
+  } else if (intencion.tipo === "intencion_venta") {
+    decir({ body: T.APP_FORMULARIO_VACIO, link: "registrar" });
+    abrir = "nueva";
+  } else {
+    decir({ body: T.AYUDA_APP });
+  }
+
+  const guardados: Turno[] = [];
+  for (const t of turnos) {
+    await guardarTurno(service, opts.ownerId, opts.country, now, t);
+    guardados.push({
+      id: crypto.randomUUID(),
+      at: now.toISOString(),
+      role: t.role,
+      source: t.source,
+      body: t.body,
+      photos: t.photos ?? null,
+      draftId: t.draftId ?? null,
+      link: t.link ?? null,
+      choices: t.choices ?? null,
+      venta: t.venta ?? null,
+    });
+  }
+  return { ok: true, turnos: guardados, abrir };
+}
+
+/** D48 answered in the app: the reading goes into the draft and the form opens. */
+export async function contestarPrecioEnLaApp(opts: {
+  ownerId: string;
+  country: string | null;
+  opcion: Opcion;
+  now?: Date;
+}): Promise<RespuestaApp> {
+  const now = opts.now ?? new Date();
+  const m = /^precio:([0-9a-f-]{36}):(total|unidad)$/.exec(opts.opcion.id);
+  if (!m) return { ok: false, error: T.NO_PUDE };
+  const service = createServiceClient();
+  const { data: answered, error } = await service.rpc("sales_chat_answer_price", {
+    p_owner: opts.ownerId,
+    p_draft: m[1],
+    p_reading: m[2],
+  });
+  if (error) console.error("[chat] sales_chat_answer_price:", error.message);
+  // An old question tapped again opens the form with the draft as it is, never a second reading.
+  const abrir: Abrir = answered === true ? m[1] : "nueva";
+  const turnos: TurnoNuevo[] = [
+    { role: "owner", source: "app", body: opts.opcion.title.slice(0, 40) },
+    { role: "assistant", source: "app", body: T.appVentaArmada(0), draftId: answered === true ? m[1] : null, link: "registrar" },
+  ];
+  const guardados: Turno[] = [];
+  for (const t of turnos) {
+    await guardarTurno(service, opts.ownerId, opts.country, now, t);
+    guardados.push({ id: crypto.randomUUID(), at: now.toISOString(), role: t.role, source: t.source, body: t.body, photos: null, draftId: t.draftId ?? null, link: t.link ?? null, choices: null, venta: null });
+  }
+  return { ok: true, turnos: guardados, abrir };
+}
+
+/**
+ * The photos' addresses for an hour, only those in the owner's own chat folder (the bucket is
+ * private). Returned as a map so a turn whose photo could not be signed still shows its text.
+ */
+export async function firmarFotos(ownerId: string, turnos: Turno[]): Promise<Record<string, string>> {
+  return firmarRutas(ownerId, turnos.flatMap((t) => t.photos?.map((f) => f.path) ?? []));
+}
+
+/** Signs paths of the owner's chat folder only; anything else is dropped, never signed. */
+export async function firmarRutas(ownerId: string, rutas: string[]): Promise<Record<string, string>> {
+  const paths = rutas.filter((p) => p.startsWith(`${ownerId}/chat/`)).slice(0, 50);
+  if (!paths.length) return {};
+  const { data, error } = await createServiceClient().storage.from("attachments").createSignedUrls(paths, 60 * 60);
+  if (error) console.error("[chat] fotos firmadas:", error.message);
+  const out: Record<string, string> = {};
+  for (const d of data ?? []) if (d.path && d.signedUrl) out[d.path] = d.signedUrl;
+  return out;
+}
+
+/**
+ * A photo added INSIDE the short form (D71): Sevenz labels it «Pago» or «Producto» and, when it is
+ * a payment capture, reads it (D72), the same reading as a photo sent in the chat. Same hourly
+ * quota as a message, so the form cannot be used to call the model without limit.
+ */
+export async function leerFotosDelFormulario(opts: {
+  ownerId: string;
+  fotos: string[];
+}): Promise<{ ok: true; fotos: FotoDeVenta[]; pagoLeido: PagoLeido | null } | { ok: false; error: string }> {
+  const rutas = opts.fotos.filter((p) => /^[0-9a-f-]{36}\/chat\/[0-9a-f-]{36}\.(jpg|jpeg|png|webp)$/i.test(p) && p.startsWith(`${opts.ownerId}/`));
+  if (!rutas.length || rutas.length !== opts.fotos.length || rutas.length > MAX_FOTOS) return { ok: false, error: T.APP_FOTOS_INVALIDAS };
+  const service = createServiceClient();
+  const { data: allowed } = await service.rpc("claim_rate_limit_quota", {
+    p_key: `sales_chat_app:${opts.ownerId}`,
+    p_limit: POR_HORA,
+    p_window_seconds: 3_600,
+  });
+  if (allowed !== true) return { ok: false, error: T.APP_DEMASIADAS };
+  const imagenes = (await Promise.all(rutas.map((p) => descargar(service, p)))).filter((x) => x !== null);
+  const leidas = imagenes.length === rutas.length ? await leerFotos(imagenes) : null;
+  // Without a reading every photo stays «Producto»: the shopkeeper retags it with one tap, and a
+  // payment capture wrongly taken as a product fills nothing in.
+  return {
+    ok: true,
+    fotos: rutas.map((path, i) => ({ path, kind: leidas?.tipos[i] ?? "producto" })),
+    pagoLeido: leidas?.pago ?? null,
+  };
+}
+
+/** B7: «Venta registrada» with «Ver venta», then «Así vas hoy». Saved like every other turn. */
+export async function contarVentaRegistrada(opts: {
+  ownerId: string;
+  country: string | null;
+  cuerpo: string;
+  venta: NonNullable<Turno["venta"]>;
+  now?: Date;
+}): Promise<Turno[]> {
+  const now = opts.now ?? new Date();
+  const service = createServiceClient();
+  const nuevos: TurnoNuevo[] = [
+    { role: "assistant", source: "app", body: `${T.VENTA_REGISTRADA}\n${opts.cuerpo}`, link: "venta", venta: opts.venta },
+  ];
+  try {
+    const usdEur = (await usdEurDecimalsByOwner(service))(opts.ownerId);
+    const cierre = await cargarCierreDelMesServidor(service, opts.ownerId, opts.country, spanOfPeriod("hoy", now, opts.country), usdEur);
+    nuevos.push({ role: "assistant", source: "app", body: T.asiVasHoy({ cierre, country: opts.country, now, usdEur }), link: "cierre" });
+  } catch (e) {
+    // The sale is saved either way; only the day's line is missing, and «Ver cierre del día» is
+    // one tap away in Reportes.
+    console.error("[chat] cierre tras la venta:", e instanceof Error ? e.message : e);
+  }
+  const out: Turno[] = [];
+  for (const t of nuevos) {
+    await guardarTurno(service, opts.ownerId, opts.country, now, t);
+    out.push({ id: crypto.randomUUID(), at: now.toISOString(), role: t.role, source: t.source, body: t.body, photos: null, draftId: null, link: t.link ?? null, choices: null, venta: t.venta ?? null });
+  }
+  return out;
+}

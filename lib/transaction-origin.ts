@@ -21,7 +21,8 @@
 export const CIERRES = ["cierre-del-dia", "cierre-de-la-semana", "cierre-del-mes"] as const;
 export type CierreDeVuelta = (typeof CIERRES)[number];
 
-export type TransactionOrigin = CierreDeVuelta | "inicio" | `apartado-${string}`;
+// "asistente": «Ver venta» under the assistant's «Venta registrada» (MS-58, B7) comes back to the chat.
+export type TransactionOrigin = CierreDeVuelta | "inicio" | "asistente" | `apartado-${string}`;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -30,6 +31,7 @@ export function transactionOriginFrom(volver: string | undefined): TransactionOr
   if (!volver) return null;
   if ((CIERRES as readonly string[]).includes(volver)) return volver as CierreDeVuelta;
   if (volver === "inicio") return "inicio";
+  if (volver === "asistente") return "asistente";
   if (volver.startsWith("apartado-") && UUID.test(volver.slice("apartado-".length))) {
     return volver as TransactionOrigin;
   }
@@ -46,6 +48,7 @@ export function backOf(
   client: { id: string; name: string },
 ): { href: string; label: string } {
   if (origin === "inicio") return { href: "/dashboard", label: "Volver a Inicio" };
+  if (origin === "asistente") return { href: "/asistente", label: "Volver al asistente" };
   if (origin && (CIERRES as readonly string[]).includes(origin)) {
     return { href: `/reportes?tab=facturacion&seccion=${origin}&vuelta=1`, label: "Volver a Reportes" };
   }

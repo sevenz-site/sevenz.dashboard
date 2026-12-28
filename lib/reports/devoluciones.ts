@@ -149,6 +149,9 @@ export function lineasDevueltas(devoluciones: ReturnOfRange[]): (LineaVendida & 
       unitPrice: d.unitPrice,
       quantity: -d.quantity,
       unitCost: d.unitCost,
+      // A return gives back the goods, not what Cashea or the bank kept: the commission stays on
+      // its sale line and is not undone here.
+      commission: null,
       supplier: d.supplier,
     }));
 }

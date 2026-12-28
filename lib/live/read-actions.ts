@@ -8,9 +8,11 @@ import {
   cuentaDelCliente,
   datosDelCliente,
   monedasDelNegocio,
+  preciosParaElAsistente,
   productoParaVentaPorId,
   resolverMostrador,
 } from "@/app/(app)/ventas/actions";
+import { borradorDelFormulario, clientesDelFormulario, leerFotosDelFormularioAccion } from "@/app/(app)/asistente/actions";
 import {
   buscarProductos,
   codigosDelProducto,
@@ -58,6 +60,14 @@ const READS = [
   readPushSettings,
   leerAvisosDeApartado,
   catalogueForReadings,
+  // The assistant's short sale form (MS-58). They write no business data: the draft's
+  // `opened_at` and the hourly quota of the photo reading are the assistant's own bookkeeping,
+  // shown on no kept screen. Without them every price lookup emptied the kept tabs and refreshed
+  // the page, and that refresh erased the form's back-button marks (measured 2026-12-28).
+  preciosParaElAsistente,
+  borradorDelFormulario,
+  clientesDelFormulario,
+  leerFotosDelFormularioAccion,
   forgetKeptScreens,
 ];
 

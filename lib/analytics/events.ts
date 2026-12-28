@@ -198,7 +198,8 @@ export type NewClientRejectionReason =
 
 // `photo` and `excel` since 2026-12-19: the same form, opened from a line of «Crear desde foto (AI)»
 // or from a row of «Importar excel». Before that day both arrived as `wizard`.
-export type ProductSource = "wizard" | "quick_sheet" | "photo" | "excel";
+// `assistant` since MS-58: a product created inside the assistant's short sale form (D40).
+export type ProductSource = "wizard" | "quick_sheet" | "photo" | "excel" | "assistant";
 // Why a file of «Importar excel» was not read, or its products not saved.
 export type SheetFailReason =
   | "too_large"
@@ -251,7 +252,7 @@ export type EventProps = {
     Money<"credit_used"> & {
       sale_id: string;
       client_id: string;
-      origin: "wizard" | "catalog_order";
+      origin: "wizard" | "catalog_order" | "assistant";
       payment_form: PaymentForm;
       client_kind: "named" | "walk_in";
       lines: number;
@@ -264,7 +265,7 @@ export type EventProps = {
       installments: number;
     };
   "Sale Rejected": FlowContext & {
-    origin: "wizard" | "catalog_order";
+    origin: "wizard" | "catalog_order" | "assistant";
     reason: SaleRejectionReason;
   };
   "Sale Deleted": {

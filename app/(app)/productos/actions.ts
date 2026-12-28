@@ -792,7 +792,8 @@ export async function createProduct(input: ProductInput): Promise<ProductResult>
 
   const flujo = flowContext(input.analitica);
   const door = input.analitica?.source;
-  const source: ProductSource = door === "quick_sheet" || door === "photo" || door === "excel" ? door : "wizard";
+  const source: ProductSource =
+    door === "quick_sheet" || door === "photo" || door === "excel" || door === "assistant" ? door : "wizard";
   // WHAT STOPS A PRODUCT FROM SAVING. A refusal left no trace before. Filed under
   // the owner.
   const rechazar = (reason: ProductRejectionReason, error: string): ProductResult => {

@@ -82,7 +82,9 @@ export function AppMain({ children }: { children: React.ReactNode }) {
     // A layaway's detail and its abono receipt (CT-186, stage 4, 2026-12-04): frames 3 to 21 draw
     // neither the bar nor the floating «Registrar», and the detail ends in its own Abonar /
     // Entregar buttons. Must match `enAsistenteDeVenta` in mobile-nav.tsx.
-    pathname.startsWith("/apartados");
+    pathname.startsWith("/apartados") ||
+    // The assistant (MS-58, frame B1): no bar; its own field pinned at the bottom.
+    pathname === "/asistente";
   // "/profile" since 2026-11-02: must match MobileNavBar, which stops drawing
   // the bar there (see `enMiNegocio` in mobile-nav.tsx).
   //
@@ -142,6 +144,8 @@ export function AppMain({ children }: { children: React.ReactNode }) {
   // `StickyActions` — one instance, only the body changes — so no single step
   // behaves differently.
   const conBarraDeBotones =
+    // The assistant (MS-58): its field is sticky at the bottom and brings its own air.
+    pathname === "/asistente" ||
     // El paso 2/4 del registro de un pedido: su «Confirmar y continuar» va en
     // `StickyActions`, que trae sus propios 40px.
     /^\/productos\/ordenes\/[^/]+\/registrar\/confirmar$/.test(pathname) ||

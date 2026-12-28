@@ -319,6 +319,9 @@ function MobileNavBar({ onRegistrar, onCrearProducto }: { onRegistrar: () => voi
     pathname.startsWith("/abonos/nuevo") ||
     pathname === "/productos/nuevo" ||
     /^\/productos\/[^/]+\/editar$/.test(pathname) ||
+    // The assistant (MS-58): frame B1 draws no bar; its field is pinned at the bottom. Must match
+    // `enAsistenteDeVenta` and `conBarraDeBotones` in app-main.tsx.
+    pathname === "/asistente" ||
     // Y LA FICHA DEL PRODUCTO, desde el 2026-10-26. Su fila «Editar» /
     // «Eliminar» cae dentro de la banda de esta barra, así que sin esta línea
     // el flotante «Agregar» se monta encima de «Eliminar» -- el fallo que el

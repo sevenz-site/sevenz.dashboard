@@ -114,3 +114,38 @@ export const NUMERO_DESCONOCIDO =
 export const FUERA_DEL_PLAN =
   "El chat de ventas por WhatsApp está en el plan Pro. Puedes seguir viendo tus ventas en Reportes, en Sevenz.";
 export const NO_PUDE = "No pude consultar tus ventas ahora. Inténtalo en un momento.";
+
+// ── THE ASSISTANT INSIDE SEVENZ (frames B1, B8, B9) ─────────────────────────────────────────
+// B1: the link under an answer with figures.
+export const VER_CIERRE = "Ver cierre del día";
+// NOT IN ANY FRAME, proposals of 2026-12-28 (the B9 note says the line is Claude's):
+export function appVentaArmada(fotos: number): string {
+  if (fotos === 0) return "Armé la venta con tu mensaje. Revísala antes de registrarla.";
+  return `Armé la venta con tu mensaje y ${fotos === 1 ? "tu foto" : `tus ${fotos} fotos`}. Revísala antes de registrarla.`;
+}
+export const APP_DOS_VENTAS =
+  "¿Son dos ventas? Te abro la primera. Cuando la registres, escríbeme la segunda.";
+export const APP_FORMULARIO_VACIO = "Te abro el formulario para que registres la venta.";
+export const AYUDA_APP =
+  "Puedo decirte cómo van tus ventas de hoy, de ayer, de la semana o del mes, y armarte una venta con lo que me escribas o con sus fotos. Pregúntame, por ejemplo: «¿Cuánto llevo hoy?».";
+export const APP_DEMASIADAS = "Me escribiste muchas veces seguidas. Espera unos minutos y vuelve a intentarlo.";
+export const APP_VACIO = "Escribe tu pregunta o adjunta una foto.";
+export const APP_FOTOS_INVALIDAS = "No pude adjuntar esas fotos. Vuelve a elegirlas.";
+
+// B7, after the short form saves: the sale, then how the day goes. Frame `2831:23330`.
+export const VENTA_REGISTRADA = "Venta registrada";
+export const VER_VENTA = "Ver venta";
+/** «Así vas hoy, hasta las 3:45 p. m.:» and the same lines as the «¿cuánto vendí hoy?» answer. */
+export function asiVasHoy(opts: Omit<Parameters<typeof respuestaConsulta>[0], "periodo" | "negocio">): string {
+  return respuestaConsulta({ ...opts, periodo: "hoy" }).replace(/^Hasta las/, "Así vas hoy, hasta las");
+}
+/** «Vans Hilary × 2 y Gorra negra × 3.» Names as the form showed them, capped so a bubble stays a bubble. */
+export function productosVendidos(lineas: { nombre: string; cantidad: number }[]): string {
+  const partes = lineas.slice(0, 6).map((l) => `${l.nombre.slice(0, 60)} × ${formatCantidadCorta(l.cantidad)}`);
+  const resto = lineas.length - partes.length;
+  if (resto > 0) partes.push(`${resto} más`);
+  return partes.length <= 1 ? `${partes[0] ?? ""}.` : `${partes.slice(0, -1).join(", ")} y ${partes[partes.length - 1]}.`;
+}
+function formatCantidadCorta(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toLocaleString("es-VE", { maximumFractionDigits: 3 });
+}

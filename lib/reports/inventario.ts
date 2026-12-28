@@ -743,7 +743,7 @@ export async function cargarInventario({
       readAllByIds<Record<string, unknown>>(idsDeVenta, (batch, from, to) =>
         supabase
           .from("sale_lines")
-          .select("product_id, quantity, currency, unit_price, unit_cost", { count: "exact" })
+          .select("product_id, quantity, currency, unit_price, unit_cost, commission", { count: "exact" })
           .in("sale_id", batch)
           .order("id")
           .range(from, to),
@@ -760,6 +760,7 @@ export async function cargarInventario({
           unitPrice: Number(l.unit_price),
           quantity: Number(l.quantity),
           unitCost: l.unit_cost == null ? null : Number(l.unit_cost),
+          commission: l.commission == null ? null : Number(l.commission),
         });
       }
       // UNA LÍNEA SIN PRODUCTO NO SE PUEDE ATRIBUIR. Pasa con lo que el
