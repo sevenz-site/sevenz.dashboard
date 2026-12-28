@@ -7,7 +7,9 @@
 // A throwaway business in DEV with 40 clients, 120 movements and 30 products. Three parts:
 //   1. THE TABS. The app opens on Inicio; then Reportes → Catálogo → Clientes → Inicio → … Each tap
 //      is timed until no loading screen is left and the main area has text; a loading screen at
-//      all is a failure.
+//      all is a failure. EXCEPT REPORTES, since 2026-12-28 (v0.23.1): it is no longer loaded in the
+//      background (lib/live/tabs.ts, the owner's choice after the «Por cobrar $0,00» incident), so
+//      it only has to load, loading screen allowed.
 //   2. THE ASSISTANT'S NOTE. Today's note is drawn on the second visit with no request.
 //   3. ANOTHER DEVICE (migration 294). A write made straight in the database plays the other
 //      device: it fires the same trigger a save from the tablet fires. The checks: it shows on the
@@ -261,7 +263,12 @@ try {
       const r = await tapTab(href);
       const vez = seen.has(href) ? "al volver" : "primera vez";
       seen.add(href);
-      check(`${width}px · ${href} ${vez}, sin pantalla de carga`, r.done != null && !r.skeleton, `${r.done} ms${r.skeleton ? ", con pantalla de carga" : ""}`);
+      const kept = href !== "/reportes";
+      check(
+        kept ? `${width}px · ${href} ${vez}, sin pantalla de carga` : `${width}px · ${href} ${vez}, carga al abrirla (no se pide de fondo desde el 2026-12-28)`,
+        r.done != null && (!kept || !r.skeleton),
+        `${r.done} ms${r.skeleton ? ", con pantalla de carga" : ""}`,
+      );
       await sleep(1500);
     }
 

@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { PrefetchKind } from "next/dist/client/components/router-reducer/router-reducer-types";
 import { loadSaleCatalog } from "@/lib/products/sale-catalog";
-import { SALE_ROUTE, SESSION_TABS } from "@/lib/live/tabs";
+import { REFILL_TABS, SALE_ROUTE, SESSION_TABS } from "@/lib/live/tabs";
 
 // THE SALE, READY BEFORE IT IS OPENED — owner's rule of 2026-12-22: «Al cargar el app por primera
 // vez se debe cargar el flujo de ventas en segundo plano incluso si el usuario no lo abre», and the
@@ -34,8 +34,9 @@ import { SALE_ROUTE, SESSION_TABS } from "@/lib/live/tabs";
 // ONLY THE PLAIN «/ventas/nueva»: the «Venta» of «Registrar». The doors that carry a client
 // (`?cliente=…`) are other URLs and keep their loading screen; each would be a render per client.
 //
-// THE OTHER TABS TOO, SINCE 2026-12-27 (lib/live/tabs.ts): Inicio, Clientes, Catálogo and Reportes,
-// asked one after another with Reportes last. They differ from the sale in one thing, ON PURPOSE:
+// THE OTHER TABS TOO, SINCE 2026-12-27 (lib/live/tabs.ts): Inicio, Clientes and Catálogo, asked one
+// after another. Reportes was the fourth until 2026-12-28; see below.
+// They differ from the sale in one thing, ON PURPOSE:
 // after a save drops them they are asked for again only once the device has been QUIET for
 // `TABS_REFILL_AFTER_MS`, not at once. Each ask is one render on the server, and a busy counter saves
 // every minute: refilling four tabs after every sale would be four renders per sale, Reportes the
@@ -48,9 +49,24 @@ import { SALE_ROUTE, SESSION_TABS } from "@/lib/live/tabs";
 //
 // Mounted in the app layout, so it runs on whichever screen the app opens on. Skipped when the
 // session cannot see the catalogue (an employee without `catalog.view`, PL-52).
+//
+// ONE AT A TIME, AND A FAILURE IS NOT ASKED FOR AGAIN AT ONCE, since 2026-12-28 (v0.23.1). That
+// day «Mj» (277 clients) saw «Por cobrar $0,00» in production. Inicio, Clientes, the sale and
+// Reportes each read every client's balance, they were asked for 400 ms apart, and again after
+// every save: the database cut them at its 8-second limit. Now:
+//   · the tabs are asked 3 s apart (`TABS_GAP_MS`), so their reads do not land together;
+//   · after a save only Inicio and Clientes come back by themselves (`REFILL_TABS`, the owner's
+//     choice that day); Catálogo comes back when the app returns to the screen or is visited;
+//   · a copy dropped less than a minute after it was asked for is read as a failed render, and
+//     waits 30 s, then 60 s, doubling up to 10 minutes, before it is asked for again
+//     (`backoffFor`). One that lives its minute resets the wait.
 const TABS = SESSION_TABS.filter((t) => t !== SALE_ROUTE);
-const TABS_GAP_MS = 400;
+const REFILL = new Set<string>(REFILL_TABS);
+const TABS_GAP_MS = 3000;
 const TABS_REFILL_AFTER_MS = 20_000;
+const FAILED_IF_DROPPED_WITHIN_MS = 60_000;
+const BACKOFF_FIRST_MS = 30_000;
+const BACKOFF_MAX_MS = 10 * 60_000;
 // The screens whose products come from the copy on the phone, where a change made on another device
 // must reach them now (migration 294, components/dashboard/live-sync.tsx).
 const USES_CATALOG = [/^\/ventas\/nueva$/, /^\/productos\/ordenes\/[^/]+\/registrar(\/|$)/];
@@ -81,12 +97,20 @@ export function SaleCatalogPrefetch({ ownerId, enabled, tabs = false }: { ownerI
     // Only the latest request's `onInvalidate` renews: every change of screen registers one, and
     // without this each of them would ask again when the copy goes stale.
     const generation = new Map<string, number>();
+    // When each route was last asked for, how many of its copies in a row died young, and the
+    // timer of one that is waiting out its backoff (see the header).
+    const askedAt = new Map<string, number>();
+    const failures = new Map<string, number>();
+    const waiting = new Map<string, number>();
     const prefetchOne = (href: string, onDropped: () => void) => {
       if (cancelled) return;
       if (document.visibilityState !== "visible") return;
       if (href === pathnameRef.current) return;
+      // Waiting out a failure: the 30-second keep-alive and the changes of screen must not cut it short.
+      if (waiting.has(href)) return;
       const mine = (generation.get(href) ?? 0) + 1;
       generation.set(href, mine);
+      askedAt.set(href, Date.now());
       router.prefetch(href, {
         kind: "full" as PrefetchKind,
         onInvalidate: () => {
@@ -94,15 +118,42 @@ export function SaleCatalogPrefetch({ ownerId, enabled, tabs = false }: { ownerI
         },
       });
     };
-    const prefetchSale = () => prefetchOne(SALE_ROUTE, prefetchSale);
+    // 0 for a copy that lived its minute (a normal save dropped it); otherwise the next step of the
+    // backoff, counted per route.
+    const backoffFor = (href: string) => {
+      const lived = Date.now() - (askedAt.get(href) ?? 0);
+      if (lived >= FAILED_IF_DROPPED_WITHIN_MS) {
+        failures.set(href, 0);
+        return 0;
+      }
+      const n = (failures.get(href) ?? 0) + 1;
+      failures.set(href, n);
+      return Math.min(BACKOFF_FIRST_MS * 2 ** (n - 1), BACKOFF_MAX_MS);
+    };
+    const askLater = (href: string, wait: number, ask: () => void) => {
+      window.clearTimeout(waiting.get(href));
+      waiting.set(
+        href,
+        window.setTimeout(() => {
+          waiting.delete(href);
+          ask();
+        }, wait),
+      );
+    };
+    const prefetchSale = () =>
+      prefetchOne(SALE_ROUTE, () => {
+        const wait = backoffFor(SALE_ROUTE);
+        if (wait === 0) prefetchSale();
+        else askLater(SALE_ROUTE, wait, prefetchSale);
+      });
 
-    // The tabs: asked in order, a little apart; refilled after a quiet spell.
+    // The tabs: asked in order, apart; Inicio and Clientes refilled after a quiet spell.
     const dropped = new Set<string>();
     const timers = new Set<number>();
     let refill: number | undefined;
-    const askTabs = (only?: Set<string>) => {
+    let refillWait = TABS_REFILL_AFTER_MS;
+    const askTabs = (list: readonly string[]) => {
       if (!tabs) return;
-      const list = TABS.filter((t) => !only || only.has(t));
       list.forEach((href, i) => {
         const t = window.setTimeout(() => {
           timers.delete(t);
@@ -114,17 +165,24 @@ export function SaleCatalogPrefetch({ ownerId, enabled, tabs = false }: { ownerI
     };
     const onTabDropped = (href: string) => {
       dropped.add(href);
+      const failed = backoffFor(href);
+      // Catálogo is not refilled after a save (owner, 2026-12-28): it waits for the app to come
+      // back to the screen, or for a visit.
+      if (!REFILL.has(href)) return;
+      refillWait = Math.max(refillWait, TABS_REFILL_AFTER_MS + failed);
       window.clearTimeout(refill);
       refill = window.setTimeout(() => {
-        if (dropped.size) askTabs(new Set(dropped));
-      }, TABS_REFILL_AFTER_MS);
+        refillWait = TABS_REFILL_AFTER_MS;
+        const due = TABS.filter((t) => REFILL.has(t) && dropped.has(t));
+        if (due.length) askTabs(due);
+      }, refillWait);
     };
 
     const keepAlive = window.setInterval(() => {
       prefetchSale();
       // The 30-minute life of a kept tab ends with no `onInvalidate`; asking again is free while
-      // fresh. Tabs waiting for their quiet spell are left to it.
-      if (!dropped.size) askTabs();
+      // fresh. Dropped tabs are left to their quiet spell, or to the app's return.
+      askTabs(TABS.filter((t) => !dropped.has(t)));
     }, 30_000);
     const run = () => {
       prefetchRef.current = (left) => {
@@ -137,7 +195,7 @@ export function SaleCatalogPrefetch({ ownerId, enabled, tabs = false }: { ownerI
         if (left && (TABS as readonly string[]).includes(left) && !dropped.has(left)) prefetchOne(left, () => onTabDropped(left));
       };
       prefetchSale();
-      askTabs();
+      askTabs(TABS);
       void loadSaleCatalog(ownerId, { force: false });
     };
     // Safari has no requestIdleCallback: a short timer stands in for it.
@@ -145,9 +203,11 @@ export function SaleCatalogPrefetch({ ownerId, enabled, tabs = false }: { ownerI
     const handle = hasIdle ? window.requestIdleCallback(run, { timeout: 3000 }) : window.setTimeout(run, 1500);
     const onVisible = () => {
       if (document.visibilityState !== "visible") return;
-      // Hidden for a while, the copy may have gone stale without a call to notice it.
+      // Hidden for a while, the copy may have gone stale without a call to notice it. Coming back is
+      // also when a dropped Catálogo is asked for again.
       prefetchSale();
-      askTabs();
+      dropped.clear();
+      askTabs(TABS);
       void loadSaleCatalog(ownerId, { force: false });
     };
     // A change saved on another device (components/dashboard/live-sync.tsx): the products are read
@@ -163,6 +223,7 @@ export function SaleCatalogPrefetch({ ownerId, enabled, tabs = false }: { ownerI
       prefetchRef.current = null;
       window.clearInterval(keepAlive);
       window.clearTimeout(refill);
+      waiting.forEach((t) => window.clearTimeout(t));
       timers.forEach((t) => window.clearTimeout(t));
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("sevenz:data-changed", onDataChanged);
