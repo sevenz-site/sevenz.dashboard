@@ -16,6 +16,13 @@ import { cn } from "@/lib/utils";
 // - COMPUTER: bottom right (D57, «Abajo a la derecha igual que teléfono»). There is no floating
 //   «Registrar» or scanner there, so nothing to stack against.
 //
+// WHAT IT COVERS, measured on 2026-12-28 and accepted by the owner. Phone: the corner of the
+// «Pedidos» card, a single link, the same spot the 56px scanner already covered. Computer, at
+// 1280x800 with the page at rest: «Compartir saldo» and «Recordar por WhatsApp» of the client
+// row that lands at the window's bottom edge; scrolling clears them. Offered a 72px gutter on
+// the right of Inicio's table so nothing sits under it, he chose «Déjalo así». Ask him before
+// reopening it.
+//
 // IT IS RENDERED BY `MobileNavBar`, not by the Inicio page, so every reason that bar steps
 // aside (a dialog open, the keyboard up, a search with focus) hides this button too.
 //
