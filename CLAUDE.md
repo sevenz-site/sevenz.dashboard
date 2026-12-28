@@ -2179,25 +2179,34 @@ del chat»*. El chat de ventas (`MS-58`, `../docs/WHATSAPP-CHAT-VENTAS-PLAN.md`)
 el tope de dos**, ni sus mensajes ocupan el lunes o el jueves.
 
 **Lo que queda fuera del tope: las respuestas del chat a lo que el dueño o su vendedor le
-escriben, y nada más.** Las pide quien las recibe, y salen dentro de la ventana de 24 horas que
-abre su mensaje, sin plantilla.
+escriben, y el saludo de las 8:00 de la mañana. Nada más.** Las respuestas las pide quien las
+recibe, y salen dentro de la ventana de 24 horas que abre su mensaje, sin plantilla.
 
-**El chat no manda nada por su cuenta.** Ni saludo de la mañana, ni cierre parcial, ni cierre del
-día: decisión del dueño del 2026-12-28 (*«Vamos con tu recomendación de solo contestar, la
-aplicación ya envía notificación push con el cierre del día»*). Desplaza lo que este mismo apartado
-decía unas horas antes, cuando esos tres mensajes diarios quedaban fuera del tope.
+**El saludo de las 8:00 (`sales_day_start`) sale todos los días, y es la única cosa que el chat
+manda por su cuenta.** Decisión del dueño del 2026-12-28, en dos frases: *«el primer mensaje del día
+sí debe ir para registrar ventas a través del botón "Registrar venta", ese permiso lo sigue dando el
+usuario al aceptar los términos y condiciones al registrarse»*, y, con el peor escenario delante,
+*«Sí, con el botón»*. Siete mensajes a la semana fuera del tope de dos: lo decidió él sabiéndolo.
+Tres condiciones que no se negocian sin preguntarle:
 
-**Por qué cambió, para que nadie lo reabra sin saberlo.** Los tres mensajes quedaban fuera del
-tope porque iban a salir de un número propio, el tercero de Kapso. Sin la verificación del negocio
-Kapso no deja añadirlo, y el chat sale del número de los dueños, `+1 202 915 8501` (D52 del plan),
-el mismo que lleva `login_code` y el aviso de aparato nuevo. Si los dueños se hartan de tres
-mensajes al día y lo reportan, Meta le baja la calidad al número, y a quien cambia de teléfono no le
-llega el código para entrar a su cuenta.
+1. **Es Marketing y lleva el botón «Detener promociones».** No hay interruptor en Mi negocio
+   (D55), así que ese botón es la única salida que no pasa por bloquear el número.
+2. **El toque se guarda y se respeta antes de cada envío.** Meta no lo bloquea sola: llega por el
+   webhook de Kapso y la app tiene que dejar de mandarlo. Un saludo a quien lo detuvo es justo lo
+   que acaba en un reporte.
+3. **Ni el cierre parcial ni el cierre del día salen.** Los quitó él esa misma mañana (*«Vamos con tu
+   recomendación de solo contestar, la aplicación ya envía notificación push con el cierre del
+   día»*) y siguen fuera.
 
-**Volver a mandarlos exige un número propio.** Por el número de los dueños, cualquier mensaje que
-el chat mande sin que se lo pidan entra en el tope de dos a la semana. Las fichas de las tres
-plantillas (`sales_day_start`, `sales_partial_close`, `sales_daily_close`) están en espera en
-`../docs/WHATSAPP-PLANTILLAS.md`.
+**Por qué importa tanto, para que nadie lo amplíe sin saberlo.** El chat sale del número de los
+dueños, `+1 202 915 8501` (D52 del plan), porque sin la verificación del negocio Kapso no deja
+añadir un tercero. Es el mismo número que lleva `login_code` y el aviso de aparato nuevo. Si los
+dueños se hartan y lo reportan, Meta le baja la calidad al número para todos. Desde el 2026-12-28
+los códigos y los avisos de seguridad salen también por correo, así que nadie se queda sin entrar,
+pero el número sigue siendo de todos.
+
+**Volver a mandar los cierres, o cualquier otro mensaje del chat, exige un número propio o una
+decisión nueva del dueño.** Sus fichas están en espera en `../docs/WHATSAPP-PLANTILLAS.md`.
 
 **No es un cupo nuevo para otras plantillas.** Una plantilla que no sea de este chat sigue la
 regla de arriba entera, aunque hable de ventas. Ampliar la excepción a otra se le pregunta al
