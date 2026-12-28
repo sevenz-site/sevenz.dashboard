@@ -45,6 +45,8 @@ export type ReadingResponse = {
   // Whether the invoice was kept with its photo (CT-197); null when it is not an invoice, or the
   // account is paused.
   invoice: "saved" | "failed" | null;
+  // The kept invoice, so each purchase opens it (migration 299).
+  invoiceId: string | null;
   // For the currency question of each invoice (owner, 2026-12-27): the BCV's rate of ITS day, never
   // today's, and the country, which decides what to offer when the paper shows no currency.
   officialRate: OfficialRate | null;
@@ -164,5 +166,5 @@ export async function POST(request: Request) {
     user.email,
   );
 
-  return NextResponse.json({ reading, matches, receiptKey: receipt.add, alreadyAddedAt, invoice, officialRate, country } satisfies ReadingResponse);
+  return NextResponse.json({ reading, matches, receiptKey: receipt.add, alreadyAddedAt, invoice, invoiceId: kept && "id" in kept ? kept.id : null, officialRate, country } satisfies ReadingResponse);
 }

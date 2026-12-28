@@ -485,7 +485,7 @@ export type EventProps = {
     invoice?: "saved" | "failed";
   };
   // Its comment is in `components/suppliers/invoice-detail.tsx`; the other three, in `app/(app)/proveedores/actions.ts`.
-  "Supplier Invoice Opened": { entry_point: "suppliers" | "reports" };
+  "Supplier Invoice Opened": { entry_point: "suppliers" | "reports" | "product" };
   "Supplier Invoice Corrected": { fields: string[] };
   "Supplier Invoice Deleted": { had_photo: boolean };
   "Supplier Invoice Rejected": { action: "correct" | "delete"; reason: "account_paused" | "not_found" | "invalid_value" | "duplicate_number" | "system_error" };

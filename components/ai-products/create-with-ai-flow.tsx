@@ -20,7 +20,10 @@ import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
 import { MAX_AI_PHOTOS, useCreateWithAi, type AiJob, type AiJobStatus, type LineOutcome } from "@/components/ai-products/create-with-ai-provider";
-import { addStockFromReading, catalogueForReadings } from "@/app/(app)/productos/crear-con-ai/actions";
+import { addStockFromReading, catalogueForReadings, pricingForReadings } from "@/app/(app)/productos/crear-con-ai/actions";
+import { CostChangeNote } from "@/components/ai-products/cost-change-note";
+import { costChange, purchaseDay, type PricedProduct } from "@/lib/products/cost-change";
+import type { BolivarRates } from "@/lib/products/price";
 import { avisarCuentaPausada } from "@/lib/cuenta-pausada";
 import { CREATE_WITH_AI_LABEL, editFromAiHref } from "@/lib/products/routes";
 import { formatBs, formatDisplayCurrency, formatPlainAmount } from "@/lib/exchange-rate/format";
@@ -89,7 +92,7 @@ export function money(amount: number, currency: ReadCurrency | null, usdEur: Usd
 
 // Units read off a receipt: «20», «2,5». Never «20,00 und», which reads as money.
 const quantityFormat = new Intl.NumberFormat("es-VE", { maximumFractionDigits: 3 });
-const qty = (v: number) => quantityFormat.format(v);
+export const qty = (v: number) => quantityFormat.format(v);
 
 function jobLines(job: AiJob): ReadLine[] {
   return job.response?.reading.productos ?? [];
@@ -107,6 +110,7 @@ export function CreateWithAiFlow() {
   const { jobs, isProcessing, outcomes, showResults, setShowResults, backHref, packs, setPack, costCurrency, setCostCurrency, start, removeJob, clearJobs, setOutcome, setPending } = useCreateWithAi();
   const [adding, startAdding] = useTransition();
   const [addingLine, setAddingLine] = useState<string | null>(null);
+  const usdEur = useUsdEurDecimals();
 
   // THE CATALOGUE IS ASKED FOR ON EVERY ENTRY AND AFTER EVERY CHANGE, from here and not from the
   // page. The phone's back restores the page with the catalogue of before, so a product saved whose
@@ -182,8 +186,7 @@ export function CreateWithAiFlow() {
     if (!job?.response || !line) return;
     const currency = currencyQuestion(job.response, costCurrency[jobId]);
     if (currency.ask && !currency.option) {
-      toast.error("Elige primero en qué moneda guardas los costos de esta factura.");
-      document.getElementById(`moneda-${jobId}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+      askCurrency(jobId);
       return;
     }
     if (!registrationOf(line, packs[lineId] ?? null)) {
@@ -194,10 +197,39 @@ export function CreateWithAiFlow() {
     router.push("/productos/nuevo?desde=ai");
   }
 
+  // WHAT ADDING WILL DO TO THE COST AND THE PRICE, said before the tap (owner, 2026-12-27). Asked again
+  // after every change: a line added moves the cost the next one starts from.
+  const matchedIds = [
+    ...new Set(doneJobs.flatMap((j) => jobLines(j).flatMap((l) => lineMatch(l, packs[l.id] ?? null, j.response!.matches, catalogue, createdFor(j))?.id ?? []))),
+  ].sort().join(",");
+  const [pricing, setPricing] = useState<Pricing | null>(null);
+  useEffect(() => {
+    if (!matchedIds) return;
+    let current = true;
+    pricingForReadings(matchedIds.split(","))
+      .catch((e) => {
+        console.error("[CreateWithAiFlow] pricing:", e);
+        return null;
+      })
+      .then((p) => {
+        if (current) setPricing(p ? { ...p, asked: matchedIds } : { products: {}, rates: null, asked: matchedIds, failed: true });
+      });
+    return () => {
+      current = false;
+    };
+  }, [matchedIds, doneCount]);
+
   function addToStock(job: AiJob, line: ReadLine, match: CatalogProduct) {
     const entry = registrationOf(line, packs[line.id] ?? null);
     if (entry?.quantity == null || entry.quantity <= 0) return;
     const r = job.response!;
+    // The cost needs its currency: without it the stock would go in and the cost stay behind.
+    const { ask, option } = currencyQuestion(r, costCurrency[job.id]);
+    if (ask && !option && entry.cost != null) {
+      askCurrency(job.id);
+      return;
+    }
+    const cost = costToKeep(line, entry, option, usdEur);
     setAddingLine(line.id);
     startAdding(async () => {
       const res = await addStockFromReading({
@@ -212,6 +244,9 @@ export function CreateWithAiFlow() {
         // The record of what the invoice said: its own currency, per unit added.
         unitCost: entry.cost == null ? null : Math.round(entry.cost * 10_000) / 10_000,
         rawText: line.texto_crudo,
+        keptCost: cost,
+        keptCurrency: cost == null ? null : option!.currency,
+        invoiceId: r.invoiceId,
       });
       setAddingLine(null);
       if ("error" in res) {
@@ -219,7 +254,7 @@ export function CreateWithAiFlow() {
         toast.error(res.error);
         return;
       }
-      setOutcome(line.id, { status: "added", productId: match.id, stock: res.stock, productName: match.name });
+      setOutcome(line.id, { status: "added", productId: match.id, stock: res.stock, productName: match.name, change: res.change });
       toast.success(`${match.name}: ahora tienes ${qty(res.stock)} en inventario.`);
     });
   }
@@ -242,6 +277,7 @@ export function CreateWithAiFlow() {
             onPack={setPack}
             currency={currencyQuestion(job.response!, costCurrency[job.id])}
             onCurrency={(c) => setCostCurrency(job.id, c)}
+            pricing={pricing}
             onOpen={(lineId) => openLine(job.id, lineId)}
             onAdd={(line, match) => addToStock(job, line, match)}
           />
@@ -378,6 +414,7 @@ function ReceiptBlock({
   onPack,
   currency,
   onCurrency,
+  pricing,
   onOpen,
   onAdd,
 }: {
@@ -390,6 +427,7 @@ function ReceiptBlock({
   onPack: (lineId: string, choice: PackChoice) => void;
   currency: { options: CostCurrencyOption[]; option: CostCurrencyOption | null; ask: boolean };
   onCurrency: (c: ReadCurrency) => void;
+  pricing: Pricing | null;
   onOpen: (lineId: string) => void;
   onAdd: (line: ReadLine, match: CatalogProduct) => void;
 }) {
@@ -463,6 +501,8 @@ function ReceiptBlock({
           costOption={currency.option}
           choice={packs[line.id] ?? null}
           onPack={(c) => onPack(line.id, c)}
+          pricing={pricing}
+          documentDate={reading.comprobante.fecha}
           match={lineMatch(line, packs[line.id] ?? null, r.matches, catalogue, created)}
           outcome={outcomes[line.id] ?? null}
           inCatalogue={isInCatalogue(outcomes[line.id], catalogue)}
@@ -475,6 +515,13 @@ function ReceiptBlock({
       ))}
     </section>
   );
+}
+
+type Pricing = { products: Record<string, PricedProduct>; rates: BolivarRates | null; asked: string; failed?: boolean };
+
+function askCurrency(jobId: string) {
+  toast.error("Elige primero en qué moneda guardas los costos de esta factura.");
+  document.getElementById(`moneda-${jobId}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
 }
 
 // The product he already has, looked up by the name this line will be saved with: a pack split into
@@ -625,6 +672,8 @@ function LineCard({
   costOption,
   choice,
   onPack,
+  pricing,
+  documentDate,
   match,
   outcome,
   inCatalogue,
@@ -639,6 +688,8 @@ function LineCard({
   costOption: CostCurrencyOption | null;
   choice: PackChoice | null;
   onPack: (c: PackChoice) => void;
+  pricing: Pricing | null;
+  documentDate: string | null;
   match: CatalogProduct | null;
   outcome: LineOutcome | null;
   inCatalogue: boolean;
@@ -661,6 +712,13 @@ function LineCard({
   const entry = registrationOf(line, choice);
   const canAdd = entry?.quantity != null && entry.quantity > 0;
   const canOpen = outcome === null || inCatalogue;
+  const cost = costToKeep(line, entry, costOption, usdEur);
+  const priced = match ? pricing?.products[match.id] : undefined;
+  // Not until it is known what will change: «Sumar» also moves the price his customers see.
+  const working = match != null && cost != null && !priced && !pricing?.failed;
+  const change = priced && cost != null
+    ? costChange(priced, { amount: cost, currency: costOption!.currency }, purchaseDay(documentDate, new Date().toISOString()), pricing!.rates, usdEur)
+    : null;
 
   return (
     <div className={cn("flex flex-col gap-2 rounded-lg border p-3", BACKGROUND[state])}>
@@ -694,9 +752,12 @@ function LineCard({
       ) : null}
 
       {!entry && !outcome ? null : outcome?.status === "added" ? (
-        <p className="text-sm text-muted-foreground">
-          Sumado a «{outcome.productName}». Ahora tienes {qty(outcome.stock)} en inventario.
-        </p>
+        <div className="flex flex-col gap-1">
+          <p className="text-sm text-muted-foreground">
+            Sumado a «{outcome.productName}». Ahora tienes {qty(outcome.stock)} en inventario.
+          </p>
+          {outcome.change ? <CostChangeNote change={outcome.change} done /> : null}
+        </div>
       ) : outcome?.status === "created" ? (
         <p className="text-sm text-muted-foreground">
           {inCatalogue || !outcome.productId ? "Producto creado en tu catálogo." : "Lo creaste, y ya no está en tu catálogo."}
@@ -708,9 +769,10 @@ function LineCard({
             {match.stock_opening != null ? ` con ${qty(match.stock_opening)} en inventario.` : ", sin cantidad en inventario."}
             {canAdd && (match.stock_opening == null || packed) ? ` Si sumas, quedará en ${qty((match.stock_opening ?? 0) + entry!.quantity!)}.` : ""}
           </p>
+          {canAdd && change ? <CostChangeNote change={change} /> : null}
           {canAdd ? (
-            <Button type="button" className="w-full" disabled={disabled} onClick={() => onAdd(match)}>
-              {busy ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
+            <Button type="button" className="w-full" disabled={disabled || working} onClick={() => onAdd(match)}>
+              {busy || working ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}
               {repeatedReceipt ? `Sumar ${qty(entry!.quantity!)} de todos modos` : `Sumar ${qty(entry!.quantity!)} al inventario`}
             </Button>
           ) : (

@@ -71,7 +71,8 @@ export function InvoiceDetail({
   // He asked for this «para auditar, reclamar garantías, comparar precios». If invoices are kept and
   // almost never opened, the next step is to remind him of a warranty, not more fields. From his
   // browser, under his own id: a floor. Once per visit (the ref survives React's double run in dev).
-  const entryPoint = back.href.startsWith("/reportes") ? "reports" : "suppliers";
+  // `product` since 2026-12-27: from «Compras» in a product, to see what that price was on paper.
+  const entryPoint = back.href.startsWith("/reportes") ? "reports" : back.href.startsWith("/productos/") ? "product" : "suppliers";
   const sent = useRef<string | null>(null);
   useEffect(() => {
     if (sent.current === invoice.id) return;
@@ -126,7 +127,7 @@ export function InvoiceDetail({
       }
       toast.success("Factura eliminada.");
       // The supplier may have had only this invoice, and then its own page is gone.
-      router.replace(back.href.startsWith("/reportes") ? back.href : SUPPLIERS_ROUTE);
+      router.replace(/^\/(reportes|productos\/)/.test(back.href) ? back.href : SUPPLIERS_ROUTE);
     });
   }
 

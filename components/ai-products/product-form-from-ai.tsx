@@ -7,6 +7,7 @@ import { Loader2 } from "lucide-react";
 import { ProductoFlujo, type ProductPrefill } from "@/components/dashboard/producto-flujo";
 import { useCreateWithAi } from "@/components/ai-products/create-with-ai-provider";
 import { uploadProductPhoto } from "@/lib/products/upload-photo";
+import { recordFirstPurchase } from "@/app/(app)/productos/crear-con-ai/actions";
 import { useUsdEurDecimals } from "@/components/money-decimals";
 import { registrationOf } from "@/lib/products/pack";
 import { costToKeep, currencyQuestion } from "@/lib/products/pack-cost";
@@ -100,6 +101,21 @@ export function ProductFormFromAi(props: FormProps) {
       exitHref={CREATE_WITH_AI_ROUTE}
       exitLabel="Volver a lo leído"
       onCreated={(productId) => {
+        // Its first purchase, for «Compras» (owner, 2026-12-27). Not waited for: the product is saved.
+        if (productId && !isProductPhoto) {
+          const r = job.response!;
+          void recordFirstPurchase({
+            productId,
+            quantity: entry?.quantity ?? null,
+            invoiceId: r.invoiceId,
+            supplierName: r.reading.proveedor.nombre,
+            documentNumber: r.reading.comprobante.numero,
+            documentDate: r.reading.comprobante.fecha,
+            currency: r.reading.comprobante.moneda,
+            unitCost: entry?.cost == null ? null : Math.round(entry.cost * 10_000) / 10_000,
+            rawText: line.texto_crudo,
+          }).catch((e) => console.error("[ProductFormFromAi] first purchase:", e));
+        }
         setOutcome(line.id, { status: "created", productId });
         setPending(null);
       }}
