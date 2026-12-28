@@ -151,8 +151,9 @@ cambia algo visible (la `256` cambió la tasa de toda la app al correrla).
 ## 7. El lanzamiento
 
 **La ventana es de 22:00 a 23:00, hora de Venezuela.** Si el dueño ordena lanzar antes, se le dice en
-una línea lo que eso deshace (en Hobby, una pestaña abierta durante el despliegue puede fallar en su
-siguiente acción) y se sigue con su orden. La `v0.19.0` salió a las 18:06 así.
+una línea lo que eso deshace (una pestaña abierta durante el despliegue puede fallar en su siguiente
+acción: Vercel está en Pro desde el 2026-12-28, pero su Skew Protection solo cubre versiones de menos de
+12 horas mientras el dueño no suba ese valor; ver `CLAUDE.md`) y se sigue con su orden. La `v0.19.0` salió a las 18:06 así.
 
 En este orden, y cada paso se comprueba antes del siguiente:
 
@@ -220,7 +221,7 @@ Un lanzamiento no termina con el push. En la misma sesión, sin preguntar lo que
 - **`docs`** se commitea con los archivos nombrados y se sube al momento.
 - **Las copias de las migraciones** y la consulta de verificación se borran del disco.
 - **A la mañana siguiente, antes de las 8:00**: el panel de salud de `/admin` y que las ventas del día
-  empiecen a entrar. Los registros de Vercel duran una hora y no sirven para la noche.
+  empiecen a entrar. Los registros de Vercel duran un día en Pro (una hora en Hobby, hasta el 2026-12-28).
 - **Esta skill**: si el lanzamiento enseñó algo que aquí no está, se añade.
 
 ## Lo que costó en la `v0.19.0`, para no repetirlo

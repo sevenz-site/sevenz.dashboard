@@ -1216,11 +1216,14 @@ consumo crece con los negocios, no con el código.
 
 1. Se le piden al dueño tres cifras del mes en curso, con el enlace de cada panel: el pico de
    conexiones de Realtime y los mensajes de Realtime (Supabase → Organización → Uso), y las
-   invocaciones y la CPU activa de funciones (Vercel → Uso). Desde aquí no hay acceso a ninguno.
+   invocaciones, la CPU activa y la memoria de funciones (Vercel → Uso), con lo gastado del crédito
+   del mes. Desde aquí no hay acceso a ninguno.
 2. Se escriben con su fecha y su porcentaje del límite: 500 conexiones, 5 millones de mensajes, y
-   lo que diga el panel de Vercel para Hobby.
-3. **Aviso al 50 %** en Supabase y al 80 % de la proyección a fin de mes en Vercel. Pasado el
-   aviso, la fila es ⚠️ y la recomendación dice cuándo se llegaría al límite y qué pasaría.
+   en Vercel el crédito mensual de Pro, 20 dólares (Pro desde el 2026-12-28; antes, los topes de
+   Hobby).
+3. **Aviso al 50 %** en Supabase, y en Vercel si la proyección a fin de mes pasa del 80 % del
+   crédito (16 dólares). Pasado el aviso, la fila es ⚠️ y la recomendación dice cuándo se llegaría
+   al límite y qué pasaría. En Vercel ya no se pausa la app: el exceso se cobra.
 
 **No es parada dura**: llegar al límite no rompe un saldo. Pero una fila sin cifras no vale como
 «sin novedad»: si el dueño todavía no las ha dado, la fila dice «pendiente del dueño» y se le
@@ -1615,10 +1618,15 @@ que es exactamente el problema.
 sección 6c del checklist ni nada más con k6»*. No se corre ningún nivel hasta que
 él la reabra; el informe de la liberación lo dice en una fila, «suspendida», no
 «pasa». **Por qué**: `dev.sevenz.site` y `app.sevenz.site` son el mismo proyecto
-de Vercel, así que cada corrida gasta la cuota del plan Hobby que usa producción.
-Si esa cuota se agota, Vercel pausa la app entera hasta 30 días. Ese día el
-panel marcaba 2 h 31 min de 4 h de CPU activa. Antes de reabrirla hay que resolver
+de Vercel, así que cada corrida gastaba la cuota del plan Hobby que usaba producción.
+Si esa cuota se agotaba, Vercel pausaba la app entera hasta 30 días. Ese día el
+panel marcaba 2 h 31 min de 4 h de CPU activa. Antes de reabrirla había que resolver
 esto: correrla contra un servidor local, o estar en un plan que no pause.
+
+**Vercel está en Pro desde el 2026-12-28** (lo dijo el dueño ese día). Pro no pausa la app
+al pasarse: cobra el exceso. La condición «un plan que no pause» ya se cumple, pero la
+suspensión es suya y sigue hasta que él la reabra. Reabierta, cada corrida gastaría del
+crédito que usa producción.
 
 Pedido por el dueño el 2026-11-06. Las suites miden si algo funciona; esto mide
 **cuánta gente aguanta**. Los guiones viven en `qa/carga/` y el plan y la línea

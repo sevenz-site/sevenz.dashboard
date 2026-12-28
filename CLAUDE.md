@@ -113,14 +113,40 @@ nobody reads, and a real hotfix eventually gets overwritten unnoticed.
 
 **Decisión del dueño el 2026-11-09**, con clientes nuevos ya usando la app:
 *«no quiero hacer deployment durante el día mientras usan la app»*. Eligió una
-rama release por versión y quedarse en el plan Hobby de Vercel.
+rama release por versión y quedarse en el plan Hobby de Vercel. **Desde el
+2026-12-28 Vercel está en Pro**: lo dijo el dueño ese día, *«vercel está en pro»*.
 
-**Por qué de noche, y no es solo prudencia.** Vercel cambia de versión sin caída,
+**Por qué de noche, tal como se decidió.** Vercel cambia de versión sin caída,
 pero **Hobby no tiene Skew Protection** (solo Pro y Enterprise, comprobado en su
 documentación ese día). Un teléfono que tenía la app abierta durante el despliegue
 sigue con el código viejo, y su siguiente acción de servidor falla: la venta que
 el tendero tenía armada, con el cliente delante. En Hobby, lo único que lo evita
 es desplegar cuando nadie está escribiendo.
+
+**Qué cambia con Pro, y qué no.** Leído en la documentación de Vercel el
+2026-12-28. Pro incluye Skew Protection: una pestaña abierta durante el despliegue
+sigue hablando con la versión con la que se abrió, también en sus acciones de
+servidor.
+
+- **Con el valor por defecto casi no protege a Sevenz.** Solo cubre las pestañas
+  abiertas sobre una versión de menos de 12 horas, contadas desde que se creó ese
+  despliegue. Sevenz lanza cada varios días: de la `v0.19.0` a la `v0.23.0`, la
+  versión anterior tenía entre 19 y 152 horas al salir la siguiente (33 la
+  `v0.22.0`). Ninguna de esas pestañas habría estado cubierta. Para que sirva hay
+  que subir «Maximum Age» por encima del tiempo entre dos liberaciones, en Vercel →
+  proyecto → Settings → Advanced → Skew Protection. Lo cambia el dueño.
+- **Parece encendida en producción, sin confirmar.** Ese día los archivos de
+  `app.sevenz.site/login` llevaban el identificador del despliegue (`?dpl=`), que
+  es lo que Next añade con la protección activa. El dueño no lo ha mirado en el
+  panel, ni en cuánto está «Maximum Age».
+- **No cubre una acción que termina en `redirect()`**: el destino lo sirve la
+  versión nueva y la página se recarga entera (Next 16.2 o más; este repo usa 16.3).
+- **No se ha probado** con una pestaña abierta durante un despliegue real.
+
+**La ventana sigue en pie.** La regla es del dueño y su frase no nombraba el plan:
+no quiere desplegar de día mientras usan la app. Y con el valor por defecto de
+arriba, la razón técnica tampoco cambió. Solo él la cambia; hasta entonces se
+lanza de noche.
 
 **La ventana: 22:00 a 23:00, hora de Venezuela (21:00 en Colombia).** Medido en
 producción el 2026-11-09, ventas y movimientos de 30 días por hora: a las 22h hubo
@@ -163,7 +189,8 @@ release en vez de a `dev`.
    La rama release se borra después; la etiqueta queda.
 5. **A la mañana siguiente, antes de las 8:00**, una pasada: el panel de salud de
    `/admin`, y que las ventas del día empiecen a entrar. Los registros de Vercel
-   solo duran una hora, así que no sirven para revisar la noche.
+   duran un día en Pro, según su documentación (una hora en Hobby, hasta el
+   2026-12-28), así que a esa hora todavía enseñan la noche.
 
 #### UNA URL DE VISTA PREVIA SE COMPRUEBA ANTES DE ESCRIBIR NADA EN ELLA
 
@@ -1645,18 +1672,28 @@ Es la sección 4k del `qa-regression-checklist`. En cada liberación, una fila c
 |---|---|---|
 | Conexiones de Realtime, pico del mes (Supabase → Organización → Uso) | 500 (Pro) | al 50 %: 250 |
 | Mensajes de Realtime del mes (mismo sitio) | 5 millones (Pro) | al 50 %: 2,5 millones, o si la proyección a fin de mes lo pasa |
-| Invocaciones y CPU activa de funciones del mes (Vercel → Uso) | las del plan Hobby | si la proyección a fin de mes pasa del 80 % |
+| Invocaciones, CPU activa y memoria de funciones del mes (Vercel → Uso) | el crédito mensual de Pro: 20 dólares | si la proyección a fin de mes pasa del 80 % del crédito: 16 dólares |
 
 **Vercel entra aunque el dueño nombró solo Supabase**, porque es donde este ajuste cuesta más:
 cada guardado hace que los otros aparatos abiertos vuelvan a pintar su pantalla en el servidor, y
 el aparato que guarda vuelve a pedir sus pestañas guardadas al quedarse quieto 20 s. Dev y
-producción comparten el mismo proyecto Hobby de Vercel (ver la memoria sobre k6).
+producción comparten el mismo proyecto de Vercel, en Pro desde el 2026-12-28 (ver la memoria
+sobre k6).
+
+**En Vercel el límite ya no es un tope: es una cuenta.** Hasta el 2026-12-28 el plan era Hobby
+(4 horas de CPU activa y 1 millón de invocaciones al mes) y pasarse pausaba la app. En Pro el uso
+se descuenta de un crédito de 20 dólares al mes y lo que pase se cobra aparte: CPU activa desde
+0,128 dólares la hora e invocaciones a 0,60 el millón, leído en su documentación ese día. El 28 de
+diciembre el mes iba en 504.803 invocaciones, 5,67 horas de CPU y 38,37 GB-hora: cerca de 1,44
+dólares. El 80 % del aviso viene de cuando el plan era Hobby; el dueño no ha fijado otro.
 
 **Las cifras las lee el dueño en los dos paneles**: desde aquí no hay acceso a ninguno. Se le piden
 con el enlace de cada uno y se escriben en la fila con su fecha. Si una pasa su aviso, se le dice
 con la cuenta de cuándo llegaría al límite y qué hace la app entonces: con las conexiones agotadas,
-los aparatos nuevos dejan de oír el canal y se ponen al día con la comprobación de cada minuto; con
-Vercel agotado, la app entera se para.
+los aparatos nuevos dejan de oír el canal y se ponen al día con la comprobación de cada minuto; en
+Vercel, pasado el crédito, el exceso se cobra y la app sigue. Solo se pausa si hay un presupuesto de
+Spend Management con «Pause production deployments» encendido (Vercel → Settings → Billing): si
+existe y en cuánto está, lo ve el dueño, y no está comprobado.
 
 ## NUNCA añadas la cabecera de la app a una pantalla nueva
 
@@ -2836,6 +2873,11 @@ bloqueó **todos los despliegues de Vercel en segundos** —el plan Hobby no adm
 repos privados— así que volvieron a público, y las cifras se mudaron a un repo que
 no despliega nada y por tanto sí puede ser privado. Ver `PL-3` en
 `../docs/PENDIENTES.md`.
+
+Con Vercel en Pro desde el 2026-12-28, ese bloqueo ya no es del plan: Pro despliega desde
+repos privados si quien firma el commit es miembro del equipo de Vercel, y cada miembro se
+cobra como un puesto (su documentación, leída ese día). Los repos siguen públicos: volverlos
+privados es una decisión del dueño que nadie ha tomado.
 
 ## Skills that apply automatically
 
