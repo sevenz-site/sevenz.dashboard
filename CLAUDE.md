@@ -2189,7 +2189,8 @@ usuario al aceptar los términos y condiciones al registrarse»*, y, con el peor
 *«Sí, con el botón»*. Siete mensajes a la semana fuera del tope de dos: lo decidió él sabiéndolo.
 Tres condiciones que no se negocian sin preguntarle:
 
-1. **Es Marketing y lleva el botón «Detener promociones».** No hay interruptor en Mi negocio
+1. **Lleva el botón «Detener recordatorio»** (D61, texto del dueño: *«"Detener promociones" no es
+   el cta indicado»*), un botón de respuesta propio, no el de Meta. No hay interruptor en Mi negocio
    (D55), así que ese botón es la única salida que no pasa por bloquear el número.
 2. **El toque se guarda y se respeta antes de cada envío.** Meta no lo bloquea sola: llega por el
    webhook de Kapso y la app tiene que dejar de mandarlo. Un saludo a quien lo detuvo es justo lo
