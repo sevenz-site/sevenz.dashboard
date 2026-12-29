@@ -17,16 +17,58 @@ import type { PermissionKey } from "@/lib/permissions/catalog";
 // the same rule: the model classifies and copies, the server writes every number.
 //
 // WHAT IS DIFFERENT FROM WHATSAPP, each by a decision:
-//   · No seven a day (D25), but a cap per owner against a burst (the D25 «límite por demanda»):
-//     `POR_HORA` messages an hour, claimed before the model is called.
+//   · No seven a day (D25), but the «límite más amplio» of D80, sized for 100 businesses writing
+//     at once (the owner's request of 2026-12-28). See «THE CAPS» below.
 //   · Photos (D70 to D73): they come only here. A message with photos is a sale.
 //   · The form opens right away (D64), instead of a button to tap.
 //
 // EVERY READ AND WRITE GOES THROUGH A FUNCTION (migrations 301 and 302): production gives the
 // service role no SELECT on the businesses' tables.
 
-const POR_HORA = 60;
+// THE CAPS, worked out on 2026-12-28 for the owner's case of 100 businesses writing at once.
+//
+// Measured that day with Gemini's own token counter on today's prompts: a question is 2,329 tokens
+// in and about 60 out; a message with 5 photos adds a second call of 5,702 in (1,446 with one).
+// At OpenRouter's price for gemini-3.5-flash-lite that day ($0.30 in, $2.50 out, per million) a
+// question costs about $0.00085 and a 5-photo sale about $0.003.
+//
+//   · `POR_DIA` = 100 a business. Fourteen times WhatsApp's 7 (D80: «límite más amplio»). It is
+//     the cap that bounds the bill: 100 businesses using every question every day is 300,000 a
+//     month, about $255 in text only (about $900 if every one carried 5 photos). A busy shop
+//     asking 15 a day and reading 3 sales from photos costs about $0.60 a month.
+//   · `POR_HORA` = 30 a business: one script or stuck button cannot spend the day in minutes.
+//     Down from 60, which allowed 720 a day and about $1,800 a month at 100 businesses.
+//   · `GLOBAL_POR_MINUTO` = 400 for the whole platform: 100 businesses at the fastest a person
+//     writes and reads (one every 15 s, 4 a minute). Real use never reaches it; what does is 100
+//     accounts scripted at once, and then the reply is «muchas preguntas» instead of a wall of
+//     429s from the model. OpenRouter publishes no per-minute ceiling for paid models, so this one
+//     is ours. Raise it with the number of businesses: it is sized for 100, not for 300.
+//
+// Claimed in this order, cheapest refusal first, because a refused claim still counts
+// (`claim_rate_limit_quota`): the platform's minute, then the hour, then the day.
+const POR_HORA = 30;
+const POR_DIA = T.ASISTENTE_POR_DIA;
+const GLOBAL_POR_MINUTO = 400;
 export const MAX_FOTOS = 5;
+
+async function reclamarCupo(
+  service: ReturnType<typeof createServiceClient>,
+  ownerId: string,
+  country: string | null,
+  now: Date,
+): Promise<string | null> {
+  const claim = async (key: string, limit: number, seconds: number) => {
+    const { data } = await service.rpc("claim_rate_limit_quota", { p_key: key, p_limit: limit, p_window_seconds: seconds });
+    return data === true;
+  };
+  if (!(await claim("sales_chat_app:global", GLOBAL_POR_MINUTO, 60))) return T.APP_OCUPADO;
+  if (!(await claim(`sales_chat_app:${ownerId}`, POR_HORA, 3_600))) return T.APP_DEMASIADAS;
+  // The business's own calendar day, so the 100 come back at its midnight, as WhatsApp's 7 do.
+  const d = hoyDelNegocio(now, country);
+  const dia = `${d.year}-${String(d.month).padStart(2, "0")}-${String(d.day).padStart(2, "0")}`;
+  if (!(await claim(`sales_chat_app_day:${ownerId}:${dia}`, POR_DIA, 86_400))) return T.APP_LIMITE_DEL_DIA;
+  return null;
+}
 
 type Service = ReturnType<typeof createServiceClient>;
 
@@ -162,12 +204,8 @@ export async function responderEnLaApp(opts: {
   if (!texto && !rutas.length) return { ok: false, error: T.APP_VACIO };
 
   const service = createServiceClient();
-  const { data: allowed } = await service.rpc("claim_rate_limit_quota", {
-    p_key: `sales_chat_app:${opts.ownerId}`,
-    p_limit: POR_HORA,
-    p_window_seconds: 3_600,
-  });
-  if (allowed !== true) return { ok: false, error: T.APP_DEMASIADAS };
+  const sinCupo = await reclamarCupo(service, opts.ownerId, opts.country, now);
+  if (sinCupo) return { ok: false, error: sinCupo };
 
   const turnos: TurnoNuevo[] = [];
   const decir = (t: Omit<TurnoNuevo, "role" | "source">) => turnos.push({ role: "assistant", source: "app", ...t });
@@ -330,22 +368,19 @@ export async function firmarRutas(ownerId: string, rutas: string[]): Promise<Rec
 
 /**
  * A photo added INSIDE the short form (D71): Sevenz labels it «Pago» or «Producto» and, when it is
- * a payment capture, reads it (D72), the same reading as a photo sent in the chat. Same hourly
- * quota as a message, so the form cannot be used to call the model without limit.
+ * a payment capture, reads it (D72), the same reading as a photo sent in the chat. Same caps as a
+ * message, so the form cannot be used to call the model without limit.
  */
 export async function leerFotosDelFormulario(opts: {
   ownerId: string;
+  country: string | null;
   fotos: string[];
 }): Promise<{ ok: true; fotos: FotoDeVenta[]; pagoLeido: PagoLeido | null } | { ok: false; error: string }> {
   const rutas = opts.fotos.filter((p) => /^[0-9a-f-]{36}\/chat\/[0-9a-f-]{36}\.(jpg|jpeg|png|webp)$/i.test(p) && p.startsWith(`${opts.ownerId}/`));
   if (!rutas.length || rutas.length !== opts.fotos.length || rutas.length > MAX_FOTOS) return { ok: false, error: T.APP_FOTOS_INVALIDAS };
   const service = createServiceClient();
-  const { data: allowed } = await service.rpc("claim_rate_limit_quota", {
-    p_key: `sales_chat_app:${opts.ownerId}`,
-    p_limit: POR_HORA,
-    p_window_seconds: 3_600,
-  });
-  if (allowed !== true) return { ok: false, error: T.APP_DEMASIADAS };
+  const sinCupo = await reclamarCupo(service, opts.ownerId, opts.country, new Date());
+  if (sinCupo) return { ok: false, error: sinCupo };
   const imagenes = (await Promise.all(rutas.map((p) => descargar(service, p)))).filter((x) => x !== null);
   const leidas = imagenes.length === rutas.length ? await leerFotos(imagenes) : null;
   // Without a reading every photo stays «Producto»: the shopkeeper retags it with one tap, and a

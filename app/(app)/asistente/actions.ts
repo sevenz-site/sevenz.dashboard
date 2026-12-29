@@ -139,7 +139,7 @@ export async function leerFotosDelFormularioAccion(
   const c = await contexto();
   if (!c.ok) return { ok: false, error: c.error };
   const rutas = Array.isArray(fotos) ? fotos.filter((p): p is string => typeof p === "string") : [];
-  return leerFotosDelFormulario({ ownerId: c.ownerId, fotos: rutas });
+  return leerFotosDelFormulario({ ownerId: c.ownerId, country: c.country, fotos: rutas });
 }
 
 export type VentaDelAsistente = {
