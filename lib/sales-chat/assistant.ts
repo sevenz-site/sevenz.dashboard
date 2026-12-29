@@ -245,7 +245,32 @@ export async function responderEnLaApp(opts: {
 
   // D86: while a sale card is unsaved, every message belongs to it unless it plainly does not.
   const abierta = await ventaEnCurso(opts.supabase, opts.ownerId, opts.country, now);
-  if (abierta) {
+  // A sale open with NO product yet (only a capture, or a photo nothing was recognised in, and the
+  // chat asked «¿Qué vendiste?»): the text is that sale's first words, read as a sale, never as a
+  // change to it. Found on 2026-12-29: with the correction reader, «vendí 1 arroz blanco en 2$»
+  // came back «otra venta» and the chat answered «guarda o descarta la venta de arriba» with no
+  // card above to save.
+  const empezada = abierta && abierta.tarjeta.lineas.length === 0 && texto ? (await entender(texto)).intencion : null;
+  if (abierta && empezada && (empezada.tipo === "venta" || (isBusinessQuestion(empezada) && !fotos.length))) {
+    if (empezada.tipo === "venta") {
+      if (empezada.masDeUna) decir({ body: T.APP_DOS_VENTAS });
+      decirTodo(
+        await seguirLaVenta({
+          supabase: opts.supabase,
+          ownerId: opts.ownerId,
+          country: opts.country,
+          now,
+          abierta,
+          venta: empezada.venta,
+          fotos,
+          pagoLeido,
+          productoLeido,
+        }),
+      );
+    } else {
+      await contestarPregunta(texto, empezada);
+    }
+  } else if (abierta) {
     const cambio = texto ? await entenderCambio(texto, textoParaElModelo(abierta.tarjeta)) : null;
     if (!fotos.length && cambio?.tipo === "confirmar") {
       // V3, owner's decision of 2026-12-28: «Solo el botón». The card stays open.
