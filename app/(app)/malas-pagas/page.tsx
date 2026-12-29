@@ -1,6 +1,6 @@
 import { readWalkInClientId } from "@/lib/clients/walk-in";
 import { getCurrentUser, getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
-import { readAllPages } from "@/lib/supabase/read-all";
+import { countSummaryRows, readAllPagesWithRetry } from "@/lib/supabase/read-all";
 import { ClientTable } from "@/components/dashboard/client-table";
 import { ScreenHeader } from "@/components/dashboard/screen-header";
 import { ClientFilterProvider, ClientFilterChipsRow } from "@/components/dashboard/client-filter-context";
@@ -18,19 +18,26 @@ export default async function MalasPagasPage() {
 
   const [summaries, { data: owner }, ownerRate, walkInId] = await Promise.all([
     // PL-34: every row, not the first 1,000 (lib/supabase/read-all.ts).
-    // A failed read still draws an empty list, as when the error was dropped.
-    readAllPages<ClientSummary>((from, to) =>
-      supabase
-        .from("client_summary")
-        .select("*", { count: "exact" })
-        .eq("owner_id", user!.id)
-        .eq("is_flagged", true)
-        .order("days_since_payment", { ascending: false })
-        .order("client_id")
-        .range(from, to),
+    // A FAILED READ THROWS, since 2026-12-28 (v0.23.1, owner's order of that night: «Arregla
+    // PL-54 (…) «Malas pagas» sigue dibujando lista vacía si su lectura falla»). It drew «No
+    // tienes clientes marcados como mala paga.» over a database that was timing out: a list the
+    // owner built by hand, gone, with nothing saying it was a failed read. One more try, then the
+    // error screen with «Reintentar», as Inicio, Clientes and the sale (lib/supabase/read-all.ts).
+    // No `count: "exact"`: it computed these clients' balances twice (countSummaryRows).
+    readAllPagesWithRetry<ClientSummary>(
+      (from, to) =>
+        supabase
+          .from("client_summary")
+          .select("*")
+          .eq("owner_id", user!.id)
+          .eq("is_flagged", true)
+          .order("days_since_payment", { ascending: false })
+          .order("client_id")
+          .range(from, to),
+      { total: countSummaryRows(supabase, user!.id, { flagged: true }) },
     ).catch((e: unknown) => {
       console.error("[malas pagas] client_summary:", e instanceof Error ? e.message : e);
-      return [] as ClientSummary[];
+      throw e;
     }),
     getOwnerShellRow(supabase, user!.id),
     // Display only: never waits for the BCV fetch (RefreshWait in ensure-fresh.ts).
