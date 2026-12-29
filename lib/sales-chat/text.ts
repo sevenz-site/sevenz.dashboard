@@ -162,7 +162,7 @@ export function appVentaArmada(fotos: number, conTexto = true): string {
     : `Armé la venta con ${lasFotos}. Revísala antes de registrarla.`;
 }
 export const APP_DOS_VENTAS =
-  "¿Son dos ventas? Te abro la primera. Cuando la registres, escríbeme la segunda.";
+  "¿Son dos ventas? Armé la primera. Cuando la guardes, escríbeme la segunda.";
 export const APP_FORMULARIO_VACIO = "Te abro el formulario para que registres la venta.";
 // What anything outside sales gets («saldo por cobrar», «¿quién me debe más?»). Until 2026-12-28 it
 // opened like a menu, and those questions were classified as sales and answered with the day's
@@ -197,4 +197,41 @@ export function productosVendidos(lineas: { nombre: string; cantidad: number }[]
 }
 function formatCantidadCorta(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toLocaleString("es-VE", { maximumFractionDigits: 3 });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// THE SALE CARD OF THE CHAT (MS-58, D85 to D88). Copied from the frames of «Chat de ventas · MS-58 ·
+// venta por chat, sin formulario», page Foundations: V1 to V4, V8 and V12. The ones no frame
+// draws are marked.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+export const TARJETA_TITULO = "Así entendí la venta";
+export const TARJETA_ANTERIOR = "Versión anterior";
+// NOT IN ANY FRAME: the state of a card the owner discarded.
+export const TARJETA_DESCARTADA = "Descartada";
+export const TARJETA_CORREGIR = "Para corregir algo, escríbemelo: «fueron 50», «el proveedor es José».";
+export const GUARDAR_VENTA = "Guardar venta";
+export const DESCARTAR = "Descartar";
+/** V3, owner's decision of 2026-12-28: «Solo el botón». */
+export const TOCA_GUARDAR =
+  "Para guardar la venta toca «Guardar venta» en la tarjeta. Si quieres cambiar algo, escríbemelo.";
+/** V8, the header's «Registrar» and the WhatsApp «Registrar venta» with nothing said yet. */
+export const CUENTAME =
+  "Cuéntame la venta: mándame la foto del producto, la captura del pago o escríbemela. Por ejemplo: «vendí 2 harinas en 3$ pago móvil».";
+export const QUE_VENDISTE = "¿Qué vendiste? Mándame la foto del producto o escríbemelo.";
+export const VENTA_GUARDADA = "Venta guardada.";
+// NOT IN ANY FRAME, proposed on 2026-12-29: the answer to «Descartar», to a second sale while one
+// is open, and to a message that changes nothing the card can hold.
+export const VENTA_DESCARTADA = "Descarté esa venta. No se guardó nada.";
+export const OTRA_VENTA_ABIERTA = "Primero guarda o descarta la venta de arriba. Después mándame la otra.";
+export const NO_ENTENDI_CAMBIO =
+  "No te entendí. Si es para la venta de arriba, dímelo así: «fueron 50» o «el proveedor es José». Si es otra cosa, pregúntame.";
+export const YA_NO_ABIERTA = "Esa venta ya se guardó o se cambió. Usa la tarjeta más reciente.";
+export const CAPTURA_YA_ESTABA = "Listo, no la sumé.";
+export const ES_OTRA_VENTA = "Es otra venta";
+export const NO_YA_ESTABA = "No, ya estaba";
+
+/** V12: «Esa captura (ref. 89248772) ya está en la venta de contado de las 3:42 p. m. ¿Es otra venta?» */
+export function capturaRepetida(referencia: string, cuando: string, mostrador: boolean, cliente: string | null): string {
+  const venta = mostrador ? "la venta de contado" : `la venta de ${cliente ?? "un cliente"}`;
+  return `Esa captura (ref. ${referencia}) ya está en ${venta} de ${cuando}. ¿Es otra venta?`;
 }

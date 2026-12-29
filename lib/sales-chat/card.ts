@@ -1,0 +1,769 @@
+import { forgivingScore, forgivingSearch } from "@/lib/search/forgiving";
+import { roundMoney, moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
+import { methodLabel, methodsForBook, type PaymentMethod } from "@/lib/payments/methods";
+import { formatPriceAmount, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
+import { formatBs } from "@/lib/exchange-rate/format";
+import type { PagoLeido, ProductoLeido, FotoTipo } from "@/lib/sales-chat/photos";
+
+// THE SALE CARD OF THE CHAT (MS-58, D85 to D87, frames V1 to V21 in «Chat de ventas · MS-58 · venta
+// por chat, sin formulario», page Foundations). Owner's decision of 2026-12-28: the three-step form
+// goes («Se quita») and the chat answers with this card, «Así entendí la venta», saved only with
+// its «Guardar venta» button (D85: «Solo el botón»).
+//
+// ONE MODULE FOR BOTH SIDES. The server builds and stores the card (`card-server.ts`); the screen
+// draws it with the same `cuentas`, so the total, the payments and the profit cannot differ between
+// what the chat says and what «Guardar venta» saves (CLAUDE.md, «Un valor visual que sale en más de
+// una pantalla NACE en un componente», its decision half). Nothing here reads the database.
+//
+// WHAT THE CARD HOLDS IS WHAT WAS SAID, READ OR LOOKED UP, never a guess presented as a fact: a
+// product matched by more than one inventory name asks which (D48); a price said in bolívares is
+// not carried into a dollar line, because converting it would show a figure nobody said (CLAUDE.md,
+// «SIEMPRE MANDA EL MONTO QUE TECLEÓ EL TENDERO»). Every rule ported from the form
+// (`venta-del-asistente.tsx`, D84) keeps its decision: the profit written on the photo sets THIS
+// sale's cost (owner, «Costo de esta venta»), two payments or more must add up (owner, «No, debe
+// cuadrar»), the last payment without an amount carries what is missing (D84, «Dos pagos»).
+
+export type FotoDeTarjeta = { path: string; kind: FotoTipo };
+export type Opcion = { id: string; name: string };
+
+export type LineaTarjeta = {
+  productId: string | null;
+  /** The catalogue's name, or the name the product is created with on save (D40). */
+  nombre: string;
+  /** What was said or read when it matched no single product. */
+  dicho: string | null;
+  /** Two inventory names or more answered it: the owner picks one (V1, V5). */
+  opciones: Opcion[];
+  /** Created on save with this line's name, price, cost and supplier (D40). */
+  nuevo: boolean;
+  cantidad: number;
+  /** Unit price in the card's currency. */
+  precio: number | null;
+  precioDe: "catalogo" | "chat" | "foto" | null;
+  /** «2 Vans en 150»: the figure, waiting for «en total» or «cada uno» (D48). */
+  precioDudoso: number | null;
+  precioCatalogo: number | null;
+  costo: number | null;
+  costoDe: "catalogo" | "ganancia" | "chat" | null;
+  costoCatalogo: number | null;
+  /** «Ganancia: 13.25$» as written, while it is what set the cost. */
+  gananciaEscrita: number | null;
+  /** «Comisiones e impuestos» of the line (D66, D76), subtracted from the profit. */
+  comision: number;
+  stock: number | null;
+  proveedor: string | null;
+  proveedorDe: "catalogo" | "foto" | "chat" | null;
+  proveedorCatalogo: string | null;
+};
+
+export type PagoTarjeta = {
+  metodo: PaymentMethod | null;
+  /** The method as the owner wrote it, when it matched no stored method. */
+  dicho: string | null;
+  /** In the card's currency. `null`: the last payment, carrying what is missing. */
+  monto: number | null;
+  /** Bolívares received, as read from the capture or said: stored as typed. */
+  bs: number | null;
+};
+
+export type Tarjeta = {
+  v: 1;
+  moneda: PriceCurrency;
+  lineas: LineaTarjeta[];
+  pago: "contado" | "fiado";
+  pagos: PagoTarjeta[];
+  cliente: { id: string; name: string } | null;
+  clienteDicho: string | null;
+  clienteOpciones: Opcion[];
+  /** A fiado's abono today, when there is one. */
+  abono: PagoTarjeta | null;
+  plazoDias: number;
+  cuotas: number;
+  captura: PagoLeido | null;
+  nota: string | null;
+  fotos: FotoDeTarjeta[];
+};
+
+/** What the server knows to build a card: the shop's names, its book and its rates. */
+export type CatalogoDeTarjeta = {
+  productos: { id: string; name: string; stock: number | null }[];
+  monedas: PriceCurrency[];
+  rates: BolivarRates | null;
+  /** Read only when the message names a client or a fiado. */
+  clientes?: { id: string; name: string }[];
+};
+
+/** A sale as said in a message or written on a photo, before it is matched. */
+export type VentaParaTarjeta = {
+  productos: {
+    nombre: string | null;
+    cantidad: number | null;
+    precio: number | null;
+    precioEs?: "total" | "unidad" | "dudoso" | null;
+    costo?: number | null;
+    ganancia?: number | null;
+  }[];
+  cliente?: string | null;
+  pago?: "contado" | "fiado" | null;
+  metodo?: string | null;
+  pagos?: { metodo: string; monto: number | null }[];
+  moneda?: "USD" | "EUR" | "VES" | "COP" | null;
+  proveedor?: string | null;
+  /** The whole sale's profit, written («Ganancia: 13.25$»). */
+  ganancia?: number | null;
+  /** «me costó 40»: the unit cost of the sale's one product, as `VentaDicha.costo` carries it. */
+  costo?: number | null;
+  /** The sale's «Comisiones e impuestos» (D66, D76), said in a message. */
+  comision?: number | null;
+  plazoDias?: number | null;
+  cuotas?: number | null;
+  nota?: string | null;
+  /** A correction: the product of the card the change is about, or to take out. */
+  quitar?: string | null;
+};
+
+export const MAX_FOTOS_TARJETA = 5;
+export const PLAZO_POR_DEFECTO = 15;
+
+// The method the owner wrote, in his words, to a stored method. Only an exact family of words:
+// anything else leaves the method empty and the card asks for it (2026-11-26). Ported from the form.
+const METODO_DICHO: [RegExp, PaymentMethod][] = [
+  [/pago\s*m[oó]vil|pagomovil/i, "mobile_payment"],
+  // Mercantil's app; what its capture prints as the method (D84).
+  [/tpago/i, "mobile_payment"],
+  // «cash» as a whole word only: «cashea» starts with it (found testing D84's two payments).
+  [/cashea/i, "cashea"],
+  [/efectivo|\bcash\b/i, "cash"],
+  [/punto|tarjeta|d[eé]bito/i, "card"],
+  [/biopago/i, "biopago"],
+  [/transferencia/i, "bank_transfer"],
+  [/binance|usdt/i, "binance_usdt"],
+  [/zelle/i, "zelle"],
+  [/paypal/i, "paypal"],
+  [/zinli/i, "zinli"],
+  [/nequi/i, "nequi"],
+];
+
+export function metodoDicho(texto: string | null | undefined, moneda: PriceCurrency): PaymentMethod | null {
+  if (!texto) return null;
+  const hallado = METODO_DICHO.find(([re]) => re.test(texto))?.[1] ?? null;
+  return hallado && methodsForBook(moneda).some((m) => m.value === hallado) ? hallado : null;
+}
+
+// Words that say nothing about which product it is, left out of a photo's search (D84). A colour
+// only breaks ties: alone, «blanco» from a pair of shoes brought «Arroz blanco» (measured in DEV on
+// 2026-12-28 with the owner's photo).
+const COLORES = new Set(["azul", "azules", "blanco", "blanca", "blancos", "blancas", "negro", "negra", "negros", "negras", "rojo", "roja", "rojos", "rojas", "verde", "verdes", "gris", "grises", "marino", "amarillo", "amarilla", "rosado", "rosada", "rosa", "morado", "morada", "marron", "marrón", "beige", "naranja", "dorado", "dorada", "plateado", "plateada", "celeste", "vinotinto"]);
+const PALABRAS_VACIAS = new Set(["con", "sin", "para", "por", "del", "los", "las", "una", "uno", "unos", "unas", "color", "tipo", "par"]);
+
+/** The inventory products a photo looks like, at most 3, none picked by itself (V5). */
+export function parecidosDeLaFoto(leido: ProductoLeido, productos: CatalogoDeTarjeta["productos"]): Opcion[] {
+  const palabras = [leido.nombre, leido.descripcion, ...leido.busqueda]
+    .filter((x): x is string => Boolean(x))
+    .flatMap((x) => x.toLowerCase().split(/[^a-záéíóúñü0-9]+/i))
+    .filter((w) => w.length >= 3 && !PALABRAS_VACIAS.has(w));
+  const unicas = [...new Set(palabras)];
+  const que = unicas.filter((w) => !COLORES.has(w));
+  const colores = unicas.filter((w) => COLORES.has(w));
+  if (!que.length) return [];
+  return productos
+    .map((p, i) => {
+      const base = que.reduce((acc, w) => acc + forgivingScore(w, p.name), 0);
+      return { p, i, score: base > 0 ? base + colores.reduce((acc, w) => acc + forgivingScore(w, p.name), 0) : 0 };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .slice(0, 3)
+    .map((x) => ({ id: x.p.id, name: x.p.name }));
+}
+
+export function tarjetaVacia(moneda: PriceCurrency): Tarjeta {
+  return {
+    v: 1,
+    moneda,
+    lineas: [],
+    pago: "contado",
+    pagos: [],
+    cliente: null,
+    clienteDicho: null,
+    clienteOpciones: [],
+    abono: null,
+    plazoDias: PLAZO_POR_DEFECTO,
+    cuotas: 1,
+    captura: null,
+    nota: null,
+    fotos: [],
+  };
+}
+
+function lineaVacia(): LineaTarjeta {
+  return {
+    productId: null,
+    nombre: "",
+    dicho: null,
+    opciones: [],
+    nuevo: false,
+    cantidad: 1,
+    precio: null,
+    precioDe: null,
+    precioDudoso: null,
+    precioCatalogo: null,
+    costo: null,
+    costoDe: null,
+    costoCatalogo: null,
+    gananciaEscrita: null,
+    comision: 0,
+    stock: null,
+    proveedor: null,
+    proveedorDe: null,
+    proveedorCatalogo: null,
+  };
+}
+
+/** Puts a name on a line: one inventory match picks it, several are offered, none creates it. */
+function nombrar(l: LineaTarjeta, nombre: string, cat: CatalogoDeTarjeta): LineaTarjeta {
+  const halladas = forgivingSearch(nombre, cat.productos, (p) => p.name);
+  if (halladas.length === 1) {
+    const p = halladas[0];
+    return { ...l, productId: p.id, nombre: p.name, dicho: null, opciones: [], nuevo: false, stock: p.stock };
+  }
+  if (halladas.length > 1) {
+    return { ...l, productId: null, nombre: "", dicho: nombre, opciones: halladas.slice(0, 3).map((p) => ({ id: p.id, name: p.name })), nuevo: false };
+  }
+  // Nothing like it in the inventory: it is created on save with this name (D40), and the card says so.
+  return { ...l, productId: null, nombre: nombre.slice(0, 120), dicho: nombre, opciones: [], nuevo: true };
+}
+
+/** The product of the card a said name is about, if any. */
+function lineaQueDice(t: Tarjeta, nombre: string | null): number {
+  if (!nombre) return t.lineas.length === 1 ? 0 : -1;
+  let mejor = -1;
+  let puntos = 0;
+  t.lineas.forEach((l, i) => {
+    const s = Math.max(l.nombre ? forgivingScore(nombre, l.nombre) : 0, l.dicho ? forgivingScore(nombre, l.dicho) : 0);
+    if (s > puntos) {
+      puntos = s;
+      mejor = i;
+    }
+  });
+  return mejor;
+}
+
+/**
+ * Adds what one message said or one photo read to the card (D86: «una venta puede llegar en varios
+ * mensajes»). A field present in `venta` replaces the card's; one absent leaves it. The same call
+ * builds the first card (from `tarjetaVacia`) and applies a correction («fueron 50», V2).
+ */
+export function sumarALaTarjeta(
+  base: Tarjeta,
+  entrada: { venta?: VentaParaTarjeta | null; fotos?: FotoDeTarjeta[]; pagoLeido?: PagoLeido | null; productoLeido?: ProductoLeido | null },
+  cat: CatalogoDeTarjeta,
+  usdEur: UsdEurDecimals,
+): Tarjeta {
+  let t: Tarjeta = { ...base, lineas: base.lineas.map((l) => ({ ...l })), pagos: base.pagos.map((p) => ({ ...p })) };
+  const venta = entrada.venta ?? null;
+  const leido = entrada.productoLeido ?? null;
+  // What the photo's own text says about the sale reads like a chat message (D84).
+  const deLaFoto: VentaParaTarjeta | null = leido?.venta
+    ? {
+        productos: leido.venta.nombre || leido.venta.precio != null
+          ? [{ nombre: leido.venta.nombre, cantidad: leido.venta.cantidad, precio: leido.venta.precio, precioEs: "unidad", ganancia: null }]
+          : [],
+        pagos: leido.venta.pagos,
+        moneda: leido.venta.moneda,
+        proveedor: leido.venta.proveedor,
+        ganancia: leido.venta.ganancia,
+        nota: leido.venta.nota,
+      }
+    : null;
+
+  // The book: what was said, if the book keeps it; a sale said in bolívares stays in the first book.
+  const enLibro = (m: string | null | undefined): PriceCurrency | null =>
+    m && m !== "VES" && cat.monedas.includes(m as PriceCurrency) ? (m as PriceCurrency) : null;
+  if (!base.lineas.length) t.moneda = enLibro(venta?.moneda) ?? enLibro(deLaFoto?.moneda) ?? t.moneda;
+  const monedaDicha = (m: string | null | undefined) => m == null || m === t.moneda;
+
+  // Photos and the capture.
+  if (entrada.fotos?.length) t.fotos = [...t.fotos, ...entrada.fotos.filter((f) => !t.fotos.some((x) => x.path === f.path))].slice(0, MAX_FOTOS_TARJETA);
+  if (entrada.pagoLeido) t.captura = entrada.pagoLeido;
+
+  // Products, from the photo's text first and then from the message (the message wins a tie).
+  for (const fuente of [deLaFoto, venta]) {
+    if (!fuente) continue;
+    const esFoto = fuente === deLaFoto;
+    const precioOk = monedaDicha(fuente.moneda);
+    if (fuente.quitar) {
+      const i = lineaQueDice(t, fuente.quitar);
+      if (i >= 0) t.lineas.splice(i, 1);
+    }
+    for (const p of fuente.productos) {
+      let i = lineaQueDice(t, p.nombre);
+      // A product said while the card has one line still unnamed (a photo nobody chose yet) names it.
+      if (i < 0 && p.nombre) i = t.lineas.findIndex((l) => !l.productId && !l.nuevo);
+      let l: LineaTarjeta = i >= 0 ? t.lineas[i] : lineaVacia();
+      if (p.nombre && (i < 0 || (!l.productId && !l.nuevo) || (l.nuevo && l.nombre !== p.nombre && forgivingScore(p.nombre, l.nombre) === 0))) {
+        l = nombrar(l, p.nombre, cat);
+      }
+      if (p.cantidad != null && p.cantidad > 0) l.cantidad = p.cantidad;
+      if (p.precio != null && precioOk) {
+        if (p.precioEs === "dudoso" && l.cantidad > 1) {
+          // D48: «2 Vans en 150» has two readings; the card asks instead of choosing.
+          l.precioDudoso = roundMoney(p.precio, t.moneda, usdEur);
+          l.precio = null;
+          l.precioDe = esFoto ? "foto" : "chat";
+        } else {
+          const unidad = p.precioEs === "total" ? p.precio / (l.cantidad || 1) : p.precio;
+          l.precio = roundMoney(unidad, t.moneda, usdEur);
+          l.precioDe = esFoto ? "foto" : "chat";
+          l.precioDudoso = null;
+        }
+      }
+      if (p.costo != null && precioOk) {
+        l.costo = roundMoney(p.costo, t.moneda, usdEur);
+        l.costoDe = "chat";
+        l.gananciaEscrita = null;
+      }
+      if (i >= 0) t.lineas[i] = l;
+      else if (l.productId || l.nuevo || l.dicho || l.precio != null) t.lineas.push(l);
+    }
+    // The supplier said or read (V1: «pago móvil Leonardo»). With one product it is that product's.
+    if (fuente.proveedor?.trim()) {
+      const quien = fuente.proveedor.trim().slice(0, 80);
+      const destino = t.lineas.length === 1 ? [0] : t.lineas.map((_, k) => k).filter((k) => !t.lineas[k].proveedor);
+      for (const k of destino) t.lineas[k] = { ...t.lineas[k], proveedor: quien, proveedorDe: esFoto ? "foto" : "chat" };
+    }
+    // «me costó 40» said for the sale's one product.
+    if (fuente.costo != null && precioOk && t.lineas.length === 1) {
+      t.lineas[0] = { ...t.lineas[0], costo: roundMoney(fuente.costo, t.moneda, usdEur), costoDe: "chat", gananciaEscrita: null };
+    }
+    // «Ganancia: 13.25$»: this sale's cost is price − profit (owner, «Costo de esta venta»). Worked
+    // out once, when the price is known, and then FROZEN: V2's «fueron 50» keeps $41,75 and the
+    // profit drops to $8,25, as the frame draws it.
+    if (fuente.ganancia != null && precioOk && t.lineas.length === 1) {
+      t.lineas[0] = { ...t.lineas[0], gananciaEscrita: fuente.ganancia, costoDe: "ganancia", costo: null };
+    } else if (fuente.ganancia != null) {
+      // A written profit that cannot set one line's cost goes to the note, never lost (D84).
+      t.nota = juntarNota(t.nota, `Ganancia escrita: ${fuente.ganancia}.`);
+    }
+    // D66, D76: a commission said for the sale goes to its one line; with several, to the first,
+    // which is where the form put a single figure too.
+    if (fuente.comision != null && fuente.comision >= 0 && precioOk && t.lineas.length) {
+      t.lineas[0] = { ...t.lineas[0], comision: roundMoney(fuente.comision, t.moneda, usdEur) };
+    }
+    if (fuente.pago) t.pago = fuente.pago;
+    if (fuente.plazoDias != null && fuente.plazoDias > 0 && fuente.plazoDias <= 365) t.plazoDias = Math.round(fuente.plazoDias);
+    if (fuente.cuotas != null && fuente.cuotas >= 1 && fuente.cuotas <= 24) t.cuotas = Math.round(fuente.cuotas);
+    if (fuente.cliente?.trim()) {
+      const nombre = fuente.cliente.trim().slice(0, 80);
+      const halladas = forgivingSearch(nombre, cat.clientes ?? [], (c) => c.name);
+      t.clienteDicho = nombre;
+      t.cliente = halladas.length === 1 ? halladas[0] : null;
+      t.clienteOpciones = halladas.length > 1 ? halladas.slice(0, 5).map((c) => ({ id: c.id, name: c.name })) : [];
+    }
+    // Payments: a list replaces the card's; a single method fills the one payment without one.
+    if (fuente.pagos?.length) {
+      t.pagos = fuente.pagos.slice(0, 4).map((p) => ({
+        metodo: metodoDicho(p.metodo, t.moneda),
+        dicho: metodoDicho(p.metodo, t.moneda) ? null : p.metodo.slice(0, 40),
+        monto: p.monto != null && precioOk ? roundMoney(p.monto, t.moneda, usdEur) : null,
+        bs: null,
+      }));
+      // With more than one, the last WITHOUT an amount carries what is missing (D84). Every amount
+      // said stays as said: if they do not add up the card says so (owner, «No, debe cuadrar»).
+    } else if (fuente.metodo?.trim()) {
+      const m = metodoDicho(fuente.metodo, t.moneda);
+      const sin = t.pagos.findIndex((p) => !p.metodo);
+      const nuevo: PagoTarjeta = { metodo: m, dicho: m ? null : fuente.metodo.trim().slice(0, 40), monto: null, bs: null };
+      if (!t.pagos.length) t.pagos = [nuevo];
+      else if (sin >= 0) t.pagos[sin] = { ...t.pagos[sin], metodo: m, dicho: nuevo.dicho };
+      else if (t.pagos.length === 1) t.pagos[0] = { ...t.pagos[0], metodo: m, dicho: nuevo.dicho };
+    }
+    if (fuente.nota?.trim()) t.nota = juntarNota(t.nota, fuente.nota.trim());
+  }
+
+  // The written profit becomes a cost as soon as the line has a price; above zero, or to the note.
+  t.lineas = t.lineas.map((l) => {
+    if (l.costoDe !== "ganancia" || l.costo != null || l.gananciaEscrita == null || l.precio == null) return l;
+    const costo = roundMoney(l.precio - l.gananciaEscrita / (l.cantidad || 1), t.moneda, usdEur);
+    if (costo > 0) return { ...l, costo };
+    t.nota = juntarNota(t.nota, `Ganancia escrita: ${l.gananciaEscrita}.`);
+    return { ...l, costoDe: null, gananciaEscrita: null };
+  });
+
+  // A product photo with no name written on it: the inventory products it looks like (V5).
+  if (leido && !deLaFoto?.productos.length) {
+    const sinNombrar = t.lineas.findIndex((l) => !l.productId && !l.nuevo);
+    if (!t.lineas.length || sinNombrar >= 0) {
+      const opciones = parecidosDeLaFoto(leido, cat.productos);
+      const l = sinNombrar >= 0 ? t.lineas[sinNombrar] : lineaVacia();
+      const nueva = { ...l, opciones, dicho: leido.nombre ?? l.dicho, nombre: "" };
+      if (sinNombrar >= 0) t.lineas[sinNombrar] = nueva;
+      else t.lineas.push(nueva);
+    }
+  }
+
+  t = conLaCaptura(t);
+  return t;
+}
+
+function juntarNota(antes: string | null, nueva: string): string {
+  if (!antes) return nueva.slice(0, 500);
+  if (antes.toLowerCase().includes(nueva.toLowerCase())) return antes;
+  return `${antes} ${nueva}`.slice(0, 500);
+}
+
+/**
+ * The capture's bolívares go to the payment they belong to: the mobile payment, or the only one.
+ * Without any payment yet, the capture is one: its method as printed, else «Pago móvil» for a
+ * capture in bolívares.
+ */
+function conLaCaptura(t: Tarjeta): Tarjeta {
+  const c = t.captura;
+  if (!c) return t;
+  if (t.pago === "fiado") {
+    if (!t.abono) {
+      t.abono = {
+        metodo: metodoDicho(c.metodo, t.moneda) ?? (c.moneda === "VES" ? metodoDicho("pago móvil", t.moneda) : null),
+        dicho: null,
+        monto: c.moneda === t.moneda ? c.monto : null,
+        bs: c.moneda === "VES" ? c.monto : null,
+      };
+    }
+    return t;
+  }
+  const metodo = metodoDicho(c.metodo, t.moneda) ?? (c.moneda === "VES" ? metodoDicho("pago móvil", t.moneda) : null);
+  if (!t.pagos.length) {
+    t.pagos = [{ metodo, dicho: null, monto: null, bs: c.moneda === "VES" ? c.monto : null }];
+    return t;
+  }
+  if (c.moneda !== "VES") return t;
+  const k = t.pagos.findIndex((p) => p.metodo === "mobile_payment");
+  const i = k >= 0 ? k : t.pagos.length === 1 ? 0 : -1;
+  if (i >= 0 && t.pagos[i].bs == null) t.pagos[i] = { ...t.pagos[i], bs: c.monto, metodo: t.pagos[i].metodo ?? metodo };
+  return t;
+}
+
+/** The catalogue's figures for a line, from `preciosParaElAsistente`. The said ones are kept. */
+export function conElCatalogo(
+  l: LineaTarjeta,
+  cat: { unitPrice: number | null; unitCost: number | null; stock: number | null; supplier: string | null },
+): LineaTarjeta {
+  return {
+    ...l,
+    precioCatalogo: cat.unitPrice,
+    costoCatalogo: cat.unitCost,
+    stock: cat.stock,
+    proveedorCatalogo: cat.supplier,
+    precio: l.precioDe || l.precioDudoso != null ? l.precio : cat.unitPrice,
+    precioDe: l.precioDe ?? (cat.unitPrice != null ? "catalogo" : null),
+    costo: l.costoDe === "chat" || l.costoDe === "ganancia" ? l.costo : cat.unitCost,
+    costoDe: l.costoDe === "chat" || l.costoDe === "ganancia" ? l.costoDe : cat.unitCost != null ? "catalogo" : null,
+    proveedor: l.proveedorDe ? l.proveedor : cat.supplier,
+    proveedorDe: l.proveedorDe ?? (cat.supplier ? "catalogo" : null),
+  };
+}
+
+/** Picks one of the offered products for a line (V1, V5). */
+export function elegirProducto(t: Tarjeta, linea: number, producto: { id: string; name: string; stock: number | null }): Tarjeta {
+  const lineas = t.lineas.map((l, i) =>
+    i === linea ? { ...l, productId: producto.id, nombre: producto.name, dicho: null, opciones: [], nuevo: false, stock: producto.stock, precioCatalogo: null, costoCatalogo: null } : l,
+  );
+  return { ...t, lineas };
+}
+
+/** «No es ninguno: crear producto» (V5, V6): the line is created on save with this name. */
+export function crearEnLaTarjeta(t: Tarjeta, linea: number, nombre: string): Tarjeta {
+  const lineas = t.lineas.map((l, i) => (i === linea ? { ...l, productId: null, nombre: nombre.slice(0, 120), opciones: [], nuevo: true } : l));
+  return { ...t, lineas };
+}
+
+/** D48 answered on the card: the doubtful figure was for the whole line, or for each unit. */
+export function elegirPrecio(t: Tarjeta, linea: number, es: "total" | "unidad", usdEur: UsdEurDecimals): Tarjeta {
+  const lineas = t.lineas.map((l, i) => {
+    if (i !== linea || l.precioDudoso == null) return l;
+    const unidad = es === "total" ? l.precioDudoso / (l.cantidad || 1) : l.precioDudoso;
+    return { ...l, precio: roundMoney(unidad, t.moneda, usdEur), precioDudoso: null };
+  });
+  return { ...t, lineas };
+}
+
+export function elegirCliente(t: Tarjeta, cliente: { id: string; name: string }): Tarjeta {
+  return { ...t, cliente, clienteOpciones: [] };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// THE FIGURES. Computed, never stored: the card stores what was said and looked up.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+export type CuentaDeLinea = { importe: number | null; costo: number | null; ganancia: number | null; pct: number | null };
+
+export type Cuentas = {
+  total: number;
+  lineas: CuentaDeLinea[];
+  /** Each payment's amount, the last one carrying what is missing. */
+  montos: number[];
+  descuadre: number;
+  ganancia: number | null;
+  pct: number | null;
+  /** What stops «Guardar venta», in the order the card asks it. */
+  faltan: string[];
+  /** What deserves a second look and still lets the sale through. */
+  avisos: string[];
+  listo: boolean;
+};
+
+export function cuentas(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates | null): Cuentas {
+  const m = t.moneda;
+  const r = (n: number) => roundMoney(n, m, usdEur);
+  const fmt = (n: number) => formatPriceAmount(n, m, usdEur);
+  const lineas: CuentaDeLinea[] = t.lineas.map((l) => {
+    const importe = l.precio != null ? r(l.cantidad * l.precio) : null;
+    // The written profit sets this sale's cost (owner, «Costo de esta venta»), only above zero.
+    const costo = l.costo ?? l.costoCatalogo;
+    const ganancia = importe != null && costo != null ? r(importe - l.cantidad * costo - l.comision) : null;
+    const pct = ganancia != null && costo != null && costo > 0 ? Math.round((ganancia / (l.cantidad * costo)) * 100) : null;
+    return { importe, costo, ganancia, pct };
+  });
+  const total = r(lineas.reduce((s, c) => s + (c.importe ?? 0), 0));
+  const gs = lineas.map((c) => c.ganancia);
+  const ganancia = t.lineas.length && gs.every((g) => g != null) ? r((gs as number[]).reduce((a, b) => a + b, 0)) : null;
+  const costoTotal = lineas.every((c) => c.costo != null) ? lineas.reduce((s, c, i) => s + (c.costo ?? 0) * t.lineas[i].cantidad, 0) : 0;
+  const pct = ganancia != null && costoTotal > 0 ? Math.round((ganancia / costoTotal) * 100) : null;
+
+  // Payments of a cash sale: one is the total; with more, the last without an amount is the rest.
+  let montos: number[] = [];
+  if (t.pago === "contado") {
+    if (t.pagos.length <= 1) montos = [total];
+    else {
+      montos = t.pagos.map((p) => (p.monto != null ? r(p.monto) : 0));
+      const ultimo = t.pagos.length - 1;
+      if (t.pagos[ultimo].monto == null) {
+        const otros = montos.slice(0, ultimo).reduce((a, b) => a + b, 0);
+        montos[ultimo] = Math.max(0, r(total - otros));
+      }
+    }
+  }
+  const descuadre = t.pago === "contado" && t.pagos.length > 1 ? r(total - montos.reduce((a, b) => a + b, 0)) : 0;
+
+  const faltan: string[] = [];
+  const avisos: string[] = [];
+  if (!t.lineas.length) faltan.push("¿Qué vendiste? Mándame la foto del producto o escríbemelo.");
+  t.lineas.forEach((l) => {
+    if (!l.productId && !l.nuevo) {
+      faltan.push(l.opciones.length ? `¿Cuál de tus productos es${l.dicho ? ` «${l.dicho}»` : ""}?` : "¿Qué producto es?");
+    } else if (l.precio == null && l.precioDudoso != null) {
+      faltan.push(`¿${fmt(l.precioDudoso)} es el total de los ${formatCantidad(l.cantidad)} o cada uno?`);
+    } else if (l.precio == null) {
+      faltan.push(`¿A cuánto vendiste ${l.nombre}?`);
+    }
+  });
+  if (t.pago === "contado") {
+    if (!t.pagos.length || t.pagos.some((p) => !p.metodo)) {
+      const dicho = t.pagos.find((p) => !p.metodo && p.dicho)?.dicho;
+      faltan.push(dicho ? `No conozco el método «${dicho}». ¿Cómo te pagó?` : "¿Cómo te pagó? Efectivo, pago móvil, punto…");
+    }
+    // Owner's decision of 2026-12-28, «No, debe cuadrar», with his words.
+    if (t.pagos.length > 1 && Math.abs(descuadre) > moneyTolerance(m)) {
+      const partes = t.pagos.map((p, i) => `${p.metodo ? methodLabel(p.metodo, m) : `Pago ${i + 1}`} ${fmt(montos[i])}`);
+      faltan.push(`Los pagos no cuadran. ${partes.join(" + ")}, ${descuadre > 0 ? "faltan" : "sobran"} ${fmt(Math.abs(descuadre))}.`);
+    }
+  } else {
+    if (!t.cliente) {
+      faltan.push(
+        t.clienteOpciones.length
+          ? `¿Cuál ${t.clienteDicho ?? "cliente"} es?`
+          : t.clienteDicho
+            ? `No encontré a «${t.clienteDicho}» en tus clientes. ¿A quién se lo fiaste?`
+            : "¿A quién se lo fiaste?",
+      );
+    }
+    const abono = montoDelAbono(t, rates, usdEur);
+    if (abono != null && abono > 0 && !t.abono?.metodo) faltan.push("¿Cómo te pagó el abono?");
+    if (abono != null && abono >= total && total > 0) faltan.push("Si paga todo hoy, es de contado.");
+    if (t.abono?.bs != null && !tasaDelLibro(t, rates)) faltan.push("Ahora mismo no tenemos la tasa del BCV para convertir los bolívares.");
+  }
+
+  // The capture against what it pays (D72, D85: «55$ BCV» is paid in bolívares at the BCV rate).
+  const tasa = tasaDelLibro(t, rates);
+  if (t.pago === "contado" && tasa) {
+    t.pagos.forEach((p, i) => {
+      if (p.bs == null || !(montos[i] > 0)) return;
+      const esperado = montos[i] * tasa;
+      if (Math.abs(p.bs - esperado) > Math.max(1, esperado * 0.005)) {
+        avisos.push(`Recibiste ${formatBs(p.bs)}; a tasa BCV eran ${formatBs(esperado)}: ${p.bs < esperado ? "faltan" : "sobran"} ${formatBs(Math.abs(esperado - p.bs))}.`);
+      }
+    });
+  }
+  t.lineas.forEach((l) => {
+    if (l.productId && l.stock != null && l.stock - l.cantidad < 0) avisos.push(`Tu inventario dice que quedan ${l.stock} de ${l.nombre}.`);
+  });
+
+  return { total, lineas, montos, descuadre, ganancia, pct, faltan, avisos, listo: faltan.length === 0 && total > 0 };
+}
+
+export function tasaDelLibro(t: Tarjeta, rates: BolivarRates | null): number | null {
+  if (!rates) return null;
+  return t.moneda === "EUR" ? rates.eur : t.moneda === "USD" ? rates.usd : null;
+}
+
+/** A fiado's abono in the book: typed in the book, or its bolívares at today's rate. */
+export function montoDelAbono(t: Tarjeta, rates: BolivarRates | null, usdEur: UsdEurDecimals): number | null {
+  const a = t.abono;
+  if (!a) return null;
+  if (a.monto != null) return roundMoney(a.monto, t.moneda, usdEur);
+  const tasa = tasaDelLibro(t, rates);
+  return a.bs != null && tasa ? roundMoney(a.bs / tasa, t.moneda, usdEur) : null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// WHAT THE CARD SAYS, row by row, in the order of the form it replaces (V1). Shared by the screen
+// and by the turn's text (the grey «Versión anterior» and «Guardada» read it, and so does the search).
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+export type FilaDeTarjeta = { rotulo: string; valor: string; ayuda?: string; aviso?: boolean };
+
+export function filasDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, rates: BolivarRates | null): FilaDeTarjeta[] {
+  const m = t.moneda;
+  const fmt = (n: number) => formatPriceAmount(n, m, usdEur);
+  const filas: FilaDeTarjeta[] = [];
+  const varias = t.lineas.length > 1;
+  t.lineas.forEach((l, i) => {
+    const cu = c.lineas[i];
+    const nombre = l.productId || l.nuevo ? l.nombre : l.dicho ? `«${l.dicho}»` : "Sin elegir";
+    filas.push({
+      rotulo: varias ? `Producto ${i + 1}` : "Producto",
+      valor: `${nombre} × ${formatCantidad(l.cantidad)}`,
+      ayuda: l.nuevo
+        ? "No está en tu inventario: se crea al guardar."
+        : l.productId && l.stock != null
+          ? `Del catálogo. Quedan ${formatCantidad(l.stock)}; al guardar quedarán ${formatCantidad(l.stock - l.cantidad)}.`
+          : undefined,
+    });
+    if (l.precio != null) {
+      let ayuda: string | undefined;
+      if (l.precioDe !== "catalogo" && l.precioCatalogo != null && Math.abs(l.precio - l.precioCatalogo) > 0.000001) {
+        const dif = l.precio - l.precioCatalogo;
+        const pct = Math.round((Math.abs(dif) / l.precioCatalogo) * 100);
+        ayuda = `${l.precioDe === "foto" ? "Leído de la foto" : "Lo dijiste en el chat"}. En tu catálogo: ${fmt(l.precioCatalogo)} (${dif < 0 ? "rebaja" : "aumento"} de ${fmt(Math.abs(dif))}, ${dif < 0 ? "−" : "+"}${pct} %).`;
+      } else if (l.precioDe === "foto") ayuda = "Leído de la foto.";
+      filas.push({ rotulo: varias ? `Precio ${i + 1}` : "Precio", valor: l.cantidad !== 1 ? `${fmt(l.precio)} c/u · ${fmt(cu.importe ?? 0)}` : fmt(l.precio), ayuda });
+    }
+  });
+  if (varias) filas.push({ rotulo: "Total", valor: fmt(c.total) });
+
+  if (t.pago === "contado") {
+    if (t.pagos.length) {
+      const valor = t.pagos
+        .map((p, i) => `${p.metodo ? methodLabel(p.metodo, m) : (p.dicho ?? "Sin método")} ${fmt(c.montos[i] ?? 0)}`)
+        .join(" + ");
+      const ayudas: string[] = [];
+      const tasa = tasaDelLibro(t, rates);
+      t.pagos.forEach((p, i) => {
+        if (p.bs == null) return;
+        const esperado = tasa && c.montos[i] > 0 ? c.montos[i] * tasa : null;
+        const cuadra = esperado != null && Math.abs(p.bs - esperado) <= Math.max(1, esperado * 0.005);
+        ayudas.push(`Recibiste ${formatBs(p.bs)}${esperado != null ? `; a tasa BCV eran ${formatBs(esperado)}${cuadra ? " ✓" : ""}` : ""}.`);
+      });
+      if (t.pagos.some((p) => p.metodo === "cashea")) ayudas.push(`Cashea te paga los ${fmt(c.montos[t.pagos.findIndex((p) => p.metodo === "cashea")])} después.`);
+      filas.push({ rotulo: t.pagos.length > 1 ? "Pagos" : "Pago", valor, ayuda: ayudas.join(" ") || undefined });
+    }
+  } else {
+    filas.push({ rotulo: "Fiado a", valor: t.cliente?.name ?? (t.clienteDicho ? `«${t.clienteDicho}»` : "Sin elegir") });
+    filas.push({ rotulo: "Plazo", valor: `${t.plazoDias} días${t.cuotas > 1 ? ` · ${t.cuotas} cuotas` : ""}` });
+  }
+
+  t.lineas.forEach((l, i) => {
+    const cu = c.lineas[i];
+    if (cu.costo != null) {
+      const ayuda =
+        l.costoDe === "ganancia" && l.gananciaEscrita != null
+          ? `Sale de la ganancia escrita (${fmt(l.gananciaEscrita)}). Solo en esta venta${l.costoCatalogo != null ? `; en tu catálogo cuesta ${fmt(l.costoCatalogo)}` : ""}.`
+          : l.costoDe === "chat"
+            ? `Lo dijiste en el chat. Solo en esta venta${l.costoCatalogo != null ? `; en tu catálogo cuesta ${fmt(l.costoCatalogo)}` : ""}.`
+            : undefined;
+      filas.push({ rotulo: varias ? `Costo ${i + 1}` : "Costo", valor: fmt(cu.costo), ayuda });
+    }
+  });
+  const comision = t.lineas.reduce((s, l) => s + l.comision, 0);
+  if (comision > 0) filas.push({ rotulo: "Comisiones e impuestos", valor: fmt(comision), ayuda: "Se restan de la ganancia." });
+  if (c.ganancia != null) filas.push({ rotulo: "Ganancia", valor: `${fmt(c.ganancia)}${c.pct != null ? ` · ${c.pct} % sobre el costo` : ""}` });
+
+  const proveedores = [...new Set(t.lineas.map((l) => l.proveedor).filter((p): p is string => Boolean(p)))];
+  if (proveedores.length) {
+    const l = t.lineas.find((x) => x.proveedor === proveedores[0])!;
+    const ayuda =
+      l.proveedorDe === "foto" || l.proveedorDe === "chat"
+        ? `Lo entendí de lo que ${l.proveedorDe === "foto" ? "dice la foto" : "escribiste"}${l.proveedorCatalogo && l.proveedorCatalogo !== l.proveedor ? `. Cambia el proveedor en tu catálogo: hoy es ${l.proveedorCatalogo}` : ""}. Si no es el proveedor, dímelo.`
+        : undefined;
+    filas.push({ rotulo: "Proveedor", valor: proveedores.join(", "), ayuda });
+  }
+  if (t.pago === "contado") filas.push({ rotulo: "Cliente", valor: t.cliente?.name ?? "Venta de mostrador" });
+  if (t.nota) filas.push({ rotulo: "Nota", valor: t.nota });
+  if (t.fotos.length) filas.push({ rotulo: "Fotos", valor: t.fotos.length === 1 ? "1 foto" : `${t.fotos.length} fotos` });
+  return filas;
+}
+
+function formatCantidad(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toLocaleString("es-VE", { maximumFractionDigits: 3 });
+}
+
+/**
+ * The card as the turn's text, one «Rótulo: valor» per line: what the grey «Versión anterior», the
+ * «Guardada» card (V2, V4), the chat's search (V20) and the model's reading of a correction use.
+ * The open card is drawn from the draft instead, with every row of V1.
+ */
+export function resumenDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals): string {
+  const m = t.moneda;
+  const fmt = (n: number) => formatPriceAmount(n, m, usdEur);
+  const productos = t.lineas
+    .map((l) => `${l.productId || l.nuevo ? l.nombre : (l.dicho ?? "Producto sin elegir")} × ${formatCantidad(l.cantidad)}`)
+    .join(", ");
+  const filas = [`Venta: ${productos || "Sin producto"} · ${fmt(c.total)}`];
+  if (t.pago === "contado") {
+    if (t.pagos.length) {
+      const como = t.pagos.map((p, i) => `${p.metodo ? methodLabel(p.metodo, m) : (p.dicho ?? "Sin método")} ${fmt(c.montos[i] ?? 0)}`).join(" + ");
+      filas.push(`${t.pagos.length > 1 ? "Pagos" : "Pago"}: ${como}`);
+    }
+  } else {
+    filas.push(`Fiado a: ${t.cliente?.name ?? t.clienteDicho ?? "sin elegir"}`);
+  }
+  if (c.ganancia != null) filas.push(`Ganancia: ${fmt(c.ganancia)}`);
+  const prov = [...new Set(t.lineas.map((l) => l.proveedor).filter(Boolean))];
+  if (prov.length) filas.push(`Proveedor: ${prov.join(", ")}`);
+  if (t.nota) filas.push(`Nota: ${t.nota.replace(/\n+/g, " ")}`);
+  return filas.join("\n");
+}
+
+/** Back from the text: the rows of a card that is no longer open. */
+export function filasDelResumen(body: string): FilaDeTarjeta[] {
+  return body
+    .split("\n")
+    .map((linea) => {
+      const i = linea.indexOf(": ");
+      return i > 0 ? { rotulo: linea.slice(0, i), valor: linea.slice(i + 2) } : null;
+    })
+    .filter((f): f is FilaDeTarjeta => f !== null);
+}
+
+/** What the chat draws for a card turn. Only the open one carries its full rows (V1). */
+export type VistaTarjeta = {
+  estado: "abierta" | "anterior" | "guardada" | "descartada";
+  /** «3:42 p. m.», for «Guardada · 3:42 p. m.» (V4). */
+  hora?: string | null;
+  abierta?: { filas: FilaDeTarjeta[]; faltan: string[]; avisos: string[]; listo: boolean } | null;
+};
+
+/** `hoy`: the business's date, YYYY-MM-DD, for the «not today» warning of the form (D84). */
+export function vistaAbierta(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates | null, hoy?: string): VistaTarjeta {
+  const c = cuentas(t, usdEur, rates);
+  const avisos = [...c.avisos];
+  if (hoy && t.captura?.fecha && t.captura.fecha !== hoy) {
+    avisos.unshift(`La captura es del ${t.captura.fecha.split("-").reverse().join("/")}, no de hoy. Revisa que sea de esta venta.`);
+  }
+  return { estado: "abierta", abierta: { filas: filasDeTarjeta(t, c, usdEur, rates), faltan: c.faltan, avisos, listo: c.listo } };
+}
+
+/** Every line has its product (chosen, or to be created): the card can be drawn (V1). */
+export function todasNombradas(t: Tarjeta): boolean {
+  return t.lineas.length > 0 && t.lineas.every((l) => l.productId || l.nuevo);
+}

@@ -12,7 +12,7 @@ import {
   productoParaVentaPorId,
   resolverMostrador,
 } from "@/app/(app)/ventas/actions";
-import { borradorDelFormulario, clientesDelFormulario, leerFotosDelFormularioAccion, referenciaDelPagoUsada } from "@/app/(app)/asistente/actions";
+import { buscarEnElChat } from "@/app/(app)/asistente/actions";
 import {
   buscarProductos,
   codigosDelProducto,
@@ -60,16 +60,10 @@ const READS = [
   readPushSettings,
   leerAvisosDeApartado,
   catalogueForReadings,
-  // The assistant's short sale form (MS-58). They write no business data: the draft's
-  // `opened_at` and the hourly quota of the photo reading are the assistant's own bookkeeping,
-  // shown on no kept screen. Without them every price lookup emptied the kept tabs and refreshed
-  // the page, and that refresh erased the form's back-button marks (measured 2026-12-28).
+  // The assistant (MS-58). `preciosParaElAsistente` reads the catalogue's figures for a card;
+  // `buscarEnElChat` reads the last 30 days of the chat (V20, D88). Neither writes business data.
   preciosParaElAsistente,
-  borradorDelFormulario,
-  clientesDelFormulario,
-  leerFotosDelFormularioAccion,
-  // D84: whether a capture's reference is already in a sale. A read, asked when a capture is read.
-  referenciaDelPagoUsada,
+  buscarEnElChat,
   forgetKeptScreens,
 ];
 

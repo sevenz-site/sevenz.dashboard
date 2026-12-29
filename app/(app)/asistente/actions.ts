@@ -4,22 +4,28 @@ import { actionContext } from "@/lib/auth/action-context";
 import { can } from "@/lib/auth/session-context";
 import { readOwnerCountry } from "@/lib/owner-country";
 import { teamPlan } from "@/lib/team/plan";
-import { readAllPages } from "@/lib/supabase/read-all";
-import { registrarVenta, type VentaEntrada } from "@/app/(app)/ventas/actions";
+import { createServiceClient } from "@/lib/supabase/service";
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
+import { formatAmountForInput, marginFromPrice } from "@/lib/products/price";
+import { foldForSearch } from "@/lib/search/fold";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { registrarVenta, resolverMostrador, type PagoDeVentaEntrada, type VentaEntrada } from "@/app/(app)/ventas/actions";
+import { cambiarProveedorDesdeVenta, createProduct } from "@/app/(app)/productos/actions";
 import {
   contarVentaRegistrada,
-  contestarPrecioEnLaApp,
+  contestarEnLaApp,
+  decirEnElChat,
+  desdeDelChat,
   firmarFotos,
-  firmarRutas,
-  leerFotosDelFormulario,
   responderEnLaApp,
   type Abrir,
-  type CamposDelBorrador,
-  type FotoDeVenta,
   type Opcion,
   type Turno,
 } from "@/lib/sales-chat/assistant";
-import type { PagoLeido, ProductoLeido } from "@/lib/sales-chat/photos";
+import { cuentas, type Tarjeta } from "@/lib/sales-chat/card";
+import { leerBorrador, librosYTasas, retirar } from "@/lib/sales-chat/card-server";
+import { cuerpoDeGuardada, seguirLaVenta, ventaEnCurso } from "@/lib/sales-chat/card-flow";
+import * as T from "@/lib/sales-chat/text";
 
 // THE ASSISTANT OF SEVENZ, ITS TWO DOORS (MS-58, frames B1, B8, B9).
 //
@@ -65,168 +71,278 @@ export async function contestarOpcion(opcion: Opcion): Promise<ResultadoAsistent
   if (!opcion || typeof opcion.id !== "string" || typeof opcion.title !== "string") {
     return { ok: false, error: "No pude leer esa respuesta. Inténtalo de nuevo." };
   }
-  const r = await contestarPrecioEnLaApp({ ownerId: c.ownerId, country: c.country, opcion });
+  const r = await contestarEnLaApp({ ownerId: c.ownerId, country: c.country, opcion, supabase: c.supabase });
   if (!r.ok) return r;
   return { ...r, fotos: {} };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
-// THE SHORT SALE FORM (frames B2 to B7). Four doors, all owner only and inside the plan:
-//   · `borradorDelFormulario`: what the chat understood, to prefill the form.
-//   · `clientesDelFormulario`: the clients a fiado can go to.
-//   · `leerFotosDelFormularioAccion`: a photo added inside the form, labelled and read (D71, D72).
-//   · `registrarVentaDelAsistente`: saves with `registrarVenta` (D30), then tells the chat (B7).
-//   · `referenciaDelPagoUsada`: whether a capture's reference is already in another sale (D84, B14).
+// THE SALE CARD (D85 to D88, frames V1 to V4, V8, V12, V20). The form of three steps went with
+// D85 («Se quita»); what it saved, this saves, with the same checks (`registrarVenta`, D30).
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
-export type BorradorDelFormulario =
-  | { ok: true; campos: CamposDelBorrador | null; fotos: Record<string, string> }
-  | { ok: false; error: string };
+export type ResultadoDeTarjeta = { ok: true; turnos: Turno[] } | { ok: false; error: string };
+
+// Without migration 309 there is no claim: the draft is read and the sale saved as the form did,
+// and a double tap is stopped only by the button turning off on the screen.
+const SIN_309 = /could not find the function|does not exist|PGRST202/i;
 
 /**
- * The draft a «Registrar venta» opens. Read with the OWNER'S session (`my_sales_chat_draft`
- * checks `auth.uid()`), so a draft id in another hand opens nothing. A used or expired draft
- * opens the empty form: the sale may already be in the books.
+ * «Guardar venta» (V4). SAVES ONCE: the draft is claimed before anything is written
+ * (`claim_my_sales_chat_draft`, migration 309), so a second tap, a retry after a dropped signal or
+ * an old card tapped by mistake finds nothing to save. If the sale then fails, the claim is undone
+ * and the card can be tapped again.
  */
-export async function borradorDelFormulario(draftId: string): Promise<BorradorDelFormulario> {
+export async function guardarVentaDelChat(draftId: string): Promise<ResultadoDeTarjeta> {
   const c = await contexto();
   if (!c.ok) return { ok: false, error: c.error };
-  if (typeof draftId !== "string" || !/^[0-9a-f-]{36}$/i.test(draftId)) return { ok: true, campos: null, fotos: {} };
-  const { data, error } = await c.supabase.rpc("my_sales_chat_draft", { p_id: draftId });
-  if (error) {
-    console.error("[asistente] borrador:", error.message);
-    return { ok: false, error: "No pude abrir la venta que armé. Vuelve a intentarlo." };
+  if (typeof draftId !== "string" || !/^[0-9a-f-]{36}$/i.test(draftId)) return { ok: false, error: T.YA_NO_ABIERTA };
+  const { supabase, ownerId, country } = c;
+
+  let tarjeta: Tarjeta | null = null;
+  let reclamado = false;
+  const claim = await supabase.rpc("claim_my_sales_chat_draft", { p_id: draftId });
+  if (claim.error && SIN_309.test(claim.error.message)) {
+    tarjeta = (await leerBorrador(supabase, draftId))?.tarjeta ?? null;
+  } else if (claim.error) {
+    console.error("[asistente] reclamar la tarjeta:", claim.error.message);
+    return { ok: false, error: "No pude guardar la venta. Vuelve a intentarlo." };
+  } else {
+    const campos = claim.data as { tarjeta?: Tarjeta } | null;
+    tarjeta = campos?.tarjeta?.v === 1 ? campos.tarjeta : null;
+    reclamado = Boolean(campos);
   }
-  const fila = (Array.isArray(data) ? data[0] : data) as { fields: CamposDelBorrador; pending: boolean } | undefined;
-  // A draft still waiting for the D48 answer opens empty too: its price is not known yet.
-  if (!fila || fila.pending) return { ok: true, campos: null, fotos: {} };
-  const campos = fila.fields ?? null;
-  const fotos = await firmarRutas(c.ownerId, (campos?.fotos ?? []).map((f) => f.path));
-  return { ok: true, campos, fotos };
-}
+  if (!tarjeta) return { ok: false, error: T.YA_NO_ABIERTA };
+  const soltar = async () => {
+    if (!reclamado) return;
+    const { error } = await supabase.rpc("unclaim_my_sales_chat_draft", { p_id: draftId });
+    if (error) console.error("[asistente] soltar la tarjeta:", error.message);
+  };
 
-export type ClienteDelFormulario = { id: string; name: string; usd: number; eur: number; cop: number };
+  try {
+    const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(supabase, ownerId), librosYTasas(supabase, ownerId)]);
+    const t = tarjeta;
+    const cu = cuentas(t, usdEur, libros.rates);
+    if (!cu.listo) {
+      await soltar();
+      return { ok: false, error: cu.faltan[0] ?? "A esta venta le falta algo." };
+    }
 
-/** Every client a fiado can go to: not the walk-in counter, not in the trash. */
-export async function clientesDelFormulario(): Promise<ClienteDelFormulario[]> {
-  const c = await contexto();
-  if (!c.ok) return [];
-  const { supabase, ownerId } = c;
-  const [{ data: comodin }, filas] = await Promise.all([
-    // bounded: the walk-in client, one per business.
-    supabase.from("clients").select("id").eq("owner_id", ownerId).eq("is_walk_in", true),
-    readAllPages<{ client_id: string; name: string; balance: number; balance_usd: number; balance_eur: number }>((from, to) =>
-      supabase
-        .from("client_summary")
-        .select("client_id, name, balance, balance_usd, balance_eur", { count: "exact" })
-        .eq("owner_id", ownerId)
-        .order("name")
-        .order("client_id")
-        .range(from, to),
-    ).catch((e: unknown) => {
-      console.error("[asistente] clientes:", e instanceof Error ? e.message : e);
-      return [];
-    }),
-  ]);
-  const fuera = new Set((comodin ?? []).map((x) => x.id as string));
-  return filas
-    .filter((f) => !fuera.has(f.client_id))
-    .map((f) => ({ id: f.client_id, name: f.name, usd: Number(f.balance_usd) || 0, eur: Number(f.balance_eur) || 0, cop: Number(f.balance) || 0 }));
-}
+    // D40: the new products first. One already in the catalogue with the same name is used instead
+    // (a save that failed after creating it, tapped again, must not create it twice).
+    const ids = new Map<number, string>();
+    for (const [i, l] of t.lineas.entries()) {
+      if (!l.nuevo) continue;
+      const existente = await productoConEseNombre(supabase, ownerId, l.nombre);
+      if (existente) {
+        ids.set(i, existente);
+        continue;
+      }
+      const costo = cu.lineas[i].costo;
+      const margen = costo != null && l.precio != null && costo > 0 ? marginFromPrice(costo, t.moneda, l.precio, t.moneda, libros.rates) : null;
+      const r = await createProduct({
+        analitica: { source: "assistant" },
+        name: l.nombre,
+        unit: null,
+        activeCurrenciesRetail: [t.moneda],
+        activeCurrenciesWholesale: [t.moneda],
+        priceRetail: l.precio != null ? formatAmountForInput(l.precio) : null,
+        priceWholesale: null,
+        fixedRetail: {},
+        fixedWholesale: {},
+        cost: costo != null ? formatAmountForInput(costo) : null,
+        costCurrency: costo != null ? t.moneda : null,
+        costCurrencyOther: null,
+        marginRetailPct: margen != null ? String(margen) : null,
+        marginWholesalePct: null,
+        stockOpening: null,
+        supplier: l.proveedor?.trim() || null,
+        wholesaleMinQuantity: null,
+        publishedRetail: false,
+        publishedWholesale: false,
+        photoPath: null,
+        description: null,
+      });
+      if (r.error || !r.id) {
+        await soltar();
+        return { ok: false, error: r.error ?? "No pude crear el producto." };
+      }
+      ids.set(i, r.id);
+    }
 
-export async function leerFotosDelFormularioAccion(
-  fotos: string[],
-): Promise<
-  { ok: true; fotos: FotoDeVenta[]; pagoLeido: PagoLeido | null; productoLeido: ProductoLeido | null } | { ok: false; error: string }
-> {
-  const c = await contexto();
-  if (!c.ok) return { ok: false, error: c.error };
-  const rutas = Array.isArray(fotos) ? fotos.filter((p): p is string => typeof p === "string") : [];
-  return leerFotosDelFormulario({ ownerId: c.ownerId, country: c.country, fotos: rutas });
-}
+    // D84, «Campo en el paso 2»: a supplier said for a catalogue product changes the product first,
+    // so the sale's line freezes the new one. Empty never wipes it.
+    for (const l of t.lineas) {
+      const prov = l.proveedor?.trim();
+      if (!l.productId || !prov || l.proveedorDe === "catalogo" || prov === (l.proveedorCatalogo ?? "")) continue;
+      const r = await cambiarProveedorDesdeVenta(l.productId, prov);
+      if (r.error) {
+        await soltar();
+        return { ok: false, error: r.error };
+      }
+    }
 
-export type ReferenciaUsada = { cliente: string | null; mostrador: boolean; fecha: string } | null;
+    let clientId = t.cliente?.id ?? null;
+    if (t.pago === "contado") {
+      const m = await resolverMostrador();
+      if ("error" in m) {
+        await soltar();
+        return { ok: false, error: m.error };
+      }
+      clientId = m.id;
+    }
+    if (!clientId) {
+      await soltar();
+      return { ok: false, error: "¿A quién se lo fiaste?" };
+    }
 
-/**
- * D84 (frame B14): the capture's reference is already in another sale of this business. A WARNING,
- * never a block: one transfer can pay two sales. Read with the owner's session
- * (`my_sale_payment_reference_use` checks `auth.uid()`), so a reference only ever finds this
- * business's own sales. Without migration 308 the function does not exist yet: no warning, and
- * nothing else changes.
- */
-export async function referenciaDelPagoUsada(referencia: string): Promise<ReferenciaUsada> {
-  const c = await contexto();
-  if (!c.ok) return null;
-  const ref = typeof referencia === "string" ? referencia.trim().slice(0, 40) : "";
-  if (ref.length < 4) return null;
-  const { data, error } = await c.supabase.rpc("my_sale_payment_reference_use", { p_reference: ref });
-  if (error) {
-    console.error("[asistente] referencia:", error.message);
-    return null;
-  }
-  const fila = (Array.isArray(data) ? data[0] : data) as { client_name: string | null; is_walk_in: boolean; created_at: string } | undefined;
-  return fila ? { cliente: fila.client_name, mostrador: Boolean(fila.is_walk_in), fecha: fila.created_at } : null;
-}
-
-export type VentaDelAsistente = {
-  /** The draft the form opened with, marked used once the sale is saved. */
-  draftId: string | null;
-  /**
-   * The capture's reference (D84), kept on the sale's first payment so a later capture with the
-   * same one can be warned about (B14). Best effort: a sale is never lost over it.
-   */
-  referencia?: string | null;
-  venta: VentaEntrada;
-  /** «Vans Hilary × 2 y Gorra negra × 3.⏎$180,00 de contado · Pago móvil.⏎Ganancia: $72,00.» */
-  resumen: string;
-};
-
-export type ResultadoVentaDelAsistente =
-  | { ok: true; saleId: string; turnos: Turno[] }
-  | { ok: false; error: string };
-
-/**
- * Saves the form's sale. EVERY CHECK OF A SALE IS `registrarVenta`'S (D30): this only fixes the
- * channel to the assistant, so the per-line price, cost and commission and the photos are
- * accepted (and nothing else opens them). The summary text is the browser's, capped and only
- * ever shown back to this same owner, in his own chat.
- */
-export async function registrarVentaDelAsistente(entrada: VentaDelAsistente): Promise<ResultadoVentaDelAsistente> {
-  const c = await contexto();
-  if (!c.ok) return { ok: false, error: c.error };
-  if (!entrada || typeof entrada !== "object" || !entrada.venta || typeof entrada.venta !== "object") {
-    return { ok: false, error: "Esta venta no se puede registrar así." };
-  }
-  const r = await registrarVenta({ ...entrada.venta, canal: "assistant", pedidoId: undefined });
-  if (!r.ok) return r;
-
-  if (typeof entrada.referencia === "string" && entrada.referencia.trim()) {
-    const { error } = await c.supabase.rpc("set_my_sale_payment_reference", {
-      p_sale: r.saleId,
-      p_reference: entrada.referencia.trim().slice(0, 40),
+    const lineas = t.lineas.map((l, i) => {
+      const costo = cu.lineas[i].costo;
+      const canal: { precio?: number; costo?: number; comision?: number } = {};
+      // Only what differs from the catalogue travels: an untouched price keeps the promotion.
+      if (l.precio != null && (l.precioCatalogo == null || Math.abs(l.precio - l.precioCatalogo) > 0.000001)) canal.precio = l.precio;
+      if (costo != null && (l.costoCatalogo == null || Math.abs(costo - l.costoCatalogo) > 0.000001)) canal.costo = costo;
+      if (l.comision > 0) canal.comision = l.comision;
+      return { productId: (l.productId ?? ids.get(i))!, quantity: l.cantidad, currency: t.moneda, ...(Object.keys(canal).length ? { canal } : {}) };
     });
-    // The sale is saved; without migration 308, or on any failure, only the B14 warning is lost.
-    if (error) console.error("[asistente] guardar referencia:", error.message);
-  }
 
-  if (typeof entrada.draftId === "string" && /^[0-9a-f-]{36}$/i.test(entrada.draftId)) {
-    const { error } = await c.supabase.rpc("use_my_sales_chat_draft", { p_id: entrada.draftId });
-    // The sale is saved; a draft left open only means «Registrar venta» on that bubble opens it again.
-    if (error) console.error("[asistente] borrador usado:", error.message);
-  }
+    const venezuela = country === "VE";
+    const pagos: PagoDeVentaEntrada[] =
+      t.pago === "contado"
+        ? t.pagos.length
+          ? t.pagos
+              .map((p, i) => ({
+                currency: t.moneda,
+                amount: cu.montos[i] ?? 0,
+                paymentMethod: p.metodo,
+                // The capture's bolívares are what was paid, as read: stored as typed, never recomputed.
+                ...(p.bs != null && venezuela ? { entryCurrency: "VES" as const, entryAmount: p.bs } : {}),
+              }))
+              .filter((p) => p.amount > 0)
+          : [{ currency: t.moneda, amount: cu.total, paymentMethod: null }]
+        : [];
+    const credito = t.pago === "fiado" ? [{ currency: t.moneda, plazoDias: t.plazoDias, cuotas: t.cuotas > 1 ? t.cuotas : null }] : [];
 
-  // The book the «Ver venta» link opens: the first currency the sale was charged or left owing in.
-  // A credit sale opens its fiado instead (`fiadoId`, see `Turno`).
-  const libro = (r.cobrado[0]?.currency ?? r.fiado[0]?.currency ?? entrada.venta.lineas[0]?.currency ?? "USD").toLowerCase();
-  const turnos = await contarVentaRegistrada({
+    const entrada: VentaEntrada = {
+      clientId,
+      lineas,
+      pagos,
+      credito,
+      nota: t.nota?.trim() ? t.nota.trim().slice(0, 500) : null,
+      canal: "assistant",
+      fotos: t.fotos,
+    };
+    const r = await registrarVenta(entrada);
+    if (!r.ok) {
+      await soltar();
+      return r;
+    }
+    if (!reclamado) await retirar(supabase, draftId);
+
+    const referencia = t.captura?.referencia?.trim();
+    if (referencia) {
+      const { error } = await supabase.rpc("set_my_sale_payment_reference", { p_sale: r.saleId, p_reference: referencia.slice(0, 40) });
+      // The sale is saved; without migration 308, or on any failure, only V12's warning is lost.
+      if (error) console.error("[asistente] guardar referencia:", error.message);
+    }
+
+    // The book «Ver venta» opens: the first currency the sale was charged or left owing in.
+    const libro = (r.cobrado[0]?.currency ?? r.fiado[0]?.currency ?? t.moneda).toLowerCase();
+    const turnos = await contarVentaRegistrada({
+      ownerId,
+      country,
+      titulo: T.VENTA_GUARDADA,
+      cuerpo: cuerpoDeGuardada(t, usdEur, libros.rates),
+      draftId,
+      venta: { saleId: r.saleId, book: libro === "eur" ? "eur" : libro === "cop" ? "cop" : "usd", fiadoId: r.fiado[0]?.movementId ?? null },
+    });
+    return { ok: true, turnos };
+  } catch (e) {
+    console.error("[asistente] guardar la venta:", e instanceof Error ? e.message : e);
+    await soltar();
+    return { ok: false, error: "No pude guardar la venta. Vuelve a intentarlo." };
+  }
+}
+
+/** A live product of this owner with this exact name, ignoring case and accents. */
+async function productoConEseNombre(supabase: SupabaseClient, ownerId: string, nombre: string): Promise<string | null> {
+  const limpio = nombre.trim();
+  if (!limpio) return null;
+  // bounded: names that start like this one, in one shop.
+  const { data } = await supabase
+    .from("products")
+    .select("id, name")
+    .eq("owner_id", ownerId)
+    .is("trashed_at", null)
+    .ilike("name", `${limpio.slice(0, 3).replace(/[%_\\]/g, "")}%`)
+    .limit(200);
+  const buscado = foldForSearch(limpio);
+  return (data ?? []).find((p) => foldForSearch(p.name as string) === buscado)?.id ?? null;
+}
+
+/** «Descartar» (V1): the card goes grey and nothing is saved. */
+export async function descartarVentaDelChat(draftId: string): Promise<ResultadoDeTarjeta> {
+  const c = await contexto();
+  if (!c.ok) return { ok: false, error: c.error };
+  if (typeof draftId !== "string" || !/^[0-9a-f-]{36}$/i.test(draftId)) return { ok: false, error: T.YA_NO_ABIERTA };
+  const b = await leerBorrador(c.supabase, draftId);
+  if (!b) return { ok: false, error: T.YA_NO_ABIERTA };
+  await retirar(c.supabase, draftId);
+  const turnos = await decirEnElChat({ ownerId: c.ownerId, country: c.country, dichos: [{ body: T.VENTA_DESCARTADA, draftId }] });
+  return { ok: true, turnos };
+}
+
+/**
+ * WhatsApp's «Registrar venta» (D47, D64) opens this chat with the sale already built (V8's note).
+ * The draft WhatsApp wrote holds what was said there; it becomes a card here, added to the sale in
+ * progress if there is one (D86), and the WhatsApp draft is marked used.
+ */
+export async function abrirVentaDeWhatsApp(draftId: string): Promise<ResultadoAsistente> {
+  const c = await contexto();
+  if (!c.ok) return { ok: false, error: c.error };
+  if (typeof draftId !== "string" || !/^[0-9a-f-]{36}$/i.test(draftId)) return { ok: true, turnos: [], fotos: {}, abrir: null };
+  const b = await leerBorrador(c.supabase, draftId);
+  // Used, expired or someone else's: the chat opens as it is.
+  if (!b || b.tarjeta) return { ok: true, turnos: [], fotos: {}, abrir: null };
+  const now = new Date();
+  const abierta = await ventaEnCurso(c.supabase, c.ownerId, c.country, now);
+  const f = b.fields as Record<string, unknown>;
+  const dichos = await seguirLaVenta({
+    supabase: c.supabase,
     ownerId: c.ownerId,
     country: c.country,
-    cuerpo: typeof entrada.resumen === "string" ? entrada.resumen.slice(0, 600) : "",
-    venta: {
-      saleId: r.saleId,
-      book: libro === "eur" ? "eur" : libro === "cop" ? "cop" : "usd",
-      fiadoId: r.fiado[0]?.movementId ?? null,
-    },
+    now,
+    abierta,
+    venta: Array.isArray(f.productos) ? (f as never) : null,
+    fotos: [],
+    pagoLeido: null,
+    productoLeido: null,
   });
-  return { ok: true, saleId: r.saleId, turnos };
+  await retirar(c.supabase, draftId);
+  const turnos = await decirEnElChat({ ownerId: c.ownerId, country: c.country, dichos, now });
+  return { ok: true, turnos, fotos: {}, abrir: null };
+}
+
+export type Coincidencia = { id: string; at: string; role: "owner" | "assistant"; body: string };
+
+/**
+ * V20: the words of the last 30 days that hold `q` (D88). Read with the service role through
+ * `sales_chat_search_turns` (migration 309), always for the owner of this session.
+ */
+export async function buscarEnElChat(q: string): Promise<{ ok: true; coincidencias: Coincidencia[] } | { ok: false; error: string }> {
+  const c = await contexto();
+  if (!c.ok) return { ok: false, error: c.error };
+  const texto = typeof q === "string" ? q.trim().slice(0, 60) : "";
+  if (texto.length < 2) return { ok: true, coincidencias: [] };
+  const { data, error } = await createServiceClient().rpc("sales_chat_search_turns", {
+    p_owner: c.ownerId,
+    p_since: desdeDelChat(new Date()),
+    p_query: texto,
+  });
+  if (error) {
+    console.error("[asistente] buscar:", error.message);
+    return { ok: false, error: "No pude buscar ahora. Inténtalo en un momento." };
+  }
+  const filas = (data ?? []) as { id: string; created_at: string; role: "owner" | "assistant"; body: string }[];
+  return { ok: true, coincidencias: filas.map((f) => ({ id: f.id, at: f.created_at, role: f.role, body: f.body })) };
 }

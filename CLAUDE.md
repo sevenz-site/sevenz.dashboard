@@ -1569,7 +1569,7 @@ la segunda: *«Sí, escríbelo como regla»*.
 comprobante) se abre completa al tocarla, sobre fondo oscuro, en las dos caras de la app. Se cierra
 con × y con el atrás del teléfono, y se vuelve a la pantalla de antes, en el mismo sitio.
 
-1. **Se monta `FotoCompleta`** (`components/dashboard/venta-del-asistente.tsx`). No se copia su
+1. **Se monta `FotoCompleta`** (`components/dashboard/foto-completa.tsx`). No se copia su
    dibujo: si le falta algo en la pantalla nueva, se le añade a él (regla «Un valor visual que sale
    en más de una pantalla NACE en un componente»).
 2. **La miniatura es un botón** con `aria-label` («Ver la foto 1 completa»), no una imagen suelta.

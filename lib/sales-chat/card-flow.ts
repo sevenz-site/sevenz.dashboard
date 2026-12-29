@@ -1,0 +1,352 @@
+import "server-only";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createServiceClient } from "@/lib/supabase/service";
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
+import { DEFAULT_USD_EUR_DECIMALS } from "@/lib/money/decimals";
+import { fechaLocal, hoyDelNegocio } from "@/lib/reports/cierre-del-mes";
+import { formatPriceAmount, type BolivarRates } from "@/lib/products/price";
+import { formatBs } from "@/lib/exchange-rate/format";
+import { methodLabel } from "@/lib/payments/methods";
+import { horaDelNegocio, preguntaPrecio } from "@/lib/sales-chat/text";
+import * as T from "@/lib/sales-chat/text";
+import {
+  cuentas,
+  elegirCliente,
+  elegirPrecio,
+  sumarALaTarjeta,
+  tarjetaVacia,
+  todasNombradas,
+  vistaAbierta,
+  type FotoDeTarjeta,
+  type Tarjeta,
+  type VentaParaTarjeta,
+  type VistaTarjeta,
+} from "@/lib/sales-chat/card";
+import {
+  catalogoDeTarjeta,
+  conPrecios,
+  guardarVersion,
+  leerBorrador,
+  librosYTasas,
+  loQueCambio,
+  retirar,
+  textoDeTarjeta,
+} from "@/lib/sales-chat/card-server";
+import type { PagoLeido, ProductoLeido } from "@/lib/sales-chat/photos";
+
+// THE SALE BY CHAT, MESSAGE BY MESSAGE (MS-58, D85 to D88, frames V1 to V4 and V12).
+//
+// ONE SALE AT A TIME. While a card is unsaved, every message adds to it (D86: «los tres mensajes
+// son de una misma venta»): the capture, then the product's photo, then the text. The sale in
+// progress is the newest draft a turn of today points to that was neither saved nor discarded and
+// is still open (`ventaEnCurso`). The model never decides that: it only reads what each message says.
+//
+// WHAT IS SHOWN WHEN (V1): until every product of the sale is known, the assistant answers in
+// words (what it read, and the one thing it still needs); from then on it draws the card. Every
+// later change draws the card again, says what moved (V2), and the card before turns grey.
+
+/** An assistant turn to save. `tarjeta` travels to the screen only; the stored text is `body`. */
+export type Dicho = {
+  body: string;
+  draftId?: string | null;
+  link?: "registrar" | "venta" | null;
+  choices?: { id: string; title: string }[] | null;
+  tarjeta?: VistaTarjeta | null;
+  venta?: { saleId: string; book: "usd" | "eur" | "cop"; fiadoId?: string | null } | null;
+};
+
+export type VentaEnCurso = { draftId: string; tarjeta: Tarjeta };
+
+type FilaDeTurno = { id: string; created_at: string; role: string; body: string; draft_id: string | null; link: string | null };
+
+/** The turns that close a draft for good: the sale saved, the card discarded, the capture refused. */
+function cerrados(filas: FilaDeTurno[]): Set<string> {
+  const out = new Set<string>();
+  for (const f of filas) {
+    if (!f.draft_id || f.role !== "assistant") continue;
+    if (f.link === "venta" || f.body === T.VENTA_DESCARTADA || f.body === T.CAPTURA_YA_ESTABA) out.add(f.draft_id);
+  }
+  return out;
+}
+
+async function filasDeHoy(service: ReturnType<typeof createServiceClient>, ownerId: string, country: string | null, now: Date) {
+  const { data, error } = await service.rpc("sales_chat_turns_since", { p_owner: ownerId, p_since: hoyDelNegocio(now, country).desdeUtc });
+  if (error) console.error("[tarjeta] turnos de hoy:", error.message);
+  return (data ?? []) as FilaDeTurno[];
+}
+
+/** The sale being told, if there is one: today's newest open draft that holds a card. */
+export async function ventaEnCurso(supabase: SupabaseClient, ownerId: string, country: string | null, now: Date): Promise<VentaEnCurso | null> {
+  const filas = await filasDeHoy(createServiceClient(), ownerId, country, now);
+  const cerrado = cerrados(filas);
+  const vistos = new Set<string>();
+  let lecturas = 0;
+  for (let i = filas.length - 1; i >= 0 && lecturas < 3; i--) {
+    const d = filas[i].draft_id;
+    if (!d || filas[i].role !== "assistant" || vistos.has(d)) continue;
+    vistos.add(d);
+    if (cerrado.has(d)) continue;
+    lecturas++;
+    const b = await leerBorrador(supabase, d);
+    if (b?.tarjeta) return { draftId: d, tarjeta: b.tarjeta };
+  }
+  return null;
+}
+
+function fechaDeHoy(country: string | null, now: Date): string {
+  const f = fechaLocal(now, country);
+  return `${f.year}-${String(f.month).padStart(2, "0")}-${String(f.day).padStart(2, "0")}`;
+}
+
+/** V1: «Leí el pago: Pago móvil por Bs. 19.000,97, ref. 89248772, hoy a las 3:38 p. m.» */
+export function leiElPago(p: PagoLeido, country: string | null, now: Date): string {
+  const monto = p.moneda === "VES" ? formatBs(p.monto) : formatPriceAmount(p.monto, p.moneda, DEFAULT_USD_EUR_DECIMALS);
+  const metodo = p.metodo ? `${p.metodo.charAt(0).toUpperCase()}${p.metodo.slice(1)} por ` : "";
+  const partes = [`Leí el pago: ${metodo}${monto}`];
+  if (p.referencia) partes.push(`ref. ${p.referencia}`);
+  const hoy = fechaDeHoy(country, now);
+  if (p.hora) partes.push(p.fecha === hoy ? `hoy a las ${p.hora}` : p.fecha ? `el ${p.fecha.split("-").reverse().join("/")} a las ${p.hora}` : `a las ${p.hora}`);
+  return `${partes.join(", ")}.`;
+}
+
+/**
+ * What the assistant says about a version of the card. `antes` is the version it replaces (V2's
+ * «Cambié…»), `leido` what the photos of this message showed (V1's first two answers).
+ */
+export function respuestaDeLaTarjeta(o: {
+  antes: Tarjeta | null;
+  t: Tarjeta;
+  draftId: string;
+  leido: { pago: PagoLeido | null; producto: ProductoLeido | null };
+  usdEur: Parameters<typeof cuentas>[1];
+  rates: BolivarRates | null;
+  country: string | null;
+  now: Date;
+}): Dicho[] {
+  const { t, usdEur, rates } = o;
+  const c = cuentas(t, usdEur, rates);
+  if (!todasNombradas(t)) {
+    const partes: string[] = [];
+    if (o.leido.pago) partes.push(leiElPago(o.leido.pago, o.country, o.now));
+    const sinNombre = t.lineas.find((l) => !l.productId && !l.nuevo);
+    if (o.leido.producto && sinNombre) {
+      const veo = o.leido.producto.descripcion ?? o.leido.producto.nombre;
+      if (veo) partes.push(`Veo ${veo.charAt(0).toLowerCase()}${veo.slice(1).replace(/\.$/, "")}.`);
+      if (sinNombre.opciones.length) {
+        const nombres = sinNombre.opciones.map((x) => x.name);
+        const lista = nombres.length === 1 ? nombres[0] : `${nombres.slice(0, -1).join(", ")} y ${nombres[nombres.length - 1]}`;
+        partes.push(`En tu inventario ${nombres.length === 1 ? "se parece" : "se parecen"} ${lista}. ¿Cuál fue y a cuánto la vendiste?`);
+      } else {
+        partes.push("No lo encontré en tu inventario. ¿Cómo se llama y a cuánto lo vendiste?");
+      }
+    } else {
+      partes.push(t.lineas.length ? (c.faltan[0] ?? T.QUE_VENDISTE) : T.QUE_VENDISTE);
+    }
+    return [{ body: partes.join(" "), draftId: o.draftId }];
+  }
+  const out: Dicho[] = [];
+  if (o.antes && todasNombradas(o.antes)) {
+    const cambio = loQueCambio(o.antes, t, usdEur, rates);
+    if (cambio) out.push({ body: cambio });
+  }
+  // The answers the card waits for, as buttons (NOT IN V1, which draws a sale with nothing missing):
+  // a price with two readings (D48) and the client of a fiado with several of the same name.
+  const choices: { id: string; title: string }[] = [];
+  const dudosa = t.lineas.findIndex((l) => l.precioDudoso != null);
+  if (dudosa >= 0) {
+    const l = t.lineas[dudosa];
+    const q = preguntaPrecio({ nombre: l.nombre, cantidad: l.cantidad, precio: l.precioDudoso, precioEs: "dudoso" }, t.moneda === "EUR" ? "€" : "$");
+    choices.push({ id: `precio:${o.draftId}:${dudosa}:total`, title: q.total }, { id: `precio:${o.draftId}:${dudosa}:unidad`, title: q.unidad });
+  } else if (t.pago === "fiado" && !t.cliente && t.clienteOpciones.length) {
+    for (const op of t.clienteOpciones) choices.push({ id: `cli:${o.draftId}:${op.id}`, title: op.name.slice(0, 40) });
+  }
+  out.push({
+    body: textoDeTarjeta(t, usdEur, rates),
+    draftId: o.draftId,
+    link: "registrar",
+    choices: choices.length ? choices : null,
+    tarjeta: vistaAbierta(t, usdEur, rates, fechaDeHoy(o.country, o.now)),
+  });
+  return out;
+}
+
+/**
+ * Adds what one message said or showed to the sale in progress, or starts one, and answers.
+ * `venta` is what the text said; the photos were already read by the caller.
+ */
+export async function seguirLaVenta(o: {
+  supabase: SupabaseClient;
+  ownerId: string;
+  country: string | null;
+  now: Date;
+  abierta: VentaEnCurso | null;
+  venta: VentaParaTarjeta | null;
+  fotos: FotoDeTarjeta[];
+  pagoLeido: PagoLeido | null;
+  productoLeido: ProductoLeido | null;
+}): Promise<Dicho[]> {
+  const conClientes = Boolean(o.venta?.cliente || o.venta?.pago === "fiado" || o.abierta?.tarjeta.pago === "fiado");
+  const [cat, usdEur] = await Promise.all([
+    catalogoDeTarjeta(o.supabase, o.ownerId, { conClientes }),
+    ownerUsdEurDecimals(o.supabase, o.ownerId),
+  ]);
+  const base = o.abierta?.tarjeta ?? tarjetaVacia(cat.monedas[0] ?? "USD");
+  let t = sumarALaTarjeta(base, { venta: o.venta, fotos: o.fotos, pagoLeido: o.pagoLeido, productoLeido: o.productoLeido }, cat, usdEur);
+  t = await conPrecios(t);
+
+  // V12: a capture whose reference is already in a sale asks before it is counted. The new version
+  // is written but the open one is NOT retired, so «No, ya estaba» leaves the sale as it was.
+  const repetida = o.pagoLeido?.referencia ? await referenciaUsada(o.supabase, o.pagoLeido.referencia) : null;
+  const draftId = await guardarVersion({ supabase: o.supabase, ownerId: o.ownerId, tarjeta: t, anterior: repetida ? null : (o.abierta?.draftId ?? null) });
+  if (!draftId) return [{ body: "No pude armar la venta. Vuelve a intentarlo en un momento." }];
+
+  if (repetida && o.pagoLeido?.referencia) {
+    const cuando = horaDelNegocio(new Date(repetida.created_at), o.country);
+    const mismoDia = hoyDelNegocio(new Date(repetida.created_at), o.country).desdeUtc === hoyDelNegocio(o.now, o.country).desdeUtc;
+    const cuandoDicho = mismoDia ? `las ${cuando}` : `el ${new Date(repetida.created_at).toLocaleDateString("es-VE", { day: "numeric", month: "numeric" })}`;
+    const anterior = o.abierta?.draftId ?? "none";
+    return [
+      {
+        body: T.capturaRepetida(o.pagoLeido.referencia, cuandoDicho, repetida.is_walk_in, repetida.client_name),
+        link: "venta",
+        venta: { saleId: repetida.sale_id, book: t.moneda === "EUR" ? "eur" : t.moneda === "COP" ? "cop" : "usd" },
+        choices: [
+          { id: `ref:${draftId}:otra:${anterior}`, title: T.ES_OTRA_VENTA },
+          { id: `ref:${draftId}:ya:${anterior}`, title: T.NO_YA_ESTABA },
+        ],
+      },
+    ];
+  }
+  return respuestaDeLaTarjeta({
+    antes: o.abierta?.tarjeta ?? null,
+    t,
+    draftId,
+    leido: { pago: o.pagoLeido, producto: o.productoLeido },
+    usdEur,
+    rates: cat.rates,
+    country: o.country,
+    now: o.now,
+  });
+}
+
+async function referenciaUsada(supabase: SupabaseClient, referencia: string) {
+  const ref = referencia.trim().slice(0, 40);
+  if (ref.length < 4) return null;
+  const { data, error } = await supabase.rpc("my_sale_payment_reference_use", { p_reference: ref });
+  // Without migration 308 there is no warning; nothing else changes.
+  if (error) return null;
+  const fila = (Array.isArray(data) ? data[0] : data) as
+    | { sale_id: string; client_name: string | null; is_walk_in: boolean; created_at: string }
+    | undefined;
+  return fila?.sale_id ? fila : null;
+}
+
+/** A button of the card or of V12, tapped. The owner's own turn is the caller's. */
+export async function contestarEnLaTarjeta(o: {
+  supabase: SupabaseClient;
+  ownerId: string;
+  country: string | null;
+  now: Date;
+  id: string;
+}): Promise<Dicho[] | null> {
+  const precio = /^precio:([0-9a-f-]{36}):(\d{1,2}):(total|unidad)$/.exec(o.id);
+  const cli = /^cli:([0-9a-f-]{36}):([0-9a-f-]{36})$/.exec(o.id);
+  const ref = /^ref:([0-9a-f-]{36}):(otra|ya):([0-9a-f-]{36}|none)$/.exec(o.id);
+  if (!precio && !cli && !ref) return null;
+  const draft = (precio ?? cli ?? ref)![1];
+  const b = await leerBorrador(o.supabase, draft);
+  if (!b?.tarjeta) return [{ body: T.YA_NO_ABIERTA }];
+  const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
+
+  if (ref) {
+    if (ref[2] === "ya") {
+      await retirar(o.supabase, draft);
+      return [{ body: T.CAPTURA_YA_ESTABA, draftId: draft }];
+    }
+    // «Es otra venta»: the version with the capture becomes the sale; the one before it goes.
+    if (ref[3] !== "none") {
+      const previa = await leerBorrador(o.supabase, ref[3]);
+      await retirar(o.supabase, ref[3]);
+      return respuestaDeLaTarjeta({
+        antes: previa?.tarjeta ?? null,
+        t: b.tarjeta,
+        draftId: draft,
+        leido: { pago: b.tarjeta.captura, producto: null },
+        usdEur,
+        rates: libros.rates,
+        country: o.country,
+        now: o.now,
+      });
+    }
+    return respuestaDeLaTarjeta({ antes: null, t: b.tarjeta, draftId: draft, leido: { pago: b.tarjeta.captura, producto: null }, usdEur, rates: libros.rates, country: o.country, now: o.now });
+  }
+
+  let t = b.tarjeta;
+  if (precio) {
+    t = elegirPrecio(t, Number(precio[2]), precio[3] as "total" | "unidad", usdEur);
+  } else if (cli) {
+    // bounded: one client, checked against this owner.
+    const { data } = await o.supabase.from("clients").select("id, name").eq("id", cli[2]).eq("owner_id", o.ownerId).maybeSingle();
+    if (!data) return [{ body: "No encontré ese cliente." }];
+    t = elegirCliente(t, { id: data.id as string, name: data.name as string });
+  }
+  const nuevo = await guardarVersion({ supabase: o.supabase, ownerId: o.ownerId, tarjeta: t, anterior: draft });
+  if (!nuevo) return [{ body: "No pude cambiar la venta. Vuelve a intentarlo en un momento." }];
+  return respuestaDeLaTarjeta({ antes: b.tarjeta, t, draftId: nuevo, leido: { pago: null, producto: null }, usdEur, rates: libros.rates, country: o.country, now: o.now });
+}
+
+/**
+ * The state of every card of the day, for the screen (V2, V4): the open one with its rows, the
+ * others grey or «Guardada». One draft read, for the newest card only.
+ */
+export async function conSusTarjetas<Tu extends { id: string; at: string; role: string; body: string; draftId: string | null; link: string | null; tarjeta?: VistaTarjeta | null }>(
+  supabase: SupabaseClient,
+  ownerId: string,
+  country: string | null,
+  turnos: Tu[],
+): Promise<Tu[]> {
+  const guardadas = new Map<string, string>();
+  const descartadas = new Set<string>();
+  for (const t of turnos) {
+    if (t.role !== "assistant" || !t.draftId) continue;
+    if (t.link === "venta") guardadas.set(t.draftId, t.at);
+    if (t.body === T.VENTA_DESCARTADA) descartadas.add(t.draftId);
+  }
+  const ultima = [...turnos].reverse().find((t) => t.role === "assistant" && t.link === "registrar" && t.draftId);
+  let abierta: VistaTarjeta | null = null;
+  if (ultima?.draftId && !guardadas.has(ultima.draftId) && !descartadas.has(ultima.draftId)) {
+    const b = await leerBorrador(supabase, ultima.draftId);
+    if (b?.tarjeta) {
+      const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(supabase, ownerId), librosYTasas(supabase, ownerId)]);
+      abierta = vistaAbierta(b.tarjeta, usdEur, libros.rates, fechaDeHoy(country, new Date()));
+    }
+  }
+  return turnos.map((t) => {
+    if (t.role !== "assistant" || t.link !== "registrar" || !t.draftId) return t;
+    const vista: VistaTarjeta = guardadas.has(t.draftId)
+      ? { estado: "guardada", hora: horaDelNegocio(new Date(guardadas.get(t.draftId)!), country) }
+      : descartadas.has(t.draftId)
+        ? { estado: "descartada" }
+        : t === ultima && abierta
+          ? abierta
+          : { estado: "anterior" };
+    return { ...t, tarjeta: vista };
+  });
+}
+
+/** «Vans Hilary × 1. $55,00 de contado · Pago móvil $20,00 + Cashea $35,00.⏎Ganancia: $13,25.⏎Quedan 4 Vans Hilary.» (V4) */
+export function cuerpoDeGuardada(t: Tarjeta, usdEur: Parameters<typeof cuentas>[1], rates: BolivarRates | null): string {
+  const c = cuentas(t, usdEur, rates);
+  const fmt = (n: number) => formatPriceAmount(n, t.moneda, usdEur);
+  const productos = t.lineas.map((l) => `${l.nombre} × ${l.cantidad}`).join(", ");
+  const como =
+    t.pago === "contado"
+      ? `de contado${t.pagos.length ? ` · ${t.pagos.map((p, i) => `${p.metodo ? methodLabel(p.metodo, t.moneda) : "Pago"} ${fmt(c.montos[i] ?? 0)}`).join(" + ")}` : ""}`
+      : `a fiado de ${t.cliente?.name ?? ""}`;
+  const lineas = [`${productos}. ${fmt(c.total)} ${como}.`];
+  if (c.ganancia != null) lineas.push(`Ganancia: ${fmt(c.ganancia)}.`);
+  for (const l of t.lineas) {
+    if (l.productId && l.stock != null) lineas.push(`Quedan ${Math.max(0, l.stock - l.cantidad)} ${l.nombre}.`);
+  }
+  return lineas.join("\n");
+}

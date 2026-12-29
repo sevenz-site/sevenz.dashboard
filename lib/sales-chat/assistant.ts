@@ -3,9 +3,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
 import { usdEurDecimalsByOwner } from "@/lib/money/owner-decimals";
 import { cargarCierreDelMesServidor, hoyDelNegocio } from "@/lib/reports/cierre-del-mes";
-import { entender, type VentaDicha } from "@/lib/sales-chat/understand";
+import { entender, entenderCambio } from "@/lib/sales-chat/understand";
+import { contestarEnLaTarjeta, seguirLaVenta, ventaEnCurso, type Dicho } from "@/lib/sales-chat/card-flow";
+import type { VistaTarjeta } from "@/lib/sales-chat/card";
 import { leerFotos, type FotoTipo, type PagoLeido, type ProductoLeido } from "@/lib/sales-chat/photos";
-import { spanOfPeriod, SIMBOLO } from "@/lib/sales-chat/periods";
+import { spanOfPeriod } from "@/lib/sales-chat/periods";
 import * as T from "@/lib/sales-chat/text";
 import { answerBusinessQuestion, isBusinessQuestion } from "@/lib/sales-chat/business-answer";
 import { businessRowsInApp, productSourcesInApp } from "@/lib/sales-chat/business-read";
@@ -99,13 +101,12 @@ export type Turno = {
    * (`conSusFiados`), so a fiado sent to the bin simply stops being linked.
    */
   venta: { saleId: string; book: "usd" | "eur" | "cop"; fiadoId?: string | null } | null;
+  /** A sale card (D85): its state, and the rows of the open one. Not stored; see `conSusTarjetas`. */
+  tarjeta?: VistaTarjeta | null;
 };
 
 /** What the form opens with: the draft's id, «nueva» for the empty form, or nothing. */
 export type Abrir = string | "nueva" | null;
-
-/** The fields a draft carries for the form: what was said, plus the photos and what was read. */
-export type CamposDelBorrador = VentaDicha & { fotos?: FotoDeVenta[]; pagoLeido?: PagoLeido | null; productoLeido?: ProductoLeido | null };
 
 type TurnoNuevo = {
   role: Turno["role"];
@@ -116,12 +117,22 @@ type TurnoNuevo = {
   link?: Turno["link"];
   choices?: Opcion[] | null;
   venta?: Turno["venta"];
+  tarjeta?: VistaTarjeta | null;
 };
+
+// D88 (owner's answer of 2026-12-29, «Sí, 30 días», which displaces D68's «Solo la del día»): the
+// conversation is kept 30 days, so the chat's search (V20) can reach them. The screen still opens
+// with today only. Every turn written prunes what is older than that (`sales_chat_add_turn`), and
+// the morning cron prunes the owners who stopped writing (`sales_chat_purge_turns`).
+export const DIAS_DEL_CHAT = 30;
+export function desdeDelChat(now: Date): string {
+  return new Date(now.getTime() - DIAS_DEL_CHAT * 86_400_000).toISOString();
+}
 
 export async function guardarTurno(service: Service, ownerId: string, country: string | null, now: Date, t: TurnoNuevo) {
   const { error } = await service.rpc("sales_chat_add_turn", {
     p_owner: ownerId,
-    p_since: hoyDelNegocio(now, country).desdeUtc,
+    p_since: desdeDelChat(now),
     p_source: t.source,
     p_role: t.role,
     p_body: t.body,
@@ -229,11 +240,70 @@ export async function responderEnLaApp(opts: {
   }
   turnos.push({ role: "owner", source: "app", body: texto, photos: fotos.length ? fotos : null });
 
-  let abrir: Abrir = null;
-  const { intencion } = texto ? await entender(texto) : { intencion: { tipo: "intencion_venta" as const } };
+  const abrir: Abrir = null;
+  const decirTodo = (ds: Dicho[]) => ds.forEach((d) => decir(d));
 
-  // A message with photos is a sale (D70), whatever its words were classified as.
-  if (isBusinessQuestion(intencion) && !fotos.length) {
+  // D86: while a sale card is unsaved, every message belongs to it unless it plainly does not.
+  const abierta = await ventaEnCurso(opts.supabase, opts.ownerId, opts.country, now);
+  if (abierta) {
+    const cambio = texto ? await entenderCambio(texto, textoParaElModelo(abierta.tarjeta)) : null;
+    if (!fotos.length && cambio?.tipo === "confirmar") {
+      // V3, owner's decision of 2026-12-28: «Solo el botón». The card stays open.
+      decir({ body: T.TOCA_GUARDAR });
+    } else if (cambio?.tipo === "otra_venta") {
+      decir({ body: T.OTRA_VENTA_ABIERTA });
+    } else if (fotos.length || cambio?.tipo === "cambio") {
+      decirTodo(
+        await seguirLaVenta({
+          supabase: opts.supabase,
+          ownerId: opts.ownerId,
+          country: opts.country,
+          now,
+          abierta,
+          venta: cambio?.tipo === "cambio" ? cambio.venta : null,
+          fotos,
+          pagoLeido,
+          productoLeido,
+        }),
+      );
+    } else if (cambio?.tipo === "pregunta") {
+      await contestarPregunta(texto);
+    } else {
+      decir({ body: T.NO_ENTENDI_CAMBIO });
+    }
+  } else {
+    const { intencion } = texto ? await entender(texto) : { intencion: { tipo: "intencion_venta" as const } };
+    // A message with photos is a sale (D70), whatever its words were classified as.
+    if (isBusinessQuestion(intencion) && !fotos.length) {
+      await contestarPregunta(texto, intencion);
+    } else if (intencion.tipo === "venta" || fotos.length) {
+      const dichos = await seguirLaVenta({
+        supabase: opts.supabase,
+        ownerId: opts.ownerId,
+        country: opts.country,
+        now,
+        abierta: null,
+        venta: intencion.tipo === "venta" ? intencion.venta : null,
+        fotos,
+        pagoLeido,
+        productoLeido,
+      });
+      // V13 comes with the next batch; until then the first sale is built and the second waits.
+      if (intencion.tipo === "venta" && intencion.masDeUna) decir({ body: T.APP_DOS_VENTAS });
+      decirTodo(dichos);
+    } else if (intencion.tipo === "intencion_venta") {
+      decir({ body: T.CUENTAME });
+    } else {
+      decir({ body: T.AYUDA_APP });
+    }
+  }
+
+  async function contestarPregunta(pregunta: string, ya?: Awaited<ReturnType<typeof entender>>["intencion"]) {
+    const intencion = ya ?? (await entender(pregunta)).intencion;
+    if (!isBusinessQuestion(intencion)) {
+      decir({ body: T.AYUDA_APP });
+      return;
+    }
     const usdEur = (await usdEurDecimalsByOwner(service))(opts.ownerId);
     const body = await answerBusinessQuestion(intencion, {
       country: opts.country,
@@ -262,48 +332,6 @@ export async function responderEnLaApp(opts: {
     // «Ver cierre del día» under the two answers that quote a close, as B1 draws it.
     const conCierre = (intencion.tipo === "consulta" || intencion.tipo === "cobros") && opts.allows("reports.closings");
     decir({ body: body ?? T.NO_PUDE_NEGOCIO, link: conCierre && body !== T.NO_PUDE && body !== T.NO_PUDE_NEGOCIO ? "cierre" : null });
-  } else if (intencion.tipo === "venta" || fotos.length) {
-    const venta: VentaDicha =
-      intencion.tipo === "venta"
-        ? intencion.venta
-        : { productos: [], cliente: null, pago: null, metodo: null, moneda: null, nota: null };
-    const campos: CamposDelBorrador = { ...venta, fotos, pagoLeido, productoLeido };
-    const dudoso = venta.productos.findIndex((p) => p.precioEs === "dudoso" && p.precio != null && (p.cantidad ?? 1) > 1);
-    const { data: draftId, error } = await service.rpc("sales_chat_create_app_draft", {
-      p_owner: opts.ownerId,
-      p_fields: campos,
-      p_pending: dudoso >= 0 ? { producto: dudoso } : null,
-    });
-    if (error || typeof draftId !== "string") {
-      console.error("[chat] borrador:", error?.message);
-      decir({ body: T.APP_FORMULARIO_VACIO, link: "registrar" });
-      abrir = "nueva";
-    } else {
-      if (dudoso >= 0) {
-        // D48, the same question as on WhatsApp: the form opens once it is answered.
-        const q = T.preguntaPrecio(venta.productos[dudoso], SIMBOLO[venta.moneda ?? "USD"] ?? "$");
-        decir({
-          body: q.cuerpo,
-          draftId,
-          choices: [
-            { id: `precio:${draftId}:total`, title: q.total },
-            { id: `precio:${draftId}:unidad`, title: q.unidad },
-          ],
-        });
-      } else {
-        decir({
-          body: intencion.tipo === "venta" && intencion.masDeUna ? T.APP_DOS_VENTAS : T.appVentaArmada(fotos.length, Boolean(texto)),
-          draftId,
-          link: "registrar",
-        });
-        abrir = draftId;
-      }
-    }
-  } else if (intencion.tipo === "intencion_venta") {
-    decir({ body: T.APP_FORMULARIO_VACIO, link: "registrar" });
-    abrir = "nueva";
-  } else {
-    decir({ body: T.AYUDA_APP });
   }
 
   const guardados: Turno[] = [];
@@ -320,40 +348,71 @@ export async function responderEnLaApp(opts: {
       link: t.link ?? null,
       choices: t.choices ?? null,
       venta: t.venta ?? null,
+      tarjeta: t.tarjeta ?? null,
     });
   }
   return { ok: true, turnos: guardados, abrir };
 }
 
-/** D48 answered in the app: the reading goes into the draft and the form opens. */
-export async function contestarPrecioEnLaApp(opts: {
+/** The open card for the model reading a correction: its rows, «Rótulo: valor» per line. */
+function textoParaElModelo(t: import("@/lib/sales-chat/card").Tarjeta): string {
+  return t.lineas
+    .map((l, i) => `Producto ${i + 1}: ${l.nombre || l.dicho || "sin nombre"} × ${l.cantidad}${l.precio != null ? `, a ${l.precio} ${t.moneda} cada uno` : ""}${l.proveedor ? `, proveedor ${l.proveedor}` : ""}`)
+    .concat([
+      t.pago === "fiado" ? `Fiado a ${t.cliente?.name ?? t.clienteDicho ?? "sin cliente"}` : `De contado${t.pagos.length ? `: ${t.pagos.map((p) => p.metodo ?? p.dicho ?? "sin método").join(" + ")}` : ""}`,
+      t.nota ? `Nota: ${t.nota}` : "",
+    ])
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** A button under a card (D48's price, the client) or V12's question, tapped. */
+export async function contestarEnLaApp(opts: {
   ownerId: string;
   country: string | null;
   opcion: Opcion;
+  supabase: SupabaseClient;
   now?: Date;
 }): Promise<RespuestaApp> {
   const now = opts.now ?? new Date();
-  const m = /^precio:([0-9a-f-]{36}):(total|unidad)$/.exec(opts.opcion.id);
-  if (!m) return { ok: false, error: T.NO_PUDE };
+  const dichos = await contestarEnLaTarjeta({ supabase: opts.supabase, ownerId: opts.ownerId, country: opts.country, now, id: opts.opcion.id });
+  if (!dichos) return { ok: false, error: T.NO_PUDE };
   const service = createServiceClient();
-  const { data: answered, error } = await service.rpc("sales_chat_answer_price", {
-    p_owner: opts.ownerId,
-    p_draft: m[1],
-    p_reading: m[2],
-  });
-  if (error) console.error("[chat] sales_chat_answer_price:", error.message);
-  // An old question tapped again opens the form with the draft as it is, never a second reading.
-  const abrir: Abrir = answered === true ? m[1] : "nueva";
   const turnos: TurnoNuevo[] = [
     { role: "owner", source: "app", body: opts.opcion.title.slice(0, 40) },
-    { role: "assistant", source: "app", body: T.appVentaArmada(0), draftId: answered === true ? m[1] : null, link: "registrar" },
+    ...dichos.map((d) => ({ role: "assistant" as const, source: "app" as const, ...d })),
   ];
   const guardados: Turno[] = [];
   for (const t of turnos) {
     await guardarTurno(service, opts.ownerId, opts.country, now, t);
-    guardados.push({ id: crypto.randomUUID(), at: now.toISOString(), role: t.role, source: t.source, body: t.body, photos: null, draftId: t.draftId ?? null, link: t.link ?? null, choices: null, venta: null });
+    guardados.push({
+      id: crypto.randomUUID(),
+      at: now.toISOString(),
+      role: t.role,
+      source: t.source,
+      body: t.body,
+      photos: null,
+      draftId: t.draftId ?? null,
+      link: t.link ?? null,
+      choices: t.choices ?? null,
+      venta: t.venta ?? null,
+      tarjeta: t.tarjeta ?? null,
+    });
   }
-  return { ok: true, turnos: guardados, abrir };
+  return { ok: true, turnos: guardados, abrir: null };
+}
+
+/** Turns the server writes with no message of the owner (a saved or discarded card). */
+export async function decirEnElChat(opts: { ownerId: string; country: string | null; dichos: Dicho[]; now?: Date }): Promise<Turno[]> {
+  const now = opts.now ?? new Date();
+  const service = createServiceClient();
+  const out: Turno[] = [];
+  for (const d of opts.dichos) {
+    const t: TurnoNuevo = { role: "assistant", source: "app", ...d };
+    await guardarTurno(service, opts.ownerId, opts.country, now, t);
+    out.push({ id: crypto.randomUUID(), at: now.toISOString(), role: t.role, source: t.source, body: t.body, photos: null, draftId: t.draftId ?? null, link: t.link ?? null, choices: t.choices ?? null, venta: t.venta ?? null, tarjeta: t.tarjeta ?? null });
+  }
+  return out;
 }
 
 /**
@@ -375,47 +434,22 @@ export async function firmarRutas(ownerId: string, rutas: string[]): Promise<Rec
   return out;
 }
 
-/**
- * A photo added INSIDE the short form (D71): Sevenz labels it «Pago» or «Producto» and, when it is
- * a payment capture, reads it (D72), the same reading as a photo sent in the chat. Same caps as a
- * message, so the form cannot be used to call the model without limit.
- */
-export async function leerFotosDelFormulario(opts: {
-  ownerId: string;
-  country: string | null;
-  fotos: string[];
-}): Promise<
-  { ok: true; fotos: FotoDeVenta[]; pagoLeido: PagoLeido | null; productoLeido: ProductoLeido | null } | { ok: false; error: string }
-> {
-  const rutas = opts.fotos.filter((p) => /^[0-9a-f-]{36}\/chat\/[0-9a-f-]{36}\.(jpg|jpeg|png|webp)$/i.test(p) && p.startsWith(`${opts.ownerId}/`));
-  if (!rutas.length || rutas.length !== opts.fotos.length || rutas.length > MAX_FOTOS) return { ok: false, error: T.APP_FOTOS_INVALIDAS };
-  const service = createServiceClient();
-  const sinCupo = await reclamarCupo(service, opts.ownerId, opts.country, new Date());
-  if (sinCupo) return { ok: false, error: sinCupo };
-  const imagenes = (await Promise.all(rutas.map((p) => descargar(service, p)))).filter((x) => x !== null);
-  const leidas = imagenes.length === rutas.length ? await leerFotos(imagenes) : null;
-  // Without a reading every photo stays «Producto»: the shopkeeper retags it with one tap, and a
-  // payment capture wrongly taken as a product fills nothing in.
-  return {
-    ok: true,
-    fotos: rutas.map((path, i) => ({ path, kind: leidas?.tipos[i] ?? "producto" })),
-    pagoLeido: leidas?.pago ?? null,
-    productoLeido: leidas?.producto ?? null,
-  };
-}
-
 /** B7: «Venta registrada» with «Ver venta», then «Así vas hoy». Saved like every other turn. */
 export async function contarVentaRegistrada(opts: {
   ownerId: string;
   country: string | null;
   cuerpo: string;
   venta: NonNullable<Turno["venta"]>;
+  /** The card the sale came from (D85): the chat draws that card «Guardada». */
+  draftId?: string | null;
+  /** V4 says «Venta guardada.»; B7 said «Venta registrada». */
+  titulo?: string;
   now?: Date;
 }): Promise<Turno[]> {
   const now = opts.now ?? new Date();
   const service = createServiceClient();
   const nuevos: TurnoNuevo[] = [
-    { role: "assistant", source: "app", body: `${T.VENTA_REGISTRADA}\n${opts.cuerpo}`, link: "venta", venta: opts.venta },
+    { role: "assistant", source: "app", body: `${opts.titulo ?? T.VENTA_REGISTRADA}\n${opts.cuerpo}`, link: "venta", venta: opts.venta, draftId: opts.draftId ?? null },
   ];
   try {
     const usdEur = (await usdEurDecimalsByOwner(service))(opts.ownerId);
@@ -429,7 +463,7 @@ export async function contarVentaRegistrada(opts: {
   const out: Turno[] = [];
   for (const t of nuevos) {
     await guardarTurno(service, opts.ownerId, opts.country, now, t);
-    out.push({ id: crypto.randomUUID(), at: now.toISOString(), role: t.role, source: t.source, body: t.body, photos: null, draftId: null, link: t.link ?? null, choices: null, venta: t.venta ?? null });
+    out.push({ id: crypto.randomUUID(), at: now.toISOString(), role: t.role, source: t.source, body: t.body, photos: null, draftId: t.draftId ?? null, link: t.link ?? null, choices: null, venta: t.venta ?? null });
   }
   return out;
 }

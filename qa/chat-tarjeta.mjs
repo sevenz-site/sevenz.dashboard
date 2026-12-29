@@ -1,0 +1,149 @@
+// THE SALE CARD OF THE CHAT (MS-58, D85 to D88): the arithmetic and the reading, with no database.
+//
+// The card decides what the chat says and what «Guardar venta» saves (`lib/sales-chat/card.ts`).
+// This runs frames V1 and V2 of «Chat de ventas · MS-58 · venta por chat, sin formulario» with
+// their own figures (BCV 950,0484 that day, a $20 mobile payment = Bs. 19.000,968), and the edges
+// the form used to guard: two payments that must add up, a price said in bolívares, a written
+// profit, a price with two readings, the last payment carrying what is missing.
+//
+// Pure: no network, no database, nothing to clean up. Runs anywhere:
+//   npm run qa:chat-tarjeta
+const C = await import("../lib/sales-chat/card.ts");
+const { validarIntencion } = await import("../lib/sales-chat/understand.ts");
+
+const filas = [];
+const check = (nombre, pasa, detalle = "") => {
+  filas.push(pasa);
+  console.log(`${pasa ? "PASS" : "FAIL"}  ${nombre}${pasa || !detalle ? "" : `  — ${JSON.stringify(detalle).slice(0, 300)}`}`);
+};
+
+const usdEur = 2;
+const rates = { usd: 950.0484, eur: 1100 };
+const cat = {
+  productos: [
+    { id: "11111111-1111-1111-1111-111111111111", name: "Vans Hilary", stock: 5 },
+    { id: "22222222-2222-2222-2222-222222222222", name: "Vans Old Skool", stock: 2 },
+    { id: "33333333-3333-3333-3333-333333333333", name: "Harina PAN", stock: 40 },
+    { id: "44444444-4444-4444-4444-444444444444", name: "Harina Juana", stock: 10 },
+  ],
+  monedas: ["USD", "EUR"],
+  rates,
+  clientes: [
+    { id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", name: "Jesús Pérez" },
+    { id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", name: "Jesús Gómez" },
+    { id: "cccccccc-cccc-cccc-cccc-cccccccccccc", name: "María Rodríguez" },
+  ],
+};
+const catalogoVans = { unitPrice: 75, unitCost: 45, stock: 5, supplier: "Distribuidora Caracas" };
+
+// ── V1: the capture, then the product's photo, then the text. One sale.
+const captura = { monto: 19000.968, moneda: "VES", referencia: "89248772", banco: null, metodo: "pago móvil", fecha: "2026-12-29", hora: "3:38 p. m." };
+let t = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { fotos: [{ path: "o/chat/1.jpg", kind: "pago" }], pagoLeido: captura }, cat, usdEur);
+check("V1 · 1 la captura sola: sin producto, la tarjeta todavía no se dibuja", !C.todasNombradas(t) && t.pagos.length === 1 && t.pagos[0].metodo === "mobile_payment" && t.pagos[0].bs === 19000.968, t);
+check("V1 · 1 lo que falta es el producto", C.cuentas(t, usdEur, rates).faltan[0]?.startsWith("¿Qué vendiste?"), C.cuentas(t, usdEur, rates).faltan);
+
+const leido = { descripcion: "Unas zapatillas Vans", nombre: "Zapatillas Vans", busqueda: ["vans", "zapatillas"], texto: null, venta: null };
+t = C.sumarALaTarjeta(t, { fotos: [{ path: "o/chat/2.jpg", kind: "producto" }], productoLeido: leido }, cat, usdEur);
+const opciones = t.lineas[0]?.opciones.map((o) => o.name) ?? [];
+check("V1 · 2 la foto del producto: se parecen Vans Hilary y Vans Old Skool, ninguno elegido", t.lineas.length === 1 && !t.lineas[0].productId && opciones.includes("Vans Hilary") && opciones.includes("Vans Old Skool") && !opciones.includes("Harina PAN"), opciones);
+
+// «Vendido: vans Hillary / Talla: 36 / 55$ BCV cashea inicial 20$ pago móvil Leonardo / Ganancia: 13.25$», as the model reads it.
+const dicho = validarIntencion({
+  tipo: "venta",
+  ventas_distintas: 1,
+  venta: {
+    productos: [{ nombre: "vans Hillary", cantidad: 1, precio: 55, precio_es: "unidad" }],
+    cliente: null, pago: null, metodo: null, moneda: "USD",
+    pagos: [{ metodo: "pago móvil", monto: 20 }, { metodo: "cashea", monto: null }],
+    proveedor: "Leonardo", ganancia: 13.25, costo: null, comision: null, plazo_dias: null, cuotas: null,
+    nota: "Talla: 36. Venta a tasa BCV.",
+  },
+});
+check("V1 · 3 el modelo lee los dos pagos, el proveedor y la ganancia", dicho?.tipo === "venta" && dicho.venta.pagos?.length === 2 && dicho.venta.proveedor === "Leonardo" && dicho.venta.ganancia === 13.25 && !dicho.masDeUna, dicho);
+t = C.sumarALaTarjeta(t, { venta: dicho.venta }, cat, usdEur);
+t = { ...t, lineas: t.lineas.map((l) => C.conElCatalogo(l, catalogoVans)) };
+let c = C.cuentas(t, usdEur, rates);
+check("V1 · 3 «vans Hillary» con errata elige Vans Hilary", t.lineas[0].productId === cat.productos[0].id && t.lineas[0].nombre === "Vans Hilary", t.lineas[0]);
+check("V1 · 3 precio $55,00, leído del chat, no el del catálogo", t.lineas[0].precio === 55 && t.lineas[0].precioDe === "chat", t.lineas[0]);
+check("V1 · 3 pagos: Pago móvil $20,00 + Cashea $35,00 (el último lleva lo que falta)", c.montos[0] === 20 && c.montos[1] === 35 && t.pagos[1].metodo === "cashea", c.montos);
+check("V1 · 3 los bolívares de la captura van al pago móvil, tal cual", t.pagos[0].bs === 19000.968 && t.pagos[1].bs === null, t.pagos);
+check("V1 · 3 costo de esta venta: $55 − $13,25 = $41,75 (decisión «Costo de esta venta»)", c.lineas[0].costo === 41.75, c.lineas[0]);
+check("V1 · 3 ganancia $13,25 · 32 % sobre el costo", c.ganancia === 13.25 && c.pct === 32, { g: c.ganancia, p: c.pct });
+check("V1 · 3 proveedor Leonardo, dicho en el chat", t.lineas[0].proveedor === "Leonardo" && t.lineas[0].proveedorDe === "chat", t.lineas[0]);
+check("V1 · 3 nota «Talla: 36. Venta a tasa BCV.»", t.nota === "Talla: 36. Venta a tasa BCV.", t.nota);
+check("V1 · 3 lista para guardar, sin avisos (Bs. 19.000,968 = $20 a BCV)", c.listo && c.faltan.length === 0 && c.avisos.length === 0, { faltan: c.faltan, avisos: c.avisos });
+const filasV1 = C.filasDeTarjeta(t, c, usdEur, rates);
+const rot = (r) => filasV1.find((f) => f.rotulo === r);
+check("V1 · filas en el orden del frame", filasV1.map((f) => f.rotulo).join("|") === "Producto|Precio|Pagos|Costo|Ganancia|Proveedor|Cliente|Nota|Fotos", filasV1.map((f) => f.rotulo));
+check("V1 · Producto: «Del catálogo. Quedan 5; al guardar quedarán 4.»", rot("Producto")?.ayuda === "Del catálogo. Quedan 5; al guardar quedarán 4.", rot("Producto"));
+check("V1 · Precio: rebaja de $20,00, −27 %", /En tu catálogo: \$75,00 \(rebaja de \$20,00, −27 %\)/.test(rot("Precio")?.ayuda ?? ""), rot("Precio"));
+check("V1 · Pagos: «Pago móvil $20,00 + Cashea $35,00» y la captura cuadra ✓", rot("Pagos")?.valor === "Pago móvil $20,00 + Cashea $35,00" && /✓/.test(rot("Pagos")?.ayuda ?? "") && /Cashea te paga los \$35,00 después/.test(rot("Pagos")?.ayuda ?? ""), rot("Pagos"));
+check("V1 · Ganancia: «$13,25 · 32 % sobre el costo»", rot("Ganancia")?.valor === "$13,25 · 32 % sobre el costo", rot("Ganancia"));
+check("V1 · Cliente: «Venta de mostrador»; Fotos: «2 fotos»", rot("Cliente")?.valor === "Venta de mostrador" && rot("Fotos")?.valor === "2 fotos");
+
+// ── V2: «fueron 50, le hice rebaja». The card is rebuilt; Cashea drops to what is missing.
+const v1 = t;
+t = C.sumarALaTarjeta(t, { venta: { productos: [{ nombre: "", cantidad: null, precio: 50, precioEs: "unidad" }], quitar: null } }, cat, usdEur);
+c = C.cuentas(t, usdEur, rates);
+check("V2 · el precio pasa a $50,00 sin nombrar el producto", t.lineas.length === 1 && t.lineas[0].precio === 50 && t.lineas[0].productId === cat.productos[0].id, t.lineas);
+check("V2 · Cashea pasa a $30,00, lo que falta", c.montos[0] === 20 && c.montos[1] === 30, c.montos);
+check("V2 · la ganancia escrita sigue fijando el costo: $41,75, ganancia $8,25 · 20 %", c.lineas[0].costo === 41.75 && c.ganancia === 8.25 && c.pct === 20, c);
+check("V2 · la versión anterior no cambia (cada versión es su propio borrador)", v1.lineas[0].precio === 55);
+
+// The text the grey card and the search read, and back.
+const resumen = C.resumenDeTarjeta(t, c, usdEur);
+const deVuelta = C.filasDelResumen(resumen);
+check("V2/V4 · el resumen se lee de vuelta: Venta, Pagos, Ganancia", deVuelta[0]?.valor === "Vans Hilary × 1 · $50,00" && deVuelta[1]?.rotulo === "Pagos" && deVuelta[2]?.valor === "$8,25", deVuelta);
+
+// ── The edges the form used to guard.
+let p = C.sumarALaTarjeta(C.tarjetaVacia("USD"), {
+  venta: { productos: [{ nombre: "harina pan", cantidad: 2, precio: 3, precioEs: "unidad" }], pagos: [{ metodo: "efectivo", monto: 2 }, { metodo: "pago móvil", monto: 2 }] },
+}, cat, usdEur);
+c = C.cuentas(p, usdEur, rates);
+check("Dos pagos que no cuadran: no se puede guardar, y dice cuánto falta", !c.listo && c.faltan.some((f) => /Los pagos no cuadran\. .*faltan \$2,00/.test(f)), c.faltan);
+
+p = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "harina pan", cantidad: 1, precio: 3000, precioEs: "unidad" }], moneda: "VES", metodo: "efectivo" } }, cat, usdEur);
+check("Un precio dicho en bolívares no se pasa a una línea en dólares", p.lineas[0]?.precio == null, p.lineas[0]);
+
+p = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "harina", cantidad: 2, precio: 6, precioEs: "unidad" }], metodo: "efectivo" } }, cat, usdEur);
+check("«harina» con dos productos: pregunta cuál, no elige sola", !p.lineas[0].productId && p.lineas[0].opciones.length === 2 && !C.todasNombradas(p), p.lineas[0]);
+
+p = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Vans Hilary", cantidad: 2, precio: 150, precioEs: "dudoso" }], metodo: "efectivo" } }, cat, usdEur);
+c = C.cuentas(p, usdEur, rates);
+check("D48 · «2 Vans en 150»: pregunta si es el total o cada uno", p.lineas[0].precio == null && p.lineas[0].precioDudoso === 150 && c.faltan.some((f) => /total de los 2 o cada uno/.test(f)), c.faltan);
+p = C.elegirPrecio(p, 0, "total", usdEur);
+check("D48 · «en total» deja $75,00 cada uno", p.lineas[0].precio === 75 && p.lineas[0].precioDudoso == null, p.lineas[0]);
+
+p = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Gorra roja de colección", cantidad: 1, precio: 12, precioEs: "unidad" }], metodo: "efectivo", costo: 7 } }, cat, usdEur);
+c = C.cuentas(p, usdEur, rates);
+check("Un producto que no está en el inventario se crea al guardar, con su costo", p.lineas[0].nuevo && p.lineas[0].nombre === "Gorra roja de colección" && c.lineas[0].costo === 7 && c.listo, { l: p.lineas[0], c });
+
+p = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Harina PAN", cantidad: 1, precio: 3, precioEs: "unidad" }], pago: "fiado", cliente: "Jesús" } }, cat, usdEur);
+c = C.cuentas(p, usdEur, rates);
+check("Fiado a «Jesús» con dos Jesús: pregunta cuál, no se puede guardar", !p.cliente && p.clienteOpciones.length === 2 && !c.listo, p.clienteOpciones);
+p = C.elegirCliente(p, cat.clientes[1]);
+check("Fiado: elegido Jesús Gómez, plazo de 15 días, lista", C.cuentas(p, usdEur, rates).listo && p.plazoDias === 15, C.cuentas(p, usdEur, rates).faltan);
+
+p = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Harina PAN", cantidad: 1, precio: 3, precioEs: "unidad" }], metodo: "zapatos" } }, cat, usdEur);
+check("Un método que no existe se pregunta con sus palabras", C.cuentas(p, usdEur, rates).faltan.some((f) => f.includes("«zapatos»")), C.cuentas(p, usdEur, rates).faltan);
+check("«cashea» no se lee como efectivo", C.metodoDicho("cashea", "USD") === "cashea" && C.metodoDicho("cash", "USD") === "cash");
+
+p = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Harina PAN", cantidad: 2, precio: 3, precioEs: "unidad" }, { nombre: "Vans Old Skool", cantidad: 1, precio: 70, precioEs: "unidad" }], metodo: "efectivo" } }, cat, usdEur);
+p = C.sumarALaTarjeta(p, { venta: { productos: [], quitar: "vans old skool" } }, cat, usdEur);
+check("«quita las Vans»: sale de la venta", p.lineas.length === 1 && p.lineas[0].nombre === "Harina PAN", p.lineas.map((l) => l.nombre));
+
+p = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Harina PAN", cantidad: 1, precio: 3, precioEs: "unidad" }], metodo: "punto", comision: 0.5 } }, cat, usdEur);
+p = { ...p, lineas: p.lineas.map((l) => C.conElCatalogo(l, { unitPrice: 3, unitCost: 2, stock: 40, supplier: null })) };
+c = C.cuentas(p, usdEur, rates);
+check("Comisión dicha: se resta de la ganancia ($3 − $2 − $0,50)", c.ganancia === 0.5, c);
+
+const bsMal = { ...captura, monto: 18000 };
+p = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { pagoLeido: bsMal, venta: { productos: [{ nombre: "Vans Hilary", cantidad: 1, precio: 20, precioEs: "unidad" }] } }, cat, usdEur);
+c = C.cuentas(p, usdEur, rates);
+check("Una captura que no cuadra con la tasa BCV avisa, sin bloquear", c.listo && c.avisos.some((a) => /faltan Bs\./.test(a)), c.avisos);
+const vista = C.vistaAbierta(p, usdEur, rates, "2026-12-30");
+check("Una captura de otro día avisa «no de hoy»", vista.abierta?.avisos[0]?.startsWith("La captura es del 29/12/2026, no de hoy"), vista.abierta?.avisos);
+
+const ok = filas.filter(Boolean).length;
+console.log(`\n${ok} de ${filas.length} pasan.`);
+process.exit(ok === filas.length ? 0 : 1);

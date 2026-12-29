@@ -2,18 +2,41 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import { ArrowLeft, Loader2, Plus, X } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronUp, Loader2, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { useKeyboardOpen } from "@/hooks/use-keyboard-open";
 import { fileToResizedBlob } from "@/lib/image";
 import { uploadFile, discardUploads } from "@/lib/storage/upload";
-import { BIENVENIDA_APP, PREGUNTAS_DE_BIENVENIDA, horaDelNegocio, VER_CIERRE, VER_VENTA } from "@/lib/sales-chat/text";
+import {
+  BIENVENIDA_APP,
+  CUENTAME,
+  DESCARTAR,
+  GUARDAR_VENTA,
+  PREGUNTAS_DE_BIENVENIDA,
+  TARJETA_ANTERIOR,
+  TARJETA_CORREGIR,
+  TARJETA_DESCARTADA,
+  TARJETA_TITULO,
+  horaDelNegocio,
+  VER_CIERRE,
+  VER_VENTA,
+} from "@/lib/sales-chat/text";
 import { useStepHistory } from "@/hooks/use-step-history";
 import { ASSISTANT_SEND_DISC, AssistantSendIcon } from "@/components/dashboard/assistant-send";
-import { FotoCompleta, VentaDelAsistente, type PasoVenta } from "@/components/dashboard/venta-del-asistente";
-import { contestarOpcion, enviarAlAsistente, type ResultadoAsistente } from "@/app/(app)/asistente/actions";
+import { FotoCompleta } from "@/components/dashboard/foto-completa";
+import { foldForSearch } from "@/lib/search/fold";
+import { filasDelResumen, type FilaDeTarjeta, type VistaTarjeta } from "@/lib/sales-chat/card";
+import {
+  abrirVentaDeWhatsApp,
+  buscarEnElChat,
+  contestarOpcion,
+  descartarVentaDelChat,
+  enviarAlAsistente,
+  guardarVentaDelChat,
+  type Coincidencia,
+  type ResultadoAsistente,
+} from "@/app/(app)/asistente/actions";
 import type { Abrir, FotoDeVenta, Opcion, Turno } from "@/lib/sales-chat/assistant";
 
 // THE ASSISTANT'S SCREEN (MS-58). Frames, all approved on 2026-12-28, page Foundations:
@@ -34,21 +57,77 @@ import type { Abrir, FotoDeVenta, Opcion, Turno } from "@/lib/sales-chat/assista
 // for by the owner that day («un mensaje de bienvenida genérico cuando esté vacío con call to
 // action para que el usuario pregunte por sus ventas»), with its words proposed, not drawn.
 //
-// WITH THE KEYBOARD UP, «Registrar venta» hides (CLAUDE.md, «CON EL TECLADO ARRIBA NO QUEDA NADA
-// PEGADO AL BORDE DE ABAJO»). The field stays: it is what is being typed in.
+// THE SALE BY CHAT (D85 to D88, frames V1 to V4, V8, V12, V20 of «Chat de ventas · MS-58 · venta
+// por chat, sin formulario»). The three-step form went (D85, «Se quita»): a sale is told in messages
+// and the assistant answers with a card, saved only with its «Guardar venta». The owner's
+// adjustments of 2026-12-29 (D87): «Registrar» moved from the footer to the right of the title,
+// the header gained a search, and the whole header stays put while the chat scrolls. The footer
+// holds only the field now, so nothing besides it is pinned to the bottom with the keyboard up.
 
 const MAX_FOTOS = 5;
 
 type Pendiente = { id: string; path: string | null; preview: string };
 
-/** «Hoy, 8:00 a. m.» before the first turn; the bare hour after a gap of 15 minutes or more. */
+function diaDe(iso: string, country: string | null): string {
+  const zone = country === "CO" ? "America/Bogota" : "America/Caracas";
+  return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+}
+
+/** «Hoy», «Ayer» or «27 de dic.», for the turns the search brings from other days (V20). */
+function nombreDelDia(iso: string, country: string | null): string {
+  const hoy = diaDe(new Date().toISOString(), country);
+  const ayer = diaDe(new Date(Date.now() - 86_400_000).toISOString(), country);
+  const d = diaDe(iso, country);
+  if (d === hoy) return "Hoy";
+  if (d === ayer) return "Ayer";
+  const zone = country === "CO" ? "America/Bogota" : "America/Caracas";
+  return new Intl.DateTimeFormat("es-VE", { timeZone: zone, day: "numeric", month: "short" }).format(new Date(iso));
+}
+
+/** «Hoy, 8:00 a. m.» before the first turn of each day; the bare hour after a gap of 15 minutes or more. */
 function marcas(turnos: Turno[], country: string | null): (string | null)[] {
   const hora = (iso: string) => horaDelNegocio(new Date(iso), country);
   return turnos.map((t, i) => {
-    if (i === 0) return `Hoy, ${hora(t.at)}`;
+    if (i === 0 || diaDe(t.at, country) !== diaDe(turnos[i - 1].at, country)) return `${nombreDelDia(t.at, country)}, ${hora(t.at)}`;
     const gap = new Date(t.at).getTime() - new Date(turnos[i - 1].at).getTime();
     return gap >= 15 * 60_000 ? hora(t.at) : null;
   });
+}
+
+// V20: the search marks every match, accent and case aside, one folded letter per letter.
+function partesConCoincidencia(texto: string, q: string): { t: string; si: boolean }[] {
+  const buscado = foldForSearch(q.trim());
+  if (buscado.length < 2) return [{ t: texto, si: false }];
+  const plegado = Array.from(texto)
+    .map((ch) => foldForSearch(ch).charAt(0) || ch.toLowerCase())
+    .join("");
+  const out: { t: string; si: boolean }[] = [];
+  const letras = Array.from(texto);
+  let desde = 0;
+  for (let i = plegado.indexOf(buscado); i >= 0; i = plegado.indexOf(buscado, i + buscado.length)) {
+    if (i > desde) out.push({ t: letras.slice(desde, i).join(""), si: false });
+    out.push({ t: letras.slice(i, i + buscado.length).join(""), si: true });
+    desde = i + buscado.length;
+  }
+  if (desde < letras.length) out.push({ t: letras.slice(desde).join(""), si: false });
+  return out.length ? out : [{ t: texto, si: false }];
+}
+
+function Texto({ texto, q }: { texto: string; q: string }) {
+  if (!q) return <>{texto}</>;
+  return (
+    <>
+      {partesConCoincidencia(texto, q).map((p, i) =>
+        p.si ? (
+          <span key={i} className="font-semibold underline underline-offset-2">
+            {p.t}
+          </span>
+        ) : (
+          <span key={i}>{p.t}</span>
+        ),
+      )}
+    </>
+  );
 }
 
 export function AsistenteChat({
@@ -75,58 +154,92 @@ export function AsistenteChat({
   const [texto, setTexto] = useState("");
   const [pendientes, setPendientes] = useState<Pendiente[]>([]);
   const [subiendo, setSubiendo] = useState(0);
-  // THE FORM IS A STEP OF THIS PAGE (CLAUDE.md, «VOLVER REGRESA A DONDE SE ENTRÓ»): the phone's
-  // back steps back one step (review → Pago → Precio → Producto → chat; an open photo closes to
-  // Producto, D84) and the first step to the chat, and once a sale is saved the
-  // form's entries leave the history, so back never reopens it («Un registro terminado NUNCA se
-  // reabre con "<"»). The chat is always the first entry, also when the page opens with the form
-  // (the WhatsApp door, D64), so back from that form lands on the chat and not out of the app.
-  const [formulario, setFormulario] = useState<string | null>(null);
   // «chat-foto»: a photo of the chat open whole. Owner's request of 2026-12-28: «la foto en el
-  // chat al seleccionarla debe abrirse completa en la pantalla». It is a step of the page, so the
-  // phone's back closes it and stays in the chat.
-  const [vista, setVista] = useState<"chat" | "chat-foto" | PasoVenta>("chat");
+  // chat al seleccionarla debe abrirse completa en la pantalla». «buscar»: the search of V20. Both
+  // are steps of the page, so the phone's back closes them and stays in the chat.
+  const [vista, setVista] = useState<"chat" | "chat-foto" | "buscar">("chat");
   const [fotoDelChat, setFotoDelChat] = useState<{ fotos: FotoDeVenta[]; i: number } | null>(null);
-  // Back from a form with something typed asks before leaving, like its ×. Owner's decision of
-  // 2026-12-28, «Que pregunte», with the case of a back tapped by mistake in front of the client.
-  // The form answers whether it asked; if it did, the form's entry is put back, so the history
-  // still holds chat → form and «Salir» rewinds it as any close does.
-  const atrasDelFormularioRef = useRef<(() => boolean) | null>(null);
   useStepHistory(vista, (to) => {
-    if (to === "chat" && vista === "producto" && atrasDelFormularioRef.current?.()) {
-      window.history.forward();
-      return;
+    // Leaving the search clears it, so it opens empty next time.
+    if (to !== "buscar") {
+      setQ("");
+      setCoincidencias(null);
     }
     setVista(to);
   });
-  function abrirFormulario(abrir: Abrir) {
-    if (!abrir) return;
-    setFormulario(abrir);
-    // D84: the form opens on its first step, «Producto».
-    setVista("producto");
+  // The card whose «Guardar venta» or «Descartar» is on its way: its buttons turn off at once, so a
+  // second tap sends nothing (V4). The server refuses a second save anyway (migration 309).
+  const [enCurso, setEnCurso] = useState<string | null>(null);
+
+  // V20, the search.
+  const [q, setQ] = useState("");
+  const [coincidencias, setCoincidencias] = useState<Coincidencia[] | null>(null);
+  const [actual, setActual] = useState(0);
+  const [buscando, setBuscando] = useState(false);
+  useEffect(() => {
+    if (vista !== "buscar") return;
+    const texto = q.trim();
+    if (texto.length < 2) return;
+    // One read per pause in the typing, not per letter.
+    const t = setTimeout(async () => {
+      setBuscando(true);
+      const r = await buscarEnElChat(texto);
+      setBuscando(false);
+      if (!r.ok) {
+        // A failed search is not «nothing found»: no count and no «No hay nada con…».
+        setCoincidencias(null);
+        toast.error(r.error);
+        return;
+      }
+      const orden = [...r.coincidencias].sort((a, b) => a.at.localeCompare(b.at));
+      setCoincidencias(orden);
+      // The newest first, as the chat is read from the bottom.
+      setActual(Math.max(0, orden.length - 1));
+    }, 300);
+    return () => clearTimeout(t);
+  }, [q, vista]);
+  // A query under two letters searches nothing, whatever the last answer was.
+  const hallados = vista === "buscar" && q.trim().length >= 2 ? coincidencias : null;
+  const idActual = hallados?.length ? hallados[actual]?.id : null;
+  useEffect(() => {
+    if (!idActual) return;
+    document.querySelector(`[data-turno="${idActual}"]`)?.scrollIntoView({ block: "center" });
+  }, [idActual]);
+
+  // V8: «Registrar» asks for the sale, here and from WhatsApp's «Registrar venta» with nothing
+  // said yet. A bubble of this screen, not a turn: it costs no question of the day.
+  function pedirLaVenta() {
+    setTurnos((t) => [
+      ...t,
+      { id: `local-${crypto.randomUUID()}`, at: new Date().toISOString(), role: "assistant", source: "app", body: CUENTAME, photos: null, draftId: null, link: null, choices: null, venta: null },
+    ]);
+    campoRef.current?.focus();
   }
   useEffect(() => {
     if (!abrirAlEntrar) return;
-    // A tick later, so the chat's own history entry is written first (`useStepHistory`).
-    // The `?venta=` that opened it leaves the address first: kept, a reload or a return to this
-    // entry after the sale was registered opened the form again («Un registro terminado NUNCA se
-    // reabre con "<"», measured 2026-12-28). The entry's state is passed along, marks included.
-    const t = setTimeout(() => {
-      const url = new URL(window.location.href);
-      url.searchParams.delete("venta");
-      window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
-      abrirFormulario(abrirAlEntrar);
-    }, 0);
-    return () => clearTimeout(t);
+    // The `?venta=` that opened the chat leaves the address first, so a reload never repeats it
+    // («Un registro terminado NUNCA se reabre con "<"»). The entry's state is passed along.
+    const url = new URL(window.location.href);
+    url.searchParams.delete("venta");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    if (abrirAlEntrar === "nueva") {
+      // A tick later, so the chat's own history entry is written first (`useStepHistory`).
+      const t = setTimeout(pedirLaVenta, 0);
+      return () => clearTimeout(t);
+    }
+    startEnvio(async () => {
+      const r = await abrirVentaDeWhatsApp(abrirAlEntrar);
+      if (r.ok && r.turnos.length) recibirTurnos(r.turnos, r.fotos);
+      else if (!r.ok) toast.error(r.error);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [enviando, startEnvio] = useTransition();
+  const campoRef = useRef<HTMLTextAreaElement>(null);
   const isMobile = useIsMobile();
-  const keyboardOpen = useKeyboardOpen();
   const galeriaRef = useRef<HTMLInputElement>(null);
   const camaraRef = useRef<HTMLInputElement>(null);
   const finRef = useRef<HTMLDivElement>(null);
-  const campoRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (!escribirAlEntrar || abrirAlEntrar) return;
     // The cursor goes in the field. Android raises the keyboard with it; iOS Safari only raises it
@@ -138,7 +251,9 @@ export function AsistenteChat({
 
   // The newest turn in view, on arrival and after every answer.
   useLayoutEffect(() => {
+    if (vista === "buscar") return;
     finRef.current?.scrollIntoView({ block: "end" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [turnos.length, enviando]);
 
   async function subir(list: FileList | null) {
@@ -178,16 +293,60 @@ export function AsistenteChat({
     URL.revokeObjectURL(p.preview);
   }
 
+  /** New turns in; a new open card turns every earlier open one grey (V2). */
+  function recibirTurnos(nuevos: Turno[], fotos: Record<string, string>, quitar?: string) {
+    setUrls((u) => ({ ...u, ...fotos }));
+    const hayTarjeta = nuevos.some((n) => n.tarjeta?.estado === "abierta");
+    setTurnos((t) => [
+      ...t
+        .filter((x) => x.id !== quitar)
+        .map((x) => (hayTarjeta && x.tarjeta?.estado === "abierta" ? { ...x, tarjeta: { estado: "anterior" as const } } : x)),
+      ...nuevos,
+    ]);
+  }
+
   function recibir(r: ResultadoAsistente, optimista: string) {
     if (!r.ok) {
       setTurnos((t) => t.filter((x) => x.id !== optimista));
       toast.error(r.error);
       return false;
     }
-    setUrls((u) => ({ ...u, ...r.fotos }));
-    setTurnos((t) => [...t.filter((x) => x.id !== optimista), ...r.turnos]);
-    if (r.abrir) abrirFormulario(r.abrir);
+    recibirTurnos(r.turnos, r.fotos, optimista);
     return true;
+  }
+
+  function cambiarTarjeta(draftId: string, vista: VistaTarjeta) {
+    setTurnos((t) => t.map((x) => (x.draftId === draftId && x.link === "registrar" ? { ...x, tarjeta: vista } : x)));
+  }
+
+  // «Guardar venta» (V4) and «Descartar» (V1).
+  function guardar(draftId: string) {
+    if (enCurso) return;
+    setEnCurso(draftId);
+    startEnvio(async () => {
+      const r = await guardarVentaDelChat(draftId);
+      setEnCurso(null);
+      if (!r.ok) {
+        toast.error(r.error);
+        return;
+      }
+      cambiarTarjeta(draftId, { estado: "guardada", hora: horaDelNegocio(new Date(), country) });
+      recibirTurnos(r.turnos, {});
+    });
+  }
+  function descartar(draftId: string) {
+    if (enCurso) return;
+    setEnCurso(draftId);
+    startEnvio(async () => {
+      const r = await descartarVentaDelChat(draftId);
+      setEnCurso(null);
+      if (!r.ok) {
+        toast.error(r.error);
+        return;
+      }
+      cambiarTarjeta(draftId, { estado: "descartada" });
+      recibirTurnos(r.turnos, {});
+    });
   }
 
   // `pregunta`: one of the welcome's questions, sent as if typed, without touching what is in the field.
@@ -240,39 +399,128 @@ export function AsistenteChat({
     });
   }
 
-  const lista = marcas(turnos, country);
+  // While searching, the matches of other days join the conversation under their date (V20).
+  const mostrados =
+    hallados?.length
+      ? [
+          ...turnos,
+          ...hallados
+            .filter((c) => !turnos.some((t) => t.id === c.id))
+            .map((c): Turno => ({ id: c.id, at: c.at, role: c.role, source: "app", body: c.body, photos: null, draftId: null, link: null, choices: null, venta: null })),
+        ].sort((a, b) => a.at.localeCompare(b.at))
+      : turnos;
+  const lista = marcas(mostrados, country);
+  const qVisible = hallados?.length ? q : "";
   const puedeEnviar = !enviando && subiendo === 0 && (texto.trim().length > 0 || pendientes.some((p) => p.path));
 
   return (
     <div className="-mx-4 -mt-4 flex min-h-[100dvh] flex-col md:-mb-4">
-      {/* B1 «cabecera»: #272727, 16 all round, 4 between rows. */}
-      <header className="flex flex-col gap-1 bg-brand-primary p-4 md:px-8">
-        <Link
-          href={back.href}
-          aria-label={back.label}
-          className="-m-2 w-fit rounded-md p-2 text-[#f5f5f5] outline-none focus-visible:ring-2 focus-visible:ring-white/40"
-        >
-          <ArrowLeft className="size-6" aria-hidden="true" />
-        </Link>
-        <div className="md:mx-auto md:w-full md:max-w-[560px]">
-          <h1 className="text-2xl font-medium text-[#f5f5f5]">Asistente</h1>
-          <p className="text-sm text-[#9a9a9a]">Pregúntame por tus ventas y registra las de hoy.</p>
-        </div>
-      </header>
+      {/* V1 «cabecera · fija al bajar»: #272727, 16 all round, 4 between rows, pinned while the
+          chat scrolls (D87). V20 swaps it for the search bar, pinned too. */}
+      {vista === "buscar" ? (
+        <header className="sticky top-0 z-20 flex items-center gap-3 bg-brand-primary px-4 py-3 md:px-8">
+          <button
+            type="button"
+            onClick={() => window.history.back()}
+            aria-label="Cerrar la búsqueda"
+            className="-m-2 rounded-md p-2 text-[#f5f5f5] outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+          >
+            <ArrowLeft className="size-6" aria-hidden="true" />
+          </button>
+          <div className="flex h-[37px] min-w-0 flex-1 items-center gap-1.5 rounded-lg bg-white px-2.5">
+            <input
+              autoFocus
+              value={q}
+              onChange={(e) => setQ(e.target.value.slice(0, 60))}
+              placeholder="Buscar en el chat"
+              aria-label="Buscar en el chat"
+              // 16px on a phone: Safari zooms into any smaller field it focuses.
+              className="min-w-0 flex-1 bg-transparent text-base text-[#272727] outline-none placeholder:text-[#737373] md:text-sm"
+            />
+            {q ? (
+              <button type="button" aria-label="Borrar la búsqueda" onClick={() => setQ("")} className="text-[#737373]">
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+          <span className="shrink-0 text-[13px] text-[#d4d4d4]" aria-live="polite">
+            {buscando ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : hallados?.length ? `${actual + 1} de ${hallados.length}` : null}
+          </span>
+          <button
+            type="button"
+            aria-label="Coincidencia anterior"
+            disabled={!hallados?.length || actual === 0}
+            onClick={() => setActual((i) => Math.max(0, i - 1))}
+            className="text-[#f5f5f5] disabled:opacity-40"
+          >
+            <ChevronUp className="size-5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="Coincidencia siguiente"
+            disabled={!hallados?.length || actual >= hallados.length - 1}
+            onClick={() => setActual((i) => Math.min((hallados?.length ?? 1) - 1, i + 1))}
+            className="text-[#f5f5f5] disabled:opacity-40"
+          >
+            <ChevronDown className="size-5" aria-hidden="true" />
+          </button>
+        </header>
+      ) : (
+        <header className="sticky top-0 z-20 flex flex-col gap-1 bg-brand-primary p-4 md:px-8">
+          <div className="flex items-center justify-between">
+            <Link
+              href={back.href}
+              aria-label={back.label}
+              className="-m-2 w-fit rounded-md p-2 text-[#f5f5f5] outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+            >
+              <ArrowLeft className="size-6" aria-hidden="true" />
+            </Link>
+            <button
+              type="button"
+              onClick={() => setVista("buscar")}
+              aria-label="Buscar en el chat"
+              className="flex size-8 items-center justify-center rounded-md text-white outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+            >
+              <Search className="size-6" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="md:mx-auto md:w-full md:max-w-[560px]">
+            <div className="flex items-center gap-3">
+              <h1 className="text-2xl font-medium text-[#f5f5f5]">Asistente</h1>
+              {/* V8 «botón · Registrar»: white, 8 radius, 6/14, 14 semibold. */}
+              <button
+                type="button"
+                onClick={pedirLaVenta}
+                className="rounded-lg bg-white px-3.5 py-1.5 text-sm font-semibold text-[#272727]"
+              >
+                Registrar
+              </button>
+            </div>
+            <p className="text-sm text-[#9a9a9a]">Pregúntame por tus ventas y registra las de hoy.</p>
+          </div>
+        </header>
+      )}
 
       {/* B1 «conversación»: 16 all round, 12 between turns; W-B1 centres it at 560. */}
       <div className="flex flex-1 flex-col gap-3 p-4 md:mx-auto md:w-full md:max-w-[560px]">
-        {turnos.length === 0 && !enviando ? (
+        {hallados && hallados.length === 0 && !buscando ? (
+          <p className="text-center text-sm text-[#737373]">No hay nada con «{q.trim()}» en los últimos 30 días.</p>
+        ) : null}
+        {mostrados.length === 0 && !enviando ? (
           <Bienvenida onPreguntar={(q) => enviar(q)} desactivado={enviando} />
         ) : null}
-        {turnos.map((t, i) => (
-          <div key={t.id} className="flex flex-col gap-3">
+        {mostrados.map((t, i) => (
+          <div key={t.id} data-turno={t.id} className="flex flex-col gap-3">
             {lista[i] ? <p className="text-center text-xs text-[#737373]">{lista[i]}</p> : null}
             <Burbuja
               turno={t}
               urls={urls}
+              q={qVisible}
+              actual={t.id === idActual}
               onElegir={elegir}
-              onRegistrar={(d) => abrirFormulario(d ?? "nueva")}
+              onGuardar={guardar}
+              onDescartar={descartar}
+              ocupada={enCurso === t.draftId}
               onVerFoto={(i) => {
                 if (!t.photos?.length) return;
                 setFotoDelChat({ fotos: t.photos, i });
@@ -297,20 +545,6 @@ export function AsistenteChat({
       {/* B1 «pie»: white, a top line, 8/16/16/16, 8 between. Sticky so it stays under the thumb. */}
       <div className="sticky bottom-0 border-t border-[#e5e5e5] bg-white px-4 pt-2 pb-4">
         <div className="flex flex-col gap-2 md:mx-auto md:max-w-[560px]">
-          {/* Hidden too while photos wait in the field (owner's request of 2026-12-28: «Al adjuntar
-              una o más fotos en el chat el botón outlined "Registrar venta" no debería verse»).
-              Those photos ARE a sale: «Enviar» reads them and opens the form filled in (D64, D70),
-              and this button would open an empty one beside them. */}
-          {keyboardOpen || pendientes.length > 0 ? null : (
-            <button
-              type="button"
-              onClick={() => abrirFormulario("nueva")}
-              className="flex h-9 items-center justify-center gap-2 rounded-full border border-[#272727] bg-white px-3.5 text-sm font-medium text-[#272727]"
-            >
-              <Plus className="size-4" aria-hidden="true" />
-              Registrar venta
-            </button>
-          )}
           {/* `2831:23313` «Frame 427319520»: the box and the send circle, 8 apart. */}
           <div className="flex items-center gap-2">
             {/* «campo»: 8 radius, a #e5e5e5 line, 6/6/6/12, 8 between, 80 high. */}
@@ -399,22 +633,6 @@ export function AsistenteChat({
         <FotoCompleta fotos={fotoDelChat.fotos} urls={urls} inicial={fotoDelChat.i} pagoLeido={null} onCerrar={() => setVista("chat")} />
       ) : null}
 
-      {formulario && vista !== "chat" && vista !== "chat-foto" ? (
-        <VentaDelAsistente
-          key={formulario}
-          ownerId={ownerId}
-          abrir={formulario}
-          paso={vista as PasoVenta}
-          onPaso={setVista}
-          atrasRef={atrasDelFormularioRef}
-          onCerrar={() => setVista("chat")}
-          onRegistrada={(nuevos) => {
-            setTurnos((t) => [...t, ...nuevos]);
-            setVista("chat");
-            setFormulario(null);
-          }}
-        />
-      ) : null}
     </div>
   );
 }
@@ -422,25 +640,52 @@ export function AsistenteChat({
 function Burbuja({
   turno,
   urls,
+  q,
+  actual,
   onElegir,
-  onRegistrar,
+  onGuardar,
+  onDescartar,
+  ocupada,
   onVerFoto,
   desactivado,
 }: {
   turno: Turno;
   urls: Record<string, string>;
+  q: string;
+  actual: boolean;
   onElegir: (o: Opcion) => void;
-  onRegistrar: (draftId: string | null) => void;
+  onGuardar: (draftId: string) => void;
+  onDescartar: (draftId: string) => void;
+  ocupada: boolean;
   onVerFoto: (i: number) => void;
   desactivado: boolean;
 }) {
   const delDueno = turno.role === "owner";
+  // V20: the match on display carries the brand's orange border.
+  const marca = actual ? "ring-2 ring-brand" : "";
+  if (turno.link === "registrar" && turno.draftId && turno.tarjeta) {
+    return (
+      <div className={cn("rounded-xl", marca)}>
+        <TarjetaDeVenta
+          turno={turno}
+          vista={turno.tarjeta}
+          q={q}
+          ocupada={ocupada}
+          desactivado={desactivado}
+          onGuardar={() => onGuardar(turno.draftId!)}
+          onDescartar={() => onDescartar(turno.draftId!)}
+          onElegir={onElegir}
+        />
+      </div>
+    );
+  }
   return (
     <div className={cn("flex", delDueno ? "justify-end" : "justify-start")}>
       <div
         className={cn(
           "flex max-w-[280px] flex-col gap-2 rounded-xl px-3 py-2.5 text-sm",
           delDueno ? "bg-[#272727] text-white" : "bg-[#f5f5f5] text-[#272727]",
+          marca,
         )}
       >
         {turno.photos?.length ? (
@@ -458,15 +703,19 @@ function Burbuja({
           </div>
         ) : null}
         {turno.body ? (
-          turno.link === "venta" ? (
-            // B7: «Venta registrada» on its own line, in medium weight.
+          turno.link === "venta" && turno.body.includes("\n") ? (
+            // B7, V4: «Venta guardada.» on its own line, in medium weight.
             <p className="whitespace-pre-line">
-              <span className="font-medium">{turno.body.split("\n")[0]}</span>
+              <span className="font-medium">
+                <Texto texto={turno.body.split("\n")[0]} q={q} />
+              </span>
               {"\n"}
-              {turno.body.split("\n").slice(1).join("\n")}
+              <Texto texto={turno.body.split("\n").slice(1).join("\n")} q={q} />
             </p>
           ) : (
-            <p className="whitespace-pre-line">{turno.body}</p>
+            <p className="whitespace-pre-line">
+              <Texto texto={turno.body} q={q} />
+            </p>
           )
         ) : null}
         {turno.link === "venta" && turno.venta ? (
@@ -486,27 +735,121 @@ function Burbuja({
             {VER_CIERRE}
           </Link>
         ) : null}
-        {turno.link === "registrar" ? (
-          <button type="button" onClick={() => onRegistrar(turno.draftId)} className="w-fit font-medium underline underline-offset-2">
-            Registrar venta
-          </button>
-        ) : null}
-        {turno.choices?.length ? (
-          <div className="flex flex-col gap-2">
-            {turno.choices.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                disabled={desactivado}
-                onClick={() => onElegir(c)}
-                className="rounded-full border border-[#272727] bg-white px-3 py-1.5 text-sm font-medium text-[#272727] disabled:opacity-50"
-              >
-                {c.title}
-              </button>
-            ))}
-          </div>
+        {turno.choices?.length ? <Opciones opciones={turno.choices} onElegir={onElegir} desactivado={desactivado} /> : null}
+      </div>
+    </div>
+  );
+}
+
+function Opciones({ opciones, onElegir, desactivado }: { opciones: Opcion[]; onElegir: (o: Opcion) => void; desactivado: boolean }) {
+  return (
+    <div className="flex flex-col gap-2">
+      {opciones.map((c) => (
+        <button
+          key={c.id}
+          type="button"
+          disabled={desactivado}
+          onClick={() => onElegir(c)}
+          className="rounded-lg border border-[#272727] bg-white px-3 py-1.5 text-sm font-medium text-[#272727] disabled:opacity-50"
+        >
+          {c.title}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Dato({ fila, gris, q }: { fila: FilaDeTarjeta; gris?: boolean; q: string }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="text-xs text-[#737373]">{fila.rotulo}</span>
+      <span className={cn("text-sm font-medium", gris ? "text-[#737373]" : "text-[#272727]")}>
+        <Texto texto={fila.valor} q={q} />
+      </span>
+      {fila.ayuda ? <span className="text-xs text-[#737373]">{fila.ayuda}</span> : null}
+    </div>
+  );
+}
+
+// THE SALE CARD (frames V1 to V4). Open: every row of V1, what is missing, «Guardar venta» and
+// «Descartar». Replaced by a correction: grey, «Versión anterior», one row, no buttons (V2), so the
+// old version cannot be saved. Saved: three rows and «Guardada · 3:42 p. m.», no buttons (V4).
+// NOT IN ANY FRAME: the list of what is missing and the warnings (V1 draws a sale with nothing
+// missing), and the grey «Descartada».
+function TarjetaDeVenta({
+  turno,
+  vista,
+  q,
+  ocupada,
+  desactivado,
+  onGuardar,
+  onDescartar,
+  onElegir,
+}: {
+  turno: Turno;
+  vista: VistaTarjeta;
+  q: string;
+  ocupada: boolean;
+  desactivado: boolean;
+  onGuardar: () => void;
+  onDescartar: () => void;
+  onElegir: (o: Opcion) => void;
+}) {
+  const resumen = filasDelResumen(turno.body);
+  if (vista.estado === "anterior" || vista.estado === "descartada") {
+    const venta = resumen.filter((f) => f.rotulo === "Venta" || f.rotulo === "Pago" || f.rotulo === "Pagos" || f.rotulo === "Fiado a");
+    const valor = venta.map((f) => (f.rotulo === "Fiado a" ? `Fiado a ${f.valor}` : f.valor)).join(" · ");
+    return (
+      <div className="flex flex-col gap-2.5 rounded-xl border border-[#e5e5e5] bg-[#f6f6f6] p-3">
+        <p className="text-base font-semibold text-[#737373]">{vista.estado === "anterior" ? TARJETA_ANTERIOR : TARJETA_DESCARTADA}</p>
+        {valor ? <Dato fila={{ rotulo: "Venta", valor }} gris q={q} /> : null}
+      </div>
+    );
+  }
+  if (vista.estado === "guardada" || !vista.abierta) {
+    const filas = resumen.filter((f) => ["Venta", "Pago", "Pagos", "Fiado a", "Ganancia"].includes(f.rotulo));
+    return (
+      <div className="flex flex-col gap-2.5 rounded-xl border border-[#e5e5e5] bg-white p-3">
+        <p className="text-base font-semibold text-[#272727]">{TARJETA_TITULO}</p>
+        {filas.map((f) => (
+          <Dato key={f.rotulo} fila={f} q={q} />
+        ))}
+        {vista.estado === "guardada" ? (
+          <span className="w-fit rounded-full bg-[#f6f6f6] px-2.5 py-1 text-xs font-medium text-[#272727]">
+            Guardada{vista.hora ? ` · ${vista.hora}` : ""}
+          </span>
         ) : null}
       </div>
+    );
+  }
+  const a = vista.abierta;
+  return (
+    <div className="flex flex-col gap-2.5 rounded-xl border border-[#e5e5e5] bg-white p-3">
+      <p className="text-base font-semibold text-[#272727]">{TARJETA_TITULO}</p>
+      {a.filas.map((f) => (
+        <Dato key={f.rotulo} fila={f} q={q} />
+      ))}
+      {[...a.faltan, ...a.avisos].length ? (
+        <ul className="flex flex-col gap-1 rounded-lg bg-[#f6f6f6] px-2.5 py-2 text-[13px] text-[#272727]">
+          {[...a.faltan, ...a.avisos].map((x) => (
+            <li key={x}>{x}</li>
+          ))}
+        </ul>
+      ) : null}
+      {turno.choices?.length ? <Opciones opciones={turno.choices} onElegir={onElegir} desactivado={desactivado} /> : null}
+      <p className="text-xs text-[#737373]">{TARJETA_CORREGIR}</p>
+      <button
+        type="button"
+        onClick={onGuardar}
+        disabled={!a.listo || ocupada || desactivado}
+        className="flex h-[41px] items-center justify-center gap-2 rounded-lg bg-[#272727] px-4 text-base font-semibold text-white disabled:opacity-50"
+      >
+        {ocupada ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+        {GUARDAR_VENTA}
+      </button>
+      <button type="button" onClick={onDescartar} disabled={ocupada || desactivado} className="px-4 py-1.5 text-sm font-medium text-[#272727] disabled:opacity-50">
+        {DESCARTAR}
+      </button>
     </div>
   );
 }

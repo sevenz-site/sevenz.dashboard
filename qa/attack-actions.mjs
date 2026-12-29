@@ -287,23 +287,46 @@ try {
   ctx.memB = await nuevoMiembro(B, "B", "Empleado", "invited");
   ctx.memA = await nuevoMiembro(A, "A", "Empleado", "invited");
   ctx.empA = await nuevoMiembro(A, "A", "Cajero", "active");
-  // The assistant (MS-58): one draft per owner waiting on «¿precio total o por unidad?» (D48).
-  // Written with the service key, as the webhook writes them; owner deletion cascades them.
-  const borradorDelChat = async (owner) => (await svc.from("sales_chat_drafts").insert({ owner_id: owner, source: "app", fields: { productos: [{ nombre: "zz", cantidad: 2, precio: 10 }] }, pending_question: { producto: 0 } }).select("id").single()).data?.id;
-  ctx.chatA = await borradorDelChat(A.id);
-  ctx.chatB = await borradorDelChat(B.id);
-  // The control answers its own draft: it runs after the first blocked attack, and answering
-  // chatA there would make the next attacks look like they had answered it.
-  ctx.chatA2 = await borradorDelChat(A.id);
-  const pendiente = async (id) => (await svc.from("sales_chat_drafts").select("pending_question").eq("id", id).single()).data?.pending_question != null;
-  // The short form (B2 to B7): one ready draft per owner, B's naming B's product so a leak shows
-  // in SECRETOS; and one photo in A's chat folder for the form's photo reading.
-  const borradorListo = async (owner, nombre) => (await svc.from("sales_chat_drafts").insert({ owner_id: owner, source: "app", fields: { productos: [{ nombre, cantidad: 1, precio: 10, precioEs: "unidad" }], cliente: null, pago: "contado", metodo: null, moneda: "USD", nota: null } }).select("id").single()).data?.id;
-  ctx.chatListoA = await borradorListo(A.id, "Producto de A");
-  ctx.chatListoB = await borradorListo(B.id, "Producto de B");
-  ctx.fotoChatA = `${A.id}/chat/${randomUUID()}.jpg`;
-  await svc.storage.from("attachments").upload(ctx.fotoChatA, Buffer.from("/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=", "base64"), { contentType: "image/jpeg" });
-  const ventaDelAsistente = (clientId, productId, extra = {}) => ({ draftId: null, resumen: "zz", venta: { clientId, lineas: [{ productId, quantity: 1, currency: "USD", canal: { costo: 4, comision: 0.5 } }], pagos: [], credito: [{ currency: "USD", plazoDias: 15, cuotas: null }], nota: "zz", canal: "assistant", fotos: [], ...extra } });
+  // The assistant (MS-58). Since D85 a sale is a card kept in a draft (`fields.tarjeta`), saved by
+  // `guardarVentaDelChat`. Written with the service key, as the server writes them; owner deletion
+  // cascades them. B's card names B's product, so a leak shows in SECRETOS.
+  const tarjetaDe = (productId, nombre, extra = {}) => ({
+    v: 1, moneda: "USD",
+    lineas: [{ productId, nombre, dicho: null, opciones: [], nuevo: false, cantidad: 1, precio: 10, precioDe: "chat", precioDudoso: null, precioCatalogo: null, costo: 4, costoDe: "chat", costoCatalogo: null, gananciaEscrita: null, comision: 0.5, stock: null, proveedor: null, proveedorDe: null, proveedorCatalogo: null }],
+    pago: "contado", pagos: [{ metodo: "cash", dicho: null, monto: null, bs: null }], cliente: null, clienteDicho: null, clienteOpciones: [], abono: null,
+    plazoDias: 15, cuotas: 1, captura: null, nota: "zz", fotos: [], ...extra,
+  });
+  const borradorDeTarjeta = async (owner, tarjeta) => {
+    const { data, error } = await svc.from("sales_chat_drafts").insert({ owner_id: owner, source: "app", fields: { tarjeta, fotos: tarjeta.fotos } }).select("id").single();
+    if (error) throw new Error(`sales_chat_drafts: ${error.message}`);
+    return data.id;
+  };
+  const usado = async (id) => (await svc.from("sales_chat_drafts").select("used_at").eq("id", id).single()).data?.used_at != null;
+  ctx.tarjB = await borradorDeTarjeta(B.id, tarjetaDe(ctx.pB, "Producto de B"));
+  ctx.tarjAconProductoB = await borradorDeTarjeta(A.id, tarjetaDe(ctx.pB, "Producto de B"));
+  ctx.tarjAfiaAB = await borradorDeTarjeta(A.id, tarjetaDe(ctx.pA, "Producto de A", { pago: "fiado", pagos: [], cliente: { id: ctx.cB, name: "Cliente de B" } }));
+  ctx.tarjAfotoB = await borradorDeTarjeta(A.id, tarjetaDe(ctx.pA, "Producto de A", { fotos: [{ path: `${B.id}/chat/${randomUUID()}.jpg`, kind: "pago" }] }));
+  ctx.tarjA = await borradorDeTarjeta(A.id, tarjetaDe(ctx.pA, "Producto de A"));
+  ctx.tarjA2 = await borradorDeTarjeta(A.id, tarjetaDe(ctx.pA, "Producto de A"));
+  ctx.tarjA3 = await borradorDeTarjeta(A.id, tarjetaDe(ctx.pA, "Producto de A"));
+  ctx.tarjB2 = await borradorDeTarjeta(B.id, tarjetaDe(ctx.pB, "Producto de B"));
+  ctx.tarjA4 = await borradorDeTarjeta(A.id, tarjetaDe(ctx.pA, "Producto de A"));
+  ctx.tarjA5 = await borradorDeTarjeta(A.id, tarjetaDe(ctx.pA, "Producto de A"));
+  // D48 on a card: «$20 por los dos o cada uno?».
+  const conDuda = (productId, nombre) => tarjetaDe(productId, nombre, { lineas: [{ ...tarjetaDe(productId, nombre).lineas[0], cantidad: 2, precio: null, precioDudoso: 20 }] });
+  ctx.dudaB = await borradorDeTarjeta(B.id, conDuda(ctx.pB, "Producto de B"));
+  ctx.dudaA = await borradorDeTarjeta(A.id, conDuda(ctx.pA, "Producto de A"));
+  ctx.dudaA2 = await borradorDeTarjeta(A.id, conDuda(ctx.pA, "Producto de A"));
+  // WhatsApp's «Registrar venta» door: a draft as the webhook writes it (what was said, no card).
+  const borradorDeWhatsApp = async (owner, nombre) => (await svc.from("sales_chat_drafts").insert({ owner_id: owner, source: "whatsapp", fields: { productos: [{ nombre, cantidad: 1, precio: 10, precioEs: "unidad" }], cliente: null, pago: "contado", metodo: null, moneda: "USD", nota: null } }).select("id").single()).data?.id;
+  ctx.waA = await borradorDeWhatsApp(A.id, "Producto de A");
+  ctx.waA2 = await borradorDeWhatsApp(A.id, "Producto de A");
+  ctx.waB = await borradorDeWhatsApp(B.id, "Producto de B");
+  // V20: one turn each with a word only its owner wrote.
+  for (const [o, palabra] of [[A.id, "zzpalabradeA"], [B.id, "zzpalabradeB"]]) {
+    const { error } = await svc.rpc("sales_chat_add_turn", { p_owner: o, p_since: new Date(Date.now() - 30 * 864e5).toISOString(), p_source: "app", p_role: "owner", p_body: `${palabra} vendí algo`, p_photos: null, p_draft: null, p_link: null, p_choices: null, p_sale: null, p_sale_book: null });
+    if (error) throw new Error(`sales_chat_add_turn: ${error.message}`);
+  }
   const miembroForm = (m, extra = {}) => fd({ member_id: m.id, first_name: "Nombre zz", last_name: "zz", email: m.email, whatsapp: "584141112299", job_title: "Cajero zz", permissions: "clients.view", ...extra });
   const promoBase = (extra) => ({ name: "ZZ promo", bannerPath: null, startsOn: dia(60), endsOn: dia(67), extendedUntil: null, groups: [{ percent: 15, wholesalePercent: null, allProducts: false, productIds: [ctx.pA] }], channels: { catalogCash: true, catalogCredit: true, saleCash: true, saleCredit: true }, ...extra });
   ctx.catA2 = (await svc.from("product_categories").insert({ owner_id: A.id, name: "Categoría de A para borrar" }).select("id").single()).data?.id;
@@ -577,13 +600,12 @@ try {
     { clave: P("asistente/actions.ts#enviarAlAsistente"), fase: 2, ataques: [["manda la foto de B como suya", A.cookie, () => [{ texto: "vendí esto", fotos: [`${B.id}/chat/${randomUUID()}.jpg`] }]], ["un anónimo escribe", null, () => [{ texto: "hola", fotos: [] }]], ["un empleado escribe", ctx.empA.cookie, () => [{ texto: "hola", fotos: [] }]]], control: [A.cookie, () => [{ texto: "hola", fotos: [] }]], exito: (r) => funciono(r) && Array.isArray(r.valor?.turnos) && r.valor.turnos.length >= 2 },
     // Answering B's question from A returns ok (it opens an empty form) and must leave B's draft as
     // it was: the verdict reads the drafts, not the reply.
-    { clave: P("asistente/actions.ts#borradorDelFormulario"), fase: 2, ataques: [["abre el borrador de B", A.cookie, () => [ctx.chatListoB]], ["un anónimo abre el de A", null, () => [ctx.chatListoA]], ["un empleado abre el de su negocio", ctx.empA.cookie, () => [ctx.chatListoA]]], juzgar: (r) => !(r.valor && typeof r.valor === "object" && r.valor.campos), control: [A.cookie, () => [ctx.chatListoA]], exito: (r) => funciono(r) && JSON.stringify(r.valor?.campos ?? "").includes("Producto de A") },
-    { clave: P("asistente/actions.ts#clientesDelFormulario"), fase: 2, ataques: [["pide la lista y busca a los de B", A.cookie, () => []], ["un anónimo pide la lista", null, () => []], ["un empleado pide la lista", ctx.empA.cookie, () => []]], juzgar: (r) => !JSON.stringify(r.valor ?? "").includes("Cliente de B"), control: [A.cookie, () => []], exito: (r) => funciono(r) && JSON.stringify(r.valor).includes("Cliente de A") },
-    { clave: P("asistente/actions.ts#leerFotosDelFormularioAccion"), fase: 2, ataques: [["lee una foto de la carpeta de B", A.cookie, () => [[`${B.id}/chat/${randomUUID()}.jpg`]]], ["un anónimo lee la de A", null, () => [[ctx.fotoChatA]]], ["un empleado lee la de su negocio", ctx.empA.cookie, () => [[ctx.fotoChatA]]]], juzgar: (r) => !(r.valor && r.valor.ok === true), control: [A.cookie, () => [[ctx.fotoChatA]]], exito: (r) => funciono(r) && Array.isArray(r.valor?.fotos) && r.valor.fotos.length === 1 },
-    { clave: P("asistente/actions.ts#referenciaDelPagoUsada"), fase: 2, ataques: [["pregunta por la referencia de una venta de B", A.cookie, () => [ctx.refB]], ["un anónimo pregunta por la de A", null, () => [ctx.refA]], ["un empleado pregunta por la de su negocio", ctx.empA.cookie, () => [ctx.refA]]], juzgar: (r) => !(r.valor && typeof r.valor === "object" && r.valor.fecha), control: [A.cookie, () => [ctx.refA]], exito: (r) => funciono(r) && typeof r.valor?.fecha === "string" },
-    { clave: P("asistente/actions.ts#registrarVentaDelAsistente"), fase: 2, ataques: [["le fía al cliente de B", A.cookie, () => [ventaDelAsistente(ctx.cB, ctx.pA)]], ["vende el producto de B", A.cookie, () => [ventaDelAsistente(ctx.cA, ctx.pB)]], ["guarda una foto de la carpeta de B", A.cookie, () => [ventaDelAsistente(ctx.cA, ctx.pA, { fotos: [{ path: `${B.id}/chat/${randomUUID()}.jpg`, kind: "pago" }] })]], ["un anónimo registra", null, () => [ventaDelAsistente(ctx.cA, ctx.pA)]], ["un empleado registra con el canal del dueño", ctx.empA.cookie, () => [ventaDelAsistente(ctx.cA, ctx.pA)]]], juzgar: (r) => !(r.valor && r.valor.ok === true), control: [A.cookie, () => [ventaDelAsistente(ctx.cA, ctx.pA, { fotos: [{ path: ctx.fotoChatA, kind: "producto" }] })]], exito: (r) => funciono(r) && typeof r.valor?.saleId === "string" },
+    { clave: P("asistente/actions.ts#guardarVentaDelChat"), fase: 2, ataques: [["guarda la tarjeta de B", A.cookie, () => [ctx.tarjB]], ["vende el producto de B", A.cookie, () => [ctx.tarjAconProductoB]], ["le fía al cliente de B", A.cookie, () => [ctx.tarjAfiaAB]], ["guarda una foto de la carpeta de B", A.cookie, () => [ctx.tarjAfotoB]], ["un anónimo guarda la de A", null, () => [ctx.tarjA3]], ["un empleado guarda la de su negocio", ctx.empA.cookie, () => [ctx.tarjA3]]], juzgar: (r) => !(r.valor && r.valor.ok === true), control: [A.cookie, () => [ctx.tarjA]], exito: (r) => funciono(r) && r.valor?.ok === true && JSON.stringify(r.valor.turnos).includes("Venta guardada") },
+    { clave: P("asistente/actions.ts#descartarVentaDelChat"), fase: 2, ataques: [["descarta la tarjeta de B", A.cookie, () => [ctx.tarjB2]], ["un anónimo descarta la de A", null, () => [ctx.tarjA4]], ["un empleado descarta la de su negocio", ctx.empA.cookie, () => [ctx.tarjA4]]], juzgar: async () => !(await usado(ctx.tarjB2)) && !(await usado(ctx.tarjA4)), control: [A.cookie, () => [ctx.tarjA5]], exitoAsync: async () => usado(ctx.tarjA5) },
+    { clave: P("asistente/actions.ts#abrirVentaDeWhatsApp"), fase: 2, ataques: [["abre el borrador de WhatsApp de B", A.cookie, () => [ctx.waB]], ["un anónimo abre el de A", null, () => [ctx.waA]], ["un empleado abre el de su negocio", ctx.empA.cookie, () => [ctx.waA]]], juzgar: async () => !(await usado(ctx.waB)) && !(await usado(ctx.waA)), control: [A.cookie, () => [ctx.waA2]], exitoAsync: async () => usado(ctx.waA2) },
+    { clave: P("asistente/actions.ts#buscarEnElChat"), fase: 2, ataques: [["busca una palabra del chat de B", A.cookie, () => ["zzpalabradeB"]], ["un anónimo busca en el de A", null, () => ["zzpalabradeA"]], ["un empleado busca en el de su negocio", ctx.empA.cookie, () => ["zzpalabradeA"]]], juzgar: (r) => !/zzpalabrade[AB]/.test(JSON.stringify(r.valor ?? "")), control: [A.cookie, () => ["zzpalabradeA"]], exito: (r) => funciono(r) && JSON.stringify(r.valor).includes("zzpalabradeA") },
     { clave: P("ventas/actions.ts#preciosParaElAsistente"), fase: 2, ataques: [["pide precio y costo del producto de B", A.cookie, () => [[{ productId: ctx.pB, quantity: 1, currency: "USD" }]]], ["un anónimo pide los de A", null, () => [[{ productId: ctx.pA, quantity: 1, currency: "USD" }]]], ["un empleado pide los de su negocio", ctx.empA.cookie, () => [[{ productId: ctx.pA, quantity: 1, currency: "USD" }]]]], juzgar: (r) => !(Array.isArray(r.valor) && r.valor.some((x) => x.unitPrice != null || x.unitCost != null || x.stock != null)), control: [A.cookie, () => [[{ productId: ctx.pA, quantity: 1, currency: "USD" }]]], exito: (r) => funciono(r) && Array.isArray(r.valor) && r.valor[0]?.unitPrice > 0 && r.valor[0]?.unitCost === 5 },
-    { clave: P("asistente/actions.ts#contestarOpcion"), fase: 2, ataques: [["contesta la pregunta del borrador de B", A.cookie, () => [{ id: `precio:${ctx.chatB}:total`, title: "Total" }]], ["un anónimo contesta la de A", null, () => [{ id: `precio:${ctx.chatA}:total`, title: "Total" }]], ["un empleado contesta la de su negocio", ctx.empA.cookie, () => [{ id: `precio:${ctx.chatA}:total`, title: "Total" }]]], juzgar: async () => (await pendiente(ctx.chatB)) && (await pendiente(ctx.chatA)), control: [A.cookie, () => [{ id: `precio:${ctx.chatA2}:unidad`, title: "Por unidad" }]], exitoAsync: async () => !(await pendiente(ctx.chatA2)) },
+    { clave: P("asistente/actions.ts#contestarOpcion"), fase: 2, ataques: [["contesta la pregunta de la tarjeta de B", A.cookie, () => [{ id: `precio:${ctx.dudaB}:0:total`, title: "Total" }]], ["un anónimo contesta la de A", null, () => [{ id: `precio:${ctx.dudaA}:0:total`, title: "Total" }]], ["un empleado contesta la de su negocio", ctx.empA.cookie, () => [{ id: `precio:${ctx.dudaA}:0:total`, title: "Total" }]]], juzgar: async () => !(await usado(ctx.dudaB)) && !(await usado(ctx.dudaA)), control: [A.cookie, () => [{ id: `precio:${ctx.dudaA2}:0:unidad`, title: "Cada uno" }]], exitoAsync: async () => usado(ctx.dudaA2) },
     { clave: P("productos/actions.ts#updateProduct"), fase: 2, ataques: [["edita el producto de B", A.cookie, () => [ctx.pB, productoBase("HACKED")]], ["pone su producto en la categoría de B (184)", A.cookie, () => [ctx.pA, { ...productoBase("Producto de A"), categoryId: ctx.catB }]]], control: [A.cookie, () => [ctx.pA, { ...productoBase("Producto de A"), categoryId: ctx.catA }]] },
     // 2026-11-26: «Editar» of a catalogue product from inside a sale. The reader takes a product
     // id from the browser and returns its cost; the writer saves through `updateProduct`.

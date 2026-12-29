@@ -123,6 +123,7 @@
     "qa:negocio-semanal": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/negocio-semanal.mjs",
     "qa:aviso-resumen": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/aviso-resumen.mjs",
     "qa:chat-ventas": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/chat-ventas.mjs",
+    "qa:chat-tarjeta": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/chat-tarjeta.mjs",
     "qa:saludo-ventas": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/saludo-ventas.mjs",
     "qa:security-alerts": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/security-alerts.mjs",
     "qa:session-device": "node qa/session-device.mjs",

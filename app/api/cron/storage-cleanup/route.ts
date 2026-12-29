@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { runStorageCleanup } from "@/lib/storage-cleanup";
 import { runThumbnailPass, type ThumbnailResult } from "@/lib/product-thumbnails";
+import { runChatCleanup, type ChatCleanupResult } from "@/lib/sales-chat/cleanup";
 
 export const runtime = "nodejs";
 // The thumbnail pass downloads, resizes and uploads photos one by one. It stops itself
@@ -31,6 +32,9 @@ const THUMBNAIL_BUDGET_MS = 40_000;
 // the bucket before new files land in it. THEY FAIL APART: a thumbnail pass that throws
 // is reported under `thumbnails.error` and the cleanup's result still goes out; a cleanup
 // that throws answers 502 as before, and the thumbnails wait for tomorrow.
+//
+// A THIRD SINCE 2026-12-29 (MS-58, D88): the assistant's chat, its turns older than 30 days and
+// the photos nothing points to (`lib/sales-chat/cleanup.ts`). It fails apart too, under `chat`.
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET;
   const auth = request.headers.get("authorization");
@@ -41,6 +45,13 @@ export async function GET(request: Request) {
   const started = Date.now();
   try {
     const result = await runStorageCleanup();
+    let chat: ChatCleanupResult | { error: string };
+    try {
+      chat = await runChatCleanup();
+    } catch (error) {
+      chat = { error: error instanceof Error ? error.message : "Error desconocido." };
+      console.error("[storage-cleanup] chat:", chat.error);
+    }
     let thumbnails: ThumbnailResult | { error: string };
     try {
       thumbnails = await runThumbnailPass(started + THUMBNAIL_BUDGET_MS);
@@ -48,8 +59,8 @@ export async function GET(request: Request) {
       thumbnails = { error: error instanceof Error ? error.message : "Error desconocido." };
       console.error("[storage-cleanup] thumbnails:", thumbnails.error);
     }
-    console.log("[storage-cleanup]", JSON.stringify({ ...result, thumbnails }));
-    return NextResponse.json({ ...result, thumbnails });
+    console.log("[storage-cleanup]", JSON.stringify({ ...result, chat, thumbnails }));
+    return NextResponse.json({ ...result, chat, thumbnails });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Error desconocido.";
     console.error("[storage-cleanup]", message);
