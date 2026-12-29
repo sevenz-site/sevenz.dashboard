@@ -1554,6 +1554,10 @@ primero la caché y luego yendo al servidor para actualizar»*.
    esperando al servidor (negocio, tasa, promoción y todos los clientes): medido en DEV, 1.321 ms
    con esqueleto antes y 107 ms directa después, a 375 px. Se vigila en `qa:catalogo-en-el-telefono`
    (con `--esperar-caducidad` también pasados los 5 minutos que vive la precarga).
+   **La regla sigue; cambia cómo se pide, desde el 2026-12-28 (`v0.23.1`)**: se pide otra vez al
+   salir de la venta y cuando le falta un minuto para caducar, nunca a la vez que otra lectura de
+   pantalla, y si su precarga falla no se repite sola: espera a que el tendero cambie de pantalla o
+   vuelva a la app. Condiciones del dueño ese día, en «LAS PANTALLAS SE GUARDAN TODA LA SESIÓN».
 3. **En la vista del cliente**, el catálogo llega entero con la página (`get_shared_catalog`) y
    `catalog-search-grid.tsx` lo filtra en el navegador. Ya era así; no se cambia.
 4. **Un precio cambiado en otro aparato se actualiza y SE AVISA** (decisión del dueño del
@@ -1588,10 +1592,27 @@ navegador un año (`/_next/static` sale con `immutable`, comprobado ese día en 
 no había nada que hacer ahí. Lo nuevo son tres piezas:
 
 1. **Las pestañas se guardan 30 minutos, y SOLO ellas** (`staleTimes.static` en `next.config.ts`).
-   Inicio, Clientes, Catálogo y Reportes se piden al abrir la app, en ese orden y Reportes la última
-   (`lib/live/tabs.ts`, `components/dashboard/sale-catalog-prefetch.tsx`), y la pestaña que se deja
-   se vuelve a pedir al salir de ella. Medido en DEV ese día a 375 px y 300 ms: de 1,6 a 5,6 s con
-   pantalla de carga antes; de 17 a 71 ms sin ella después. **`staleTimes.dynamic` se queda en 0**:
+   **Desde el 2026-12-28 (`v0.23.1`), al abrir la app solo se carga la venta**; Inicio, Clientes,
+   Catálogo y Reportes se cargan la primera vez que se abren y se guardan desde entonces
+   (`lib/live/tabs.ts`, `components/dashboard/sale-catalog-prefetch.tsx`). Un guardado propio las
+   vacía, y no vuelven solas: la próxima visita las carga. Decisión del dueño ese día, después de que
+   la cartera de «Mj» (277 clientes) saliera en $0,00 en producción: *«el único que carga el flujo
+   completo al abrir el app es el flujo de "Ventas". Vamos con el resto de tus condiciones»*; para
+   Catálogo, *«Same as Clientes»*; y tras una venta, *«Loads when she opens it»*. **Desplaza la
+   regla del 2026-12-27 de arriba** («deben cargarse al abrir el app»), y la tomó sabiéndolo. La
+   razón de la vieja, que queda aquí por si se revierte: medido en DEV ese día a 375 px y 300 ms,
+   cada pestaña tardaba de 1,6 a 5,6 s con pantalla de carga, y guardadas de 17 a 71 ms. Eso es lo
+   que cuesta ahora la PRIMERA visita a cada una. Lo que la tumbó: cada una de esas pantallas lee el
+   saldo de todos los clientes, se pedían casi a la vez al abrir y otra vez tras cada guardado, y la
+   base las cortaba a los 8 s. Lo cuenta `../docs/LIBERACIONES.md`, `v0.23.1`.
+   **Sus tres condiciones**, del mismo día: una pantalla cuya lectura falló **nunca se guarda ni
+   enseña un cero** (sale «No pudimos cargar esta pantalla · Reintentar», `app/(app)/error.tsx`);
+   **un fallo nunca se vuelve a pedir solo en bucle**, tampoco la precarga de la venta; y la lectura
+   de saldos se arregla en la base (migración `304`, ficha `PL-54` para lo que queda).
+   **Y una lectura de fondo nunca va a la vez que otra**: *«Mientras "Ventas" carga, más nada carga
+   en paralelo»*. Todo lo que la app pide sola (la venta, la pestaña que se deja, el refresco de
+   `LiveSync`) espera a que no haya ninguna lectura de pantalla en curso, la de la carga de la página
+   incluida (`lib/live/one-at-a-time.ts`). Lo que el tendero toca no espera. **`staleTimes.dynamic` se queda en 0**:
    es global, y a 1800 guardaba también el enlace del cliente, el catálogo, `/admin` y `/equipo`,
    que no tienen quien los ponga al día. Lo midió Release el 2026-12-27: María volvía de una
    transacción a su saldo y seguía viendo el de antes de su abono.
