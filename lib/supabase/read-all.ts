@@ -96,16 +96,22 @@ export async function readAllPagesWithRetry<T>(
 // (migration 154, `where trashed_at is null and deleted_at is null` over `client_summary_all`,
 // itself one row per `clients` row), under the same `clients` policy, so this count is the same
 // number: 0.14 s. If it fails, the read still ends, one empty page later.
+//
+// `flagged`: only the clients marked «mala paga», for the screen that lists them. The view's
+// `is_flagged` is `clients.is_flagged` as it stands (migration 154), so the filter is the same.
 export async function countSummaryRows(
   supabase: SupabaseClient,
   ownerId: string,
+  opts: { flagged?: boolean } = {},
 ): Promise<number | null> {
-  const { count, error } = await supabase
+  let query = supabase
     .from("clients")
     .select("id", { count: "exact", head: true })
     .eq("owner_id", ownerId)
     .is("trashed_at", null)
     .is("deleted_at", null);
+  if (opts.flagged) query = query.eq("is_flagged", true);
+  const { count, error } = await query;
   if (error) {
     console.error("[client_summary] conteo:", error.message);
     return null;
