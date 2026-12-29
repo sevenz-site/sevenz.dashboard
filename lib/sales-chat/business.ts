@@ -120,40 +120,79 @@ export function clientDebtAnswer(b: BusinessRows, name: string, usdEur: UsdEurDe
   return `Tienes ${found.length} clientes con «${name.trim()}» en el nombre:\n${shown.join("\n")}${more}`;
 }
 
-// ── 3. «¿Quién me debe más?» ─────────────────────────────────────────────────────────────────
+// ── The three lists: «¿Quién me debe más?», «¿Quién tiene el plazo vencido?», «¿Quién lleva más de
+// 30 días sin pagar?» ─────────────────────────────────────────────────────────────────────────
+//
+// ONE DECISION, TWO DRAWINGS (CLAUDE.md, «Un valor visual que sale en más de una pantalla NACE en un
+// componente»): the chat's answer shows the first five and the sheet behind its «Ver lista
+// completa» shows them all, both from the same function here, so they cannot disagree.
+
+export type ClienteDeLista = { clientId: string; nombre: string; debe: string; detalle: string | null };
+export type ListaDelAsistente = { tipo: "debe_mas" } | { tipo: "vencidos" } | { tipo: "sin_pagar"; dias: number };
+
+function diasTexto(n: number): string {
+  return n === 1 ? "1 día sin pagar" : `${n} días sin pagar`;
+}
+
+export function clientesDeLaLista(b: BusinessRows, lista: ListaDelAsistente, usdEur: UsdEurDecimals): ClienteDeLista[] {
+  if (lista.tipo === "debe_mas") {
+    return realClients(b)
+      .filter((r) => !r.is_flagged && judgement(r, b) > 0)
+      .sort((a, c) => judgement(c, b) - judgement(a, b))
+      .map((r) => ({ clientId: r.client_id, nombre: r.name, debe: owedText(r, b, usdEur), detalle: null }));
+  }
+  if (lista.tipo === "vencidos") {
+    return realClients(b)
+      .filter((r) => !r.is_flagged)
+      .map((r) => ({
+        row: r,
+        estado: estadoDeCliente({
+          fila: r,
+          saldos: { cop: balanceIn(r, "COP"), usd: balanceIn(r, "USD"), eur: balanceIn(r, "EUR") },
+          saldoCombinado: judgement(r, b),
+          dosLibros: b.country === "VE",
+        }),
+      }))
+      .filter((x) => x.estado.status === "plazo_vencido" || x.estado.status === "critico")
+      .sort((a, c) => c.row.days_since_payment - a.row.days_since_payment)
+      .map((x) => ({ clientId: x.row.client_id, nombre: x.row.name, debe: owedText(x.row, b, usdEur), detalle: CLIENT_STATUS_LABEL[x.estado.status] }));
+  }
+  // «Sin pagar» is every client who owes in some book, whatever their term or status, malas pagas
+  // included (owner, 2026-12-29: «sin importar el estado/plazo»). The days are Clientes' own
+  // figure, `days_since_payment`: since the last abono, or since the client was added if they never
+  // paid one, the «(45d)» next to each name there. KNOWN EDGE, told to the owner: a client who paid
+  // everything 60 days ago and took a new fiado yesterday counts 60 days.
+  return realClients(b)
+    .filter((r) => owedText(r, b, usdEur) !== "" && r.days_since_payment > lista.dias)
+    .sort((a, c) => c.days_since_payment - a.days_since_payment)
+    .map((r) => ({ clientId: r.client_id, nombre: r.name, debe: owedText(r, b, usdEur), detalle: diasTexto(r.days_since_payment) }));
+}
+
+/** «Y 33 clientes más.», when the list is longer than the answer shows. The sheet has them all. */
+function masDeLaLista(total: number): string {
+  return total > SHOWN ? `\n• Y ${countOf(total - SHOWN, "cliente más", "clientes más")}.` : "";
+}
 
 export function topDebtorsAnswer(b: BusinessRows, usdEur: UsdEurDecimals): string {
-  const owing = realClients(b)
-    .filter((r) => !r.is_flagged && judgement(r, b) > 0)
-    .sort((a, c) => judgement(c, b) - judgement(a, b));
+  const owing = clientesDeLaLista(b, { tipo: "debe_mas" }, usdEur);
   if (!owing.length) return "Hoy nadie te debe nada.";
-  const shown = owing.slice(0, SHOWN).map((r, i) => `${i + 1}. ${r.name}: ${owedText(r, b, usdEur)}.`);
+  const shown = owing.slice(0, SHOWN).map((r, i) => `${i + 1}. ${r.nombre}: ${r.debe}.`);
   const title = owing.length === 1 ? "Solo te debe un cliente:" : `Los que más te deben, de ${owing.length} clientes con deuda:`;
   return `${title}\n${shown.join("\n")}`;
 }
 
-// ── 4. «¿Quién tiene el plazo vencido?» ──────────────────────────────────────────────────────
-
 export function overdueAnswer(b: BusinessRows, usdEur: UsdEurDecimals): string {
-  const judged = realClients(b)
-    .filter((r) => !r.is_flagged)
-    .map((r) => ({
-      row: r,
-      estado: estadoDeCliente({
-        fila: r,
-        saldos: { cop: balanceIn(r, "COP"), usd: balanceIn(r, "USD"), eur: balanceIn(r, "EUR") },
-        saldoCombinado: judgement(r, b),
-        dosLibros: b.country === "VE",
-      }),
-    }))
-    .filter((x) => x.estado.status === "plazo_vencido" || x.estado.status === "critico")
-    .sort((a, c) => c.row.days_since_payment - a.row.days_since_payment);
+  const judged = clientesDeLaLista(b, { tipo: "vencidos" }, usdEur);
   if (!judged.length) return "Ningún cliente tiene el plazo vencido.";
-  const shown = judged
-    .slice(0, SHOWN)
-    .map((x) => `• ${x.row.name}: ${owedText(x.row, b, usdEur)} (${CLIENT_STATUS_LABEL[x.estado.status]}).`);
-  const more = judged.length > SHOWN ? `\n• Y ${countOf(judged.length - SHOWN, "cliente más", "clientes más")}, en Clientes.` : "";
-  return `Con el plazo vencido: ${countOf(judged.length, "cliente", "clientes")}.\n${shown.join("\n")}${more}`;
+  const shown = judged.slice(0, SHOWN).map((x) => `• ${x.nombre}: ${x.debe} (${x.detalle}).`);
+  return `Con el plazo vencido: ${countOf(judged.length, "cliente", "clientes")}.\n${shown.join("\n")}${masDeLaLista(judged.length)}`;
+}
+
+export function unpaidDaysAnswer(b: BusinessRows, dias: number, usdEur: UsdEurDecimals): string {
+  const sinPagar = clientesDeLaLista(b, { tipo: "sin_pagar", dias }, usdEur);
+  if (!sinPagar.length) return `Ningún cliente que te deba lleva más de ${dias} días sin pagar.`;
+  const shown = sinPagar.slice(0, SHOWN).map((x) => `• ${x.nombre}: ${x.debe} (${x.detalle}).`);
+  return `Con más de ${dias} días sin pagar: ${countOf(sinPagar.length, "cliente", "clientes")}.\n${shown.join("\n")}${masDeLaLista(sinPagar.length)}`;
 }
 
 // ── 5. «¿A cuánto está el dólar?» ────────────────────────────────────────────────────────────

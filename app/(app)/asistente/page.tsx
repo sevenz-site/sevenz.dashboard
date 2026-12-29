@@ -1,3 +1,4 @@
+import type { ListaDelAsistente } from "@/lib/sales-chat/business";
 import { requirePageContext } from "@/lib/auth/session-context";
 import { getOwnerShellRow, getRequestClient } from "@/lib/supabase/current-user";
 import { conSusFiados, firmarFotos, turnosDeHoy } from "@/lib/sales-chat/assistant";
@@ -17,16 +18,25 @@ import { AsistenteChat } from "@/components/dashboard/asistente-chat";
 export default async function AsistentePage({
   searchParams,
 }: {
-  searchParams: Promise<{ venta?: string; volver?: string; escribir?: string }>;
+  searchParams: Promise<{ venta?: string; volver?: string; escribir?: string; lista?: string; dias?: string }>;
 }) {
   const ctx = await requirePageContext();
-  const { venta, volver, escribir } = await searchParams;
+  const { venta, volver, escribir, lista, dias } = await searchParams;
   const supabase = await getRequestClient();
   const { data: owner } = await getOwnerShellRow(supabase, ctx.ownerId);
   const country = (owner?.country as string | undefined) ?? null;
   // Each card of the day with its state (V2, V4): the open one with its rows, the rest grey or saved.
   const turnos = await conSusTarjetas(supabase, ctx.ownerId, country, await conSusFiados(supabase, await turnosDeHoy(ctx.ownerId, country)));
   const fotos = await firmarFotos(ctx.ownerId, turnos);
+  // WhatsApp's «Ver lista completa» (2026-12-29). Only the three lists, and days in range; anything
+  // else opens the chat as usual. The sheet reads the session's own clients either way.
+  const nDias = Math.round(Number(dias));
+  const listaAlEntrar: ListaDelAsistente | null =
+    lista === "debe_mas" || lista === "vencidos"
+      ? { tipo: lista }
+      : lista === "sin_pagar" && nDias >= 1 && nDias <= 365
+        ? { tipo: "sin_pagar", dias: nDias }
+        : null;
   const abrir = venta === "nueva" || (venta && /^[0-9a-f-]{36}$/i.test(venta)) ? venta : null;
 
   return (
@@ -37,6 +47,7 @@ export default async function AsistentePage({
       fotosIniciales={fotos}
       abrirAlEntrar={abrir}
       escribirAlEntrar={escribir === "1"}
+      listaAlEntrar={abrir ? null : listaAlEntrar}
       back={assistantBack(assistantOriginFrom(volver))}
     />
   );

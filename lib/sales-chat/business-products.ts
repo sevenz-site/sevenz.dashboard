@@ -86,6 +86,14 @@ function oneProduct(p: ProductFacts, umbral: number, promo: ProductPromotion, us
   return `${p.nombre}:\n${lines.join("\n")}`;
 }
 
+/** The products a name finds, as `productAnswer` finds them: shared with its «Ver ficha». */
+export function productsNamed(all: ProductFacts[], name: string): ProductFacts[] {
+  const q = foldForSearch(name);
+  if (!q) return [];
+  const exact = all.filter((p) => foldForSearch(p.nombre) === q);
+  return exact.length === 1 ? exact : forgivingSearch(name, all, (p) => p.nombre);
+}
+
 export function productAnswer(
   all: ProductFacts[],
   name: string,
@@ -96,8 +104,7 @@ export function productAnswer(
   // Catálogo's own search (CLAUDE.md, «LA BÚSQUEDA DE PRODUCTOS…»): «harinas» finds «Harina de
   // maíz 1 kg», a typo still finds it. A name written whole wins over the ones it is part of.
   const q = foldForSearch(name);
-  const exact = all.filter((p) => foldForSearch(p.nombre) === q);
-  const found = exact.length === 1 ? exact : forgivingSearch(name, all, (p) => p.nombre);
+  const found = productsNamed(all, name);
   if (!q || !found.length) return `No tienes ningún producto que se llame «${name}».`;
   if (found.length === 1) return oneProduct(found[0], umbral, promo, usdEur);
   const nombres = found.map((p) => `${p.nombre}: ${ownerStockLabel(p.cantidad, umbral)}`);

@@ -228,7 +228,15 @@ export function chatPhoneNumberIds(): string[] {
 export type ChatReply =
   | { kind: "text"; body: string }
   // One link button (WhatsApp's `cta_url`). It cannot share a message with reply buttons.
-  | { kind: "link"; body: string; buttonText: string; url: string }
+  | {
+      kind: "link";
+      body: string;
+      buttonText: string;
+      url: string;
+      // Not sent: what the in-app chat keeps of this button when the turn is saved (an answer's
+      // source, MS-58, 2026-12-29).
+      enLaApp?: { id: string; title: string; href?: string; lista?: { tipo: string; dias?: number } };
+    }
   // Up to three reply buttons. Their ids come back in the webhook when tapped.
   | { kind: "buttons"; body: string; buttons: { id: string; title: string }[] };
 

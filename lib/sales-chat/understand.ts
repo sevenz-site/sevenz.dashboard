@@ -56,6 +56,9 @@ export type Intencion =
   | { tipo: "deuda_cliente"; cliente: string }
   | { tipo: "quien_debe_mas" }
   | { tipo: "vencidos" }
+  // «¿Cuáles clientes tienen más de 30 días sin pagar?» (owner, 2026-12-29): every client who owes,
+  // whatever their term, by days since their last abono. Not «vencidos», which reads the term.
+  | { tipo: "sin_pagar"; dias: number }
   | { tipo: "tasa" }
   | { tipo: "cobros"; periodo: Periodo }
   | { tipo: "ayuda"; tema: string | null }
@@ -80,11 +83,12 @@ function prompt(texto: string): string {
 Lee el mensaje del dueño de la tienda y devuelve SOLO un JSON, sin texto alrededor:
 
 {
-  "tipo": "consulta" | "cobros" | "por_cobrar" | "deuda_cliente" | "quien_debe_mas" | "vencidos" | "tasa" | "ayuda" | "agotados" | "producto" | "mas_vendidos" | "pedidos" | "apartados" | "capital" | "puntaje" | "proveedores" | "venta" | "intencion_venta" | "otro",
+  "tipo": "consulta" | "cobros" | "por_cobrar" | "deuda_cliente" | "quien_debe_mas" | "vencidos" | "sin_pagar" | "tasa" | "ayuda" | "agotados" | "producto" | "mas_vendidos" | "pedidos" | "apartados" | "capital" | "puntaje" | "proveedores" | "venta" | "intencion_venta" | "otro",
   "periodo": "hoy" | "ayer" | "semana" | "mes" | null,
   "cliente_buscado": texto o null,
   "tema_de_ayuda": texto o null,
   "producto_buscado": texto o null,
+  "dias": número o null,
   "ventas_distintas": número,
   "venta": {
     "productos": [{ "nombre": texto, "cantidad": número o null, "precio": número o null, "precio_es": "total" | "unidad" | "dudoso" | null }],
@@ -109,7 +113,8 @@ Reglas:
 - "por_cobrar": pregunta cuánto le deben en total, su saldo por cobrar o su cartera.
 - "deuda_cliente": pregunta cuánto le debe UNA persona con nombre. Copia ese nombre tal cual en "cliente_buscado".
 - "quien_debe_mas": pregunta quién le debe más, o sus mayores deudores.
-- "vencidos": pregunta quién tiene el plazo vencido, quién está atrasado o a quién le toca cobrar.
+- "vencidos": pregunta quién tiene el PLAZO vencido, quién está atrasado con su plazo o a quién le toca cobrar.
+- "sin_pagar": pregunta qué clientes llevan un número de días sin pagar o sin abonar («más de 30 días sin pagar», «hace un mes que no me pagan»). Pon ese número en "dias" (30 si dice «un mes», 60 si dice «dos meses»; 30 si no dice ninguno). Habla de días sin pagar, no del plazo.
 - "tasa": pregunta a cuánto está el dólar, el euro o la tasa del día.
 - "ayuda": pregunta CÓMO se hace algo dentro de la app Sevenz. En "tema_de_ayuda" pon el identificador del tema de la lista de abajo que lo explica, copiado exacto; si ninguno lo explica, null. Nunca inventes un identificador.
 - "agotados": pregunta qué productos se le acabaron, cuáles están agotados o por agotarse, o qué tiene que reponer.
@@ -167,6 +172,10 @@ export function validarIntencion(bruto: unknown): Intencion | null {
   }
   if (b.tipo === "por_cobrar" || b.tipo === "quien_debe_mas" || b.tipo === "vencidos" || b.tipo === "tasa") {
     return { tipo: b.tipo };
+  }
+  if (b.tipo === "sin_pagar") {
+    const d = typeof b.dias === "number" && Number.isFinite(b.dias) ? Math.round(b.dias) : 30;
+    return { tipo: "sin_pagar", dias: Math.min(365, Math.max(1, d)) };
   }
   if (b.tipo === "deuda_cliente") {
     const cliente = txt(b.cliente_buscado, 80);
@@ -280,6 +289,11 @@ export function intencionSinModelo(texto: string): Intencion {
   // «¿cuántas harinas me quedan?» gets the list of what is running out, never a guessed product.
   if (/agotad|inventario|reponer|me quedan|queda/.test(t)) return { tipo: "agotados" };
   if (/\btasa\b|a cu[aá]nto est[aá]/.test(t)) return { tipo: "tasa" };
+  // «más de 30 días sin pagar»: the days, not the term. Before «vencidos», which «atrasad» matches.
+  if (/sin (pagar|abonar)|no me (paga|abona)/.test(t)) {
+    const n = /(\d{1,3})\s*d[ií]as/.exec(t);
+    return { tipo: "sin_pagar", dias: n ? Math.min(365, Math.max(1, Number(n[1]))) : 30 };
+  }
   if (/vencid|atrasad/.test(t)) return { tipo: "vencidos" };
   if (/qui[eé]n.*debe m[aá]s|m[aá]s me debe/.test(t)) return { tipo: "quien_debe_mas" };
   if (/\bdeb|cobrar|saldo|cartera/.test(t)) return { tipo: "por_cobrar" };

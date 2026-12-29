@@ -12,7 +12,7 @@ import {
   productoParaVentaPorId,
   resolverMostrador,
 } from "@/app/(app)/ventas/actions";
-import { buscarEnElChat } from "@/app/(app)/asistente/actions";
+import { buscarEnElChat, listaDelAsistente } from "@/app/(app)/asistente/actions";
 import {
   buscarProductos,
   codigosDelProducto,
@@ -64,6 +64,8 @@ const READS = [
   // `buscarEnElChat` reads the last 30 days of the chat (V20, D88). Neither writes business data.
   preciosParaElAsistente,
   buscarEnElChat,
+  // «Ver lista completa» under an answer (2026-12-29): reads the owner's clients for its sheet.
+  listaDelAsistente,
   forgetKeptScreens,
 ];
 

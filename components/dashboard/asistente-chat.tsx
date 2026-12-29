@@ -28,6 +28,9 @@ import {
   VER_VENTA,
 } from "@/lib/sales-chat/text";
 import { useStepHistory } from "@/hooks/use-step-history";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { clientHref } from "@/lib/client-origin";
+import type { ClienteDeLista, ListaDelAsistente } from "@/lib/sales-chat/business";
 import { ASSISTANT_SEND_DISC, AssistantSendIcon } from "@/components/dashboard/assistant-send";
 import { FotoCompleta } from "@/components/dashboard/foto-completa";
 import { ProductThumbnail } from "@/components/product-thumbnail";
@@ -40,6 +43,7 @@ import {
   abrirVentaDeWhatsApp,
   buscarEnElChat,
   contestarOpcion,
+  listaDelAsistente,
   descartarVentaDelChat,
   enviarAlAsistente,
   guardarVentaDelChat,
@@ -149,10 +153,13 @@ export function AsistenteChat({
   fotosIniciales,
   abrirAlEntrar,
   escribirAlEntrar = false,
+  listaAlEntrar = null,
   back,
 }: {
   ownerId: string;
   country: string | null;
+  // From WhatsApp's «Ver lista completa»: the assistant opens with that list's sheet up.
+  listaAlEntrar?: ListaDelAsistente | null;
   turnosIniciales: Turno[];
   fotosIniciales: Record<string, string>;
   abrirAlEntrar: Abrir;
@@ -169,7 +176,16 @@ export function AsistenteChat({
   // «chat-foto»: a photo of the chat open whole. Owner's request of 2026-12-28: «la foto en el
   // chat al seleccionarla debe abrirse completa en la pantalla». «buscar»: the search of V20. Both
   // are steps of the page, so the phone's back closes them and stays in the chat.
-  const [vista, setVista] = useState<"chat" | "chat-foto" | "buscar">("chat");
+  const [vista, setVista] = useState<"chat" | "chat-foto" | "buscar" | "lista">("chat");
+  // «Ver lista completa» (owner's request of 2026-12-29): the whole list an answer cut at five, read
+  // fresh when the sheet opens. `clientes` null while it loads.
+  const [hoja, setHoja] = useState<{ pedida: ListaDelAsistente; titulo: string; clientes: ClienteDeLista[] | null; error: string | null } | null>(null);
+  const abrirLista = async (pedida: ListaDelAsistente, titulo: string) => {
+    setHoja({ pedida, titulo, clientes: null, error: null });
+    setVista("lista");
+    const r = await listaDelAsistente(pedida);
+    setHoja((l) => (l?.pedida === pedida ? (r.ok ? { pedida, titulo: r.titulo, clientes: r.clientes, error: null } : { ...l, error: r.error }) : l));
+  };
   // `urls` only for a product's photo in V5's card: it lives in the public `product-photos`
   // bucket, not among the chat's signed URLs.
   const [fotoDelChat, setFotoDelChat] = useState<{ fotos: FotoDeVenta[]; i: number; urls?: Record<string, string> } | null>(null);
@@ -248,6 +264,18 @@ export function AsistenteChat({
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useEffect(() => {
+    if (!listaAlEntrar) return;
+    // Same as `?venta=`: the `?lista=` leaves the address, so a reload does not open it again, and
+    // the sheet opens a tick later, after the chat's own history entry.
+    const url = new URL(window.location.href);
+    url.searchParams.delete("lista");
+    url.searchParams.delete("dias");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    const t = setTimeout(() => void abrirLista(listaAlEntrar, "Ver lista completa"), 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [enviando, startEnvio] = useTransition();
   const campoRef = useRef<HTMLTextAreaElement>(null);
   const isMobile = useIsMobile();
@@ -255,7 +283,7 @@ export function AsistenteChat({
   const camaraRef = useRef<HTMLInputElement>(null);
   const finRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!escribirAlEntrar || abrirAlEntrar) return;
+    if (!escribirAlEntrar || abrirAlEntrar || listaAlEntrar) return;
     // The cursor goes in the field. Android raises the keyboard with it; iOS Safari only raises it
     // for a focus inside the tap itself, and this tap happened on the page before, so on an iPhone
     // the field is ready but the keyboard waits for one more tap. Not testable here (no device).
@@ -519,6 +547,7 @@ export function AsistenteChat({
                 setFotoDelChat({ fotos: t.photos, i });
                 setVista("chat-foto");
               }}
+              onAbrirLista={abrirLista}
               onVerFotoDeProducto={(path) => {
                 setFotoDelChat({ fotos: [{ path, kind: "producto" }], i: 0, urls: { [path]: getPublicProductPhotoUrl(path) } });
                 setVista("chat-foto");
@@ -626,6 +655,7 @@ export function AsistenteChat({
       <input ref={galeriaRef} type="file" accept="image/*" multiple className="sr-only" onChange={(e) => subir(e.target.files)} />
       <input ref={camaraRef} type="file" accept="image/*" capture="environment" className="sr-only" onChange={(e) => subir(e.target.files)} />
 
+      <HojaDeLista lista={hoja} abierta={vista === "lista"} onCerrar={() => setVista("chat")} />
       {vista === "chat-foto" && fotoDelChat ? (
         <FotoCompleta fotos={fotoDelChat.fotos} urls={fotoDelChat.urls ?? urls} inicial={fotoDelChat.i} pagoLeido={null} onCerrar={() => setVista("chat")} />
       ) : null}
@@ -645,8 +675,10 @@ function Burbuja({
   ocupada,
   onVerFoto,
   onVerFotoDeProducto,
+  onAbrirLista,
   desactivado,
 }: {
+  onAbrirLista: (l: ListaDelAsistente, titulo: string) => void;
   turno: Turno;
   urls: Record<string, string>;
   q: string;
@@ -748,27 +780,124 @@ function Burbuja({
             {VER_CIERRE}
           </Link>
         ) : null}
-        {turno.choices?.length ? <Opciones opciones={turno.choices} onElegir={onElegir} desactivado={desactivado} /> : null}
+        {turno.choices?.length ? <Opciones opciones={turno.choices} onElegir={onElegir} onAbrirLista={onAbrirLista} desactivado={desactivado} /> : null}
       </div>
     </div>
   );
 }
 
-function Opciones({ opciones, onElegir, desactivado }: { opciones: Opcion[]; onElegir: (o: Opcion) => void; desactivado: boolean }) {
+// An answer's source (the owner's hard rule of 2026-12-29): a link, or the list's sheet. Never an
+// answer sent back, so it stays live on an old turn and is never turned off while one is sending.
+// The href is the server's own, and still only an internal path or the Ayuda is followed.
+function enlaceSeguro(href: string): string | null {
+  if (href.startsWith("/") && !href.startsWith("//")) return href;
+  if (href.startsWith("https://sevenz.site/ayuda")) return href;
+  return null;
+}
+
+const BOTON_FUENTE = "block rounded-lg border border-[#272727] bg-white px-3 py-1.5 text-center text-sm font-medium text-[#272727]";
+
+function Opciones({
+  opciones,
+  onElegir,
+  onAbrirLista,
+  desactivado,
+}: {
+  opciones: Opcion[];
+  onElegir: (o: Opcion) => void;
+  onAbrirLista?: (l: ListaDelAsistente, titulo: string) => void;
+  desactivado: boolean;
+}) {
   return (
     <div className="flex flex-col gap-2">
-      {opciones.map((c) => (
-        <button
-          key={c.id}
-          type="button"
-          disabled={desactivado}
-          onClick={() => onElegir(c)}
-          className="rounded-lg border border-[#272727] bg-white px-3 py-1.5 text-sm font-medium text-[#272727] disabled:opacity-50"
-        >
-          {c.title}
-        </button>
-      ))}
+      {opciones.map((c) => {
+        if (c.lista) {
+          if (!onAbrirLista) return null;
+          const l = c.lista;
+          return (
+            <button key={c.id} type="button" onClick={() => onAbrirLista(l, c.title)} className={BOTON_FUENTE}>
+              {c.title}
+            </button>
+          );
+        }
+        if (c.href) {
+          const href = enlaceSeguro(c.href);
+          if (!href) return null;
+          return href.startsWith("/") ? (
+            <Link key={c.id} href={href} className={BOTON_FUENTE}>
+              {c.title}
+            </Link>
+          ) : (
+            <a key={c.id} href={href} target="_blank" rel="noopener noreferrer" className={BOTON_FUENTE}>
+              {c.title}
+            </a>
+          );
+        }
+        return (
+          <button
+            key={c.id}
+            type="button"
+            disabled={desactivado}
+            onClick={() => onElegir(c)}
+            className="rounded-lg border border-[#272727] bg-white px-3 py-1.5 text-sm font-medium text-[#272727] disabled:opacity-50"
+          >
+            {c.title}
+          </button>
+        );
+      })}
     </div>
+  );
+}
+
+// The sheet behind «Ver lista completa»: every client of the list, each one opening their page and
+// coming back here (client-origin `asistente`). Same rows as the answer, from the same function.
+function HojaDeLista({
+  lista,
+  abierta,
+  onCerrar,
+}: {
+  lista: { pedida: ListaDelAsistente; titulo: string; clientes: ClienteDeLista[] | null; error: string | null } | null;
+  abierta: boolean;
+  onCerrar: () => void;
+}) {
+  const n = lista?.clientes?.length ?? 0;
+  return (
+    <Sheet open={abierta && !!lista} onOpenChange={(o) => !o && onCerrar()}>
+      <SheetContent side="bottom" className="flex max-h-[90svh] flex-col rounded-t-xl">
+        <SheetHeader>
+          <SheetTitle>{lista?.titulo}</SheetTitle>
+          <SheetDescription>
+            {lista?.clientes ? (n === 1 ? "1 cliente" : `${n} clientes`) : lista?.error ? "" : "Cargando…"}
+            {lista?.pedida.tipo === "sin_pagar" ? " · Los días cuentan desde su último abono, o desde que lo registraste si nunca abonó." : ""}
+          </SheetDescription>
+        </SheetHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
+          {lista?.error ? (
+            <p className="py-4 text-sm text-[#737373]">{lista.error}</p>
+          ) : !lista?.clientes ? (
+            <div className="flex justify-center py-6">
+              <Loader2 className="size-5 animate-spin text-[#737373]" aria-hidden />
+            </div>
+          ) : n === 0 ? (
+            <p className="py-4 text-sm text-[#737373]">Ningún cliente cumple esta condición hoy.</p>
+          ) : (
+            <ul className="divide-y divide-[#e5e5e5]">
+              {lista.clientes.map((c) => (
+                <li key={c.clientId}>
+                  <Link href={clientHref(c.clientId, "asistente")} className="flex items-center justify-between gap-3 py-3">
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-medium text-[#272727]">{c.nombre}</span>
+                      {c.detalle ? <span className="block text-xs text-[#737373]">{c.detalle}</span> : null}
+                    </span>
+                    <span className="shrink-0 text-right text-sm font-medium text-[#272727]">{c.debe}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </SheetContent>
+    </Sheet>
   );
 }
 

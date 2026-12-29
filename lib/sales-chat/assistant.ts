@@ -9,7 +9,8 @@ import { todasNombradas, type FichaDeOpcion, type VistaTarjeta } from "@/lib/sal
 import { leerFotos, type FotoTipo, type PagoLeido, type ProductoLeido } from "@/lib/sales-chat/photos";
 import { spanOfPeriod } from "@/lib/sales-chat/periods";
 import * as T from "@/lib/sales-chat/text";
-import { answerBusinessQuestion, isBusinessQuestion } from "@/lib/sales-chat/business-answer";
+import { answerBusinessQuestion, isBusinessQuestion, type FuenteDeRespuesta } from "@/lib/sales-chat/business-answer";
+import type { ListaDelAsistente } from "@/lib/sales-chat/business";
 import { businessRowsInApp, productSourcesInApp } from "@/lib/sales-chat/business-read";
 import { cargarFacturacion } from "@/lib/reports/facturacion";
 import type { PermissionKey } from "@/lib/permissions/catalog";
@@ -81,8 +82,20 @@ export async function reclamarCupo(
 type Service = ReturnType<typeof createServiceClient>;
 
 export type FotoDeVenta = { path: string; kind: FotoTipo };
-/** A button under a reply; `producto` makes it a row of V5's «¿Es alguno de tu inventario?». */
-export type Opcion = { id: string; title: string; producto?: FichaDeOpcion };
+/**
+ * A button under a reply. `producto` makes it a row of V5's «¿Es alguno de tu inventario?». `href`
+ * and `lista` make it the answer's source (the owner's hard rule of 2026-12-29, in
+ * `business-answer.ts`): a link to the screen, or «Ver lista completa» opening the list in a sheet.
+ * Those two are never sent back to the server as an answer.
+ */
+export type Opcion = { id: string; title: string; producto?: FichaDeOpcion; href?: string; lista?: ListaDelAsistente };
+
+/** An answer's source as the button the chat draws under it. */
+export function opcionDeFuente(f: FuenteDeRespuesta): Opcion {
+  return f.tipo === "lista"
+    ? { id: `lista:${f.lista.tipo}`, title: f.titulo, lista: f.lista }
+    : { id: `ir:${f.href}`.slice(0, 200), title: f.titulo, href: f.href };
+}
 
 export type Turno = {
   id: string;
@@ -341,7 +354,7 @@ export async function responderEnLaApp(opts: {
       return;
     }
     const usdEur = (await usdEurDecimalsByOwner(service))(opts.ownerId);
-    const body = await answerBusinessQuestion(intencion, {
+    const r = await answerBusinessQuestion(intencion, {
       country: opts.country,
       now,
       usdEur,
@@ -365,9 +378,9 @@ export async function responderEnLaApp(opts: {
       },
       products: productSourcesInApp(opts.supabase, opts.ownerId, opts.country, usdEur, now),
     });
-    // «Ver cierre del día» under the two answers that quote a close, as B1 draws it.
-    const conCierre = (intencion.tipo === "consulta" || intencion.tipo === "cobros") && opts.allows("reports.closings");
-    decir({ body: body ?? T.NO_PUDE_NEGOCIO, link: conCierre && body !== T.NO_PUDE && body !== T.NO_PUDE_NEGOCIO ? "cierre" : null });
+    // The source's button. B1's «Ver cierre del día» under a close is one of them since 2026-12-29;
+    // turns saved before keep their `link: "cierre"`, which the chat still draws.
+    decir({ body: r?.texto ?? T.NO_PUDE_NEGOCIO, choices: r?.fuente ? [opcionDeFuente(r.fuente)] : null });
   }
 
   const guardados: Turno[] = [];

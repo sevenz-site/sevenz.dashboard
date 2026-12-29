@@ -5,7 +5,7 @@ import { chatPhoneNumberIds, sendChatReply, type ChatReply } from "@/lib/whatsap
 import { usdEurDecimalsByOwner } from "@/lib/money/owner-decimals";
 import { cargarCierreDelMesServidor, hoyDelNegocio } from "@/lib/reports/cierre-del-mes";
 import { spanOfPeriod, SIMBOLO } from "@/lib/sales-chat/periods";
-import { guardarTurno } from "@/lib/sales-chat/assistant";
+import { guardarTurno, opcionDeFuente, type Opcion } from "@/lib/sales-chat/assistant";
 import { teamPlan } from "@/lib/team/plan";
 import { siteUrl } from "@/lib/site-url";
 import { entender, type Periodo } from "@/lib/sales-chat/understand";
@@ -117,7 +117,7 @@ export async function handleInbound(msg: Inbound, now = new Date()): Promise<Out
           body: reply.body,
           draftId: draft,
           link: reply.kind === "link" && reply.url.includes("venta=") ? "registrar" : null,
-          choices: reply.kind === "buttons" ? reply.buttons : null,
+          choices: reply.kind === "buttons" ? reply.buttons : reply.kind === "link" && reply.enLaApp ? [reply.enLaApp as Opcion] : null,
         });
       }
     }
@@ -275,7 +275,7 @@ export async function handleInbound(msg: Inbound, now = new Date()): Promise<Out
   // the owner (their number is `owners.whatsapp`), who holds every permission.
   if (isBusinessQuestion(intencion)) {
     await mark(service, msg.wamid, { kind: "question" });
-    const body = await answerBusinessQuestion(intencion, {
+    const respuesta = await answerBusinessQuestion(intencion, {
       country: owner.country,
       now,
       usdEur,
@@ -287,13 +287,27 @@ export async function handleInbound(msg: Inbound, now = new Date()): Promise<Out
       },
       negocio: nombre,
     });
-    if (body === null) {
+    if (respuesta === null) {
       // The close's four rows, products and orders cannot be read without a session yet: the
       // assistant has them.
       const enLaApp = intencion.tipo === "cobros" ? T.COBROS_EN_LA_APP : T.PRODUCTOS_EN_LA_APP;
       replies.push({ kind: "link", body: enLaApp, buttonText: T.BOTON_ASISTENTE, url: linkToAssistant() });
+    } else if (respuesta.fuente && respuesta.texto.length <= 1000) {
+      // The source's button (the owner's hard rule of 2026-12-29, `business-answer.ts`). A list
+      // opens the assistant with its sheet open; a screen, that screen.
+      const f = respuesta.fuente;
+      const url =
+        f.tipo === "lista"
+          ? linkToAssistant({ lista: f.lista.tipo, ...(f.lista.tipo === "sin_pagar" ? { dias: String(f.lista.dias) } : {}) })
+          : /^https:\/\//.test(f.href)
+            ? f.href
+            : new URL(f.href, siteUrl()).toString();
+      replies.push({ kind: "link", body: respuesta.texto, buttonText: f.titulo, url, enLaApp: opcionDeFuente(f) });
     } else {
-      replies.push({ kind: "text", body });
+      // A failure or a missing permission has no source. A text over WhatsApp's 1024 characters
+      // for an interactive body goes plain: only the Ayuda's steps get there, and they carry
+      // their link in the text.
+      replies.push({ kind: "text", body: respuesta.texto });
     }
     return out("question", await sendCounted());
   }

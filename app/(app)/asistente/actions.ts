@@ -26,6 +26,9 @@ import { cuentas, type Tarjeta } from "@/lib/sales-chat/card";
 import { leerBorrador, librosYTasas, retirar } from "@/lib/sales-chat/card-server";
 import { cuerpoDeGuardada, seguirLaVenta, ventaEnCurso } from "@/lib/sales-chat/card-flow";
 import * as T from "@/lib/sales-chat/text";
+import { clientesDeLaLista, type ClienteDeLista, type ListaDelAsistente } from "@/lib/sales-chat/business";
+import { businessRowsInApp } from "@/lib/sales-chat/business-read";
+import { permissionLabel } from "@/lib/permissions/catalog";
 
 // THE ASSISTANT OF SEVENZ, ITS TWO DOORS (MS-58, frames B1, B8, B9).
 //
@@ -63,6 +66,41 @@ export async function enviarAlAsistente(entrada: { texto: string; fotos: string[
   const r = await responderEnLaApp({ ownerId: c.ownerId, country: c.country, texto, fotos, supabase: c.supabase, allows: c.allows });
   if (!r.ok) return r;
   return { ...r, fotos: await firmarFotos(c.ownerId, r.turnos) };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// «VER LISTA COMPLETA» (owner's request of 2026-12-29): the whole of a list the answer cut at five,
+// in a sheet, read when the sheet opens, from the same function as the answer
+// (`clientesDeLaLista`). Reads only (listed in `lib/live/read-actions.ts`). The owner's own clients,
+// through the session, and only with the permission the question itself needs.
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+export type ResultadoDeLista =
+  | { ok: true; titulo: string; clientes: ClienteDeLista[] }
+  | { ok: false; error: string };
+
+const TITULO_DE_LISTA: Record<ListaDelAsistente["tipo"], (dias: number) => string> = {
+  debe_mas: () => "Los que más te deben",
+  vencidos: () => "Con el plazo vencido",
+  sin_pagar: (dias) => `Más de ${dias} días sin pagar`,
+};
+
+export async function listaDelAsistente(lista: ListaDelAsistente): Promise<ResultadoDeLista> {
+  const c = await contexto();
+  if (!c.ok) return { ok: false, error: c.error };
+  const tipo = lista?.tipo;
+  if (tipo !== "debe_mas" && tipo !== "vencidos" && tipo !== "sin_pagar") return { ok: false, error: "No pude abrir esa lista." };
+  const dias = tipo === "sin_pagar" ? Math.round(Number(lista.dias)) : 0;
+  if (tipo === "sin_pagar" && !(dias >= 1 && dias <= 365)) return { ok: false, error: "No pude abrir esa lista." };
+  if (!c.allows("clients.balance")) return { ok: false, error: T.sinPermiso(permissionLabel("clients.balance")) };
+  try {
+    const [rows, usdEur] = await Promise.all([businessRowsInApp(c.supabase, c.ownerId, c.country), ownerUsdEurDecimals(c.supabase, c.ownerId)]);
+    const pedida: ListaDelAsistente = tipo === "sin_pagar" ? { tipo, dias } : { tipo };
+    return { ok: true, titulo: TITULO_DE_LISTA[tipo](dias), clientes: clientesDeLaLista(rows, pedida, usdEur) };
+  } catch (e) {
+    console.error("[chat] lista:", e instanceof Error ? e.message : e);
+    return { ok: false, error: T.NO_PUDE_NEGOCIO };
+  }
 }
 
 export async function contestarOpcion(opcion: Opcion): Promise<ResultadoAsistente> {

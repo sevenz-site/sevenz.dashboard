@@ -61,7 +61,7 @@ const { validSignature, parseInbound } = await import("../lib/sales-chat/webhook
 const T = await import("../lib/sales-chat/text.ts");
 const { validarIntencion, intencionSinModelo } = await import("../lib/sales-chat/understand.ts");
 const N = await import("../lib/sales-chat/business.ts");
-const { answerBusinessQuestion } = await import("../lib/sales-chat/business-answer.ts");
+const { answerBusinessQuestion, BUSINESS_TYPES } = await import("../lib/sales-chat/business-answer.ts");
 const { helpAnswer, HELP_TOPICS } = await import("../lib/sales-chat/help.ts");
 const P = await import("../lib/sales-chat/business-products.ts");
 
@@ -146,6 +146,7 @@ try {
       filaCliente({ id: "m", name: "Mostrador", balance_usd: 0 }),
     ],
   };
+  const catalogoFijo = [{ id: "h1", nombre: "Harina de maíz 1 kg", cantidad: 14, detal: { amount: 1.6, currency: "USD" }, mayor: null }];
   const porCobrar = N.totalOwedAnswer(negocioVE, 2);
   check("1n por cobrar: cada libro con sus clientes, la mala paga cuenta", porCobrar === "Por cobrar hoy:\n• $70,00 entre 2 clientes.\n• €35,00 entre 2 clientes.", JSON.stringify(porCobrar));
   check("1o nadie debe", N.totalOwedAnswer({ ...negocioVE, clients: [] }, 2) === "Hoy nadie te debe nada.");
@@ -172,11 +173,69 @@ try {
     country: "VE", now: new Date(), usdEur: 2, allows: () => false,
     rows: async () => { leyo = true; return negocioVE; }, sales: async () => "",
   });
-  check("1aa D79: sin el permiso, lo dice y no lee nada", sinPermiso === "No tienes el permiso «Ver el capital por cobrar» para ver eso. Pídeselo al dueño del negocio." && !leyo, sinPermiso);
+  check("1aa D79: sin el permiso, lo dice y no lee nada, y sin botón", sinPermiso.fuente === null && sinPermiso.texto === "No tienes el permiso «Ver el capital por cobrar» para ver eso. Pídeselo al dueño del negocio." && !leyo, JSON.stringify(sinPermiso));
   const conPermiso = await answerBusinessQuestion({ tipo: "tasa" }, {
     country: "VE", now: new Date(), usdEur: 2, allows: () => false, rows: async () => negocioVE, sales: async () => "",
   });
-  check("1ab D79: la tasa no pide permiso", conPermiso.startsWith("La tasa del BCV"), conPermiso);
+  check("1ab D79: la tasa no pide permiso", conPermiso.texto.startsWith("La tasa del BCV"), JSON.stringify(conPermiso));
+
+  // ── 1b'. 2026-12-29: «más de 30 días sin pagar» is the days, not the term, and every answer
+  // carries the button to its source (the owner's hard rule).
+  const sinPagarQ = intencionSinModelo("¿Cuántos clientes tienen más de 30 días sin pagar?");
+  check("1au sin modelo: «más de 30 días sin pagar» no es «vencidos»", sinPagarQ.tipo === "sin_pagar" && sinPagarQ.dias === 30, JSON.stringify(sinPagarQ));
+  check("1av sin modelo: «45 días sin abonar» lee 45; sin número, 30", intencionSinModelo("quién lleva 45 días sin abonar").dias === 45 && intencionSinModelo("quién no me paga").dias === 30);
+  check("1aw los días del modelo van de 1 a 365", validarIntencion({ tipo: "sin_pagar", dias: 999 })?.dias === 365 && validarIntencion({ tipo: "sin_pagar", dias: null })?.dias === 30 && validarIntencion({ tipo: "sin_pagar", dias: 0 })?.dias === 1);
+  const morosos = {
+    ...negocioVE,
+    clients: [
+      filaCliente({ id: "p", name: "Pedro Pérez", balance_usd: 20, days_since_payment: 10 }),
+      filaCliente({ id: "pa", name: "Paola Pedroza", balance_usd: -3, days_since_payment: 90 }),
+      filaCliente({ id: "y", name: "Yolimar Rojas", balance_usd: 50, is_flagged: true, days_since_payment: 45 }),
+      filaCliente({ id: "s", name: "Sofía Díaz", balance_eur: 30, days_since_payment: 62 }),
+      filaCliente({ id: "a", name: "Ana Gil", balance_usd: 8, days_since_payment: 30 }),
+      filaCliente({ id: "m", name: "Mostrador", balance_usd: 4, days_since_payment: 400 }),
+    ],
+  };
+  const sp = N.unpaidDaysAnswer(morosos, 30, 2);
+  check("1ax sin pagar: todos los que deben, con o sin plazo, la mala paga incluida, el que más lleva primero", sp === "Con más de 30 días sin pagar: 2 clientes.\n• Sofía Díaz: €30,00 (62 días sin pagar).\n• Yolimar Rojas: $50,00 (45 días sin pagar).", sp);
+  check("1ay sin pagar: el saldo a favor, el de 30 justos y el Mostrador no entran", !sp.includes("Paola") && !sp.includes("Ana") && !sp.includes("Mostrador"));
+  check("1az sin pagar: nadie", N.unpaidDaysAnswer(morosos, 100, 2) === "Ningún cliente que te deba lleva más de 100 días sin pagar.");
+  const muchos = { ...negocioVE, clients: Array.from({ length: 8 }, (_, i) => filaCliente({ id: `c${i}`, name: `Cliente ${i}`, balance_usd: 5, days_since_payment: 40 + i })) };
+  check("1ba sin pagar: corta en cinco y dice cuántos más", N.unpaidDaysAnswer(muchos, 30, 2).endsWith("• Y 3 clientes más.") && N.clientesDeLaLista(muchos, { tipo: "sin_pagar", dias: 30 }, 2).length === 8);
+  const fuentes = {
+    country: "VE", now: new Date(), usdEur: 2, allows: () => true, negocio: null,
+    rows: async () => morosos, sales: async () => "Hoy: nada.",
+    breakdown: async () => ({ ventas: {}, abonos: {}, fiados: {}, devoluciones: {} }),
+    products: {
+      stock: async () => ({ umbral: 5, agotadas: [], porAgotarse: [] }),
+      products: async () => ({ all: catalogoFijo, umbral: 5, promo: null }),
+      bestSellers: async () => [], openOrders: async () => 0, layaways: async () => [],
+      stockMoney: async () => ({ dinero: [], ganancia: [] }), suppliers: async () => [],
+      score: async () => ({ score: 500, tier: "Sin historial", breakdown: [] }),
+    },
+  };
+  const PREGUNTAS = {
+    consulta: { tipo: "consulta", periodo: "semana" }, cobros: { tipo: "cobros", periodo: "hoy" }, por_cobrar: { tipo: "por_cobrar" },
+    deuda_cliente: { tipo: "deuda_cliente", cliente: "Pedro" }, quien_debe_mas: { tipo: "quien_debe_mas" }, vencidos: { tipo: "vencidos" },
+    sin_pagar: { tipo: "sin_pagar", dias: 30 }, tasa: { tipo: "tasa" }, ayuda: { tipo: "ayuda", tema: null }, agotados: { tipo: "agotados" },
+    producto: { tipo: "producto", producto: "harina de maiz" }, mas_vendidos: { tipo: "mas_vendidos", periodo: null }, pedidos: { tipo: "pedidos" },
+    apartados: { tipo: "apartados", cliente: null }, capital: { tipo: "capital" }, puntaje: { tipo: "puntaje", cliente: "Pedro" }, proveedores: { tipo: "proveedores", periodo: null },
+  };
+  const sinFuenteDe = [];
+  for (const tipo of BUSINESS_TYPES) {
+    const q = PREGUNTAS[tipo];
+    const r = q ? await answerBusinessQuestion(q, fuentes) : null;
+    const f = r?.fuente;
+    const ok = !!f && !!f.titulo && f.titulo.length <= 20 && (f.tipo === "lista" || /^\/(?!\/)/.test(f.href) || f.href.startsWith("https://sevenz.site/ayuda"));
+    if (!ok) sinFuenteDe.push(`${tipo}: ${JSON.stringify(r)}`);
+  }
+  check("1bb REGLA DURA: toda respuesta del negocio lleva su botón (≤ 20 letras, solo rutas propias o la Ayuda)", sinFuenteDe.length === 0, sinFuenteDe.join(" | "));
+  const rSp = await answerBusinessQuestion({ tipo: "sin_pagar", dias: 30 }, fuentes);
+  check("1bc «sin pagar» abre la lista completa con su filtro", rSp.fuente?.tipo === "lista" && rSp.fuente.titulo === "Ver lista completa" && rSp.fuente.lista.tipo === "sin_pagar" && rSp.fuente.lista.dias === 30, JSON.stringify(rSp.fuente));
+  const rDeuda = await answerBusinessQuestion({ tipo: "deuda_cliente", cliente: "Pedro Pérez" }, fuentes);
+  check("1bd un solo cliente: su ficha, y vuelve al asistente", rDeuda.fuente?.href === "/clients/p?from=asistente", JSON.stringify(rDeuda.fuente));
+  const rVacia = await answerBusinessQuestion({ tipo: "sin_pagar", dias: 300 }, fuentes);
+  check("1be lista vacía: no abre una hoja vacía, lleva a Clientes", rVacia.fuente?.tipo === "enlace" && rVacia.fuente.href === "/clients", JSON.stringify(rVacia.fuente));
 
   // ── 1c. D81, part 2: products and orders, over fixed rows.
   const stock = P.stockAnswer({ umbral: 5, agotadas: [{ nombre: "Café", cantidad: 0 }], porAgotarse: [{ nombre: "Leche", cantidad: 1 }, { nombre: "Pasta", cantidad: 5 }] });
@@ -205,7 +264,7 @@ try {
     rows: async () => negocioVE, sales: async () => "",
     products: { stock: async () => ({}), products: async () => { leyoProductos = true; return { all: [], umbral: 5, promo: null }; }, bestSellers: async () => [], openOrders: async () => 0 },
   });
-  check("1am D79: sin «catálogo» no se lee el producto", sinCatalogo.startsWith("No tienes el permiso") && !leyoProductos, sinCatalogo);
+  check("1am D79: sin «catálogo» no se lee el producto", sinCatalogo.texto.startsWith("No tienes el permiso") && !leyoProductos, JSON.stringify(sinCatalogo));
 
   // ── 1d. D81, part 3: layaways, the money in stock, a score, suppliers.
   const apartados = [
@@ -226,7 +285,7 @@ try {
     rows: async () => negocioVE, sales: async () => "",
     products: { stockMoney: async () => { throw new Error("no debió leer"); } },
   });
-  check("1as D79: lo invertido pide también «Ver costos y ganancia»", sinCostos === "No tienes el permiso «Ver costos y ganancia» para ver eso. Pídeselo al dueño del negocio.", sinCostos);
+  check("1as D79: lo invertido pide también «Ver costos y ganancia»", sinCostos.texto === "No tienes el permiso «Ver costos y ganancia» para ver eso. Pídeselo al dueño del negocio.", JSON.stringify(sinCostos));
   check("1at puntaje sin nombre no es de nadie", validarIntencion({ tipo: "puntaje", cliente_buscado: null })?.tipo === "quien_debe_mas");
 
   // ── 2. One business, one number.

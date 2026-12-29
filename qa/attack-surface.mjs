@@ -684,6 +684,7 @@ export const MANIFEST = {
     "app/(app)/asistente/actions.ts#descartarVentaDelChat": "atacada",
     "app/(app)/asistente/actions.ts#abrirVentaDeWhatsApp": "atacada",
     "app/(app)/asistente/actions.ts#buscarEnElChat": "atacada",
+    "app/(app)/asistente/actions.ts#listaDelAsistente": "atacada",
     "app/(app)/ventas/actions.ts#preciosParaElAsistente": "atacada",
     "app/(app)/abonos/actions.ts#registrarAbonoDirigido": "cubierta: qa:abono-accion, abono dirigido a un fiado de OTRO dueño",
     "app/(app)/abonos/actions.ts#registrarAbonoRepartido": "atacada",

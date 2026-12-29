@@ -4,20 +4,27 @@ import { permissionLabel, type PermissionKey } from "@/lib/permissions/catalog";
 import {
   breakdownAnswer,
   clientDebtAnswer,
+  clientesDeLaLista,
   clientsNamed,
   overdueAnswer,
   rateAnswer,
   topDebtorsAnswer,
   totalOwedAnswer,
+  unpaidDaysAnswer,
   type BusinessRows,
+  type ListaDelAsistente,
   type PeriodBreakdown,
 } from "@/lib/sales-chat/business";
-import { helpAnswer } from "@/lib/sales-chat/help";
+import { helpAnswer, helpTopic, HELP_INDEX_URL } from "@/lib/sales-chat/help";
+import { clientHref } from "@/lib/client-origin";
+import { productHref } from "@/lib/product-origin";
+import { hrefDeSeccion } from "@/lib/reports/secciones";
 import {
   bestSellersAnswer,
   layawaysAnswer,
   openOrdersAnswer,
   productAnswer,
+  productsNamed,
   scoreAnswer,
   stockAnswer,
   stockMoneyAnswer,
@@ -40,14 +47,14 @@ export type BusinessQuestion = Extract<
   Intencion,
   {
     tipo:
-      | "consulta" | "cobros" | "por_cobrar" | "deuda_cliente" | "quien_debe_mas" | "vencidos" | "tasa" | "ayuda"
+      | "consulta" | "cobros" | "por_cobrar" | "deuda_cliente" | "quien_debe_mas" | "vencidos" | "sin_pagar" | "tasa" | "ayuda"
       | "agotados" | "producto" | "mas_vendidos" | "pedidos"
       | "apartados" | "capital" | "puntaje" | "proveedores";
   }
 >;
 
-const BUSINESS_TYPES: readonly string[] = [
-  "consulta", "cobros", "por_cobrar", "deuda_cliente", "quien_debe_mas", "vencidos", "tasa", "ayuda",
+export const BUSINESS_TYPES: readonly string[] = [
+  "consulta", "cobros", "por_cobrar", "deuda_cliente", "quien_debe_mas", "vencidos", "sin_pagar", "tasa", "ayuda",
   "agotados", "producto", "mas_vendidos", "pedidos",
   "apartados", "capital", "puntaje", "proveedores",
 ];
@@ -67,6 +74,7 @@ export const PERMISSION_FOR: Record<BusinessQuestion["tipo"], PermissionKey | Pe
   deuda_cliente: "clients.balance",
   quien_debe_mas: "clients.balance",
   vencidos: "clients.balance",
+  sin_pagar: "clients.balance",
   // Shows nothing of the business: Inicio's rate strip and the public help centre.
   tasa: "member",
   ayuda: "member",
@@ -118,25 +126,79 @@ const TITULO_VENDIDOS: Record<Periodo, string> = {
   mes: "Lo más vendido este mes:",
 };
 
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// EVERY ANSWER CARRIES THE BUTTON TO ITS SOURCE. Owner's hard rule of 2026-12-29, after «¿Cuáles
+// clientes tienen más de 30 días sin pagar?» came back as five names and «Y 33 clientes más, en
+// Clientes» with nothing to tap: *«rompió la regla dura que debe tener … de que debe enviar el
+// botón»*. It was D85's case 4 («toda respuesta lleva el botón a su fuente») and nothing enforced it.
+//
+// ENFORCED BY THE TYPE, not by remembering: an answer is built with `con(texto, fuente)`, whose
+// source is required. Only a failure or a missing permission is built without one (`sinFuente`),
+// and those say nothing about the business. A new question type has to pick its source to
+// compile, and `qa:chat-ventas` answers every type from fixture rows and fails on one without it.
+//
+// A list (who owes most, overdue, days without paying) opens the whole of it in a sheet, «Ver lista
+// completa», as the owner asked; everything else links to the screen that shows the same figure.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+export type FuenteDeRespuesta =
+  | { tipo: "enlace"; href: string; titulo: string }
+  | { tipo: "lista"; lista: ListaDelAsistente; titulo: string };
+
+export type RespuestaDelNegocio = { texto: string; fuente: FuenteDeRespuesta | null };
+
+function con(texto: string, fuente: FuenteDeRespuesta): RespuestaDelNegocio {
+  return { texto, fuente };
+}
+
+/** Only for a failure or a missing permission: neither shows anything of the business. */
+function sinFuente(texto: string): RespuestaDelNegocio {
+  return { texto, fuente: null };
+}
+
+/** Button labels fit WhatsApp's 20 characters, so both doors say the same words. */
+const VER_LISTA = "Ver lista completa";
+const VER_CLIENTES: FuenteDeRespuesta = { tipo: "enlace", href: "/clients", titulo: "Ver clientes" };
+const CIERRE: Record<Periodo, { seccion: "cierre-del-dia" | "cierre-de-la-semana" | "cierre-del-mes"; titulo: string }> = {
+  hoy: { seccion: "cierre-del-dia", titulo: "Ver cierre del día" },
+  ayer: { seccion: "cierre-del-dia", titulo: "Ver cierre del día" },
+  semana: { seccion: "cierre-de-la-semana", titulo: "Ver cierre semanal" },
+  mes: { seccion: "cierre-del-mes", titulo: "Ver cierre del mes" },
+};
+
+function delCierre(periodo: Periodo): FuenteDeRespuesta {
+  return { tipo: "enlace", href: hrefDeSeccion(CIERRE[periodo].seccion), titulo: CIERRE[periodo].titulo };
+}
+
+/** A list's sheet when it has anyone in it; an empty list links to Clientes instead. */
+function deLaLista(rows: BusinessRows, lista: ListaDelAsistente, usdEur: UsdEurDecimals): FuenteDeRespuesta {
+  return clientesDeLaLista(rows, lista, usdEur).length ? { tipo: "lista", lista, titulo: VER_LISTA } : VER_CLIENTES;
+}
+
+const INVENTARIO: FuenteDeRespuesta = { tipo: "enlace", href: hrefDeSeccion("metricas-inventario"), titulo: "Ver inventario" };
+
 /**
- * The sentence for a business question, or `null` when this door cannot answer it yet (the
- * caller then says where it can). Never throws: a failed read is «No pude…».
+ * The answer to a business question and the button to its source, or `null` when this door cannot
+ * answer it yet (the caller then says where it can). Never throws: a failed read is «No pude…».
  */
-export async function answerBusinessQuestion(q: BusinessQuestion, s: BusinessSources): Promise<string | null> {
+export async function answerBusinessQuestion(q: BusinessQuestion, s: BusinessSources): Promise<RespuestaDelNegocio | null> {
   const needed = PERMISSION_FOR[q.tipo];
   if (needed !== "member") {
     const missing = (Array.isArray(needed) ? needed : [needed]).find((k) => !s.allows(k));
-    if (missing) return T.sinPermiso(permissionLabel(missing));
+    if (missing) return sinFuente(T.sinPermiso(permissionLabel(missing)));
   }
 
-  if (q.tipo === "ayuda") return helpAnswer(q.tema);
+  if (q.tipo === "ayuda") {
+    const t = helpTopic(q.tema);
+    return con(helpAnswer(q.tema), { tipo: "enlace", href: t ? `${HELP_INDEX_URL}/${t.slug}` : HELP_INDEX_URL, titulo: "Ver en la Ayuda" });
+  }
 
   if (q.tipo === "consulta") {
     try {
-      return await s.sales(q.periodo);
+      return con(await s.sales(q.periodo), delCierre(q.periodo));
     } catch (e) {
       console.error("[chat] cierre:", e instanceof Error ? e.message : e);
-      return T.NO_PUDE;
+      return sinFuente(T.NO_PUDE);
     }
   }
 
@@ -144,10 +206,10 @@ export async function answerBusinessQuestion(q: BusinessQuestion, s: BusinessSou
     if (!s.breakdown) return null;
     try {
       const d = await s.breakdown(q.periodo);
-      return breakdownAnswer(T.tituloDelPeriodo({ periodo: q.periodo, now: s.now, country: s.country, negocio: s.negocio }), d, s.country, s.usdEur);
+      return con(breakdownAnswer(T.tituloDelPeriodo({ periodo: q.periodo, now: s.now, country: s.country, negocio: s.negocio }), d, s.country, s.usdEur), delCierre(q.periodo));
     } catch (e) {
       console.error("[chat] desglose:", e instanceof Error ? e.message : e);
-      return T.NO_PUDE_NEGOCIO;
+      return sinFuente(T.NO_PUDE_NEGOCIO);
     }
   }
 
@@ -158,27 +220,33 @@ export async function answerBusinessQuestion(q: BusinessQuestion, s: BusinessSou
     const p = s.products;
     if (!p) return null;
     try {
-      if (q.tipo === "agotados") return stockAnswer(await p.stock());
-      if (q.tipo === "pedidos") return openOrdersAnswer(await p.openOrders());
-      if (q.tipo === "apartados") return layawaysAnswer(await p.layaways(), s.country, s.usdEur, q.cliente);
+      if (q.tipo === "agotados") return con(stockAnswer(await p.stock()), INVENTARIO);
+      if (q.tipo === "pedidos") return con(openOrdersAnswer(await p.openOrders()), { tipo: "enlace", href: "/productos/ordenes", titulo: "Ver pedidos" });
+      if (q.tipo === "apartados") return con(layawaysAnswer(await p.layaways(), s.country, s.usdEur, q.cliente), { tipo: "enlace", href: "/apartados", titulo: "Ver apartados" });
       if (q.tipo === "capital") {
         const m = await p.stockMoney();
-        return stockMoneyAnswer(m.dinero, m.ganancia, s.usdEur);
+        return con(stockMoneyAnswer(m.dinero, m.ganancia, s.usdEur), INVENTARIO);
       }
       if (q.tipo === "proveedores") {
         const titulo = q.periodo ? TITULO_PROVEEDORES[q.periodo] : "Tus proveedores, con el margen de lo vendido desde que empezaste:";
-        return suppliersAnswer(titulo, await p.suppliers(q.periodo));
+        return con(suppliersAnswer(titulo, await p.suppliers(q.periodo)), { tipo: "enlace", href: "/proveedores", titulo: "Ver proveedores" });
       }
       if (q.tipo === "mas_vendidos") {
         // Reportes' own default: with no period chosen, everything since the first sale.
         const titulo = q.periodo ? TITULO_VENDIDOS[q.periodo] : "Lo más vendido desde que empezaste:";
-        return bestSellersAnswer(titulo, await p.bestSellers(q.periodo));
+        return con(bestSellersAnswer(titulo, await p.bestSellers(q.periodo)), { tipo: "enlace", href: hrefDeSeccion("mas-vendidos"), titulo: "Ver más vendidos" });
       }
       const { all, umbral, promo } = await p.products();
-      return productAnswer(all, q.producto, umbral, promo, s.usdEur);
+      const found = productsNamed(all, q.producto);
+      return con(
+        productAnswer(all, q.producto, umbral, promo, s.usdEur),
+        found.length === 1
+          ? { tipo: "enlace", href: productHref(found[0].id, { kind: "pantalla", key: "asistente" }), titulo: "Ver ficha" }
+          : { tipo: "enlace", href: "/productos", titulo: "Ver catálogo" },
+      );
     } catch (e) {
       console.error("[chat] productos:", e instanceof Error ? e.message : e);
-      return T.NO_PUDE_NEGOCIO;
+      return sinFuente(T.NO_PUDE_NEGOCIO);
     }
   }
 
@@ -187,34 +255,43 @@ export async function answerBusinessQuestion(q: BusinessQuestion, s: BusinessSou
     rows = await s.rows();
   } catch (e) {
     console.error("[chat] negocio:", e instanceof Error ? e.message : e);
-    return T.NO_PUDE_NEGOCIO;
+    return sinFuente(T.NO_PUDE_NEGOCIO);
   }
   const lead = s.negocio ? `${s.negocio}:\n` : "";
   switch (q.tipo) {
     case "por_cobrar":
-      return lead + totalOwedAnswer(rows, s.usdEur);
-    case "deuda_cliente":
-      return lead + clientDebtAnswer(rows, q.cliente, s.usdEur);
+      return con(lead + totalOwedAnswer(rows, s.usdEur), { tipo: "enlace", href: hrefDeSeccion("cartera"), titulo: "Ver por cobrar" });
+    case "deuda_cliente": {
+      const found = clientsNamed(rows, q.cliente);
+      return con(
+        lead + clientDebtAnswer(rows, q.cliente, s.usdEur),
+        found.length === 1 ? { tipo: "enlace", href: clientHref(found[0].client_id, "asistente"), titulo: "Ver cliente" } : VER_CLIENTES,
+      );
+    }
     case "quien_debe_mas":
-      return lead + topDebtorsAnswer(rows, s.usdEur);
+      return con(lead + topDebtorsAnswer(rows, s.usdEur), deLaLista(rows, { tipo: "debe_mas" }, s.usdEur));
     case "vencidos":
-      return lead + overdueAnswer(rows, s.usdEur);
+      return con(lead + overdueAnswer(rows, s.usdEur), deLaLista(rows, { tipo: "vencidos" }, s.usdEur));
+    case "sin_pagar":
+      return con(lead + unpaidDaysAnswer(rows, q.dias, s.usdEur), deLaLista(rows, { tipo: "sin_pagar", dias: q.dias }, s.usdEur));
     case "tasa":
-      return rateAnswer(rows);
+      return con(rateAnswer(rows), { tipo: "enlace", href: "/dashboard", titulo: "Ver en Inicio" });
     case "puntaje": {
       if (!s.products) return null;
       const found = clientsNamed(rows, q.cliente);
-      if (!found.length) return `No tienes ningún cliente que se llame «${q.cliente.trim()}».`;
+      if (!found.length) return con(`No tienes ningún cliente que se llame «${q.cliente.trim()}».`, VER_CLIENTES);
       if (found.length > 1) {
         const nombres = found.slice(0, 5).map((r) => `• ${r.name}.`).join("\n");
-        return `Tienes ${found.length} clientes con «${q.cliente.trim()}» en el nombre:\n${nombres}\nEscribe el nombre completo para ver su puntaje.`;
+        return con(`Tienes ${found.length} clientes con «${q.cliente.trim()}» en el nombre:\n${nombres}\nEscribe el nombre completo para ver su puntaje.`, VER_CLIENTES);
       }
       try {
         const r = await s.products.score(found[0], rows.rate);
-        return r ? lead + scoreAnswer(found[0].name, r) : T.NO_PUDE_NEGOCIO;
+        return r
+          ? con(lead + scoreAnswer(found[0].name, r), { tipo: "enlace", href: clientHref(found[0].client_id, "asistente"), titulo: "Ver cliente" })
+          : sinFuente(T.NO_PUDE_NEGOCIO);
       } catch (e) {
         console.error("[chat] puntaje:", e instanceof Error ? e.message : e);
-        return T.NO_PUDE_NEGOCIO;
+        return sinFuente(T.NO_PUDE_NEGOCIO);
       }
     }
   }

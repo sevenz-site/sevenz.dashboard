@@ -1584,6 +1584,40 @@ sigue en la misma pantalla. A 375 y a 1280.
 captura, el producto y lo escrito encima. En miniatura no se lee, así que el tendero registra sin
 poder comprobarlo, o sale de la pantalla para buscar la foto en su galería con el cliente delante.
 
+## TODA RESPUESTA DEL ASISTENTE LLEVA EL BOTÓN A SU FUENTE
+
+**Regla dura del dueño, 2026-12-29**, al preguntarle al asistente *«¿Cuántos clientes tienen más de 30
+días sin pagar?»* y recibir cinco nombres, «y 33 más, en Clientes», y nada que tocar: *«rompió la regla
+dura que debe tener (escríbelo en claude e implementala en el asistente del chat para que no se la
+salte) de que debe enviar el botón, en este caso podría ser un único botón con CTA "Ver lista
+completa" y al seleccionarlo abre sheet para mostrar esos clientes con el filtro aplicado»*. Ya lo
+había dicho en D85, caso 4 («toda respuesta lleva el botón a su fuente»), y nada lo hacía cumplir.
+
+**La regla**: cada respuesta del asistente sobre el negocio, en la app y por WhatsApp, sale con **un
+botón** que lleva a donde está esa misma cifra.
+
+1. **Una lista** (quién debe más, plazos vencidos, días sin pagar) lleva **«Ver lista completa»**, que
+   abre una hoja con todos, con el mismo filtro de la pregunta, leída con la misma función que la
+   respuesta (`clientesDeLaLista`, `lib/sales-chat/business.ts`). Así la hoja y el mensaje no pueden
+   contradecirse. Si la lista está vacía, el botón lleva a Clientes, no a una hoja vacía.
+2. **Lo demás lleva a su pantalla**: el cierre del periodo, Por cobrar, la ficha del cliente o del
+   producto (que vuelven al asistente), Pedidos, Apartados, Proveedores, Inventario, la Ayuda.
+3. **Solo dos respuestas van sin botón**: un fallo («No pude…») y la falta de un permiso. Ninguna de
+   las dos enseña nada del negocio.
+4. **El texto del botón cabe en 20 letras**, el límite de WhatsApp, para que las dos puertas digan lo
+   mismo.
+
+**Cómo está hecho para que no se la salte**: `answerBusinessQuestion`
+(`lib/sales-chat/business-answer.ts`) devuelve `{ texto, fuente }`, y una respuesta solo se construye
+con `con(texto, fuente)`, donde la fuente es obligatoria. Un tipo de pregunta nuevo no compila sin
+elegir la suya. Y `qa:chat-ventas` (fila `1bb`) contesta todos los tipos de `BUSINESS_TYPES` con datos
+fijos y falla si alguno sale sin botón.
+
+**Por qué merece regla propia.** Una respuesta que corta en cinco y dice «y 33 más» sin botón obliga al
+tendero a salir del chat, buscar la pantalla y rehacer el filtro a mano. El asistente existe para
+ahorrarle eso, y sin el botón la respuesta se queda a medias justo cuando la lista es larga, que es
+cuando más importa.
+
 ## LA BÚSQUEDA DE PRODUCTOS SE HACE EN EL TELÉFONO, NUNCA EN EL SERVIDOR
 
 **Regla dura del dueño, 2026-12-22**, a la vista de una venta lenta: *«La búsqueda de productos

@@ -24,6 +24,8 @@ export const CLIENT_ORIGINS = {
   // reporte normalmente ha terminado con Petra — y arreglarla significa que
   // esta tabla deje de ser constante.
   reportes: { href: "/reportes", label: "Volver a Reportes" },
+  // A client the assistant names, from its answer or its «Ver lista completa» (MS-58, 2026-12-29).
+  asistente: { href: "/asistente", label: "Volver al asistente" },
 } as const;
 
 export type ClientOrigin = keyof typeof CLIENT_ORIGINS;
