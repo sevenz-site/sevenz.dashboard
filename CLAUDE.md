@@ -1558,6 +1558,32 @@ se lee como un botón roto. El tendero lo toca otra vez, y otra, con el cliente 
 dice qué falta. El 2026-12-27 el campo estaba en y = 707 con el pie empezando en y = 639: el aviso
 existía, solo que debajo del botón.
 
+## TODA FOTO SE ABRE COMPLETA AL TOCARLA
+
+**Regla del dueño, 2026-12-28**, a la segunda vez que lo pidió el mismo día. La primera, en el
+formulario de la venta del asistente (D84, frame B10b): tocar una foto subida la abre completa. La
+segunda, en el chat: *«la foto en el chat al seleccionarla debe abrirse completa en la pantalla»*. A
+la segunda: *«Sí, escríbelo como regla»*.
+
+**La regla**: toda foto que la app enseña en miniatura (en un chat, un formulario, una ficha, un
+comprobante) se abre completa al tocarla, sobre fondo oscuro, en las dos caras de la app. Se cierra
+con × y con el atrás del teléfono, y se vuelve a la pantalla de antes, en el mismo sitio.
+
+1. **Se monta `FotoCompleta`** (`components/dashboard/venta-del-asistente.tsx`). No se copia su
+   dibujo: si le falta algo en la pantalla nueva, se le añade a él (regla «Un valor visual que sale
+   en más de una pantalla NACE en un componente»).
+2. **La miniatura es un botón** con `aria-label` («Ver la foto 1 completa»), no una imagen suelta.
+3. **Abrirla cuenta como un paso del historial**: atrás la cierra y no saca de la pantalla (regla
+   «VOLVER REGRESA A DONDE SE ENTRÓ»). En el chat se hace con `useStepHistory`.
+
+**Cómo se comprueba**: se toca cada miniatura de la pantalla y se mide que la foto ocupa la
+pantalla; después se cierra con × y, en otra pasada, con `history.back()`, y se comprueba que se
+sigue en la misma pantalla. A 375 y a 1280.
+
+**Por qué merece regla propia.** Una foto es la prueba de lo que la app leyó: el monto de una
+captura, el producto y lo escrito encima. En miniatura no se lee, así que el tendero registra sin
+poder comprobarlo, o sale de la pantalla para buscar la foto en su galería con el cliente delante.
+
 ## LA BÚSQUEDA DE PRODUCTOS SE HACE EN EL TELÉFONO, NUNCA EN EL SERVIDOR
 
 **Regla dura del dueño, 2026-12-22**, a la vista de una venta lenta: *«La búsqueda de productos
