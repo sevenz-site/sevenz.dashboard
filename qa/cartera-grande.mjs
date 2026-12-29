@@ -12,7 +12,8 @@
 // A suite that reads as the service role never sees it, so this one reads AS THE OWNER (magic
 // link + verifyOtp, the pattern of qa/abono-dirigido.mjs), exactly as Inicio, Clientes and the
 // sale do: the rows without `count: "exact"`, and the total from `clients` (countSummaryRows in
-// lib/supabase/read-all.ts), both at once.
+// lib/supabase/read-all.ts), both at once. Reportes and Malas pagas read the same way since
+// v0.23.1 (lib/reports/facturacion.ts, app/(app)/malas-pagas/page.tsx), so both are checked here too.
 //
 // MEASURED IN DEV ON 2026-12-28, 300 clients, as the owner: 6.2 s before (count included);
 // 3.2 s with migration 304; about 2.1 s with 304 and without the count. As the service role,
@@ -105,6 +106,17 @@ if ((have ?? 0) < N) {
   }
 }
 
+// Five of them are «mala paga», for the Malas pagas read below. Idempotent: the same five names.
+const FLAGGED = 5;
+{
+  const { error } = await admin
+    .from("clients")
+    .update({ is_flagged: true })
+    .eq("owner_id", ownerId)
+    .in("name", Array.from({ length: FLAGGED }, (_, i) => `QA cliente ${i + 1}`));
+  if (error) throw new Error(`marcar malas pagas: ${error.message}`);
+}
+
 // The owner's own session, no password typed.
 const { data: link, error: eLink } = await admin.auth.admin.generateLink({ type: "magiclink", email: EMAIL });
 if (eLink) throw new Error(`generateLink: ${eLink.message}`);
@@ -145,4 +157,34 @@ const median = runs.map((r) => r.ms).sort((a, b) => a - b)[1];
 const rowsOk = runs.every((r) => r.rows === N && r.count === N);
 console.log(`${rowsOk ? "PASS" : "FAIL"}  el dueño ve sus ${N} clientes (${runs[0].rows} filas, count ${runs[0].count})`);
 console.log(`${median <= LIMIT_MS ? "PASS" : "FAIL"}  Inicio lee los saldos de ${N} clientes en ${median} ms como el dueño (tope ${LIMIT_MS} ms; tres lecturas: ${runs.map((r) => r.ms).join(", ")})`);
-process.exit(rowsOk && median <= LIMIT_MS ? 0 : 1);
+
+// Reportes' read, as it is written in lib/reports/facturacion.ts (`leerResumenes`): every row,
+// ordered by client, and the total from `clients`. The same bar.
+async function timeReportes() {
+  const t = performance.now();
+  const [{ data, error }, { count, error: eCount }] = await Promise.all([
+    owner.from("client_summary").select("*").eq("owner_id", ownerId).order("client_id").range(0, 999),
+    owner.from("clients").select("id", { count: "exact", head: true }).eq("owner_id", ownerId).is("trashed_at", null).is("deleted_at", null),
+  ]);
+  const ms = Math.round(performance.now() - t);
+  if (error) throw new Error(`reportes: client_summary: ${error.message}`);
+  if (eCount) throw new Error(`reportes: conteo: ${eCount.message}`);
+  return { ms, rows: data.length, count };
+}
+const rep = [await timeReportes(), await timeReportes(), await timeReportes()];
+const repMedian = rep.map((r) => r.ms).sort((a, b) => a - b)[1];
+const repOk = rep.every((r) => r.rows === N && r.count === N) && repMedian <= LIMIT_MS;
+console.log(`${repOk ? "PASS" : "FAIL"}  Reportes lee los saldos de ${N} clientes en ${repMedian} ms como el dueño (tope ${LIMIT_MS} ms; tres lecturas: ${rep.map((r) => r.ms).join(", ")})`);
+
+// Malas pagas' read (app/(app)/malas-pagas/page.tsx): the rows of the view and the count from
+// `clients` have to be the same number, or the paged read would stop early or ask once more.
+const [{ data: malas, error: eMalas }, { count: malasCount, error: eMalasCount }] = await Promise.all([
+  owner.from("client_summary").select("client_id").eq("owner_id", ownerId).eq("is_flagged", true).order("days_since_payment", { ascending: false }).order("client_id").range(0, 999),
+  owner.from("clients").select("id", { count: "exact", head: true }).eq("owner_id", ownerId).is("trashed_at", null).is("deleted_at", null).eq("is_flagged", true),
+]);
+if (eMalas) throw new Error(`malas pagas: client_summary: ${eMalas.message}`);
+if (eMalasCount) throw new Error(`malas pagas: conteo: ${eMalasCount.message}`);
+const malasOk = malas.length === FLAGGED && malasCount === FLAGGED;
+console.log(`${malasOk ? "PASS" : "FAIL"}  Malas pagas: la vista y el conteo por clientes dan lo mismo (${malas.length} filas, count ${malasCount}, esperados ${FLAGGED})`);
+
+process.exit(rowsOk && median <= LIMIT_MS && repOk && malasOk ? 0 : 1);

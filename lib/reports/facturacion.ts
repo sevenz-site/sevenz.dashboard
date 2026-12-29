@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { readAllByIds, readAllPages } from "@/lib/supabase/read-all";
+import { countSummaryRows, readAllByIds, readAllPages } from "@/lib/supabase/read-all";
 import { estadoDeCliente } from "@/lib/estado-del-plazo";
 import { diasDelRango, type Rango } from "@/lib/reports/rango";
 import { countUnregisteredOrders, pendingOrdersMoney } from "@/lib/orders/catalog-orders";
@@ -551,12 +551,21 @@ export async function cargarFacturacion({
       return q.order("id").range(from, to);
     });
 
+  // NO `count: "exact"` ON THE VIEW, since 2026-12-28 (v0.23.1, owner's order of that night:
+  // «Reportes sigue calculando cada saldo dos veces»). The count made the database work out every
+  // client's balance a second time, and Reportes was one of the four screens cut by the 8-second
+  // limit in production that day. The number of rows comes from `clients` instead
+  // (countSummaryRows, lib/supabase/read-all.ts); with one client picked the view has one row at
+  // most. A failed read still throws, as every read here: the route's error screen, never zeros.
   const leerResumenes = () =>
-    readAllPages<Record<string, unknown>>((from, to) => {
-      let q = supabase.from("client_summary").select("*", { count: "exact" }).eq("owner_id", ownerId);
-      if (clientId) q = q.eq("client_id", clientId);
-      return q.order("client_id").range(from, to);
-    });
+    readAllPages<Record<string, unknown>>(
+      (from, to) => {
+        let q = supabase.from("client_summary").select("*").eq("owner_id", ownerId);
+        if (clientId) q = q.eq("client_id", clientId);
+        return q.order("client_id").range(from, to);
+      },
+      { total: clientId ? 1 : countSummaryRows(supabase, ownerId) },
+    );
 
   // ── `movements` NO LLEVA `owner_id`. SE LLEGA POR EL CLIENTE ────────
   //
