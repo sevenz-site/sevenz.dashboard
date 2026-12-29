@@ -637,6 +637,10 @@ export const MANIFEST = {
     // referenciaDelPagoUsada and expects nothing back.
     set_my_sale_payment_reference: "owner",
     my_sale_payment_reference_use: "owner",
+    // 310 (MS-58, owner's decision of 2026-12-29, «Sumar los dos»): each capture's reference on the
+    // payment of those bolívares. Acts only on auth.uid()'s own sales and never overwrites a
+    // reference; called by guardarVentaDelChat right after the sale it just created.
+    set_my_sale_payment_reference_by_amount: "owner",
     // 243 (CT-186, stage 7): the layaway's WhatsApp notices. Called only by the server with the
     // service key (lib/whatsapp/layaway-notices.ts) or from inside other definer functions.
     // Revoked from public, anon and authenticated.

@@ -243,8 +243,50 @@ export const CAPTURA_YA_ESTABA = "Listo, no la sumé.";
 export const ES_OTRA_VENTA = "Es otra venta";
 export const NO_YA_ESTABA = "No, ya estaba";
 
+// THE SALE THAT WAITS (owner's decisions of 2026-12-29, after the ron saved with four photos and the
+// bolívares of one capture and the reference of another). NOT IN ANY FRAME: the copy is mine and is
+// named as such in the report. A message that may be another sale while one card is unsaved asks
+// first; «Venta nueva» waits until the card above is saved or discarded, and then appears alone.
+export const MISMA_O_NUEVA = "Tienes una venta sin guardar arriba. ¿Esto es de esa misma venta o es una venta nueva?";
+export const MISMA_VENTA = "Misma venta";
+export const VENTA_NUEVA = "Venta nueva";
+export const NUEVA_EN_ESPERA =
+  "Primero guarda o descarta la venta de arriba. Apenas lo hagas, te armo la nueva con lo que me mandaste.";
+export const YA_HAY_UNA_EN_ESPERA =
+  "Ya tengo otra venta esperando. Guarda o descarta la de arriba y después mándame esta otra vez.";
+export const LA_QUE_ESPERABA = "Ahora la venta que tenías esperando:";
+export const YA_NO_ESPERA = "Esa venta ya no está esperando. Mándamela otra vez.";
+export const SUMAR_LOS_DOS = "Sumar los dos";
+
+/** «Esta venta ya tiene una captura de Bs 1.900,00 y esta es de Bs 949,00. ¿Sumo los dos pagos o tomo uno?» */
+export function dosCapturas(vieja: string, nueva: string): string {
+  return `Esta venta ya tiene una captura de ${vieja} y esta es de ${nueva}. ¿Sumo los dos pagos o tomo uno solo?`;
+}
+/** «Solo Bs 949,00»: the capture kept; the other one's photo leaves the sale. */
+export function soloLaCaptura(bs: string): string {
+  return `Solo ${bs}`;
+}
+
+/** Owner's decision of 2026-12-29: coming back to an unsaved sale, the chat asks what to do with it. */
+export function ventaSinGuardar(hayOtraEsperando: boolean, lista: boolean): string {
+  const pregunta = lista
+    ? "Dejaste esta venta sin guardar. ¿La guardas o la descartas?"
+    : "Dejaste esta venta sin terminar. Contéstame lo que le falta o descártala.";
+  return `${pregunta}${hayOtraEsperando ? " Después te armo la otra que me mandaste." : ""}`;
+}
+export const GUARDAR_VENTA_BOTON = "Guardar venta";
+export const DESCARTAR_BOTON = "Descartar";
+
+// A capture far from the price (owner's decision of 2026-12-29, «Pregunta antes»).
+export const SI_GUARDAR_ASI = "Sí, guardar así";
+export const CORREGIR_PRECIO = "Corregir el precio";
+export const ESCRIBE_EL_PRECIO = "Escríbeme el precio correcto. Por ejemplo: «fueron 2$» o «cada uno a 1,50$».";
+
 /** V12: «Esa captura (ref. 89248772) ya está en la venta de contado de las 3:42 p. m. ¿Es otra venta?» */
 export function capturaRepetida(referencia: string, cuando: string, mostrador: boolean, cliente: string | null): string {
   const venta = mostrador ? "la venta de contado" : `la venta de ${cliente ?? "un cliente"}`;
-  return `Esa captura (ref. ${referencia}) ya está en ${venta} de ${cuando}. ¿Es otra venta?`;
+  // «las 12:00 p. m.» already ends in a period: one more read «p. m.. ¿Es otra venta?» (2026-12-29).
+  // and «de el 27/12» is «del 27/12».
+  const de = cuando.startsWith("el ") ? `del ${cuando.slice(3)}` : `de ${cuando}`;
+  return `Esa captura (ref. ${referencia}) ya está en ${venta} ${de.replace(/\.$/, "")}. ¿Es otra venta?`;
 }

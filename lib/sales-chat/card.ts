@@ -77,6 +77,11 @@ export type PagoTarjeta = {
   monto: number | null;
   /** Bolívares received, as read from the capture or said: stored as typed. */
   bs: number | null;
+  /**
+   * The reference of the capture this payment came from. Absent on cards written before
+   * 2026-12-29, which saved `captura.referencia` on the sale's first payment instead.
+   */
+  ref?: string | null;
 };
 
 export type Tarjeta = {
@@ -95,6 +100,12 @@ export type Tarjeta = {
   captura: PagoLeido | null;
   nota: string | null;
   fotos: FotoDeTarjeta[];
+  /**
+   * «Sí, guardar así» on a capture that does not match the price (owner's decision of 2026-12-29,
+   * «Pregunta antes»): the figures it was given for, as `claveDeCuadre` writes them. Any change to
+   * the total or to a payment's bolívares makes the key stale, and the card asks again.
+   */
+  cuadreAceptado?: string | null;
 };
 
 /** What the server knows to build a card: the shop's names, its book and its rates. */
@@ -455,19 +466,20 @@ function conLaCaptura(t: Tarjeta): Tarjeta {
         dicho: null,
         monto: c.moneda === t.moneda ? c.monto : null,
         bs: c.moneda === "VES" ? c.monto : null,
+        ref: c.referencia?.trim() || null,
       };
     }
     return t;
   }
   const metodo = metodoDicho(c.metodo, t.moneda) ?? (c.moneda === "VES" ? metodoDicho("pago móvil", t.moneda) : null);
   if (!t.pagos.length) {
-    t.pagos = [{ metodo, dicho: null, monto: null, bs: c.moneda === "VES" ? c.monto : null }];
+    t.pagos = [{ metodo, dicho: null, monto: null, bs: c.moneda === "VES" ? c.monto : null, ref: c.referencia?.trim() || null }];
     return t;
   }
   if (c.moneda !== "VES") return t;
   const k = t.pagos.findIndex((p) => p.metodo === "mobile_payment");
   const i = k >= 0 ? k : t.pagos.length === 1 ? 0 : -1;
-  if (i >= 0 && t.pagos[i].bs == null) t.pagos[i] = { ...t.pagos[i], bs: c.monto, metodo: t.pagos[i].metodo ?? metodo };
+  if (i >= 0 && t.pagos[i].bs == null) t.pagos[i] = { ...t.pagos[i], bs: c.monto, metodo: t.pagos[i].metodo ?? metodo, ref: c.referencia?.trim() || null };
   return t;
 }
 
@@ -538,6 +550,8 @@ export type Cuentas = {
   /** What deserves a second look and still lets the sale through. */
   avisos: string[];
   listo: boolean;
+  /** A capture far from the price stops the sale until it is answered (`cuadre:` buttons). */
+  cuadreDudoso: boolean;
 };
 
 export function cuentas(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates | null): Cuentas {
@@ -612,12 +626,43 @@ export function cuentas(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates 
   }
 
   // The capture against what it pays (D72, D85: «55$ BCV» is paid in bolívares at the BCV rate).
+  // Far from the price, it is a STOP, not a warning (owner's decision of 2026-12-29, «Pregunta
+  // antes»): the ron of that day was saved at $949.000,00 with a capture of Bs 1.900,00, because
+  // «949.000» typed after a capture of Bs 949,00 was read as the price in dollars, and the yellow
+  // warning let it through. Past 20 % the card asks «¿Cobraste …?» and «Guardar venta» stays off
+  // until «Sí, guardar así» or a corrected price. Within 20 % (a rounded price, a small discount)
+  // it is the warning it always was.
   const tasa = tasaDelLibro(t, rates);
+  let cuadreDudoso = false;
   if (t.pago === "contado" && tasa) {
+    const aceptado = t.cuadreAceptado != null && t.cuadreAceptado === claveDeCuadre(t, total);
+    // Two captures summed («Sumar los dos»): every payment has its bolívares, so what decides is
+    // their sum against the total. Payment by payment, the last one would carry $0,00 for a
+    // capture nobody accounted for, and say nothing.
+    const todasConBs = t.pagos.length > 1 && t.pagos.every((p) => p.bs != null);
+    if (todasConBs && total > 0 && !aceptado) {
+      const sumaBs = t.pagos.reduce((s, p) => s + (p.bs ?? 0), 0);
+      if (Math.abs(sumaBs - total * tasa) > total * tasa * DESCUADRE_QUE_PARA) {
+        cuadreDudoso = true;
+        faltan.push(`¿Cobraste ${fmt(total)}? Las capturas suman ${formatBs(sumaBs)}, unos ${fmt(r(sumaBs / tasa))}.`);
+      }
+    }
     t.pagos.forEach((p, i) => {
-      if (p.bs == null || !(montos[i] > 0)) return;
+      if (p.bs == null) return;
+      if (!(montos[i] > 0)) {
+        if (!cuadreDudoso && !aceptado && p.bs > 0) {
+          cuadreDudoso = true;
+          faltan.push(`¿Cobraste ${fmt(total)}? La captura de ${formatBs(p.bs)} no cabe en la venta.`);
+        }
+        return;
+      }
+      if (todasConBs && cuadreDudoso) return;
       const esperado = montos[i] * tasa;
-      if (Math.abs(p.bs - esperado) > Math.max(1, esperado * 0.005)) {
+      const lejos = Math.abs(p.bs - esperado) > esperado * DESCUADRE_QUE_PARA;
+      if (lejos && !aceptado) {
+        cuadreDudoso = true;
+        faltan.push(`¿Cobraste ${fmt(montos[i])}? La captura dice ${formatBs(p.bs)}, unos ${fmt(r(p.bs / tasa))}.`);
+      } else if (Math.abs(p.bs - esperado) > Math.max(1, esperado * 0.005)) {
         avisos.push(`Recibiste ${formatBs(p.bs)}; a tasa BCV eran ${formatBs(esperado)}: ${p.bs < esperado ? "faltan" : "sobran"} ${formatBs(Math.abs(esperado - p.bs))}.`);
       }
     });
@@ -626,7 +671,74 @@ export function cuentas(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates 
     if (l.productId && l.stock != null && l.stock - l.cantidad < 0) avisos.push(`Tu inventario dice que quedan ${l.stock} de ${l.nombre}.`);
   });
 
-  return { total, lineas, montos, descuadre, ganancia, pct, faltan, avisos, listo: faltan.length === 0 && total > 0 };
+  return { total, lineas, montos, descuadre, ganancia, pct, faltan, avisos, listo: faltan.length === 0 && total > 0, cuadreDudoso };
+}
+
+/**
+ * Whether a message may be another sale (owner's decision of 2026-12-29): a capture where the card
+ * has one, or a product photo where it already has a product. A first capture, or a product for a
+ * card that has none, is the same sale, as D86 says (the three messages of one sale).
+ */
+export function puedeSerOtraVenta(t: Tarjeta, fotos: FotoDeTarjeta[], pagoLeido: PagoLeido | null): boolean {
+  if (pagoLeido && t.captura) return true;
+  return t.lineas.length > 0 && fotos.some((f) => f.kind === "producto");
+}
+
+/** How far a capture may be from the price, at the BCV rate, before the card asks (owner, 2026-12-29). */
+export const DESCUADRE_QUE_PARA = 0.2;
+
+/** The figures «Sí, guardar así» was given for: the total and every payment's bolívares. */
+export function claveDeCuadre(t: Tarjeta, total: number): string {
+  return `${t.moneda}|${total}|${t.pagos.map((p) => p.bs ?? "-").join(",")}`;
+}
+
+/**
+ * A second capture for a sale that already has one (owner's decision of 2026-12-29): «Sumar los
+ * dos» keeps both as two payments, each with its bolívares and its reference; «Solo …» keeps one,
+ * and the photo of the other capture leaves the sale. Returns the card to add the message to, and
+ * what of the message still goes in.
+ *
+ * Before this, the second capture replaced `captura` while the payment kept the FIRST capture's
+ * bolívares (`conLaCaptura` fills only an empty one), so the ron of that day was saved with
+ * Bs 1.900,00 from one capture and the reference of the other.
+ */
+export function juntarCapturas(
+  base: Tarjeta,
+  entrada: { fotos: FotoDeTarjeta[]; pagoLeido: PagoLeido },
+  como: "sumar" | "vieja" | "nueva",
+  rates: BolivarRates | null,
+  usdEur: UsdEurDecimals,
+): { base: Tarjeta; fotos: FotoDeTarjeta[]; pagoLeido: PagoLeido | null } {
+  const t: Tarjeta = { ...base, lineas: base.lineas.map((l) => ({ ...l })), pagos: base.pagos.map((p) => ({ ...p })), fotos: [...base.fotos] };
+  const vieja = base.captura;
+  const nueva = entrada.pagoLeido;
+  // The payment the old capture filled: the one holding its bolívares.
+  const k = vieja && vieja.moneda === "VES" ? t.pagos.findIndex((p) => p.bs === vieja.monto) : -1;
+  if (como === "vieja") {
+    return { base: t, fotos: entrada.fotos.filter((f) => f.kind !== "pago"), pagoLeido: null };
+  }
+  if (como === "nueva") {
+    t.fotos = t.fotos.filter((f) => f.kind !== "pago");
+    t.captura = null;
+    if (k >= 0) t.pagos[k] = { ...t.pagos[k], bs: null, ref: null };
+    return { base: t, fotos: entrada.fotos, pagoLeido: nueva };
+  }
+  // «Sumar los dos». Every payment but the last needs its amount in the book: the old capture's is
+  // its bolívares at today's rate, and the new capture's payment, last, carries the rest (D84).
+  const tasa = tasaDelLibro(t, rates);
+  const metodo = metodoDicho(nueva.metodo, t.moneda) ?? (nueva.moneda === "VES" ? metodoDicho("pago móvil", t.moneda) : null);
+  if (!tasa || nueva.moneda !== "VES" || k < 0) {
+    // Without the rate there is no amount for the first: one payment with both bolívares.
+    if (k >= 0 && nueva.moneda === "VES") t.pagos[k] = { ...t.pagos[k], bs: (t.pagos[k].bs ?? 0) + nueva.monto };
+    t.captura = nueva;
+    t.fotos = [...t.fotos, ...entrada.fotos.filter((f) => !t.fotos.some((x) => x.path === f.path))].slice(0, MAX_FOTOS_TARJETA);
+    return { base: t, fotos: [], pagoLeido: null };
+  }
+  t.pagos = t.pagos.map((p) => (p.monto == null && p.bs != null ? { ...p, monto: roundMoney(p.bs / tasa, t.moneda, usdEur) } : p));
+  if (!t.pagos[k].ref && vieja?.referencia) t.pagos[k] = { ...t.pagos[k], ref: vieja.referencia.trim() };
+  t.pagos.push({ metodo, dicho: null, monto: null, bs: nueva.monto, ref: nueva.referencia?.trim() || null });
+  // The new capture becomes `captura` (its date warning, V12), its bolívares already in a payment.
+  return { base: t, fotos: entrada.fotos, pagoLeido: nueva };
 }
 
 export function tasaDelLibro(t: Tarjeta, rates: BolivarRates | null): number | null {

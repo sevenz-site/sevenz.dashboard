@@ -4,8 +4,22 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { usdEurDecimalsByOwner } from "@/lib/money/owner-decimals";
 import { cargarCierreDelMesServidor, hoyDelNegocio } from "@/lib/reports/cierre-del-mes";
 import { entender, entenderCambio } from "@/lib/sales-chat/understand";
-import { contestarEnLaTarjeta, repetirLaPregunta, seguirLaVenta, ventaEnCurso, type Dicho } from "@/lib/sales-chat/card-flow";
-import { todasNombradas, type FichaDeOpcion, type VistaTarjeta } from "@/lib/sales-chat/card";
+import {
+  contestarEnLaTarjeta,
+  esperaDeHoy,
+  guardarEspera,
+  leerEspera,
+  repetirLaPregunta,
+  seguirLaVenta,
+  ventaEnCurso,
+  type Dicho,
+  type Espera,
+  type VentaEnCurso,
+} from "@/lib/sales-chat/card-flow";
+import { juntarCapturas, puedeSerOtraVenta, todasNombradas, type FichaDeOpcion, type VistaTarjeta } from "@/lib/sales-chat/card";
+import { librosYTasas, retirar } from "@/lib/sales-chat/card-server";
+import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
+import { formatBs } from "@/lib/exchange-rate/format";
 import { leerFotos, type FotoTipo, type PagoLeido, type ProductoLeido } from "@/lib/sales-chat/photos";
 import { spanOfPeriod } from "@/lib/sales-chat/periods";
 import * as T from "@/lib/sales-chat/text";
@@ -265,7 +279,23 @@ export async function responderEnLaApp(opts: {
   // came back «otra venta» and the chat answered «guarda o descarta la venta de arriba» with no
   // card above to save.
   const empezada = abierta && abierta.tarjeta.lineas.length === 0 && texto ? (await entender(texto)).intencion : null;
-  if (abierta && empezada && (empezada.tipo === "venta" || (isBusinessQuestion(empezada) && !fotos.length))) {
+  if (abierta && fotos.length && puedeSerOtraVenta(abierta.tarjeta, fotos, pagoLeido)) {
+    // Owner's decision of 2026-12-29: a second capture or another product photo may be another
+    // sale, so the chat asks before it adds anything. What came is kept until the answer.
+    const id = await guardarEspera(opts.ownerId, { texto, fotos, pagoLeido, productoLeido });
+    decir(
+      id
+        ? {
+            body: T.MISMA_O_NUEVA,
+            draftId: id,
+            choices: [
+              { id: `junta:${id}:misma`, title: T.MISMA_VENTA },
+              { id: `junta:${id}:nueva`, title: T.VENTA_NUEVA },
+            ],
+          }
+        : { body: "No pude leer eso. Mándamelo otra vez." },
+    );
+  } else if (abierta && empezada && (empezada.tipo === "venta" || (isBusinessQuestion(empezada) && !fotos.length))) {
     if (empezada.tipo === "venta") {
       if (empezada.masDeUna) decir({ body: T.APP_DOS_VENTAS });
       decirTodo(
@@ -424,7 +454,9 @@ export async function contestarEnLaApp(opts: {
   now?: Date;
 }): Promise<RespuestaApp> {
   const now = opts.now ?? new Date();
-  const dichos = await contestarEnLaTarjeta({ supabase: opts.supabase, ownerId: opts.ownerId, country: opts.country, now, id: opts.opcion.id });
+  const dichos =
+    (await contestarLaEspera({ supabase: opts.supabase, ownerId: opts.ownerId, country: opts.country, now, id: opts.opcion.id })) ??
+    (await contestarEnLaTarjeta({ supabase: opts.supabase, ownerId: opts.ownerId, country: opts.country, now, id: opts.opcion.id }));
   if (!dichos) return { ok: false, error: T.NO_PUDE };
   const service = createServiceClient();
   const turnos: TurnoNuevo[] = [
@@ -449,6 +481,137 @@ export async function contestarEnLaApp(opts: {
     });
   }
   return { ok: true, turnos: guardados, abrir: null };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// THE SALE THAT WAITS: the answers to «¿misma venta o venta nueva?» and to «¿Sumo los dos pagos o
+// tomo uno?» (owner's decisions of 2026-12-29). The waiting draft is read with the owner's session
+// (`my_sales_chat_draft` returns only his own, never a used one), so an id from the browser cannot
+// reach another business's draft.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+type Sesion = { supabase: SupabaseClient; ownerId: string; country: string | null; now: Date };
+
+function montoDeCaptura(c: PagoLeido): string {
+  return c.moneda === "VES" ? formatBs(c.monto) : `${c.monto} ${c.moneda}`;
+}
+
+/** What the message said, read as a change to the open card (V2), when it said anything. */
+async function loQueDijo(texto: string, abierta: VentaEnCurso | null) {
+  if (!texto) return null;
+  if (abierta) {
+    const c = await entenderCambio(texto, textoParaElModelo(abierta.tarjeta));
+    return c?.tipo === "cambio" ? c.venta : null;
+  }
+  const { intencion } = await entender(texto);
+  return intencion.tipo === "venta" ? intencion.venta : null;
+}
+
+/** The waiting message, built as a card of its own (no card open any more). */
+async function armarSola(s: Sesion, id: string, e: Espera): Promise<Dicho[]> {
+  await retirar(s.supabase, id);
+  return seguirLaVenta({ ...s, abierta: null, venta: await loQueDijo(e.texto, null), fotos: e.fotos, pagoLeido: e.pagoLeido, productoLeido: e.productoLeido });
+}
+
+async function contestarLaEspera(o: Sesion & { id: string }): Promise<Dicho[] | null> {
+  const junta = /^junta:([0-9a-f-]{36}):(misma|nueva)$/.exec(o.id);
+  const capt = /^capt:([0-9a-f-]{36}):(sumar|vieja|nueva)$/.exec(o.id);
+  if (!junta && !capt) return null;
+  const id = (junta ?? capt)![1];
+  const e = await leerEspera(o.supabase, id);
+  if (!e) return [{ body: T.YA_NO_ESPERA }];
+  const abierta = await ventaEnCurso(o.supabase, o.ownerId, o.country, o.now);
+  // The card above was saved or discarded meanwhile: what waited is a sale of its own.
+  if (!abierta) return armarSola(o, id, e);
+
+  if (junta?.[2] === "nueva") {
+    // One sale waits at a time. A second one is not kept: it is said, and its draft goes.
+    const otra = await esperaDeHoy(o.supabase, o.ownerId, o.country, o.now);
+    if (otra && otra.id !== id) {
+      await retirar(o.supabase, id);
+      return [{ body: T.YA_HAY_UNA_EN_ESPERA }];
+    }
+    return [{ body: T.NUEVA_EN_ESPERA, draftId: id }];
+  }
+
+  const vieja = abierta.tarjeta.captura;
+  if (junta && e.pagoLeido && vieja) {
+    return [
+      {
+        body: T.dosCapturas(montoDeCaptura(vieja), montoDeCaptura(e.pagoLeido)),
+        draftId: id,
+        choices: [
+          { id: `capt:${id}:sumar`, title: T.SUMAR_LOS_DOS },
+          { id: `capt:${id}:vieja`, title: T.soloLaCaptura(montoDeCaptura(vieja)).slice(0, 24) },
+          { id: `capt:${id}:nueva`, title: T.soloLaCaptura(montoDeCaptura(e.pagoLeido)).slice(0, 24) },
+        ],
+      },
+    ];
+  }
+
+  let base = abierta;
+  let fotos = e.fotos;
+  let pagoLeido = e.pagoLeido;
+  if (capt && e.pagoLeido && vieja) {
+    const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
+    const j = juntarCapturas(abierta.tarjeta, { fotos: e.fotos, pagoLeido: e.pagoLeido }, capt[2] as "sumar" | "vieja" | "nueva", libros.rates, usdEur);
+    base = { draftId: abierta.draftId, tarjeta: j.base };
+    fotos = j.fotos;
+    pagoLeido = j.pagoLeido;
+  }
+  await retirar(o.supabase, id);
+  return seguirLaVenta({
+    ...o,
+    abierta: base,
+    venta: await loQueDijo(e.texto, base),
+    fotos,
+    pagoLeido,
+    productoLeido: e.productoLeido,
+  });
+}
+
+/**
+ * After «Guardar venta» or «Descartar»: the sale left waiting by «Venta nueva», now alone. Nothing
+ * when none waits, or when another card is still open.
+ */
+export async function armarLaQueEspera(s: Sesion): Promise<Dicho[]> {
+  const e = await esperaDeHoy(s.supabase, s.ownerId, s.country, s.now);
+  if (!e) return [];
+  if (await ventaEnCurso(s.supabase, s.ownerId, s.country, s.now)) return [];
+  return [{ body: T.LA_QUE_ESPERABA }, ...(await armarSola(s, e.id, e.espera))];
+}
+
+/**
+ * Coming back to an unsaved card (owner's decision of 2026-12-29): «Dejaste esta venta sin guardar.
+ * ¿La guardas o la descartas?», as the last turn. NOT STORED: drawn when the chat is opened and the
+ * last turn is older than `VOLVER_MS`, so a reload a minute later does not repeat it, and it goes
+ * when the card is saved or discarded. Its buttons are the card's own (`rec:` ids, handled on the
+ * screen with «Guardar venta» and «Descartar»).
+ */
+const VOLVER_MS = 5 * 60 * 1000;
+export async function recordatorioDeVenta(s: Sesion & { turnos: Turno[] }): Promise<Turno | null> {
+  const ultimo = s.turnos[s.turnos.length - 1];
+  if (!ultimo || s.now.getTime() - Date.parse(ultimo.at) < VOLVER_MS) return null;
+  const card = [...s.turnos].reverse().find((t) => t.tarjeta?.estado === "abierta" && t.draftId);
+  if (!card?.draftId || !card.tarjeta?.abierta) return null;
+  const otra = await esperaDeHoy(s.supabase, s.ownerId, s.country, s.now);
+  const listo = card.tarjeta.abierta.listo;
+  return {
+    id: `recordatorio-${card.draftId}`,
+    at: s.now.toISOString(),
+    role: "assistant",
+    source: "app",
+    body: T.ventaSinGuardar(Boolean(otra), listo),
+    photos: null,
+    draftId: null,
+    link: null,
+    choices: [
+      ...(listo ? [{ id: `rec:${card.draftId}:guardar`, title: T.GUARDAR_VENTA_BOTON }] : []),
+      { id: `rec:${card.draftId}:descartar`, title: T.DESCARTAR_BOTON },
+    ],
+    venta: null,
+    tarjeta: null,
+  };
 }
 
 /** Turns the server writes with no message of the owner (a saved or discarded card). */

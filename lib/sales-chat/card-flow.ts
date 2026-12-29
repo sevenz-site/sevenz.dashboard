@@ -11,6 +11,7 @@ import { methodLabel } from "@/lib/payments/methods";
 import { horaDelNegocio, preguntaPrecio } from "@/lib/sales-chat/text";
 import * as T from "@/lib/sales-chat/text";
 import {
+  claveDeCuadre,
   cuentas,
   crearEnLaTarjeta,
   elegirCliente,
@@ -227,6 +228,9 @@ export function respuestaDeLaTarjeta(o: {
     choices.push({ id: `precio:${o.draftId}:${dudosa}:total`, title: q.total }, { id: `precio:${o.draftId}:${dudosa}:unidad`, title: q.unidad });
   } else if (t.pago === "fiado" && !t.cliente && t.clienteOpciones.length) {
     for (const op of t.clienteOpciones) choices.push({ id: `cli:${o.draftId}:${op.id}`, title: op.name.slice(0, 40) });
+  } else if (c.cuadreDudoso) {
+    // A capture far from the price (owner's decision of 2026-12-29, «Pregunta antes»).
+    choices.push({ id: `cuadre:${o.draftId}:si`, title: T.SI_GUARDAR_ASI }, { id: `cuadre:${o.draftId}:corregir`, title: T.CORREGIR_PRECIO });
   }
   out.push({
     body: textoDeTarjeta(t, usdEur, rates),
@@ -361,8 +365,9 @@ async function contestarSinFichas(o: {
   const ref = /^ref:([0-9a-f-]{36}):(otra|ya):([0-9a-f-]{36}|none)$/.exec(o.id);
   const prod = /^prod:([0-9a-f-]{36}):(\d{1,2}):([0-9a-f-]{36})$/.exec(o.id);
   const nuevoProd = /^nuevo:([0-9a-f-]{36}):(\d{1,2})$/.exec(o.id);
-  if (!precio && !cli && !ref && !prod && !nuevoProd) return null;
-  const draft = (precio ?? cli ?? ref ?? prod ?? nuevoProd)![1];
+  const cuadre = /^cuadre:([0-9a-f-]{36}):(si|corregir)$/.exec(o.id);
+  if (!precio && !cli && !ref && !prod && !nuevoProd && !cuadre) return null;
+  const draft = (precio ?? cli ?? ref ?? prod ?? nuevoProd ?? cuadre)![1];
   const b = await leerBorrador(o.supabase, draft);
   if (!b?.tarjeta) return [{ body: T.YA_NO_ABIERTA }];
   const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
@@ -391,7 +396,11 @@ async function contestarSinFichas(o: {
   }
 
   let t = b.tarjeta;
-  if (precio) {
+  // «Corregir el precio» changes nothing yet: the corrected price comes as a message (V2).
+  if (cuadre?.[2] === "corregir") return [{ body: T.ESCRIBE_EL_PRECIO }];
+  if (cuadre) {
+    t = { ...t, cuadreAceptado: claveDeCuadre(t, cuentas(t, usdEur, libros.rates).total) };
+  } else if (precio) {
     t = elegirPrecio(t, Number(precio[2]), precio[3] as "total" | "unidad", usdEur);
   } else if (prod) {
     // Only a product the card offered for that line, and only one of this owner's (CLAUDE.md,
@@ -417,6 +426,52 @@ async function contestarSinFichas(o: {
   const nuevo = await guardarVersion({ supabase: o.supabase, ownerId: o.ownerId, tarjeta: t, anterior: draft });
   if (!nuevo) return [{ body: "No pude cambiar la venta. Vuelve a intentarlo en un momento." }];
   return respuestaDeLaTarjeta({ antes: b.tarjeta, t, draftId: nuevo, leido: { pago: null, producto: null }, usdEur, rates: libros.rates, country: o.country, now: o.now });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// THE SALE THAT WAITS (owner's decisions of 2026-12-29). A message that brings what the open card
+// already has (a second capture, another product photo) may be another sale: D86 («every message
+// belongs to the open sale») no longer decides it alone, the chat asks «¿misma venta o venta
+// nueva?». What the message brought is kept in a draft of its own, with no card, until the answer.
+// «Venta nueva» leaves it waiting; it becomes a card alone when the one above is saved or discarded.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+export type Espera = { texto: string; fotos: FotoDeTarjeta[]; pagoLeido: PagoLeido | null; productoLeido: ProductoLeido | null };
+
+export async function guardarEspera(ownerId: string, espera: Espera): Promise<string | null> {
+  const { data, error } = await createServiceClient().rpc("sales_chat_create_app_draft", {
+    p_owner: ownerId,
+    p_fields: { espera, fotos: espera.fotos },
+    p_pending: null,
+  });
+  if (error || typeof data !== "string") {
+    console.error("[tarjeta] espera:", error?.message);
+    return null;
+  }
+  return data;
+}
+
+/** What a waiting draft holds, read with the owner's session (its owner only, never a used one). */
+export async function leerEspera(supabase: SupabaseClient, id: string): Promise<Espera | null> {
+  const b = await leerBorrador(supabase, id);
+  const e = b?.fields.espera as Espera | undefined;
+  if (!e || !Array.isArray(e.fotos)) return null;
+  return { texto: typeof e.texto === "string" ? e.texto : "", fotos: e.fotos, pagoLeido: e.pagoLeido ?? null, productoLeido: e.productoLeido ?? null };
+}
+
+/** Today's sale left waiting by «Venta nueva», if it still waits: the newest one. */
+export async function esperaDeHoy(supabase: SupabaseClient, ownerId: string, country: string | null, now: Date): Promise<{ id: string; espera: Espera } | null> {
+  const filas = await filasDeHoy(createServiceClient(), ownerId, country, now);
+  const vistos = new Set<string>();
+  for (let i = filas.length - 1; i >= 0; i--) {
+    const f = filas[i];
+    if (f.role !== "assistant" || f.body !== T.NUEVA_EN_ESPERA || !f.draft_id || vistos.has(f.draft_id)) continue;
+    vistos.add(f.draft_id);
+    const espera = await leerEspera(supabase, f.draft_id);
+    if (espera) return { id: f.draft_id, espera };
+    if (vistos.size >= 3) break;
+  }
+  return null;
 }
 
 /**

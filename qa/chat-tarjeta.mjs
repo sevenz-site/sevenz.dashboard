@@ -159,6 +159,72 @@ check("Sin parecidos, la línea guarda el nombre leído para el botón «Crear»
 p = C.crearEnLaTarjeta(p, 0, p.lineas[0].dicho);
 check("«Crear» deja la línea como producto nuevo y la tarjeta ya se dibuja", p.lineas[0].nuevo && C.todasNombradas(p), p.lineas[0]);
 
+// ── The owner's ron of 2026-12-29, saved as $949.000,00 with a capture of Bs. 1.900,00. Past 20 %
+// from the price, the capture STOPS the card until «Sí, guardar así» (owner's decision, «Pregunta antes»).
+const capRon = { monto: 1900, moneda: "VES", referencia: "000012843", banco: null, metodo: "pago móvil", fecha: "2026-12-29", hora: "12:14 p. m." };
+p = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { pagoLeido: capRon, fotos: [{ path: "o/chat/r1.jpg", kind: "producto" }, { path: "o/chat/r2.jpg", kind: "pago" }], productoLeido: ron }, { ...cat, productos: sinRon }, usdEur);
+p = C.crearEnLaTarjeta(p, 0, p.lineas[0].dicho);
+p = { ...p, lineas: p.lineas.map((l) => ({ ...l, precio: 949000, precioDe: "chat" })) };
+c = C.cuentas(p, usdEur, rates);
+check("Ron: $949.000 con una captura de Bs. 1.900 NO se puede guardar", !c.listo && c.cuadreDudoso, c);
+check("Ron: la tarjeta pregunta «¿Cobraste $949.000,00? La captura dice Bs. 1.900,0000, unos $2,00.»", c.faltan.some((f) => /^¿Cobraste \$949\.000,00\? La captura dice Bs\. 1\.900,0000, unos \$2,00\.$/.test(f)), c.faltan);
+check("Ron: cada pago guarda la referencia de su captura", p.pagos[0]?.ref === "000012843", p.pagos);
+const aceptada = { ...p, cuadreAceptado: C.claveDeCuadre(p, c.total) };
+const ca = C.cuentas(aceptada, usdEur, rates);
+check("«Sí, guardar así»: se puede guardar, y el aviso amarillo sigue", ca.listo && !ca.cuadreDudoso && ca.avisos.some((x) => /faltan Bs\./.test(x)), ca);
+const otraVez = { ...aceptada, lineas: aceptada.lineas.map((l) => ({ ...l, precio: 900000 })) };
+check("Aceptada y después cambia el precio: vuelve a preguntar", !C.cuentas(otraVez, usdEur, rates).listo && C.cuentas(otraVez, usdEur, rates).cuadreDudoso);
+const bien = { ...p, lineas: p.lineas.map((l) => ({ ...l, precio: 2 })) };
+check("El mismo ron a $2,00 con Bs. 1.900: cuadra, sin pregunta ni aviso", C.cuentas(bien, usdEur, rates).listo && !C.cuentas(bien, usdEur, rates).avisos.length, C.cuentas(bien, usdEur, rates));
+const cerca = { ...p, lineas: p.lineas.map((l) => ({ ...l, precio: 2.3 })) };
+check("A $2,30 (13 % lejos): solo el aviso amarillo, se puede guardar", C.cuentas(cerca, usdEur, rates).listo && C.cuentas(cerca, usdEur, rates).avisos.length === 1, C.cuentas(cerca, usdEur, rates));
+
+// ── «¿Es la misma venta o una nueva?»: what may be another sale.
+const fotoPago = [{ path: "o/chat/x.jpg", kind: "pago" }];
+const fotoProd = [{ path: "o/chat/y.jpg", kind: "producto" }];
+check("Otra captura sobre una tarjeta que ya tiene captura: pregunta", C.puedeSerOtraVenta(p, fotoPago, capB0()));
+check("Otra foto de producto sobre una tarjeta con producto: pregunta", C.puedeSerOtraVenta(p, fotoProd, null));
+const soloProducto = { ...p, captura: null, pagos: [] };
+check("La primera captura de una tarjeta con producto: es la misma venta, no pregunta (D86)", !C.puedeSerOtraVenta(soloProducto, fotoPago, capB0()));
+const soloCaptura = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { pagoLeido: capRon, fotos: [{ path: "o/chat/r2.jpg", kind: "pago" }] }, cat, usdEur);
+check("El producto de una tarjeta que solo tiene la captura: es la misma venta, no pregunta (D86)", !C.puedeSerOtraVenta(soloCaptura, fotoProd, null));
+function capB0() {
+  return { monto: 949, moneda: "VES", referencia: "000012881", banco: null };
+}
+
+// ── Two captures for one sale (owner's decision of 2026-12-29). The ron card at $3,00 with
+// Bs. 1.900 (A); a second capture of Bs. 950,05 (B) comes with another product photo.
+const base = { ...bien, lineas: bien.lineas.map((l) => ({ ...l, precio: 3 })) };
+const capB = { monto: 950.05, moneda: "VES", referencia: "000012881", banco: null, metodo: "pago móvil", fecha: "2026-12-29", hora: "3:01 p. m." };
+const llegan = [{ path: "o/chat/r3.jpg", kind: "producto" }, { path: "o/chat/r4.jpg", kind: "pago" }];
+
+let j = C.juntarCapturas(base, { fotos: llegan, pagoLeido: capB }, "vieja", rates, usdEur);
+let q = C.sumarALaTarjeta(j.base, { fotos: j.fotos, pagoLeido: j.pagoLeido }, cat, usdEur);
+check("«Solo Bs. 1.900»: un pago, Bs. 1.900 y su referencia; la foto de la otra captura no entra",
+  q.pagos.length === 1 && q.pagos[0].bs === 1900 && q.pagos[0].ref === "000012843" && q.captura.referencia === "000012843" && !q.fotos.some((f) => f.path === "o/chat/r4.jpg") && q.fotos.some((f) => f.path === "o/chat/r3.jpg"), q);
+
+j = C.juntarCapturas(base, { fotos: llegan, pagoLeido: capB }, "nueva", rates, usdEur);
+q = C.sumarALaTarjeta(j.base, { fotos: j.fotos, pagoLeido: j.pagoLeido }, cat, usdEur);
+check("«Solo Bs. 950,05»: un pago con los Bs. Y la referencia de la nueva, nunca mezclados; la foto vieja sale",
+  q.pagos.length === 1 && q.pagos[0].bs === 950.05 && q.pagos[0].ref === "000012881" && q.captura.referencia === "000012881" && !q.fotos.some((f) => f.path === "o/chat/r2.jpg") && q.fotos.some((f) => f.path === "o/chat/r4.jpg"), q);
+
+j = C.juntarCapturas(base, { fotos: llegan, pagoLeido: capB }, "sumar", rates, usdEur);
+q = C.sumarALaTarjeta(j.base, { fotos: j.fotos, pagoLeido: j.pagoLeido }, cat, usdEur);
+const cq = C.cuentas(q, usdEur, rates);
+check("«Sumar los dos»: dos pagos, cada uno con sus Bs. y su referencia",
+  q.pagos.length === 2 && q.pagos[0].bs === 1900 && q.pagos[0].ref === "000012843" && q.pagos[1].bs === 950.05 && q.pagos[1].ref === "000012881", q.pagos);
+check("«Sumar los dos»: $2,00 + $1,00 = $3,00, cuadra y se puede guardar", JSON.stringify(cq.montos) === JSON.stringify([2, 1]) && cq.listo, cq);
+check("«Sumar los dos»: las cuatro fotos se quedan", ["o/chat/r1.jpg", "o/chat/r2.jpg", "o/chat/r3.jpg", "o/chat/r4.jpg"].every((x) => q.fotos.some((f) => f.path === x)), q.fotos);
+const corta = { ...base, lineas: base.lineas.map((l) => ({ ...l, precio: 2 })) };
+j = C.juntarCapturas(corta, { fotos: llegan, pagoLeido: capB }, "sumar", rates, usdEur);
+q = C.sumarALaTarjeta(j.base, { fotos: j.fotos, pagoLeido: j.pagoLeido }, cat, usdEur);
+const cc = C.cuentas(q, usdEur, rates);
+check("«Sumar los dos» con la venta en $2,00 y Bs. 2.850 recibidos: para y pregunta, nunca un pago de $0,00 callado",
+  !cc.listo && cc.cuadreDudoso && cc.faltan.some((f) => /^¿Cobraste \$2,00\? Las capturas suman Bs\. 2\.850,0500, unos \$3,00\.$/.test(f)), cc.faltan);
+j = C.juntarCapturas(base, { fotos: llegan, pagoLeido: capB }, "sumar", null, usdEur);
+q = C.sumarALaTarjeta(j.base, { fotos: j.fotos, pagoLeido: j.pagoLeido }, cat, usdEur);
+check("«Sumar los dos» sin tasa BCV: un solo pago con los Bs. de las dos", q.pagos.length === 1 && Math.abs(q.pagos[0].bs - 2850.05) < 0.001, q.pagos);
+
 const ok = filas.filter(Boolean).length;
 console.log(`\n${ok} de ${filas.length} pasan.`);
 process.exit(ok === filas.length ? 0 : 1);

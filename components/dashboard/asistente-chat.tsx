@@ -361,6 +361,12 @@ export function AsistenteChat({
     setTurnos((t) => t.map((x) => (x.draftId === draftId && x.link === "registrar" ? { ...x, tarjeta: vista } : x)));
   }
 
+  // «Dejaste esta venta sin guardar» (owner's decision of 2026-12-29) is drawn, not stored: it goes
+  // as soon as its card is saved or discarded, by its buttons or by the card's own.
+  function sinRecordatorio() {
+    setTurnos((t) => t.filter((x) => !x.id.startsWith("recordatorio-")));
+  }
+
   // «Guardar venta» (V4) and «Descartar» (V1).
   function guardar(draftId: string) {
     if (enCurso) return;
@@ -373,6 +379,7 @@ export function AsistenteChat({
         return;
       }
       cambiarTarjeta(draftId, { estado: "guardada", hora: horaDelNegocio(new Date(), country) });
+      sinRecordatorio();
       recibirTurnos(r.turnos, {});
     });
   }
@@ -387,6 +394,7 @@ export function AsistenteChat({
         return;
       }
       cambiarTarjeta(draftId, { estado: "descartada" });
+      sinRecordatorio();
       recibirTurnos(r.turnos, {});
     });
   }
@@ -431,6 +439,13 @@ export function AsistenteChat({
 
   function elegir(opcion: Opcion) {
     if (enviando) return;
+    // The reminder's buttons are the card's own «Guardar venta» and «Descartar».
+    const rec = /^rec:([0-9a-f-]{36}):(guardar|descartar)$/.exec(opcion.id);
+    if (rec) {
+      if (rec[2] === "guardar") guardar(rec[1]);
+      else descartar(rec[1]);
+      return;
+    }
     const optimista = `local-${crypto.randomUUID()}`;
     setTurnos((t) => [
       ...t,

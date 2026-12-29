@@ -12,6 +12,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { registrarVenta, resolverMostrador, type PagoDeVentaEntrada, type VentaEntrada } from "@/app/(app)/ventas/actions";
 import { cambiarProveedorDesdeVenta, createProduct } from "@/app/(app)/productos/actions";
 import {
+  armarLaQueEspera,
   contarVentaRegistrada,
   contestarEnLaApp,
   decirEnElChat,
@@ -124,6 +125,7 @@ export type ResultadoDeTarjeta = { ok: true; turnos: Turno[] } | { ok: false; er
 // Without migration 309 there is no claim: the draft is read and the sale saved as the form did,
 // and a double tap is stopped only by the button turning off on the screen.
 const SIN_309 = /could not find the function|does not exist|PGRST202/i;
+const SIN_310 = /could not find the function|does not exist|PGRST202/i;
 
 /**
  * «Guardar venta» (V4). SAVES ONCE: the draft is claimed before anything is written
@@ -277,11 +279,35 @@ export async function guardarVentaDelChat(draftId: string): Promise<ResultadoDeT
     }
     if (!reclamado) await retirar(supabase, draftId);
 
-    const referencia = t.captura?.referencia?.trim();
-    if (referencia) {
-      const { error } = await supabase.rpc("set_my_sale_payment_reference", { p_sale: r.saleId, p_reference: referencia.slice(0, 40) });
-      // The sale is saved; without migration 308, or on any failure, only V12's warning is lost.
-      if (error) console.error("[asistente] guardar referencia:", error.message);
+    // Each capture's reference on the payment it paid. Two captures summed (owner's decision of
+    // 2026-12-29, «Sumar los dos») are two payments, found by their bolívares (migration 310): the
+    // sale's payments are written in one transaction, so their order is not theirs to keep, and a
+    // direct update is refused by migration 180's guard. Without 310, only the first reference is
+    // kept, on the sale's first payment, as migration 308 did. The sale was just created by this
+    // owner (`r.saleId` comes from `registrarVenta`, never from the browser).
+    const conRef = venezuela ? t.pagos.filter((p) => p.bs != null && p.ref?.trim()) : [];
+    let porMonto = conRef.length > 1;
+    if (porMonto) {
+      for (const p of conRef) {
+        const { error } = await supabase.rpc("set_my_sale_payment_reference_by_amount", {
+          p_sale: r.saleId,
+          p_entry_amount: p.bs!,
+          p_reference: p.ref!.trim().slice(0, 40),
+        });
+        if (error && SIN_310.test(error.message)) {
+          porMonto = false;
+          break;
+        }
+        if (error) console.error("[asistente] guardar referencia:", error.message);
+      }
+    }
+    if (!porMonto) {
+      const referencia = (conRef[0]?.ref ?? t.captura?.referencia)?.trim();
+      if (referencia) {
+        const { error } = await supabase.rpc("set_my_sale_payment_reference", { p_sale: r.saleId, p_reference: referencia.slice(0, 40) });
+        // The sale is saved; without migration 308, or on any failure, only V12's warning is lost.
+        if (error) console.error("[asistente] guardar referencia:", error.message);
+      }
     }
 
     // The book «Ver venta» opens: the first currency the sale was charged or left owing in.
@@ -294,7 +320,7 @@ export async function guardarVentaDelChat(draftId: string): Promise<ResultadoDeT
       draftId,
       venta: { saleId: r.saleId, book: libro === "eur" ? "eur" : libro === "cop" ? "cop" : "usd", fiadoId: r.fiado[0]?.movementId ?? null },
     });
-    return { ok: true, turnos };
+    return { ok: true, turnos: [...turnos, ...(await laQueEspera(supabase, ownerId, country))] };
   } catch (e) {
     console.error("[asistente] guardar la venta:", e instanceof Error ? e.message : e);
     await soltar();
@@ -327,7 +353,21 @@ export async function descartarVentaDelChat(draftId: string): Promise<ResultadoD
   if (!b) return { ok: false, error: T.YA_NO_ABIERTA };
   await retirar(c.supabase, draftId);
   const turnos = await decirEnElChat({ ownerId: c.ownerId, country: c.country, dichos: [{ body: T.VENTA_DESCARTADA, draftId }] });
-  return { ok: true, turnos };
+  return { ok: true, turnos: [...turnos, ...(await laQueEspera(c.supabase, c.ownerId, c.country))] };
+}
+
+/**
+ * The sale «Venta nueva» left waiting (owner's decision of 2026-12-29), now a card of its own. The
+ * card above is already saved or discarded: a failure here only leaves the waiting sale waiting.
+ */
+async function laQueEspera(supabase: SupabaseClient, ownerId: string, country: string | null) {
+  try {
+    const dichos = await armarLaQueEspera({ supabase, ownerId, country, now: new Date() });
+    return dichos.length ? await decirEnElChat({ ownerId, country, dichos }) : [];
+  } catch (e) {
+    console.error("[asistente] la venta que espera:", e instanceof Error ? e.message : e);
+    return [];
+  }
 }
 
 /**
