@@ -34,6 +34,14 @@ export async function resolve(specifier, context, next) {
     }
   }
 
+  // A relative import without an extension ("./book") from one of the app's .ts files: Next
+  // resolves it, plain Node does not. Same candidates as the alias below.
+  if ((specifier.startsWith("./") || specifier.startsWith("../")) && !path.extname(specifier) && context.parentURL?.startsWith("file:")) {
+    const base = path.resolve(path.dirname(fileURLToPath(context.parentURL)), specifier);
+    const target = [`${base}.ts`, `${base}.tsx`, path.join(base, "index.ts")].find(existsSync);
+    if (target) return next(pathToFileURL(target).href, context);
+  }
+
   if (!specifier.startsWith("@/")) return next(specifier, context);
   const base = path.join(root, specifier.slice(2));
   const target = [base, `${base}.ts`, `${base}.tsx`, path.join(base, "index.ts")].find(existsSync);

@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
 import { countSummaryRows, readAllPages, readAllPagesWithRetry } from "@/lib/supabase/read-all";
 import { readWalkInClientId } from "@/lib/clients/walk-in";
-import { buildOwnerRateContext, getOwnerRateContext } from "@/lib/exchange-rate/owner-rate";
+import { buildOwnerRateContext, getOwnerRateContext, type OwnerRateContext } from "@/lib/exchange-rate/owner-rate";
 import type { ClientSummary } from "@/lib/types";
 import type { BusinessRows } from "@/lib/sales-chat/business";
 import type { UsdEurDecimals } from "@/lib/money/decimals";
@@ -15,6 +15,13 @@ import { ESTADOS_YA_ATENDIDOS } from "@/lib/orders/catalog-orders";
 import type { BestSeller, ProductFacts, ProductPromotion, StockRows } from "@/lib/sales-chat/business-products";
 import type { Periodo } from "@/lib/sales-chat/understand";
 import { spanOfPeriod } from "@/lib/sales-chat/periods";
+import { loadLiveLayawayCards } from "@/lib/layaways/load-cards";
+import type { LayawayCard } from "@/lib/layaways/cards";
+import { cargarProveedores } from "@/lib/reports/proveedores";
+import type { Dinero } from "@/lib/reports/ganancia";
+import { computeCreditScoresForClients } from "@/lib/credit-score-batch";
+import type { CreditScoreResult } from "@/lib/credit-score";
+import type { SupplierRow } from "@/lib/sales-chat/business-products";
 
 // THE ROWS `business.ts` ANSWERS FROM, READ TWO WAYS AND NEVER MIXED (MS-58, D78).
 //
@@ -75,6 +82,11 @@ export type ProductSources = {
   /** `null`: since the first sale, Reportes' default when no date is chosen. */
   bestSellers: (periodo: Periodo | null) => Promise<BestSeller[]>;
   openOrders: () => Promise<number>;
+  // Part 3.
+  layaways: () => Promise<LayawayCard[]>;
+  stockMoney: () => Promise<{ dinero: Dinero[]; ganancia: Dinero[] }>;
+  score: (row: ClientSummary, rate: OwnerRateContext | null) => Promise<CreditScoreResult | null>;
+  suppliers: (periodo: Periodo | null) => Promise<SupplierRow[]>;
 };
 
 type Session = Parameters<typeof cargarInventario>[0]["supabase"];
@@ -86,6 +98,12 @@ export function productSourcesInApp(
   usdEur: UsdEurDecimals,
   now: Date,
 ): ProductSources {
+  // A period over the business's own days (`spanOfPeriod`); none is Reportes' default, everything.
+  const rangoDe = (periodo: Periodo | null) => {
+    if (!periodo) return { desde: new Date(0), hasta: now, total: true };
+    const s = spanOfPeriod(periodo, now, country);
+    return { desde: new Date(s.desdeUtc), hasta: new Date(new Date(s.hastaExclusivoUtc).getTime() - 1) };
+  };
   return {
     // Reportes › Inventario's sheets. The range does not move these buckets, so an empty one
     // keeps the sales out of the read.
@@ -121,12 +139,7 @@ export function productSourcesInApp(
     },
     // Reportes › Inventario's «Más vendidos», over the business's own days (`spanOfPeriod`).
     bestSellers: async (periodo) => {
-      const rango = periodo
-        ? (() => {
-            const s = spanOfPeriod(periodo, now, country);
-            return { desde: new Date(s.desdeUtc), hasta: new Date(new Date(s.hastaExclusivoUtc).getTime() - 1) };
-          })()
-        : { desde: new Date(0), hasta: now, total: true };
+      const rango = rangoDe(periodo);
       const inv = await cargarInventario({ supabase, ownerId, rango, rates: null }, usdEur);
       return inv.masVendidos;
     },
@@ -140,6 +153,28 @@ export function productSourcesInApp(
         .not("status", "in", ESTADOS_YA_ATENDIDOS);
       if (error) throw new Error(error.message);
       return count ?? 0;
+    },
+    // Inicio's card, /apartados and the client's page read their layaways with this one function,
+    // which throws on a failed read.
+    layaways: () => loadLiveLayawayCards(supabase, ownerId, { country }),
+    // «Dinero en inventario»: today's stock at today's cost, so the range does not move it.
+    stockMoney: async () => {
+      const inv = await cargarInventario({ supabase, ownerId, rango: { desde: now, hasta: now }, rates: null }, usdEur);
+      return { dinero: inv.dineroEnInventario, ganancia: inv.gananciaEstimadaPorMoneda };
+    },
+    // The score Clientes and Inicio show (the batch reads every page and fails closed: an empty
+    // result means it could not be read, and then nothing is said, rather than «Sin historial»).
+    score: async (row, rate) => {
+      const all = await computeCreditScoresForClients(supabase, [row], rate?.effectiveRate ?? null);
+      return all[row.client_id] ?? null;
+    },
+    // Reportes › Proveedores, with the rates Reportes passes (a margin across two currencies is
+    // weighed in bolívares).
+    suppliers: async (periodo) => {
+      const rate = await getOwnerRateContext(supabase, ownerId, { refresh: "background" });
+      const rates = rate ? { usd: rate.effectiveRate.usd, eur: rate.effectiveRate.eur } : null;
+      const rows = await cargarProveedores({ supabase, ownerId, rango: rangoDe(periodo), rates }, usdEur);
+      return rows.map((r) => ({ nombre: r.nombre, productos: r.productos, margenPct: r.margenPct, sinProveedor: r.sinProveedor }));
     },
   };
 }

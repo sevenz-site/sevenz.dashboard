@@ -4,6 +4,7 @@ import { permissionLabel, type PermissionKey } from "@/lib/permissions/catalog";
 import {
   breakdownAnswer,
   clientDebtAnswer,
+  clientsNamed,
   overdueAnswer,
   rateAnswer,
   topDebtorsAnswer,
@@ -12,7 +13,16 @@ import {
   type PeriodBreakdown,
 } from "@/lib/sales-chat/business";
 import { helpAnswer } from "@/lib/sales-chat/help";
-import { bestSellersAnswer, openOrdersAnswer, productAnswer, stockAnswer } from "@/lib/sales-chat/business-products";
+import {
+  bestSellersAnswer,
+  layawaysAnswer,
+  openOrdersAnswer,
+  productAnswer,
+  scoreAnswer,
+  stockAnswer,
+  stockMoneyAnswer,
+  suppliersAnswer,
+} from "@/lib/sales-chat/business-products";
 import type { ProductSources } from "@/lib/sales-chat/business-read";
 import type { Intencion, Periodo } from "@/lib/sales-chat/understand";
 import * as T from "@/lib/sales-chat/text";
@@ -31,13 +41,15 @@ export type BusinessQuestion = Extract<
   {
     tipo:
       | "consulta" | "cobros" | "por_cobrar" | "deuda_cliente" | "quien_debe_mas" | "vencidos" | "tasa" | "ayuda"
-      | "agotados" | "producto" | "mas_vendidos" | "pedidos";
+      | "agotados" | "producto" | "mas_vendidos" | "pedidos"
+      | "apartados" | "capital" | "puntaje" | "proveedores";
   }
 >;
 
 const BUSINESS_TYPES: readonly string[] = [
   "consulta", "cobros", "por_cobrar", "deuda_cliente", "quien_debe_mas", "vencidos", "tasa", "ayuda",
   "agotados", "producto", "mas_vendidos", "pedidos",
+  "apartados", "capital", "puntaje", "proveedores",
 ];
 
 export function isBusinessQuestion(i: Intencion): i is BusinessQuestion {
@@ -45,7 +57,7 @@ export function isBusinessQuestion(i: Intencion): i is BusinessQuestion {
 }
 
 /** The permission each question needs: the one behind the screen that shows the same figure. */
-export const PERMISSION_FOR: Record<BusinessQuestion["tipo"], PermissionKey | "member"> = {
+export const PERMISSION_FOR: Record<BusinessQuestion["tipo"], PermissionKey | PermissionKey[] | "member"> = {
   // Reportes › Cierres: the closes these two quote.
   consulta: "reports.closings",
   cobros: "reports.closings",
@@ -65,6 +77,22 @@ export const PERMISSION_FOR: Record<BusinessQuestion["tipo"], PermissionKey | "m
   producto: "catalog.view",
   // Pedidos.
   pedidos: "orders.view",
+  // Part 3. /apartados and Inicio's card.
+  apartados: "layaways.view",
+  // «Dinero en inventario» is in Reportes › Inventario, and it is what the stock COST: an employee
+  // without «Ver costos y ganancia» never sees a cost anywhere else either.
+  capital: ["reports.inventory", "catalog.costs"],
+  // The client's page shows it to whoever holds this box.
+  puntaje: "clients.credit_score",
+  // Reportes › Proveedores, whose box already requires the costs one.
+  proveedores: ["reports.suppliers", "catalog.costs"],
+};
+
+const TITULO_PROVEEDORES: Record<Periodo, string> = {
+  hoy: "Tus proveedores, con el margen de lo vendido hoy:",
+  ayer: "Tus proveedores, con el margen de lo vendido ayer:",
+  semana: "Tus proveedores, con el margen de lo vendido esta semana:",
+  mes: "Tus proveedores, con el margen de lo vendido este mes:",
 };
 
 export type BusinessSources = {
@@ -96,7 +124,10 @@ const TITULO_VENDIDOS: Record<Periodo, string> = {
  */
 export async function answerBusinessQuestion(q: BusinessQuestion, s: BusinessSources): Promise<string | null> {
   const needed = PERMISSION_FOR[q.tipo];
-  if (needed !== "member" && !s.allows(needed)) return T.sinPermiso(permissionLabel(needed));
+  if (needed !== "member") {
+    const missing = (Array.isArray(needed) ? needed : [needed]).find((k) => !s.allows(k));
+    if (missing) return T.sinPermiso(permissionLabel(missing));
+  }
 
   if (q.tipo === "ayuda") return helpAnswer(q.tema);
 
@@ -120,12 +151,24 @@ export async function answerBusinessQuestion(q: BusinessQuestion, s: BusinessSou
     }
   }
 
-  if (q.tipo === "agotados" || q.tipo === "producto" || q.tipo === "mas_vendidos" || q.tipo === "pedidos") {
+  if (
+    q.tipo === "agotados" || q.tipo === "producto" || q.tipo === "mas_vendidos" || q.tipo === "pedidos" ||
+    q.tipo === "apartados" || q.tipo === "capital" || q.tipo === "proveedores"
+  ) {
     const p = s.products;
     if (!p) return null;
     try {
       if (q.tipo === "agotados") return stockAnswer(await p.stock());
       if (q.tipo === "pedidos") return openOrdersAnswer(await p.openOrders());
+      if (q.tipo === "apartados") return layawaysAnswer(await p.layaways(), s.country, s.usdEur, q.cliente);
+      if (q.tipo === "capital") {
+        const m = await p.stockMoney();
+        return stockMoneyAnswer(m.dinero, m.ganancia, s.usdEur);
+      }
+      if (q.tipo === "proveedores") {
+        const titulo = q.periodo ? TITULO_PROVEEDORES[q.periodo] : "Tus proveedores, con el margen de lo vendido desde que empezaste:";
+        return suppliersAnswer(titulo, await p.suppliers(q.periodo));
+      }
       if (q.tipo === "mas_vendidos") {
         // Reportes' own default: with no period chosen, everything since the first sale.
         const titulo = q.periodo ? TITULO_VENDIDOS[q.periodo] : "Lo más vendido desde que empezaste:";
@@ -158,5 +201,21 @@ export async function answerBusinessQuestion(q: BusinessQuestion, s: BusinessSou
       return lead + overdueAnswer(rows, s.usdEur);
     case "tasa":
       return rateAnswer(rows);
+    case "puntaje": {
+      if (!s.products) return null;
+      const found = clientsNamed(rows, q.cliente);
+      if (!found.length) return `No tienes ningún cliente que se llame «${q.cliente.trim()}».`;
+      if (found.length > 1) {
+        const nombres = found.slice(0, 5).map((r) => `• ${r.name}.`).join("\n");
+        return `Tienes ${found.length} clientes con «${q.cliente.trim()}» en el nombre:\n${nombres}\nEscribe el nombre completo para ver su puntaje.`;
+      }
+      try {
+        const r = await s.products.score(found[0], rows.rate);
+        return r ? lead + scoreAnswer(found[0].name, r) : T.NO_PUDE_NEGOCIO;
+      } catch (e) {
+        console.error("[chat] puntaje:", e instanceof Error ? e.message : e);
+        return T.NO_PUDE_NEGOCIO;
+      }
+    }
   }
 }

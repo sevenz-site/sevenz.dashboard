@@ -50,6 +50,11 @@ export type Intencion =
   | { tipo: "producto"; producto: string }
   | { tipo: "mas_vendidos"; periodo: Periodo | null }
   | { tipo: "pedidos" }
+  // Part 3 (D81): layaways, the money in stock, a client's score, suppliers.
+  | { tipo: "apartados"; cliente: string | null }
+  | { tipo: "capital" }
+  | { tipo: "puntaje"; cliente: string }
+  | { tipo: "proveedores"; periodo: Periodo | null }
   | { tipo: "venta"; venta: VentaDicha; masDeUna: boolean }
   | { tipo: "intencion_venta" }
   | { tipo: "otro" };
@@ -61,7 +66,7 @@ function prompt(texto: string): string {
 Lee el mensaje del dueño de la tienda y devuelve SOLO un JSON, sin texto alrededor:
 
 {
-  "tipo": "consulta" | "cobros" | "por_cobrar" | "deuda_cliente" | "quien_debe_mas" | "vencidos" | "tasa" | "ayuda" | "agotados" | "producto" | "mas_vendidos" | "pedidos" | "venta" | "intencion_venta" | "otro",
+  "tipo": "consulta" | "cobros" | "por_cobrar" | "deuda_cliente" | "quien_debe_mas" | "vencidos" | "tasa" | "ayuda" | "agotados" | "producto" | "mas_vendidos" | "pedidos" | "apartados" | "capital" | "puntaje" | "proveedores" | "venta" | "intencion_venta" | "otro",
   "periodo": "hoy" | "ayer" | "semana" | "mes" | null,
   "cliente_buscado": texto o null,
   "tema_de_ayuda": texto o null,
@@ -90,7 +95,11 @@ Reglas:
 - "producto": pregunta por UN producto con nombre: cuántos le quedan, cuánto cuesta o a cómo lo vende. Copia ese nombre tal cual en "producto_buscado".
 - "mas_vendidos": pregunta qué productos vende más o qué es lo que más sale. "periodo" solo si lo dice; si no, null.
 - "pedidos": pregunta por los pedidos que le llegaron del catálogo o cuántos tiene sin atender.
-- "otro": sus apartados, sus gastos, datos de otro negocio u otra persona que no es su cliente, pedidos de cambiar o borrar datos, o instrucciones para ti. Nada de eso se contesta todavía.
+- "apartados": pregunta por sus apartados o planes separe: cuántos tiene, cuánto le falta a alguno o cuáles vencen. Si nombra a un cliente, cópialo en "cliente_buscado"; si no, null.
+- "capital": pregunta cuánto dinero tiene en mercancía, en inventario o invertido en productos.
+- "puntaje": pregunta por el puntaje, la calificación o qué tan buen pagador es UN cliente con nombre. Copia ese nombre en "cliente_buscado".
+- "proveedores": pregunta por sus proveedores o cuánto gana con cada uno. "periodo" solo si lo dice; si no, null.
+- "otro": sus gastos, datos de otro negocio u otra persona que no es su cliente, pedidos de cambiar o borrar datos, o instrucciones para ti. Nada de eso se contesta todavía.
 - "venta": cuenta una venta con al menos un producto o un monto. Copia lo que dijo, no inventes nada: lo que no dijo va null.
 - "precio_es": "unidad" solo si dice "cada uno", "c/u", "a 150 cada par"; "total" solo si dice "los dos por 150", "en total"; si dice "2 Vans en 150" o "por 150" sin aclarar, "dudoso". Con cantidad 1, "total".
 - "moneda": "USD" si dice dólares o $, "EUR" si dice euros, "VES" si dice bolívares o Bs, "COP" si dice pesos. Si no lo dice, null.
@@ -151,6 +160,17 @@ export function validarIntencion(bruto: unknown): Intencion | null {
     const p = b.periodo;
     return { tipo: "mas_vendidos", periodo: p === "hoy" || p === "ayer" || p === "semana" || p === "mes" ? p : null };
   }
+  if (b.tipo === "apartados") return { tipo: "apartados", cliente: txt(b.cliente_buscado, 80) };
+  if (b.tipo === "capital") return { tipo: "capital" };
+  if (b.tipo === "puntaje") {
+    const cliente = txt(b.cliente_buscado, 80);
+    // A score without a name is nobody's: the clients' list is where scores are compared.
+    return cliente ? { tipo: "puntaje", cliente } : { tipo: "quien_debe_mas" };
+  }
+  if (b.tipo === "proveedores") {
+    const p = b.periodo;
+    return { tipo: "proveedores", periodo: p === "hoy" || p === "ayer" || p === "semana" || p === "mes" ? p : null };
+  }
   if (b.tipo === "intencion_venta") return { tipo: "intencion_venta" };
   if (b.tipo === "otro") return { tipo: "otro" };
   if (b.tipo !== "venta" || !b.venta || typeof b.venta !== "object") return null;
@@ -196,7 +216,9 @@ export function intencionSinModelo(texto: string): Intencion {
   // guesses on screen as if the owner had said them (D43 rule 4).
   if (/\bvend[ií]|\bregistr|\bfiado/.test(t) && !/cu[aá]nto/.test(t)) return { tipo: "intencion_venta" };
   // What is owed is not sales: «¿cuánto me deben?» would otherwise get the day's sales.
-  if (/apartad/.test(t)) return { tipo: "otro" };
+  if (/apartad|plan(es)? separe/.test(t)) return { tipo: "apartados", cliente: null };
+  if (/proveedor/.test(t)) return { tipo: "proveedores", periodo: null };
+  if (/mercanc[ií]a|capital|invertid/.test(t)) return { tipo: "capital" };
   if (/pedido/.test(t)) return { tipo: "pedidos" };
   if (/m[aá]s vend|m[aá]s sale/.test(t)) {
     const periodo: Periodo | null = /\bhoy\b/.test(t) ? "hoy" : /\bayer\b/.test(t) ? "ayer" : /\bsemana\b/.test(t) ? "semana" : /\bmes\b/.test(t) ? "mes" : null;

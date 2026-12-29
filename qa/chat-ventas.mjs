@@ -207,6 +207,28 @@ try {
   });
   check("1am D79: sin «catálogo» no se lee el producto", sinCatalogo.startsWith("No tienes el permiso") && !leyoProductos, sinCatalogo);
 
+  // ── 1d. D81, part 3: layaways, the money in stock, a score, suppliers.
+  const apartados = [
+    { id: "x1", clientId: "c1", clientName: "Luisa Camacho", createdAt: "2026-12-01T00:00:00Z", deadline: "2027-01-05", status: "in_progress", products: [{ name: "Leche", quantity: 1 }], remaining: [{ currency: "USD", amount: 1.5, total: 6.5 }, { currency: "EUR", amount: 7.8, total: 7.8 }] },
+    { id: "x2", clientId: "c2", clientName: "Gustavo Rondón", createdAt: "2026-12-02T00:00:00Z", deadline: "2027-01-07", status: "paid_to_deliver", products: [{ name: "Arroz", quantity: 2 }], remaining: [] },
+  ];
+  const ap = P.layawaysAnswer(apartados, "VE", 2, null);
+  check("1an apartados: lo pagado primero, cada falta con su %, sin fecha si solo falta entregar", ap === "Apartados abiertos: 2.\n• Gustavo Rondón (Arroz: 2): Pagado, por entregar, no falta nada.\n• Luisa Camacho (Leche: 1): En curso, falta $1,50 (23,1 %) y €7,80 (100 %), vence el 5 ene 2027.", ap);
+  check("1ao apartados de un cliente, y en Colombia «planes separe»", P.layawaysAnswer(apartados, "VE", 2, "luisa").startsWith("Apartados abiertos: 1.") && P.layawaysAnswer([], "CO", 2, null) === "No tienes planes separe abiertos.");
+  const cap = P.stockMoneyAnswer([{ currency: "USD", amount: 131.75 }, { currency: "EUR", amount: 98.1 }], [{ currency: "USD", amount: 52.24 }], 2);
+  check("1ap dinero en inventario, cada moneda aparte", cap === "Dinero en inventario, lo que te costó la mercancía que tienes hoy:\n• $131,75.\n• €98,10.\nSi la vendes con los márgenes que anotaste, ganarías unos $52,24.", cap);
+  const pts = P.scoreAnswer("Pedro Salazar", { score: 391, tier: "Regular", breakdown: [{ label: "Estado actual", detail: "Crítico" }] });
+  check("1aq puntaje", pts === "Pedro Salazar: 391 de 1000, Regular.\n• Estado actual: Crítico." && P.scoreAnswer("Ana", { score: 500, tier: "Sin historial", breakdown: [] }).includes("todavía no tiene historial"), pts);
+  const prov = P.suppliersAnswer("Tus proveedores:", [{ nombre: "Makro", productos: 4, margenPct: 33.07, sinProveedor: false }, { nombre: "Sin proveedor", productos: 1, margenPct: null, sinProveedor: true }]);
+  check("1ar proveedores, «sin ventas» en vez de 0 %", prov === "Tus proveedores:\n• Makro: 4 productos, margen 33,07 %.\n• Sin proveedor: 1 producto, sin ventas para calcular el margen.", prov);
+  const sinCostos = await answerBusinessQuestion({ tipo: "capital" }, {
+    country: "VE", now: new Date(), usdEur: 2, allows: (k) => k !== "catalog.costs",
+    rows: async () => negocioVE, sales: async () => "",
+    products: { stockMoney: async () => { throw new Error("no debió leer"); } },
+  });
+  check("1as D79: lo invertido pide también «Ver costos y ganancia»", sinCostos === "No tienes el permiso «Ver costos y ganancia» para ver eso. Pídeselo al dueño del negocio.", sinCostos);
+  check("1at puntaje sin nombre no es de nadie", validarIntencion({ tipo: "puntaje", cliente_buscado: null })?.tipo === "quien_debe_mas");
+
   // ── 2. One business, one number.
   const telA = numero();
   const A = await negocio("QA Bodega Chat", telA);

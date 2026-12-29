@@ -100,12 +100,19 @@ function oneClientLine(row: ClientSummary, b: BusinessRows, usdEur: UsdEurDecima
   return `${row.name} ${parts.length ? parts.join(" y ") : "no te debe nada"}`;
 }
 
+/** The business's clients (never the walk-in) whose name holds `name`, accents ignored. */
+export function clientsNamed(b: BusinessRows, name: string): ClientSummary[] {
+  const q = foldForSearch(name.trim());
+  if (!q) return [];
+  return realClients(b)
+    .filter((r) => foldForSearch(r.name).includes(q))
+    .sort((a, c) => a.name.localeCompare(c.name, "es", { sensitivity: "base" }));
+}
+
 export function clientDebtAnswer(b: BusinessRows, name: string, usdEur: UsdEurDecimals): string {
   const q = foldForSearch(name.trim());
   if (!q) return "¿De qué cliente? Escríbeme su nombre, por ejemplo: «¿Cuánto me debe Pedro?».";
-  const found = realClients(b)
-    .filter((r) => foldForSearch(r.name).includes(q))
-    .sort((a, c) => a.name.localeCompare(c.name, "es", { sensitivity: "base" }));
+  const found = clientsNamed(b, name);
   if (!found.length) return `No tienes ningún cliente que se llame «${name.trim()}».`;
   if (found.length === 1) return `${oneClientLine(found[0], b, usdEur)}.`;
   const shown = found.slice(0, SHOWN).map((r) => `• ${oneClientLine(r, b, usdEur)}.`);
