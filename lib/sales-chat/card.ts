@@ -156,20 +156,35 @@ export function metodoDicho(texto: string | null | undefined, moneda: PriceCurre
 const COLORES = new Set(["azul", "azules", "blanco", "blanca", "blancos", "blancas", "negro", "negra", "negros", "negras", "rojo", "roja", "rojos", "rojas", "verde", "verdes", "gris", "grises", "marino", "amarillo", "amarilla", "rosado", "rosada", "rosa", "morado", "morada", "marron", "marrón", "beige", "naranja", "dorado", "dorada", "plateado", "plateada", "celeste", "vinotinto"]);
 const PALABRAS_VACIAS = new Set(["con", "sin", "para", "por", "del", "los", "las", "una", "uno", "unos", "unas", "color", "tipo", "par"]);
 
-/** The inventory products a photo looks like, at most 3, none picked by itself (V5). */
+/**
+ * The inventory products a photo looks like, at most 3, none picked by itself (V5).
+ *
+ * HALF THE NAME HAS TO MATCH, not one word. Until 2026-12-29 any single word was enough, and the
+ * owner's photo of a bottle of «Ron Santa Teresa Gran Reserva», with no rum in the inventory,
+ * offered «Sandalias tipo Crocs…» and «Chiclesitos la botellita» («botella» ~ «botellita»). Now a
+ * product qualifies when it matches at least half the words of the name read off the photo, or a
+ * whole search phrase of two words or more («santa teresa»). Measured against the cases of V1:
+ * «Zapatillas Vans» (two words, one needed) still finds both Vans.
+ */
+function palabrasDe(texto: string): string[] {
+  return [...new Set(texto.toLowerCase().split(/[^a-záéíóúñü0-9]+/i).filter((w) => w.length >= 3 && !PALABRAS_VACIAS.has(w)))];
+}
+
 export function parecidosDeLaFoto(leido: ProductoLeido, productos: CatalogoDeTarjeta["productos"]): Opcion[] {
-  const palabras = [leido.nombre, leido.descripcion, ...leido.busqueda]
-    .filter((x): x is string => Boolean(x))
-    .flatMap((x) => x.toLowerCase().split(/[^a-záéíóúñü0-9]+/i))
-    .filter((w) => w.length >= 3 && !PALABRAS_VACIAS.has(w));
-  const unicas = [...new Set(palabras)];
-  const que = unicas.filter((w) => !COLORES.has(w));
-  const colores = unicas.filter((w) => COLORES.has(w));
-  if (!que.length) return [];
+  const delNombre = palabrasDe(leido.nombre ?? "").filter((w) => !COLORES.has(w));
+  const frases = leido.busqueda.filter((f) => palabrasDe(f).filter((w) => !COLORES.has(w)).length >= 2);
+  // No name read: the search words stand in for it, with the same half-the-words rule.
+  const base = delNombre.length ? delNombre : [...new Set(leido.busqueda.flatMap((f) => palabrasDe(f)).filter((w) => !COLORES.has(w)))];
+  const colores = palabrasDe([leido.nombre, ...leido.busqueda].filter(Boolean).join(" ")).filter((w) => COLORES.has(w));
+  if (!base.length && !frases.length) return [];
+  const necesarias = Math.max(1, Math.ceil(base.length / 2));
   return productos
     .map((p, i) => {
-      const base = que.reduce((acc, w) => acc + forgivingScore(w, p.name), 0);
-      return { p, i, score: base > 0 ? base + colores.reduce((acc, w) => acc + forgivingScore(w, p.name), 0) : 0 };
+      const acertadas = base.filter((w) => forgivingScore(w, p.name) > 0);
+      const porFrase = frases.some((f) => forgivingScore(f, p.name) > 0);
+      if (acertadas.length < necesarias && !porFrase) return { p, i, score: 0 };
+      const score = acertadas.reduce((acc, w) => acc + forgivingScore(w, p.name), 0) + (porFrase ? 500 : 0);
+      return { p, i, score: score + colores.reduce((acc, w) => acc + forgivingScore(w, p.name), 0) };
     })
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score || a.i - b.i)

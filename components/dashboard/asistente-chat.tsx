@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { ArrowLeft, ChevronDown, ChevronUp, Loader2, Search, X } from "lucide-react";
+import { SearchField } from "@/components/dashboard/client-search-sheet";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -60,9 +61,12 @@ import type { Abrir, FotoDeVenta, Opcion, Turno } from "@/lib/sales-chat/assista
 // THE SALE BY CHAT (D85 to D88, frames V1 to V4, V8, V12, V20 of «Chat de ventas · MS-58 · venta
 // por chat, sin formulario»). The three-step form went (D85, «Se quita»): a sale is told in messages
 // and the assistant answers with a card, saved only with its «Guardar venta». The owner's
-// adjustments of 2026-12-29 (D87): «Registrar» moved from the footer to the right of the title,
-// the header gained a search, and the whole header stays put while the chat scrolls. The footer
-// holds only the field now, so nothing besides it is pinned to the bottom with the keyboard up.
+// adjustments of 2026-12-29 (D87): the header gained a search and the whole header stays put while
+// the chat scrolls. «Registrar» moved from the footer to the right of the title that morning and
+// was REMOVED that evening, owner's request on testing it on his phone: «Elimina el botón
+// "Registrar"». A sale is told straight in the field. `?venta=nueva` (WhatsApp's «Registrar venta»)
+// still opens with «Cuéntame la venta». The footer holds only the field, so nothing besides it is
+// pinned to the bottom with the keyboard up.
 
 const MAX_FOTOS = 5;
 
@@ -206,8 +210,8 @@ export function AsistenteChat({
     document.querySelector(`[data-turno="${idActual}"]`)?.scrollIntoView({ block: "center" });
   }, [idActual]);
 
-  // V8: «Registrar» asks for the sale, here and from WhatsApp's «Registrar venta» with nothing
-  // said yet. A bubble of this screen, not a turn: it costs no question of the day.
+  // V8: WhatsApp's «Registrar venta» with nothing said yet asks for the sale (the header's
+  // «Registrar» that also called this went on 2026-12-29). A bubble of this screen, not a turn: it costs no question of the day.
   function pedirLaVenta() {
     setTurnos((t) => [
       ...t,
@@ -427,21 +431,10 @@ export function AsistenteChat({
           >
             <ArrowLeft className="size-6" aria-hidden="true" />
           </button>
-          <div className="flex h-[37px] min-w-0 flex-1 items-center gap-1.5 rounded-lg bg-white px-2.5">
-            <input
-              autoFocus
-              value={q}
-              onChange={(e) => setQ(e.target.value.slice(0, 60))}
-              placeholder="Buscar en el chat"
-              aria-label="Buscar en el chat"
-              // 16px on a phone: Safari zooms into any smaller field it focuses.
-              className="min-w-0 flex-1 bg-transparent text-base text-[#272727] outline-none placeholder:text-[#737373] md:text-sm"
-            />
-            {q ? (
-              <button type="button" aria-label="Borrar la búsqueda" onClick={() => setQ("")} className="text-[#737373]">
-                <X className="size-4" aria-hidden="true" />
-              </button>
-            ) : null}
+          {/* The app's dark search field, the one of Inicio, Clientes and Catálogo (owner, 2026-12-29:
+              «El search debe ser el mismo estilo que el search del home»). Mounted, not copied. */}
+          <div className="min-w-0 flex-1">
+            <SearchField tone="dark" autoFocus value={q} onChange={(v) => setQ(v.slice(0, 60))} placeholder="Buscar en el chat" />
           </div>
           <span className="shrink-0 text-[13px] text-[#d4d4d4]" aria-live="polite">
             {buscando ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : hallados?.length ? `${actual + 1} de ${hallados.length}` : null}
@@ -485,17 +478,7 @@ export function AsistenteChat({
             </button>
           </div>
           <div className="md:mx-auto md:w-full md:max-w-[560px]">
-            <div className="flex items-center gap-3">
-              <h1 className="text-2xl font-medium text-[#f5f5f5]">Asistente</h1>
-              {/* V8 «botón · Registrar»: white, 8 radius, 6/14, 14 semibold. */}
-              <button
-                type="button"
-                onClick={pedirLaVenta}
-                className="rounded-lg bg-white px-3.5 py-1.5 text-sm font-semibold text-[#272727]"
-              >
-                Registrar
-              </button>
-            </div>
+            <h1 className="text-2xl font-medium text-[#f5f5f5]">Asistente</h1>
             <p className="text-sm text-[#9a9a9a]">Pregúntame por tus ventas y registra las de hoy.</p>
           </div>
         </header>

@@ -11,8 +11,10 @@ import { horaDelNegocio, preguntaPrecio } from "@/lib/sales-chat/text";
 import * as T from "@/lib/sales-chat/text";
 import {
   cuentas,
+  crearEnLaTarjeta,
   elegirCliente,
   elegirPrecio,
+  elegirProducto,
   sumarALaTarjeta,
   tarjetaVacia,
   todasNombradas,
@@ -113,6 +115,20 @@ export function leiElPago(p: PagoLeido, country: string | null, now: Date): stri
  * What the assistant says about a version of the card. `antes` is the version it replaces (V2's
  * «Cambié…»), `leido` what the photos of this message showed (V1's first two answers).
  */
+// THE PRODUCT QUESTION CARRIES ITS ANSWERS AS BUTTONS. Found by the owner on 2026-12-29: «¿Cuál de
+// tus productos es «Ron Santa Teresa Gran Reserva»?» came with no buttons and no names, so there
+// was nothing to tap; he wrote «Sí», then «Guardar», and got «toca Guardar venta» twice with no
+// card on screen. Each product it looks like is a button, and «Crear» makes a new one with the
+// name read or said. V5's per-product cards replace these buttons in tanda 2.
+function botonesDelProducto(t: Tarjeta, draftId: string): { id: string; title: string }[] {
+  const i = t.lineas.findIndex((l) => !l.productId && !l.nuevo);
+  if (i < 0) return [];
+  const l = t.lineas[i];
+  const out = l.opciones.slice(0, 3).map((op) => ({ id: `prod:${draftId}:${i}:${op.id}`, title: op.name.slice(0, 60) }));
+  if (l.dicho?.trim()) out.push({ id: `nuevo:${draftId}:${i}`, title: `${T.CREAR_PRODUCTO} «${l.dicho.trim().slice(0, 40)}»` });
+  return out;
+}
+
 export function respuestaDeLaTarjeta(o: {
   antes: Tarjeta | null;
   t: Tarjeta;
@@ -132,17 +148,14 @@ export function respuestaDeLaTarjeta(o: {
     if (o.leido.producto && sinNombre) {
       const veo = o.leido.producto.descripcion ?? o.leido.producto.nombre;
       if (veo) partes.push(`Veo ${veo.charAt(0).toLowerCase()}${veo.slice(1).replace(/\.$/, "")}.`);
-      if (sinNombre.opciones.length) {
-        const nombres = sinNombre.opciones.map((x) => x.name);
-        const lista = nombres.length === 1 ? nombres[0] : `${nombres.slice(0, -1).join(", ")} y ${nombres[nombres.length - 1]}`;
-        partes.push(`En tu inventario ${nombres.length === 1 ? "se parece" : "se parecen"} ${lista}. ¿Cuál fue y a cuánto la vendiste?`);
-      } else {
-        partes.push("No lo encontré en tu inventario. ¿Cómo se llama y a cuánto lo vendiste?");
-      }
+      partes.push(preguntaDelProducto(sinNombre));
+    } else if (sinNombre) {
+      partes.push(preguntaDelProducto(sinNombre));
     } else {
       partes.push(t.lineas.length ? (c.faltan[0] ?? T.QUE_VENDISTE) : T.QUE_VENDISTE);
     }
-    return [{ body: partes.join(" "), draftId: o.draftId }];
+    const choices = botonesDelProducto(t, o.draftId);
+    return [{ body: partes.join(" "), draftId: o.draftId, choices: choices.length ? choices : null }];
   }
   const out: Dicho[] = [];
   if (o.antes && todasNombradas(o.antes)) {
@@ -168,6 +181,33 @@ export function respuestaDeLaTarjeta(o: {
     tarjeta: vistaAbierta(t, usdEur, rates, fechaDeHoy(o.country, o.now)),
   });
   return out;
+}
+
+/** What is asked about a product not yet known, its buttons apart (`botonesDelProducto`). */
+function preguntaDelProducto(l: Tarjeta["lineas"][number]): string {
+  const cual = l.dicho?.trim() ? ` «${l.dicho.trim()}»` : "";
+  if (l.opciones.length) {
+    const nombres = l.opciones.slice(0, 3).map((x) => x.name);
+    const lista = nombres.length === 1 ? nombres[0] : `${nombres.slice(0, -1).join(", ")} y ${nombres[nombres.length - 1]}`;
+    return `En tu inventario ${nombres.length === 1 ? "se parece" : "se parecen"} ${lista}. ¿Es ${nombres.length === 1 ? "ese" : "alguno"}${cual ? `, o${cual} es nuevo` : ""}?`;
+  }
+  return cual ? `No encontré${cual} en tu inventario. ¿Lo creo así, o se llama distinto?` : "No lo encontré en tu inventario. ¿Cómo se llama?";
+}
+
+/**
+ * «Sí», «Guardar» or anything that only confirms, with NO card on screen yet (a product not known):
+ * there is no button to tap, so the pending question is asked again with its buttons. With only
+ * one product it looks like, «sí» is that one.
+ */
+export async function repetirLaPregunta(o: { supabase: SupabaseClient; ownerId: string; country: string | null; now: Date; abierta: VentaEnCurso }): Promise<Dicho[]> {
+  const t = o.abierta.tarjeta;
+  const i = t.lineas.findIndex((l) => !l.productId && !l.nuevo);
+  if (i >= 0 && t.lineas[i].opciones.length === 1) {
+    const r = await contestarEnLaTarjeta({ ...o, id: `prod:${o.abierta.draftId}:${i}:${t.lineas[i].opciones[0].id}` });
+    if (r) return r;
+  }
+  const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
+  return respuestaDeLaTarjeta({ antes: null, t, draftId: o.abierta.draftId, leido: { pago: null, producto: null }, usdEur, rates: libros.rates, country: o.country, now: o.now });
 }
 
 /**
@@ -252,8 +292,10 @@ export async function contestarEnLaTarjeta(o: {
   const precio = /^precio:([0-9a-f-]{36}):(\d{1,2}):(total|unidad)$/.exec(o.id);
   const cli = /^cli:([0-9a-f-]{36}):([0-9a-f-]{36})$/.exec(o.id);
   const ref = /^ref:([0-9a-f-]{36}):(otra|ya):([0-9a-f-]{36}|none)$/.exec(o.id);
-  if (!precio && !cli && !ref) return null;
-  const draft = (precio ?? cli ?? ref)![1];
+  const prod = /^prod:([0-9a-f-]{36}):(\d{1,2}):([0-9a-f-]{36})$/.exec(o.id);
+  const nuevoProd = /^nuevo:([0-9a-f-]{36}):(\d{1,2})$/.exec(o.id);
+  if (!precio && !cli && !ref && !prod && !nuevoProd) return null;
+  const draft = (precio ?? cli ?? ref ?? prod ?? nuevoProd)![1];
   const b = await leerBorrador(o.supabase, draft);
   if (!b?.tarjeta) return [{ body: T.YA_NO_ABIERTA }];
   const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
@@ -284,6 +326,21 @@ export async function contestarEnLaTarjeta(o: {
   let t = b.tarjeta;
   if (precio) {
     t = elegirPrecio(t, Number(precio[2]), precio[3] as "total" | "unidad", usdEur);
+  } else if (prod) {
+    // Only a product the card offered for that line, and only one of this owner's (CLAUDE.md,
+    // explicit ownership checks): the catalogue read is this owner's alone.
+    const i = Number(prod[2]);
+    const l = t.lineas[i];
+    if (!l || l.productId || !l.opciones.some((x) => x.id === prod[3])) return [{ body: T.YA_NO_ABIERTA }];
+    const cat = await catalogoDeTarjeta(o.supabase, o.ownerId, { conClientes: false });
+    const p = cat.productos.find((x) => x.id === prod[3]);
+    if (!p) return [{ body: "No encontré ese producto en tu inventario." }];
+    t = await conPrecios(elegirProducto(t, i, p));
+  } else if (nuevoProd) {
+    const i = Number(nuevoProd[2]);
+    const l = t.lineas[i];
+    if (!l || l.productId || l.nuevo || !l.dicho?.trim()) return [{ body: T.YA_NO_ABIERTA }];
+    t = crearEnLaTarjeta(t, i, l.dicho.trim());
   } else if (cli) {
     // bounded: one client, checked against this owner.
     const { data } = await o.supabase.from("clients").select("id, name").eq("id", cli[2]).eq("owner_id", o.ownerId).maybeSingle();

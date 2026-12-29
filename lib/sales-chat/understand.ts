@@ -349,6 +349,8 @@ export type CambioDicho =
   | { tipo: "confirmar" }
   | { tipo: "pregunta" }
   | { tipo: "otro" }
+  /** The model did not answer: nothing is guessed and nothing is blamed on the owner. */
+  | { tipo: "sin_modelo" }
   | { tipo: "otra_venta"; venta: VentaDicha }
   | { tipo: "cambio"; venta: VentaDicha & { quitar: string | null } };
 
@@ -405,8 +407,10 @@ export async function entenderCambio(texto: string, tarjeta: string): Promise<Ca
   const b = r?.json && typeof r.json === "object" ? (r.json as Record<string, unknown>) : null;
   if (!b) {
     // Without the model nothing is changed by guesswork: a question is still answered (by the
-    // classifier's own fallback), anything else asks the owner to say it again.
-    return intencionSinModelo(texto).tipo === "otro" ? { tipo: "otro" } : { tipo: "pregunta" };
+    // classifier's own fallback); anything else says the reading failed and asks for it again.
+    // Until 2026-12-29 that was «No te entendí», which blamed the owner for our outage.
+    const sinModelo = intencionSinModelo(texto).tipo;
+    return sinModelo === "otro" || sinModelo === "intencion_venta" ? { tipo: "sin_modelo" } : { tipo: "pregunta" };
   }
   if (b.tipo === "confirmar" || b.tipo === "pregunta" || b.tipo === "otro") return { tipo: b.tipo };
   if (b.tipo !== "cambio" && b.tipo !== "otra_venta") return { tipo: "otro" };

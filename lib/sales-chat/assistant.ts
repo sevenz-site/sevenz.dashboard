@@ -4,8 +4,8 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { usdEurDecimalsByOwner } from "@/lib/money/owner-decimals";
 import { cargarCierreDelMesServidor, hoyDelNegocio } from "@/lib/reports/cierre-del-mes";
 import { entender, entenderCambio } from "@/lib/sales-chat/understand";
-import { contestarEnLaTarjeta, seguirLaVenta, ventaEnCurso, type Dicho } from "@/lib/sales-chat/card-flow";
-import type { VistaTarjeta } from "@/lib/sales-chat/card";
+import { contestarEnLaTarjeta, repetirLaPregunta, seguirLaVenta, ventaEnCurso, type Dicho } from "@/lib/sales-chat/card-flow";
+import { todasNombradas, type VistaTarjeta } from "@/lib/sales-chat/card";
 import { leerFotos, type FotoTipo, type PagoLeido, type ProductoLeido } from "@/lib/sales-chat/photos";
 import { spanOfPeriod } from "@/lib/sales-chat/periods";
 import * as T from "@/lib/sales-chat/text";
@@ -272,7 +272,10 @@ export async function responderEnLaApp(opts: {
     }
   } else if (abierta) {
     const cambio = texto ? await entenderCambio(texto, textoParaElModelo(abierta.tarjeta)) : null;
-    if (!fotos.length && cambio?.tipo === "confirmar") {
+    if (!fotos.length && cambio?.tipo === "confirmar" && !todasNombradas(abierta.tarjeta)) {
+      // No card on screen yet, so no button to tap: the product question again, with its buttons.
+      decirTodo(await repetirLaPregunta({ supabase: opts.supabase, ownerId: opts.ownerId, country: opts.country, now, abierta }));
+    } else if (!fotos.length && cambio?.tipo === "confirmar") {
       // V3, owner's decision of 2026-12-28: «Solo el botón». The card stays open.
       decir({ body: T.TOCA_GUARDAR });
     } else if (cambio?.tipo === "otra_venta") {
@@ -291,15 +294,22 @@ export async function responderEnLaApp(opts: {
           productoLeido,
         }),
       );
+    } else if (cambio?.tipo === "sin_modelo") {
+      decir({ body: T.SIN_MODELO_VENTA });
     } else if (cambio?.tipo === "pregunta") {
       await contestarPregunta(texto);
     } else {
       decir({ body: T.NO_ENTENDI_CAMBIO });
     }
   } else {
-    const { intencion } = texto ? await entender(texto) : { intencion: { tipo: "intencion_venta" as const } };
+    const { intencion, modelo } = texto ? await entender(texto) : { intencion: { tipo: "intencion_venta" as const }, modelo: "ninguno" };
+    // «vendí unas vans en 70$ efectivo» with the model down came back «Cuéntame la venta», as if
+    // nothing had been said (DEV, 2026-12-29). A bare «quiero registrar una venta» still gets it.
+    const dijoAlgo = /\d/.test(texto) || texto.trim().split(/\s+/).length > 4;
     // A message with photos is a sale (D70), whatever its words were classified as.
-    if (isBusinessQuestion(intencion) && !fotos.length) {
+    if (modelo === null && intencion.tipo === "intencion_venta" && dijoAlgo && !fotos.length) {
+      decir({ body: T.SIN_MODELO_VENTA });
+    } else if (isBusinessQuestion(intencion) && !fotos.length) {
       await contestarPregunta(texto, intencion);
     } else if (intencion.tipo === "venta" || fotos.length) {
       const dichos = await seguirLaVenta({

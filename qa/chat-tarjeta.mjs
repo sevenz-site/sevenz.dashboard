@@ -144,6 +144,21 @@ check("Una captura que no cuadra con la tasa BCV avisa, sin bloquear", c.listo &
 const vista = C.vistaAbierta(p, usdEur, rates, "2026-12-30");
 check("Una captura de otro día avisa «no de hoy»", vista.abierta?.avisos[0]?.startsWith("La captura es del 29/12/2026, no de hoy"), vista.abierta?.avisos);
 
+// The owner's photo of 2026-12-29: a bottle of rum, with no rum in the inventory. One loose word
+// («botella» ~ «botellita») used to offer sandals and a sweet.
+const ron = { descripcion: "Botella de ron añejo Santa Teresa Gran Reserva.", nombre: "Ron Santa Teresa Gran Reserva", busqueda: ["ron", "santa teresa", "botella", "ron añejo"], texto: null, venta: null };
+const sinRon = [
+  { id: "55555555-5555-5555-5555-555555555555", name: "Sandalias tipo Crocs azul marino con motivo Better Friends", stock: 3 },
+  { id: "66666666-6666-6666-6666-666666666666", name: "Chiclesitos la botellita", stock: 20 },
+];
+check("Foto de un ron sin ron en el inventario: no ofrece sandalias ni chicles", C.parecidosDeLaFoto(ron, sinRon).length === 0, C.parecidosDeLaFoto(ron, sinRon));
+const conRon = [...sinRon, { id: "77777777-7777-7777-7777-777777777777", name: "Ron Santa Teresa 1796", stock: 4 }];
+check("Foto del ron con «Ron Santa Teresa 1796» en el inventario: lo ofrece, solo a él", JSON.stringify(C.parecidosDeLaFoto(ron, conRon).map((o) => o.name)) === JSON.stringify(["Ron Santa Teresa 1796"]), C.parecidosDeLaFoto(ron, conRon));
+p = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { fotos: [{ path: "o/chat/3.jpg", kind: "producto" }], productoLeido: ron }, { ...cat, productos: sinRon }, usdEur);
+check("Sin parecidos, la línea guarda el nombre leído para el botón «Crear»", p.lineas[0]?.dicho === "Ron Santa Teresa Gran Reserva" && !p.lineas[0].productId && p.lineas[0].opciones.length === 0, p.lineas[0]);
+p = C.crearEnLaTarjeta(p, 0, p.lineas[0].dicho);
+check("«Crear» deja la línea como producto nuevo y la tarjeta ya se dibuja", p.lineas[0].nuevo && C.todasNombradas(p), p.lineas[0]);
+
 const ok = filas.filter(Boolean).length;
 console.log(`\n${ok} de ${filas.length} pasan.`);
 process.exit(ok === filas.length ? 0 : 1);

@@ -66,6 +66,7 @@ export function SearchField({
   size = "default",
   onFocus,
   onBlur,
+  autoFocus,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -80,6 +81,8 @@ export function SearchField({
   // comportamiento de abajo, no lo reemplazan.
   onFocus?: () => void;
   onBlur?: () => void;
+  // The assistant's chat search opens on a tap of its magnifier, so the field takes the focus.
+  autoFocus?: boolean;
 }) {
   // Mientras se escribe, el título de la pantalla se aparta para dejar
   // sitio a la lista. Ver search-focus-context.tsx. Donde no hay proveedor
@@ -105,6 +108,7 @@ export function SearchField({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         aria-label={placeholder}
+        autoFocus={autoFocus}
         onFocus={() => {
           setFocused(true);
           onFocus?.();

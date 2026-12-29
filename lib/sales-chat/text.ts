@@ -212,6 +212,13 @@ export const TARJETA_CORREGIR = "Para corregir algo, escríbemelo: «fueron 50»
 export const GUARDAR_VENTA = "Guardar venta";
 export const DESCARTAR = "Descartar";
 /** V3, owner's decision of 2026-12-28: «Solo el botón». */
+/**
+ * The model did not answer (a 503, a timeout; seen in DEV on 2026-12-29 with Gemini's free key).
+ * Said as what it is, so the shopkeeper sends it again instead of thinking he said it wrong.
+ */
+export const SIN_MODELO_VENTA = "No pude leer tu mensaje ahora. Mándamelo otra vez en un momento; no se guardó nada.";
+/** The button that creates the product read or said (the name follows in «»). */
+export const CREAR_PRODUCTO = "Crear";
 export const TOCA_GUARDAR =
   "Para guardar la venta toca «Guardar venta» en la tarjeta. Si quieres cambiar algo, escríbemelo.";
 /** V8, the header's «Registrar» and the WhatsApp «Registrar venta» with nothing said yet. */
