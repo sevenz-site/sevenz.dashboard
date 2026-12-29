@@ -26,6 +26,19 @@ import type { PagoLeido, ProductoLeido, FotoTipo } from "@/lib/sales-chat/photos
 export type FotoDeTarjeta = { path: string; kind: FotoTipo };
 export type Opcion = { id: string; name: string };
 
+/**
+ * V5 «¿Es alguno de tu inventario?»: what a product the card offers shows next to its «Es este».
+ * Filled on the server from the owner's own catalogue (`conFichas`), stored with the turn's choices
+ * so the chat draws it again on reload. `precio` is already written in the card's currency.
+ */
+export type FichaDeOpcion = {
+  productId: string;
+  moneda: PriceCurrency;
+  precio: string | null;
+  quedan: number | null;
+  foto: string | null;
+};
+
 export type LineaTarjeta = {
   productId: string | null;
   /** The catalogue's name, or the name the product is created with on save (D40). */

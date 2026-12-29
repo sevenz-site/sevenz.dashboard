@@ -217,8 +217,14 @@ export const DESCARTAR = "Descartar";
  * Said as what it is, so the shopkeeper sends it again instead of thinking he said it wrong.
  */
 export const SIN_MODELO_VENTA = "No pude leer tu mensaje ahora. Mándamelo otra vez en un momento; no se guardó nada.";
-/** The button that creates the product read or said (the name follows in «»). */
-export const CREAR_PRODUCTO = "Crear";
+/** V5: the card of the products a photo or a name looks like, and its buttons. */
+export const ES_ALGUNO = "¿Es alguno de tu inventario?";
+export const ES_ESTE = "Es este";
+export const VER_FICHA = "Ver ficha";
+export const AVISO_DESCUENTO = "Si eliges uno, lo descuento de tu inventario cuando guardes la venta.";
+export const NO_ES_NINGUNO = "No es ninguno: crear producto";
+/** V6: nothing alike in the inventory. */
+export const CREAR_PRODUCTO = "Crear producto";
 export const TOCA_GUARDAR =
   "Para guardar la venta toca «Guardar venta» en la tarjeta. Si quieres cambiar algo, escríbemelo.";
 /** V8, the header's «Registrar» and the WhatsApp «Registrar venta» with nothing said yet. */

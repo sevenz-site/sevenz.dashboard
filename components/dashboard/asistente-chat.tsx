@@ -10,9 +10,12 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { fileToResizedBlob } from "@/lib/image";
 import { uploadFile, discardUploads } from "@/lib/storage/upload";
 import {
+  AVISO_DESCUENTO,
   BIENVENIDA_APP,
   CUENTAME,
   DESCARTAR,
+  ES_ALGUNO,
+  ES_ESTE,
   GUARDAR_VENTA,
   PREGUNTAS_DE_BIENVENIDA,
   TARJETA_ANTERIOR,
@@ -21,11 +24,16 @@ import {
   TARJETA_TITULO,
   horaDelNegocio,
   VER_CIERRE,
+  VER_FICHA,
   VER_VENTA,
 } from "@/lib/sales-chat/text";
 import { useStepHistory } from "@/hooks/use-step-history";
 import { ASSISTANT_SEND_DISC, AssistantSendIcon } from "@/components/dashboard/assistant-send";
 import { FotoCompleta } from "@/components/dashboard/foto-completa";
+import { ProductThumbnail } from "@/components/product-thumbnail";
+import { productHref } from "@/lib/product-origin";
+import { getPublicProductPhotoUrl } from "@/lib/supabase/storage";
+import { formatCantidad } from "@/lib/products/cantidad";
 import { foldForSearch } from "@/lib/search/fold";
 import { filasDelResumen, type FilaDeTarjeta, type VistaTarjeta } from "@/lib/sales-chat/card";
 import {
@@ -162,7 +170,9 @@ export function AsistenteChat({
   // chat al seleccionarla debe abrirse completa en la pantalla». «buscar»: the search of V20. Both
   // are steps of the page, so the phone's back closes them and stays in the chat.
   const [vista, setVista] = useState<"chat" | "chat-foto" | "buscar">("chat");
-  const [fotoDelChat, setFotoDelChat] = useState<{ fotos: FotoDeVenta[]; i: number } | null>(null);
+  // `urls` only for a product's photo in V5's card: it lives in the public `product-photos`
+  // bucket, not among the chat's signed URLs.
+  const [fotoDelChat, setFotoDelChat] = useState<{ fotos: FotoDeVenta[]; i: number; urls?: Record<string, string> } | null>(null);
   useStepHistory(vista, (to) => {
     // Leaving the search clears it, so it opens empty next time.
     if (to !== "buscar") {
@@ -509,6 +519,10 @@ export function AsistenteChat({
                 setFotoDelChat({ fotos: t.photos, i });
                 setVista("chat-foto");
               }}
+              onVerFotoDeProducto={(path) => {
+                setFotoDelChat({ fotos: [{ path, kind: "producto" }], i: 0, urls: { [path]: getPublicProductPhotoUrl(path) } });
+                setVista("chat-foto");
+              }}
               desactivado={enviando}
             />
           </div>
@@ -613,7 +627,7 @@ export function AsistenteChat({
       <input ref={camaraRef} type="file" accept="image/*" capture="environment" className="sr-only" onChange={(e) => subir(e.target.files)} />
 
       {vista === "chat-foto" && fotoDelChat ? (
-        <FotoCompleta fotos={fotoDelChat.fotos} urls={urls} inicial={fotoDelChat.i} pagoLeido={null} onCerrar={() => setVista("chat")} />
+        <FotoCompleta fotos={fotoDelChat.fotos} urls={fotoDelChat.urls ?? urls} inicial={fotoDelChat.i} pagoLeido={null} onCerrar={() => setVista("chat")} />
       ) : null}
 
     </div>
@@ -630,6 +644,7 @@ function Burbuja({
   onDescartar,
   ocupada,
   onVerFoto,
+  onVerFotoDeProducto,
   desactivado,
 }: {
   turno: Turno;
@@ -641,6 +656,7 @@ function Burbuja({
   onDescartar: (draftId: string) => void;
   ocupada: boolean;
   onVerFoto: (i: number) => void;
+  onVerFotoDeProducto: (path: string) => void;
   desactivado: boolean;
 }) {
   const delDueno = turno.role === "owner";
@@ -659,6 +675,20 @@ function Burbuja({
           onDescartar={() => onDescartar(turno.draftId!)}
           onElegir={onElegir}
         />
+      </div>
+    );
+  }
+  // V5: products the photo or the name looks like come as their own card, under what was said.
+  const conProductos = !delDueno && !!turno.choices?.some((c) => c.producto);
+  if (conProductos) {
+    return (
+      <div className={cn("flex flex-col gap-2", marca && "rounded-xl", marca)}>
+        {turno.body ? (
+          <div className="w-fit max-w-[280px] whitespace-pre-line rounded-xl bg-[#f5f5f5] px-3 py-2.5 text-sm text-[#272727]">
+            <Texto texto={turno.body} q={q} />
+          </div>
+        ) : null}
+        <OpcionesDeProducto opciones={turno.choices!} onElegir={onElegir} onVerFoto={onVerFotoDeProducto} desactivado={desactivado} q={q} />
       </div>
     );
   }
@@ -734,6 +764,83 @@ function Opciones({ opciones, onElegir, desactivado }: { opciones: Opcion[]; onE
           disabled={desactivado}
           onClick={() => onElegir(c)}
           className="rounded-lg border border-[#272727] bg-white px-3 py-1.5 text-sm font-medium text-[#272727] disabled:opacity-50"
+        >
+          {c.title}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// V5 «tarjeta · ¿Es alguno de tu inventario?» (`2874:42938`): white, #e5e5e5 border, radius 12,
+// 12 all round, 10 between. Each product: a bordered row, radius 8, 8 all round, 10 between; a
+// 48px photo (radius 6), its name (14 medium), «$75,00 · quedan 5» (12, #737373), «Ver ficha»
+// (12 medium) and the dark «Es este» (13 medium, 6/10, radius 8). Then the amber notice and
+// «No es ninguno: crear producto», outlined, full width. V5's «Lo traje de otro lado» is left out
+// on purpose: the owner's decision of 2026-12-29, «V5 sin ese botón» (it comes with V9).
+// The photo opens whole when tapped (CLAUDE.md, «TODA FOTO SE ABRE COMPLETA AL TOCARLA»).
+function OpcionesDeProducto({
+  opciones,
+  onElegir,
+  onVerFoto,
+  desactivado,
+  q,
+}: {
+  opciones: Opcion[];
+  onElegir: (o: Opcion) => void;
+  onVerFoto: (path: string) => void;
+  desactivado: boolean;
+  q: string;
+}) {
+  const productos = opciones.filter((c) => c.producto);
+  const otras = opciones.filter((c) => !c.producto);
+  return (
+    <div className="flex w-full flex-col gap-2.5 rounded-xl border border-[#e5e5e5] bg-white p-3 text-[#272727]">
+      <p className="text-base font-semibold">{ES_ALGUNO}</p>
+      {productos.map((c) => {
+        const f = c.producto!;
+        const datos = [f.precio, f.quedan != null ? `quedan ${formatCantidad(f.quedan)}` : null].filter(Boolean).join(" · ");
+        return (
+          <div key={c.id} className="flex items-center gap-2.5 rounded-lg border border-[#e5e5e5] p-2">
+            {f.foto ? (
+              <button type="button" aria-label={`Ver la foto de ${c.title} completa`} onClick={() => onVerFoto(f.foto!)} className="size-12 shrink-0">
+                <ProductThumbnail path={f.foto} alt="" width={48} height={48} fit="list" className="size-12 rounded-md" />
+              </button>
+            ) : (
+              <span className="size-12 shrink-0 rounded-md bg-[#d9d9d9]" aria-hidden="true" />
+            )}
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="text-sm font-medium">
+                <Texto texto={c.title} q={q} />
+              </span>
+              {datos ? <span className="text-xs text-[#737373]">{datos}</span> : null}
+              <Link
+                href={productHref(f.productId, { kind: "pantalla", key: "asistente" })}
+                className="w-fit text-xs font-medium text-[#272727] underline-offset-2 hover:underline"
+              >
+                {VER_FICHA}
+              </Link>
+            </div>
+            <button
+              type="button"
+              disabled={desactivado}
+              onClick={() => onElegir(c)}
+              aria-label={`${ES_ESTE}: ${c.title}`}
+              className="shrink-0 rounded-lg bg-[#272727] px-2.5 py-1.5 text-[13px] font-medium text-white disabled:opacity-50"
+            >
+              {ES_ESTE}
+            </button>
+          </div>
+        );
+      })}
+      <p className="rounded-lg bg-[#fff7e5] px-2.5 py-2 text-[13px] text-[#995405]">{AVISO_DESCUENTO}</p>
+      {otras.map((c) => (
+        <button
+          key={c.id}
+          type="button"
+          disabled={desactivado}
+          onClick={() => onElegir(c)}
+          className="rounded-lg border border-[#e5e5e5] px-4 py-2.5 text-sm font-semibold disabled:opacity-50"
         >
           {c.title}
         </button>

@@ -5,6 +5,7 @@ import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { DEFAULT_USD_EUR_DECIMALS } from "@/lib/money/decimals";
 import { fechaLocal, hoyDelNegocio } from "@/lib/reports/cierre-del-mes";
 import { formatPriceAmount, type BolivarRates } from "@/lib/products/price";
+import { preciosParaElAsistente } from "@/app/(app)/ventas/actions";
 import { formatBs } from "@/lib/exchange-rate/format";
 import { methodLabel } from "@/lib/payments/methods";
 import { horaDelNegocio, preguntaPrecio } from "@/lib/sales-chat/text";
@@ -19,6 +20,7 @@ import {
   tarjetaVacia,
   todasNombradas,
   vistaAbierta,
+  type FichaDeOpcion,
   type FotoDeTarjeta,
   type Tarjeta,
   type VentaParaTarjeta,
@@ -52,7 +54,7 @@ export type Dicho = {
   body: string;
   draftId?: string | null;
   link?: "registrar" | "venta" | null;
-  choices?: { id: string; title: string }[] | null;
+  choices?: { id: string; title: string; producto?: FichaDeOpcion }[] | null;
   tarjeta?: VistaTarjeta | null;
   venta?: { saleId: string; book: "usd" | "eur" | "cop"; fiadoId?: string | null } | null;
 };
@@ -115,18 +117,69 @@ export function leiElPago(p: PagoLeido, country: string | null, now: Date): stri
  * What the assistant says about a version of the card. `antes` is the version it replaces (V2's
  * «Cambié…»), `leido` what the photos of this message showed (V1's first two answers).
  */
-// THE PRODUCT QUESTION CARRIES ITS ANSWERS AS BUTTONS. Found by the owner on 2026-12-29: «¿Cuál de
-// tus productos es «Ron Santa Teresa Gran Reserva»?» came with no buttons and no names, so there
-// was nothing to tap; he wrote «Sí», then «Guardar», and got «toca Guardar venta» twice with no
-// card on screen. Each product it looks like is a button, and «Crear» makes a new one with the
-// name read or said. V5's per-product cards replace these buttons in tanda 2.
-function botonesDelProducto(t: Tarjeta, draftId: string): { id: string; title: string }[] {
+// THE PRODUCT QUESTION CARRIES ITS ANSWERS (V5, owner's report of 2026-12-29). «¿Cuál de tus
+// productos es «Ron Santa Teresa Gran Reserva»?» came with no buttons and no names, so there was
+// nothing to tap; he wrote «Sí», then «Guardar», and got «toca Guardar venta» twice with no card on
+// screen. Now each product it looks like is a row of V5's card «¿Es alguno de tu inventario?»
+// (photo, price, stock, «Ver ficha», «Es este»), filled by `conFichas`, plus «No es ninguno: crear
+// producto», which for now makes the product on save with the name read (V6, its form prefilled
+// from the photo, replaces that next). V5's «Lo traje de otro lado» is NOT drawn: owner's decision
+// of 2026-12-29, «V5 sin ese botón»; it arrives with the whole of V9 in tanda 3.
+// With nothing alike, V6's sentence and its «Crear producto» (V6's «Venderlo sin crearlo» comes
+// with V6 itself).
+function botonesDelProducto(t: Tarjeta, draftId: string): NonNullable<Dicho["choices"]> {
   const i = t.lineas.findIndex((l) => !l.productId && !l.nuevo);
   if (i < 0) return [];
   const l = t.lineas[i];
-  const out = l.opciones.slice(0, 3).map((op) => ({ id: `prod:${draftId}:${i}:${op.id}`, title: op.name.slice(0, 60) }));
-  if (l.dicho?.trim()) out.push({ id: `nuevo:${draftId}:${i}`, title: `${T.CREAR_PRODUCTO} «${l.dicho.trim().slice(0, 40)}»` });
+  const out: NonNullable<Dicho["choices"]> = l.opciones.slice(0, 3).map((op) => ({
+    id: `prod:${draftId}:${i}:${op.id}`,
+    title: op.name.slice(0, 80),
+    producto: { productId: op.id, moneda: t.moneda, precio: null, quedan: null, foto: null },
+  }));
+  if (l.dicho?.trim()) out.push({ id: `nuevo:${draftId}:${i}`, title: l.opciones.length ? T.NO_ES_NINGUNO : T.CREAR_PRODUCTO });
   return out;
+}
+
+/**
+ * V5's rows need what each product costs, how many are left and its photo. Read once, from this
+ * owner's own catalogue only (CLAUDE.md, explicit ownership checks): a product id in a choice that
+ * is not this owner's simply gets no row data.
+ */
+async function conFichas(supabase: SupabaseClient, ownerId: string, dichos: Dicho[]): Promise<Dicho[]> {
+  const fichas = dichos.flatMap((d) => (d.choices ?? []).map((c) => c.producto).filter((f): f is FichaDeOpcion => !!f));
+  if (!fichas.length) return dichos;
+  const ids = [...new Set(fichas.map((f) => f.productId))].slice(0, 10);
+  const [usdEur, fotos, precios] = await Promise.all([
+    ownerUsdEurDecimals(supabase, ownerId),
+    // bounded: the products one question offers (three, at most ten across a reply).
+    supabase.from("products").select("id, photo_path").eq("owner_id", ownerId).in("id", ids),
+    preciosParaElAsistente(ids.map((id) => ({ productId: id, quantity: 1, currency: fichas.find((f) => f.productId === id)!.moneda }))),
+  ]);
+  if (fotos.error) console.error("[tarjeta] fotos de las opciones:", fotos.error.message);
+  const fotoDe = new Map((fotos.data ?? []).map((f) => [f.id as string, (f.photo_path as string | null) ?? null]));
+  const precioDe = new Map<string, { unitPrice: number | null; stock: number | null }>();
+  if (!("error" in precios)) ids.forEach((id, k) => precioDe.set(id, precios[k]));
+  else console.error("[tarjeta] precios de las opciones:", precios.error);
+  return dichos.map((d) =>
+    d.choices
+      ? {
+          ...d,
+          choices: d.choices.map((c) => {
+            if (!c.producto || !fotoDe.has(c.producto.productId)) return c;
+            const p = precioDe.get(c.producto.productId);
+            return {
+              ...c,
+              producto: {
+                ...c.producto,
+                precio: p?.unitPrice != null ? formatPriceAmount(p.unitPrice, c.producto.moneda, usdEur) : null,
+                quedan: p?.stock ?? null,
+                foto: fotoDe.get(c.producto.productId) ?? null,
+              },
+            };
+          }),
+        }
+      : d,
+  );
 }
 
 export function respuestaDeLaTarjeta(o: {
@@ -148,9 +201,11 @@ export function respuestaDeLaTarjeta(o: {
     if (o.leido.producto && sinNombre) {
       const veo = o.leido.producto.descripcion ?? o.leido.producto.nombre;
       if (veo) partes.push(`Veo ${veo.charAt(0).toLowerCase()}${veo.slice(1).replace(/\.$/, "")}.`);
-      partes.push(preguntaDelProducto(sinNombre));
+      const p = preguntaDelProducto(sinNombre);
+      if (p) partes.push(p);
     } else if (sinNombre) {
-      partes.push(preguntaDelProducto(sinNombre));
+      const p = preguntaDelProducto(sinNombre);
+      if (p) partes.push(p);
     } else {
       partes.push(t.lineas.length ? (c.faltan[0] ?? T.QUE_VENDISTE) : T.QUE_VENDISTE);
     }
@@ -183,15 +238,14 @@ export function respuestaDeLaTarjeta(o: {
   return out;
 }
 
-/** What is asked about a product not yet known, its buttons apart (`botonesDelProducto`). */
-function preguntaDelProducto(l: Tarjeta["lineas"][number]): string {
-  const cual = l.dicho?.trim() ? ` «${l.dicho.trim()}»` : "";
-  if (l.opciones.length) {
-    const nombres = l.opciones.slice(0, 3).map((x) => x.name);
-    const lista = nombres.length === 1 ? nombres[0] : `${nombres.slice(0, -1).join(", ")} y ${nombres[nombres.length - 1]}`;
-    return `En tu inventario ${nombres.length === 1 ? "se parece" : "se parecen"} ${lista}. ¿Es ${nombres.length === 1 ? "ese" : "alguno"}${cual ? `, o${cual} es nuevo` : ""}?`;
-  }
-  return cual ? `No encontré${cual} en tu inventario. ¿Lo creo así, o se llama distinto?` : "No lo encontré en tu inventario. ¿Cómo se llama?";
+/**
+ * What is said about a product not yet known. With products alike, nothing: V5's card says it
+ * («¿Es alguno de tu inventario?»). With none, V6's sentence.
+ */
+function preguntaDelProducto(l: Tarjeta["lineas"][number]): string | null {
+  if (l.opciones.length) return null;
+  const cual = l.dicho?.trim();
+  return cual ? `No encontré nada parecido en tu inventario. Te propongo crearlo como «${cual}».` : "No lo encontré en tu inventario. ¿Cómo se llama?";
 }
 
 /**
@@ -199,11 +253,15 @@ function preguntaDelProducto(l: Tarjeta["lineas"][number]): string {
  * there is no button to tap, so the pending question is asked again with its buttons. With only
  * one product it looks like, «sí» is that one.
  */
-export async function repetirLaPregunta(o: { supabase: SupabaseClient; ownerId: string; country: string | null; now: Date; abierta: VentaEnCurso }): Promise<Dicho[]> {
+export async function repetirLaPregunta(o: Parameters<typeof repetirSinFichas>[0]): Promise<Dicho[]> {
+  return conFichas(o.supabase, o.ownerId, await repetirSinFichas(o));
+}
+
+async function repetirSinFichas(o: { supabase: SupabaseClient; ownerId: string; country: string | null; now: Date; abierta: VentaEnCurso }): Promise<Dicho[]> {
   const t = o.abierta.tarjeta;
   const i = t.lineas.findIndex((l) => !l.productId && !l.nuevo);
   if (i >= 0 && t.lineas[i].opciones.length === 1) {
-    const r = await contestarEnLaTarjeta({ ...o, id: `prod:${o.abierta.draftId}:${i}:${t.lineas[i].opciones[0].id}` });
+    const r = await contestarSinFichas({ ...o, id: `prod:${o.abierta.draftId}:${i}:${t.lineas[i].opciones[0].id}` });
     if (r) return r;
   }
   const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
@@ -214,7 +272,11 @@ export async function repetirLaPregunta(o: { supabase: SupabaseClient; ownerId: 
  * Adds what one message said or showed to the sale in progress, or starts one, and answers.
  * `venta` is what the text said; the photos were already read by the caller.
  */
-export async function seguirLaVenta(o: {
+export async function seguirLaVenta(o: Parameters<typeof seguirSinFichas>[0]): Promise<Dicho[]> {
+  return conFichas(o.supabase, o.ownerId, await seguirSinFichas(o));
+}
+
+async function seguirSinFichas(o: {
   supabase: SupabaseClient;
   ownerId: string;
   country: string | null;
@@ -282,7 +344,12 @@ async function referenciaUsada(supabase: SupabaseClient, referencia: string) {
 }
 
 /** A button of the card or of V12, tapped. The owner's own turn is the caller's. */
-export async function contestarEnLaTarjeta(o: {
+export async function contestarEnLaTarjeta(o: Parameters<typeof contestarSinFichas>[0]): Promise<Dicho[] | null> {
+  const r = await contestarSinFichas(o);
+  return r ? conFichas(o.supabase, o.ownerId, r) : null;
+}
+
+async function contestarSinFichas(o: {
   supabase: SupabaseClient;
   ownerId: string;
   country: string | null;

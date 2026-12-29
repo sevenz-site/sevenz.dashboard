@@ -5,7 +5,7 @@ import { usdEurDecimalsByOwner } from "@/lib/money/owner-decimals";
 import { cargarCierreDelMesServidor, hoyDelNegocio } from "@/lib/reports/cierre-del-mes";
 import { entender, entenderCambio } from "@/lib/sales-chat/understand";
 import { contestarEnLaTarjeta, repetirLaPregunta, seguirLaVenta, ventaEnCurso, type Dicho } from "@/lib/sales-chat/card-flow";
-import { todasNombradas, type VistaTarjeta } from "@/lib/sales-chat/card";
+import { todasNombradas, type FichaDeOpcion, type VistaTarjeta } from "@/lib/sales-chat/card";
 import { leerFotos, type FotoTipo, type PagoLeido, type ProductoLeido } from "@/lib/sales-chat/photos";
 import { spanOfPeriod } from "@/lib/sales-chat/periods";
 import * as T from "@/lib/sales-chat/text";
@@ -81,7 +81,8 @@ export async function reclamarCupo(
 type Service = ReturnType<typeof createServiceClient>;
 
 export type FotoDeVenta = { path: string; kind: FotoTipo };
-export type Opcion = { id: string; title: string };
+/** A button under a reply; `producto` makes it a row of V5's «¿Es alguno de tu inventario?». */
+export type Opcion = { id: string; title: string; producto?: FichaDeOpcion };
 
 export type Turno = {
   id: string;

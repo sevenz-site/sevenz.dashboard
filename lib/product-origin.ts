@@ -48,6 +48,8 @@ const PANTALLAS = {
   catalogo: { href: "/productos", label: "Volver al catálogo" },
   notificaciones: { href: "/notificaciones", label: "Volver a Notificaciones" },
   reportes: { href: "/reportes", label: "Volver a Reportes" },
+  // The eighth door, 2026-12-29: «Ver ficha» on a product the assistant offers (MS-58, V5).
+  asistente: { href: "/asistente", label: "Volver al asistente" },
 } as const;
 
 export type PantallaDeVuelta = keyof typeof PANTALLAS;
