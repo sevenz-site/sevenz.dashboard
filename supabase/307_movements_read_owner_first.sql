@@ -1,25 +1,23 @@
 -- 307 · The movements read policy asks "is this the signed-in owner?" before "whose business is
 -- this?" (PL-54, 2026-12-28).
 --
--- WHY. Migration 304 made the policy compare the row's client owner once per row, which fixed the
--- production incident of 2026-12-28 («Mj», 277 clients, «Por cobrar $0,00»). On the dev branch the
--- policy has to name the owner the way every policy does since migration 262 (PL-52, employees):
--- `public.current_owner_id()`. Measured that day in DEV, as the owner of 300 clients:
--- 2.1 s with `auth.uid()`, 3.4 s with `current_owner_id()`. The balance functions behind
--- client_summary are called once per client and each of their statements evaluates the policy
--- again, so the function's lookup (owners, then business_members) is paid hundreds of times.
+-- WHY. Since migration 262 (PL-52; in PRODUCTION since v0.21.0, 2026-12-20, and on the dev branch)
+-- every policy names the owner with `public.current_owner_id()`, which answers the business's owner
+-- for an employee too. That lookup is not free, and the balance functions behind client_summary are
+-- called once per client, each statement evaluating this policy again. Measured as «Mj» (277
+-- clients) in PRODUCTION on 2026-12-28, one read of client_summary, policy swapped inside a
+-- rolled-back transaction: 2,105 ms with the policy 262 left, 2,032 ms with 304's form, 1,347 ms
+-- with this one. In DEV, 300 clients: 3.4 s with 304's form, 2.1 s with this one.
 --
 -- WHAT. The owner's own id is checked first. Postgres evaluates an uncorrelated sub-select only
--- when it is first needed, so for the owner the `OR` never reaches `current_owner_id()`.
+-- when it is first needed, so for the owner the `OR` never reaches `current_owner_id()` (the
+-- production plan shows it «never executed»).
 -- SAME ROWS FOR THE SAME PEOPLE: `current_owner_id()` answers `auth.uid()` for anyone who is an
 -- owner (262, its second branch), so for an owner both tests name the same id; for anyone else the
 -- first test matches no client (their id owns none) and the second answers, as before.
 --
--- WHERE IT RUNS. Written for each database, like 304:
---   · with `current_owner_id()` (dev today; production once 262 ships): the two-step form;
---   · without it (production today): `auth.uid()` alone, identical to 304.
--- IF THIS RUNS IN PRODUCTION BEFORE 262, run it again after 262: 262's loop rewrites every
--- `auth.uid()` in every policy, and would turn this one back into the slow form.
+-- WHERE IT RUNS. Production and dev, after 304 (it replaces the policy 304 writes). The
+-- `auth.uid()`-only branch is for a database without 262, which neither is.
 --
 -- RE-RUNNABLE: drop if exists + create, inside one block.
 
@@ -41,6 +39,6 @@ end $$;
 insert into public.schema_migrations (key, description)
 values (
   '307_movements_read_owner_first',
-  'La política de lectura de movements pregunta primero si quien lee es el dueño (auth.uid()) y solo si no, de quién es el negocio (current_owner_id(), lo de empleados). Con 300 clientes en DEV, el dueño pasaba de 2,1 s a 3,4 s con la forma de empleados. Mismas filas para las mismas personas. Sin current_owner_id() (producción hoy) deja la forma de la 304. Si corre en producción antes que la 262, se vuelve a correr después.'
+  'La política de lectura de movements pregunta primero si quien lee es el dueño (auth.uid()) y solo si no, de quién es el negocio (current_owner_id(), lo de empleados). Medido como Mj en producción: 2.105 ms con la regla de la 262, 2.032 ms con la de la 304, 1.347 ms con esta. Mismas filas para las mismas personas. Va después de la 304.'
 )
 on conflict (key) do nothing;

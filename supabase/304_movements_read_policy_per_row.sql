@@ -22,7 +22,7 @@
 -- THE SAME RULE, NOT A WIDER ONE. `id` is the primary key of `clients`, so the subquery returns
 -- one owner or none. None (an unknown client, or one `clients`' own policy hides) gives NULL,
 -- and NULL = uid is not true: the row stays hidden, exactly as `exists` hid it. The subquery
--- still runs under `clients`' policy (owner_id = auth.uid()); nothing here is SECURITY DEFINER.
+-- still runs under `clients`' own policy (its owner); nothing here is SECURITY DEFINER.
 -- Only SELECT changes: insert, update and delete keep their `exists`, and their
 -- `owner_puede_escribir`, as migration 061 wrote them (and 277/280 in the dev branch).
 --
@@ -33,13 +33,16 @@
 -- `(select auth.uid())` and not `auth.uid()`: wrapped, it is computed once per statement instead of
 -- once per row (Supabase's own advice for policies).
 --
--- WHO "THE OWNER" IS DEPENDS ON THE DATABASE, and the policy is written for each one. Where the
--- employees work exists (migration 262, PL-52: on the dev branch, not yet in production), every
--- policy compares against `public.current_owner_id()`, which answers the business's owner for an
--- employee too. The first version of this file wrote `auth.uid()` in both, and on the dev branch
--- that quietly took the employees' read of movements away (caught 2026-12-28, before the merge into
--- dev). Without that function (production today) it stays `auth.uid()`, as the policy it replaces
--- said; when 262 reaches production, its loop rewrites this policy like every other.
+-- WHO "THE OWNER" IS. Since migration 262 (PL-52), every policy compares against
+-- `public.current_owner_id()`, which answers the business's owner for an employee too. 262 is in
+-- PRODUCTION since v0.21.0 (2026-12-20) and on the dev branch, so this file writes that form in
+-- both. The `auth.uid()` branch is only for a database without 262. The first version of this file
+-- wrote `auth.uid()` everywhere, and on the dev branch that quietly took the employees' read of
+-- movements away (caught 2026-12-28, before the merge into dev). Its comments also said production
+-- had no 262; it has (checked in production on 2026-12-28, the live policy reads current_owner_id()).
+-- Measured as «Mj» (277 clients) in PRODUCTION on 2026-12-28: 2,105 ms before, 2,032 ms with this
+-- form, so in production this file alone buys almost nothing. Migration 307 asks for the signed-in
+-- owner first (1,347 ms) and runs right after it.
 --
 -- RE-RUNNABLE: drop if exists + create, inside one block. Running it again on the dev branch is how
 -- the first version is corrected there.
