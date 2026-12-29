@@ -1,3 +1,5 @@
+import { formatCantidad } from "@/lib/products/cantidad";
+
 // ═══════════════════════════════════════════════════════════════════════
 // HOW MUCH IS LEFT: THE ONE PLACE THAT DECIDES IT
 //
@@ -63,4 +65,14 @@ export function stockState(quantity: number | null, threshold: number): StockSta
   // `threshold > 0` FIRST: see the note above. Zero is "don't alert me".
   if (threshold > 0 && quantity <= threshold) return "low";
   return "in_stock";
+}
+
+/**
+ * The owner's words for a product's stock: what `StockBadge` prints on his side, and what the
+ * assistant answers (MS-58, 2026-12-28), from one place so the two never read differently.
+ */
+export function ownerStockLabel(quantity: number | null, threshold: number): string {
+  const state = stockState(quantity, threshold);
+  if (state === "uncounted") return "Sin cantidad anotada";
+  return `${state === "out" ? "Agotado" : "Disponible"}: ${formatCantidad(quantity as number)}`;
 }

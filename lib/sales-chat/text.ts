@@ -116,7 +116,7 @@ export function preguntaPrecio(p: ProductoDicho, simbolo: string): { cuerpo: str
 // D78 (2026-12-28): what the chat answers since part 1 of the whole business. Products, layaways
 // and orders come in parts 2 and 3; until then this is the honest answer to them.
 export const AYUDA =
-  "Puedo contestarte sobre tus ventas, lo que te deben, quién te debe más, quién tiene el plazo vencido, la tasa del día y cómo hacer algo en Sevenz, y abrirte el formulario para registrar una venta. De productos, apartados y pedidos todavía no. Pregúntame, por ejemplo: «¿Cuánto me deben?».";
+  "Puedo contestarte sobre tus ventas, lo que te deben, quién te debe más, quién tiene el plazo vencido, la tasa del día y cómo hacer algo en Sevenz, y abrirte el formulario para registrar una venta. De productos y pedidos te contesto en el asistente de Sevenz. De apartados todavía no. Pregúntame, por ejemplo: «¿Cuánto me deben?».";
 export const SOLO_TEXTO = "Por ahora solo leo mensajes de texto. Escríbeme tu pregunta.";
 export const NUMERO_DESCONOCIDO =
   "Este número no está en ninguna cuenta de Sevenz. Si tienes una, revisa el WhatsApp guardado en Mi negocio.";
@@ -128,6 +128,9 @@ export const NO_PUDE_NEGOCIO = "No pude leer los datos de tu negocio ahora. Int�
 // D80: what was collected in a period needs the close's four rows, which WhatsApp cannot read yet.
 export const COBROS_EN_LA_APP =
   "Lo que cobraste, fiaste y te devolvieron en ese periodo te lo digo en el asistente de Sevenz. Por aquí te digo tus ventas, lo que te deben y quién tiene el plazo vencido.";
+// D81: products and orders, read only with a session for now.
+export const PRODUCTOS_EN_LA_APP =
+  "Lo de tus productos y pedidos te lo digo en el asistente de Sevenz. Por aquí te digo tus ventas, lo que te deben y quién tiene el plazo vencido.";
 // D79: a question whose figure the employee's permissions do not cover.
 export function sinPermiso(permiso: string): string {
   return `No tienes el permiso «${permiso}» para ver eso. Pídeselo al dueño del negocio.`;
@@ -164,7 +167,7 @@ export const APP_FORMULARIO_VACIO = "Te abro el formulario para que registres la
 // opened like a menu, and those questions were classified as sales and answered with the day's
 // sales instead: a figure about a different thing. Saying first that it does not know is the fix.
 export const AYUDA_APP =
-  "Puedo contestarte sobre tus ventas, lo que cobraste, lo que te deben, quién te debe más, quién tiene el plazo vencido, la tasa del día y cómo hacer algo en Sevenz. También te armo una venta con lo que me escribas o con sus fotos. De productos, apartados y pedidos todavía no. Pregúntame, por ejemplo: «¿Cuánto me deben?».";
+  "Puedo contestarte sobre tus ventas, lo que cobraste, lo que te deben, quién te debe más, quién tiene el plazo vencido, la tasa del día, tus productos agotados o por agotarse, cuánto te queda de un producto y a cómo lo vendes, lo que más vendes, tus pedidos sin atender y cómo hacer algo en Sevenz. También te armo una venta con lo que me escribas o con sus fotos. De apartados todavía no. Pregúntame, por ejemplo: «¿Qué se me está acabando?».";
 // NOT IN ANY FRAME, proposed on 2026-12-28 at the owner's request: the welcome of an empty day and its
 // three questions, worded so the fallback without the model still reads them (`understand.ts`).
 export const BIENVENIDA_APP =

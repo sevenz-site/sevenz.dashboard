@@ -8,7 +8,7 @@ import { leerFotos, type FotoTipo, type PagoLeido } from "@/lib/sales-chat/photo
 import { spanOfPeriod, SIMBOLO } from "@/lib/sales-chat/periods";
 import * as T from "@/lib/sales-chat/text";
 import { answerBusinessQuestion, isBusinessQuestion } from "@/lib/sales-chat/business-answer";
-import { businessRowsInApp } from "@/lib/sales-chat/business-read";
+import { businessRowsInApp, productSourcesInApp } from "@/lib/sales-chat/business-read";
 import { cargarFacturacion } from "@/lib/reports/facturacion";
 import type { PermissionKey } from "@/lib/permissions/catalog";
 
@@ -249,6 +249,7 @@ export async function responderEnLaApp(opts: {
         const cierre = await cargarCierreDelMesServidor(service, opts.ownerId, opts.country, spanOfPeriod(periodo, now, opts.country), usdEur);
         return T.respuestaConsulta({ periodo, cierre, country: opts.country, now, usdEur });
       },
+      products: productSourcesInApp(opts.supabase, opts.ownerId, opts.country, usdEur, now),
     });
     // «Ver cierre del día» under the two answers that quote a close, as B1 draws it.
     const conCierre = (intencion.tipo === "consulta" || intencion.tipo === "cobros") && opts.allows("reports.closings");

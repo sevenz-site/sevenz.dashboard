@@ -133,7 +133,7 @@ export function estaDescartado(order: Pick<CatalogOrderRow, "status">): boolean 
 // campana y el dinero que Reportes enseña a su lado: si cada uno la escribiera,
 // el día que se añada un estado la pantalla diría «5 pedidos» y «$0
 // pendientes» sin que nada falle.
-const ESTADOS_YA_ATENDIDOS = "(registered,discarded)";
+export const ESTADOS_YA_ATENDIDOS = "(registered,discarded)";
 
 // `llegadosEntre`: only the orders that ARRIVED in that window (Reportes with a
 // date chosen, owner's request of 2026-12-08). Left out -- the bell, the

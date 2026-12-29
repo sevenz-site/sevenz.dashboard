@@ -288,8 +288,10 @@ export async function handleInbound(msg: Inbound, now = new Date()): Promise<Out
       negocio: nombre,
     });
     if (body === null) {
-      // The close's four rows cannot be read without a session yet: the assistant has them.
-      replies.push({ kind: "link", body: T.COBROS_EN_LA_APP, buttonText: T.BOTON_ASISTENTE, url: linkToAssistant() });
+      // The close's four rows, products and orders cannot be read without a session yet: the
+      // assistant has them.
+      const enLaApp = intencion.tipo === "cobros" ? T.COBROS_EN_LA_APP : T.PRODUCTOS_EN_LA_APP;
+      replies.push({ kind: "link", body: enLaApp, buttonText: T.BOTON_ASISTENTE, url: linkToAssistant() });
     } else {
       replies.push({ kind: "text", body });
     }

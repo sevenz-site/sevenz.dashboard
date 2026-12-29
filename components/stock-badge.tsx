@@ -1,5 +1,5 @@
 import { formatCantidad } from "@/lib/products/cantidad";
-import { stockState } from "@/lib/products/availability";
+import { ownerStockLabel, stockState } from "@/lib/products/availability";
 import { CLIENT_STATUS_BADGE_CLASS } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -92,11 +92,11 @@ export function StockBadge({
       case "uncounted":
         return paraCliente
           ? { estilo: CLIENT_STATUS_BADGE_CLASS.a_favor, texto: "Disponible" }
-          : { estilo: CLIENT_STATUS_BADGE_CLASS.sin_deuda, texto: "Sin cantidad anotada" };
+          : { estilo: CLIENT_STATUS_BADGE_CLASS.sin_deuda, texto: ownerStockLabel(quantity, threshold) };
       case "out":
         return {
           estilo: CLIENT_STATUS_BADGE_CLASS.critico,
-          texto: paraCliente ? "No disponible" : `Agotado: ${formatCantidad(quantity as number)}`,
+          texto: paraCliente ? "No disponible" : ownerStockLabel(quantity, threshold),
         };
       case "low":
         // THE ONLY STATE WHERE BOTH SIDES READ THE SAME, figure included.
@@ -110,7 +110,7 @@ export function StockBadge({
           ? { estilo: CLIENT_STATUS_BADGE_CLASS.a_favor, texto: "Disponible" }
           : {
               estilo: CLIENT_STATUS_BADGE_CLASS.a_favor,
-              texto: `Disponible: ${formatCantidad(quantity as number)}`,
+              texto: ownerStockLabel(quantity, threshold),
             };
     }
   })();

@@ -12,6 +12,8 @@ import {
   type PeriodBreakdown,
 } from "@/lib/sales-chat/business";
 import { helpAnswer } from "@/lib/sales-chat/help";
+import { bestSellersAnswer, openOrdersAnswer, productAnswer, stockAnswer } from "@/lib/sales-chat/business-products";
+import type { ProductSources } from "@/lib/sales-chat/business-read";
 import type { Intencion, Periodo } from "@/lib/sales-chat/understand";
 import * as T from "@/lib/sales-chat/text";
 
@@ -26,11 +28,20 @@ import * as T from "@/lib/sales-chat/text";
 
 export type BusinessQuestion = Extract<
   Intencion,
-  { tipo: "consulta" | "cobros" | "por_cobrar" | "deuda_cliente" | "quien_debe_mas" | "vencidos" | "tasa" | "ayuda" }
+  {
+    tipo:
+      | "consulta" | "cobros" | "por_cobrar" | "deuda_cliente" | "quien_debe_mas" | "vencidos" | "tasa" | "ayuda"
+      | "agotados" | "producto" | "mas_vendidos" | "pedidos";
+  }
 >;
 
+const BUSINESS_TYPES: readonly string[] = [
+  "consulta", "cobros", "por_cobrar", "deuda_cliente", "quien_debe_mas", "vencidos", "tasa", "ayuda",
+  "agotados", "producto", "mas_vendidos", "pedidos",
+];
+
 export function isBusinessQuestion(i: Intencion): i is BusinessQuestion {
-  return ["consulta", "cobros", "por_cobrar", "deuda_cliente", "quien_debe_mas", "vencidos", "tasa", "ayuda"].includes(i.tipo);
+  return BUSINESS_TYPES.includes(i.tipo);
 }
 
 /** The permission each question needs: the one behind the screen that shows the same figure. */
@@ -47,6 +58,13 @@ export const PERMISSION_FOR: Record<BusinessQuestion["tipo"], PermissionKey | "m
   // Shows nothing of the business: Inicio's rate strip and the public help centre.
   tasa: "member",
   ayuda: "member",
+  // Part 2 (D81). Reportes › Inventario, where the two sheets and «Más vendidos» live.
+  agotados: "reports.inventory",
+  mas_vendidos: "reports.inventory",
+  // Catálogo and the product's page: its stock chip and prices. Its cost is not said.
+  producto: "catalog.view",
+  // Pedidos.
+  pedidos: "orders.view",
 };
 
 export type BusinessSources = {
@@ -61,6 +79,15 @@ export type BusinessSources = {
   /** The sales answer, which each door already builds from the close (C2). */
   sales: (periodo: Periodo) => Promise<string>;
   negocio?: string | null;
+  /** Part 2 (D81). Absent where it cannot be read yet (WhatsApp): the answer is then `null`. */
+  products?: ProductSources;
+};
+
+const TITULO_VENDIDOS: Record<Periodo, string> = {
+  hoy: "Lo más vendido hoy:",
+  ayer: "Lo más vendido ayer:",
+  semana: "Lo más vendido esta semana:",
+  mes: "Lo más vendido este mes:",
 };
 
 /**
@@ -89,6 +116,25 @@ export async function answerBusinessQuestion(q: BusinessQuestion, s: BusinessSou
       return breakdownAnswer(T.tituloDelPeriodo({ periodo: q.periodo, now: s.now, country: s.country, negocio: s.negocio }), d, s.country, s.usdEur);
     } catch (e) {
       console.error("[chat] desglose:", e instanceof Error ? e.message : e);
+      return T.NO_PUDE_NEGOCIO;
+    }
+  }
+
+  if (q.tipo === "agotados" || q.tipo === "producto" || q.tipo === "mas_vendidos" || q.tipo === "pedidos") {
+    const p = s.products;
+    if (!p) return null;
+    try {
+      if (q.tipo === "agotados") return stockAnswer(await p.stock());
+      if (q.tipo === "pedidos") return openOrdersAnswer(await p.openOrders());
+      if (q.tipo === "mas_vendidos") {
+        // Reportes' own default: with no period chosen, everything since the first sale.
+        const titulo = q.periodo ? TITULO_VENDIDOS[q.periodo] : "Lo más vendido desde que empezaste:";
+        return bestSellersAnswer(titulo, await p.bestSellers(q.periodo));
+      }
+      const { all, umbral, promo } = await p.products();
+      return productAnswer(all, q.producto, umbral, promo, s.usdEur);
+    } catch (e) {
+      console.error("[chat] productos:", e instanceof Error ? e.message : e);
       return T.NO_PUDE_NEGOCIO;
     }
   }

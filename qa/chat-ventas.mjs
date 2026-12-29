@@ -63,6 +63,7 @@ const { validarIntencion, intencionSinModelo } = await import("../lib/sales-chat
 const N = await import("../lib/sales-chat/business.ts");
 const { answerBusinessQuestion } = await import("../lib/sales-chat/business-answer.ts");
 const { helpAnswer, HELP_TOPICS } = await import("../lib/sales-chat/help.ts");
+const P = await import("../lib/sales-chat/business-products.ts");
 
 const admin = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
 const sufijo = Date.now().toString(36);
@@ -176,6 +177,35 @@ try {
     country: "VE", now: new Date(), usdEur: 2, allows: () => false, rows: async () => negocioVE, sales: async () => "",
   });
   check("1ab D79: la tasa no pide permiso", conPermiso.startsWith("La tasa del BCV"), conPermiso);
+
+  // ── 1c. D81, part 2: products and orders, over fixed rows.
+  const stock = P.stockAnswer({ umbral: 5, agotadas: [{ nombre: "Café", cantidad: 0 }], porAgotarse: [{ nombre: "Leche", cantidad: 1 }, { nombre: "Pasta", cantidad: 5 }] });
+  check("1ac agotados y por agotarse, con «queda 1»", stock === "Agotados: 1 producto.\n• Café.\n\nPor agotarse (5 o menos): 2 productos.\n• Leche: queda 1.\n• Pasta: quedan 5.", stock);
+  check("1ad nada por reponer", P.stockAnswer({ umbral: 5, agotadas: [], porAgotarse: [] }) === "No tienes productos agotados ni por agotarse.");
+  const catalogo = [
+    { id: "h1", nombre: "Harina de maíz 1 kg", cantidad: 14, detal: { amount: 1.6, currency: "USD" }, mayor: { amount: 1.45, currency: "USD" } },
+    { id: "h2", nombre: "Harina de trigo 1 kg", cantidad: null, detal: { amount: 2, currency: "EUR" }, mayor: null },
+    { id: "a1", nombre: "Arroz blanco 1 kg", cantidad: 0, detal: null, mayor: null },
+  ];
+  const promo = { name: "Diciembre", retail: { h1: 10 }, wholesale: {} };
+  const harina = P.productAnswer(catalogo, "harina de maiz", 5, promo, 2);
+  check("1ae un producto: chip, precios y la promoción con lo de antes", harina === "Harina de maíz 1 kg:\n• Disponible: 14.\n• Al detal: $1,60.\n• Al mayor: $1,45.\n• En la promoción «Diciembre», al detal: $1,44 (−10 %, antes $1,60).", harina);
+  const harinas = P.productAnswer(catalogo, "harinas", 5, null, 2);
+  check("1af «harinas» halla las dos, como el buscador del catálogo", harinas.startsWith("Tienes 2 productos con ese nombre:") && harinas.includes("Harina de trigo 1 kg: Sin cantidad anotada"), harinas);
+  check("1ag agotado y sin precio", P.productAnswer(catalogo, "arroz", 5, null, 2) === "Arroz blanco 1 kg:\n• Agotado: 0.\n• Sin precio anotado.");
+  check("1ah producto que no existe", P.productAnswer(catalogo, "Bodega Pepe", 5, null, 2) === "No tienes ningún producto que se llame «Bodega Pepe».");
+  const vendidos = P.bestSellersAnswer("Lo más vendido este mes:", [{ nombre: "Harina", unidades: 177, unidad: null }, { nombre: "Queso", unidades: 2.5, unidad: "kg" }, { nombre: "Vela", unidades: 1, unidad: null }]);
+  check("1ai más vendidos, con su unidad", vendidos === "Lo más vendido este mes:\n1. Harina: 177 unidades.\n2. Queso: 2,5 kg.\n3. Vela: 1 unidad.", vendidos);
+  check("1aj pedidos", P.openOrdersAnswer(0) === "No tienes pedidos sin atender." && P.openOrdersAnswer(1) === "Tienes 1 pedido sin atender. Míralo en Pedidos.");
+  check("1ak «producto» sin nombre es lo que se acaba", validarIntencion({ tipo: "producto", producto_buscado: null })?.tipo === "agotados");
+  check("1al sin modelo: «¿cuántas harinas me quedan?» no adivina un producto", intencionSinModelo("¿Cuántas harinas me quedan?").tipo === "agotados" && intencionSinModelo("¿tengo pedidos?").tipo === "pedidos");
+  let leyoProductos = false;
+  const sinCatalogo = await answerBusinessQuestion({ tipo: "producto", producto: "harina" }, {
+    country: "VE", now: new Date(), usdEur: 2, allows: (k) => k !== "catalog.view",
+    rows: async () => negocioVE, sales: async () => "",
+    products: { stock: async () => ({}), products: async () => { leyoProductos = true; return { all: [], umbral: 5, promo: null }; }, bestSellers: async () => [], openOrders: async () => 0 },
+  });
+  check("1am D79: sin «catálogo» no se lee el producto", sinCatalogo.startsWith("No tienes el permiso") && !leyoProductos, sinCatalogo);
 
   // ── 2. One business, one number.
   const telA = numero();
@@ -317,6 +347,11 @@ try {
   enviados = [];
   o = await handleInbound(msg(telD, { text: "¿Cómo registro un abono?" }));
   check("6f ayuda por WhatsApp, con el enlace", respuesta(ultimo()).endsWith("https://sevenz.site/ayuda/registrar-un-abono") && quedanEn(ultimo()) === 3, cuerpoDe(ultimo()));
+
+  geminiRespuesta = { tipo: "agotados" };
+  enviados = [];
+  o = await handleInbound(msg(telD, { text: "¿Qué se me está acabando?" }));
+  check("6g productos por WhatsApp: por ahora en el asistente, con su botón", respuesta(ultimo()) === T.PRODUCTOS_EN_LA_APP && ultimo()?.interactive?.type === "cta_url", cuerpoDe(ultimo()));
 
   // ── 5. A free business.
   const telC = numero();

@@ -6,6 +6,15 @@ import { readWalkInClientId } from "@/lib/clients/walk-in";
 import { buildOwnerRateContext, getOwnerRateContext } from "@/lib/exchange-rate/owner-rate";
 import type { ClientSummary } from "@/lib/types";
 import type { BusinessRows } from "@/lib/sales-chat/business";
+import type { UsdEurDecimals } from "@/lib/money/decimals";
+import { cargarInventario } from "@/lib/reports/inventario";
+import { loadLowStockThreshold } from "@/lib/products/low-stock-threshold";
+import type { PriceCurrency } from "@/lib/products/price";
+import { loadOwnerPromotion } from "@/lib/promotions/owner";
+import { ESTADOS_YA_ATENDIDOS } from "@/lib/orders/catalog-orders";
+import type { BestSeller, ProductFacts, ProductPromotion, StockRows } from "@/lib/sales-chat/business-products";
+import type { Periodo } from "@/lib/sales-chat/understand";
+import { spanOfPeriod } from "@/lib/sales-chat/periods";
 
 // THE ROWS `business.ts` ANSWERS FROM, READ TWO WAYS AND NEVER MIXED (MS-58, D78).
 //
@@ -53,4 +62,80 @@ export async function businessRowsForChat(ownerId: string): Promise<BusinessRows
     rate = await buildOwnerRateContext(r.settings as Parameters<typeof buildOwnerRateContext>[0], current, { refresh: "background" });
   }
   return { country: r.country, clients: r.clients ?? [], walkInId: r.walk_in, rate };
+}
+
+/** Part 2 (D81): products and orders. Only inside Sevenz for now: no definer function reads them yet. */
+export type ProductSources = {
+  stock: () => Promise<StockRows>;
+  products: () => Promise<{ all: ProductFacts[]; umbral: number; promo: ProductPromotion }>;
+  /** `null`: since the first sale, Reportes' default when no date is chosen. */
+  bestSellers: (periodo: Periodo | null) => Promise<BestSeller[]>;
+  openOrders: () => Promise<number>;
+};
+
+type Session = Parameters<typeof cargarInventario>[0]["supabase"];
+
+export function productSourcesInApp(
+  supabase: Session,
+  ownerId: string,
+  country: string | null,
+  usdEur: UsdEurDecimals,
+  now: Date,
+): ProductSources {
+  return {
+    // Reportes › Inventario's sheets. The range does not move these buckets, so an empty one
+    // keeps the sales out of the read.
+    stock: async () => {
+      const inv = await cargarInventario({ supabase, ownerId, rango: { desde: now, hasta: now }, rates: null }, usdEur);
+      return { umbral: inv.umbral, agotadas: inv.agotadasLista, porAgotarse: inv.porAgotarseLista };
+    },
+    // The product page's own fields: the prices typed «al detal» and «al mayor», in their currency.
+    products: async () => {
+      const [rows, umbral, promo] = await Promise.all([
+        readAllPages<Record<string, unknown>>((from, to) =>
+          supabase
+            .from("products")
+            .select("id, name, stock_opening, price_retail, base_currency_retail, price_wholesale, base_currency_wholesale", { count: "exact" })
+            .eq("owner_id", ownerId)
+            .is("trashed_at", null)
+            .order("name")
+            .range(from, to),
+        ),
+        loadLowStockThreshold(supabase, ownerId),
+        loadOwnerPromotion(supabase),
+      ]);
+      const price = (amount: unknown, currency: unknown) =>
+        amount != null && currency ? { amount: Number(amount), currency: currency as PriceCurrency } : null;
+      const all: ProductFacts[] = rows.map((p) => ({
+        id: p.id as string,
+        nombre: p.name as string,
+        cantidad: p.stock_opening == null ? null : Number(p.stock_opening),
+        detal: price(p.price_retail, p.base_currency_retail),
+        mayor: price(p.price_wholesale, p.base_currency_wholesale),
+      }));
+      return { all, umbral, promo };
+    },
+    // Reportes › Inventario's «Más vendidos», over the business's own days (`spanOfPeriod`).
+    bestSellers: async (periodo) => {
+      const rango = periodo
+        ? (() => {
+            const s = spanOfPeriod(periodo, now, country);
+            return { desde: new Date(s.desdeUtc), hasta: new Date(new Date(s.hastaExclusivoUtc).getTime() - 1) };
+          })()
+        : { desde: new Date(0), hasta: now, total: true };
+      const inv = await cargarInventario({ supabase, ownerId, rango, rates: null }, usdEur);
+      return inv.masVendidos;
+    },
+    // Inicio's «Pedidos» card, with one difference on purpose: a failed read throws («No pude
+    // leer…») instead of counting zero, which here would read «No tienes pedidos sin atender».
+    openOrders: async () => {
+      const { count, error } = await supabase
+        .from("catalog_orders")
+        .select("id", { count: "exact", head: true })
+        .eq("owner_id", ownerId)
+        .not("status", "in", ESTADOS_YA_ATENDIDOS);
+      if (error) throw new Error(error.message);
+      return count ?? 0;
+    },
+  };
 }
