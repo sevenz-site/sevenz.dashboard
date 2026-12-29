@@ -51,7 +51,13 @@ const POR_DIA = T.ASISTENTE_POR_DIA;
 const GLOBAL_POR_MINUTO = 400;
 export const MAX_FOTOS = 5;
 
-async function reclamarCupo(
+// THE BUSINESS'S OWN CAPS GO FIRST, THE PLATFORM'S LAST. `claim_rate_limit_quota` counts every
+// claim, refused ones included. With the platform cap first (as built on 2026-12-28), one business
+// with a stuck button or a script spent the shared 400 a minute before its own 30 an hour stopped
+// it, and every other business got «Hay muchas preguntas en Sevenz». In this order a runaway
+// business is refused by its own caps and never reaches the shared one. The cost, accepted: when
+// the platform is full, the question already counted in that business's hour and day.
+export async function reclamarCupo(
   service: ReturnType<typeof createServiceClient>,
   ownerId: string,
   country: string | null,
@@ -61,12 +67,12 @@ async function reclamarCupo(
     const { data } = await service.rpc("claim_rate_limit_quota", { p_key: key, p_limit: limit, p_window_seconds: seconds });
     return data === true;
   };
-  if (!(await claim("sales_chat_app:global", GLOBAL_POR_MINUTO, 60))) return T.APP_OCUPADO;
   if (!(await claim(`sales_chat_app:${ownerId}`, POR_HORA, 3_600))) return T.APP_DEMASIADAS;
   // The business's own calendar day, so the 100 come back at its midnight, as WhatsApp's 7 do.
   const d = hoyDelNegocio(now, country);
   const dia = `${d.year}-${String(d.month).padStart(2, "0")}-${String(d.day).padStart(2, "0")}`;
   if (!(await claim(`sales_chat_app_day:${ownerId}:${dia}`, POR_DIA, 86_400))) return T.APP_LIMITE_DEL_DIA;
+  if (!(await claim("sales_chat_app:global", GLOBAL_POR_MINUTO, 60))) return T.APP_OCUPADO;
   return null;
 }
 
