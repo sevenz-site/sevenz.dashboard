@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
-import { readAllPages } from "@/lib/supabase/read-all";
+import { countSummaryRows, readAllPages, readAllPagesWithRetry } from "@/lib/supabase/read-all";
 import { readWalkInClientId } from "@/lib/clients/walk-in";
 import { buildOwnerRateContext, getOwnerRateContext } from "@/lib/exchange-rate/owner-rate";
 import type { ClientSummary } from "@/lib/types";
@@ -29,13 +29,17 @@ import { spanOfPeriod } from "@/lib/sales-chat/periods";
 
 export async function businessRowsInApp(supabase: SupabaseClient, ownerId: string, country: string | null): Promise<BusinessRows> {
   const [clients, walkInId, rate] = await Promise.all([
-    readAllPages<ClientSummary>((from, to) =>
-      supabase
-        .from("client_summary")
-        .select("*", { count: "exact" })
-        .eq("owner_id", ownerId)
-        .order("client_id")
-        .range(from, to),
+    // Inicio's read since v0.23.1: one retry, and the total from `countSummaryRows` instead of
+    // `count: "exact"`, which computed every balance twice. A failure still throws («No pude…»).
+    readAllPagesWithRetry<ClientSummary>(
+      (from, to) =>
+        supabase
+          .from("client_summary")
+          .select("*")
+          .eq("owner_id", ownerId)
+          .order("client_id")
+          .range(from, to),
+      { total: countSummaryRows(supabase, ownerId) },
     ),
     readWalkInClientId(supabase, ownerId),
     getOwnerRateContext(supabase, ownerId, { refresh: "background" }),
