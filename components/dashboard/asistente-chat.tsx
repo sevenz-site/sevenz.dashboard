@@ -12,9 +12,9 @@ import { uploadFile, discardUploads } from "@/lib/storage/upload";
 import { BIENVENIDA_APP, PREGUNTAS_DE_BIENVENIDA, horaDelNegocio, VER_CIERRE, VER_VENTA } from "@/lib/sales-chat/text";
 import { useStepHistory } from "@/hooks/use-step-history";
 import { ASSISTANT_SEND_DISC, AssistantSendIcon } from "@/components/dashboard/assistant-send";
-import { VentaDelAsistente, type PasoVenta } from "@/components/dashboard/venta-del-asistente";
+import { FotoCompleta, VentaDelAsistente, type PasoVenta } from "@/components/dashboard/venta-del-asistente";
 import { contestarOpcion, enviarAlAsistente, type ResultadoAsistente } from "@/app/(app)/asistente/actions";
-import type { Abrir, Opcion, Turno } from "@/lib/sales-chat/assistant";
+import type { Abrir, FotoDeVenta, Opcion, Turno } from "@/lib/sales-chat/assistant";
 
 // THE ASSISTANT'S SCREEN (MS-58). Frames, all approved on 2026-12-28, page Foundations:
 //   · B1 `2831:23029` and W-B1 `2837:34983`: the dark header, the day's conversation, «Registrar
@@ -82,7 +82,11 @@ export function AsistenteChat({
   // reabre con "<"»). The chat is always the first entry, also when the page opens with the form
   // (the WhatsApp door, D64), so back from that form lands on the chat and not out of the app.
   const [formulario, setFormulario] = useState<string | null>(null);
-  const [vista, setVista] = useState<"chat" | PasoVenta>("chat");
+  // «chat-foto»: a photo of the chat open whole. Owner's request of 2026-12-28: «la foto en el
+  // chat al seleccionarla debe abrirse completa en la pantalla». It is a step of the page, so the
+  // phone's back closes it and stays in the chat.
+  const [vista, setVista] = useState<"chat" | "chat-foto" | PasoVenta>("chat");
+  const [fotoDelChat, setFotoDelChat] = useState<{ fotos: FotoDeVenta[]; i: number } | null>(null);
   // Back from a form with something typed asks before leaving, like its ×. Owner's decision of
   // 2026-12-28, «Que pregunte», with the case of a back tapped by mistake in front of the client.
   // The form answers whether it asked; if it did, the form's entry is put back, so the history
@@ -264,7 +268,18 @@ export function AsistenteChat({
         {turnos.map((t, i) => (
           <div key={t.id} className="flex flex-col gap-3">
             {lista[i] ? <p className="text-center text-xs text-[#737373]">{lista[i]}</p> : null}
-            <Burbuja turno={t} urls={urls} onElegir={elegir} onRegistrar={(d) => abrirFormulario(d ?? "nueva")} desactivado={enviando} />
+            <Burbuja
+              turno={t}
+              urls={urls}
+              onElegir={elegir}
+              onRegistrar={(d) => abrirFormulario(d ?? "nueva")}
+              onVerFoto={(i) => {
+                if (!t.photos?.length) return;
+                setFotoDelChat({ fotos: t.photos, i });
+                setVista("chat-foto");
+              }}
+              desactivado={enviando}
+            />
           </div>
         ))}
         {enviando ? (
@@ -380,12 +395,16 @@ export function AsistenteChat({
       <input ref={galeriaRef} type="file" accept="image/*" multiple className="sr-only" onChange={(e) => subir(e.target.files)} />
       <input ref={camaraRef} type="file" accept="image/*" capture="environment" className="sr-only" onChange={(e) => subir(e.target.files)} />
 
-      {formulario && vista !== "chat" ? (
+      {vista === "chat-foto" && fotoDelChat ? (
+        <FotoCompleta fotos={fotoDelChat.fotos} urls={urls} inicial={fotoDelChat.i} pagoLeido={null} onCerrar={() => setVista("chat")} />
+      ) : null}
+
+      {formulario && vista !== "chat" && vista !== "chat-foto" ? (
         <VentaDelAsistente
           key={formulario}
           ownerId={ownerId}
           abrir={formulario}
-          paso={vista}
+          paso={vista as PasoVenta}
           onPaso={setVista}
           atrasRef={atrasDelFormularioRef}
           onCerrar={() => setVista("chat")}
@@ -405,12 +424,14 @@ function Burbuja({
   urls,
   onElegir,
   onRegistrar,
+  onVerFoto,
   desactivado,
 }: {
   turno: Turno;
   urls: Record<string, string>;
   onElegir: (o: Opcion) => void;
   onRegistrar: (draftId: string | null) => void;
+  onVerFoto: (i: number) => void;
   desactivado: boolean;
 }) {
   const delDueno = turno.role === "owner";
@@ -424,10 +445,12 @@ function Burbuja({
       >
         {turno.photos?.length ? (
           <div className="flex flex-wrap gap-2">
-            {turno.photos.map((f) =>
+            {turno.photos.map((f, i) =>
               urls[f.path] ? (
-                // eslint-disable-next-line @next/next/no-img-element -- a signed, private photo
-                <img key={f.path} src={urls[f.path]} alt="" className="size-16 rounded-lg object-cover" />
+                <button key={f.path} type="button" aria-label={`Ver la foto ${i + 1} completa`} onClick={() => onVerFoto(i)} className="size-16 shrink-0">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- a signed, private photo */}
+                  <img src={urls[f.path]} alt="" className="size-16 rounded-lg object-cover" />
+                </button>
               ) : (
                 <span key={f.path} className="size-16 rounded-lg bg-white/20" />
               ),

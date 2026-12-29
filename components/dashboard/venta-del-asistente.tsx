@@ -22,6 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CuotasSelect } from "@/components/dashboard/cuotas-select";
+import { StickyActions } from "@/components/dashboard/sticky-actions";
 import { StepProgress } from "@/components/dashboard/step-progress";
 import { ProductThumbnail } from "@/components/product-thumbnail";
 import { ProductInitials } from "@/components/product-initials";
@@ -36,12 +37,12 @@ import { methodLabel, methodsForBook, type PaymentMethod } from "@/lib/payments/
 import { FALTA_METODO, mostrarCampo } from "@/lib/payments/required-method";
 import { PLAZO_PAGO_OPTIONS } from "@/lib/types";
 import { addDaysYmd, autoCuotaYmds, splitCuotas, ymdInZone } from "@/lib/cuotas-dates";
-import { roundMoney } from "@/lib/money/decimals";
+import { roundMoney, type UsdEurDecimals } from "@/lib/money/decimals";
 import { fileToResizedBlob } from "@/lib/image";
 import { uploadFile, discardUploads } from "@/lib/storage/upload";
 import { productosVendidos } from "@/lib/sales-chat/text";
 import { preciosParaElAsistente, resolverMostrador, type ProductoParaVenta } from "@/app/(app)/ventas/actions";
-import { createProduct } from "@/app/(app)/productos/actions";
+import { cambiarProveedorDesdeVenta, createProduct } from "@/app/(app)/productos/actions";
 import {
   borradorDelFormulario,
   clientesDelFormulario,
@@ -107,13 +108,20 @@ type Linea = {
   costo: string;
   comision: string;
   // What the catalogue charges and costs for this line, from `preciosParaElAsistente`.
-  catalogo: { precio: number | null; costo: number | null; stock: number | null } | null;
+  catalogo: { precio: number | null; costo: number | null; stock: number | null; proveedor: string | null } | null;
   // Typed by the shopkeeper or said in the chat: the catalogue no longer overwrites it.
   precioPuesto: boolean;
   costoPuesto: boolean;
   // D84: the line the photo speaks about (cards suggested under it), and a price written on it.
   deFoto: boolean;
   precioDeFoto: boolean;
+  // D84, owner's decisions of 2026-12-28: «Proveedor» per product («Campo en el paso 2»), prefilled
+  // from the photo or the catalogue; and the profit written on the photo, which set this line's
+  // cost («Costo de esta venta»). `gananciaDeFoto` stays only while that cost is untouched.
+  proveedor: string;
+  proveedorPuesto: boolean;
+  proveedorDeFoto: boolean;
+  gananciaDeFoto: number | null;
 };
 
 // One payment of a cash sale beyond the first (D84, «Dos pagos»). `puesto`: typed by the
@@ -135,6 +143,10 @@ const nuevaLinea = (parcial: Partial<Linea> = {}): Linea => ({
   costoPuesto: false,
   deFoto: false,
   precioDeFoto: false,
+  proveedor: "",
+  proveedorPuesto: false,
+  proveedorDeFoto: false,
+  gananciaDeFoto: null,
   ...parcial,
 });
 
@@ -251,7 +263,10 @@ export function VentaDelAsistente({
     return (
       <>
         <Sheet open onOpenChange={(o) => !o && !preguntar && pedirCerrar()}>
-          <SheetContent side="bottom" showCloseButton={false} className="max-h-[calc(100dvh-40px)] gap-0 overflow-y-auto rounded-t-2xl p-0">
+          {/* A FULL SCREEN on the phone, like «Venta»: owner's decision of 2026-12-28, «solo en el
+              teléfono, en la computadora y tablet se ven como popups». Displaces the sheet that
+              rose from the bottom; from md up it stays D50's centred window. */}
+          <SheetContent side="bottom" showCloseButton={false} className="max-h-[100dvh] gap-0 overflow-y-auto rounded-none p-0 data-[side=bottom]:h-[100dvh] data-[side=bottom]:border-t-0">
             <SheetTitle className="sr-only">{titulo}</SheetTitle>
             {cuerpo}
           </SheetContent>
@@ -399,7 +414,7 @@ function Formulario({
     }
     if (campos.pago === "fiado") setPago("fiado");
     if (campos.cliente) setClienteDicho(campos.cliente);
-    const notaDeLaFoto = !dichas.length ? leidoProducto?.venta?.nota ?? null : null;
+    const notaDeLaFoto = !dichas.length && leidoProducto ? notaLeida(leidoProducto, m, usdEur) : null;
     const notas = [campos.nota, notaDeLaFoto].filter(Boolean).join(" ");
     if (notas) setNota(notas.slice(0, 500));
     if (campos.fotos?.length) setFotos(campos.fotos.slice(0, MAX_FOTOS));
@@ -424,15 +439,25 @@ function Formulario({
     const halladas = v?.nombre ? forgivingSearch(v.nombre, productos, (x) => x.name) : [];
     const elegido = halladas.length === 1 ? halladas[0] : null;
     const precio = v?.precio != null && (v.moneda == null || v.moneda === m) ? v.precio : null;
+    const cantidad = v?.cantidad && v.cantidad > 0 ? v.cantidad : 1;
+    const costoUnidad = costoDesdeGanancia(v, m, usdEur);
+    const conCosto = costoUnidad != null;
+    const proveedor = v?.proveedor?.trim() ?? "";
     return nuevaLinea({
       deFoto: true,
       productId: elegido?.id ?? null,
       nombre: elegido?.name ?? "",
       dicho: elegido ? null : v?.nombre ?? null,
-      cantidad: formatAmountForInput(v?.cantidad && v.cantidad > 0 ? v.cantidad : 1),
+      cantidad: formatAmountForInput(cantidad),
       precio: precio != null ? paraCampo(roundMoney(precio, m, usdEur)) : "",
       precioPuesto: precio != null,
       precioDeFoto: precio != null,
+      costo: conCosto ? paraCampo(costoUnidad!) : "",
+      costoPuesto: conCosto,
+      gananciaDeFoto: conCosto ? v!.ganancia : null,
+      proveedor,
+      proveedorPuesto: proveedor !== "",
+      proveedorDeFoto: proveedor !== "",
     });
   }
 
@@ -482,9 +507,10 @@ function Formulario({
           const cat = r[i];
           return {
             ...l,
-            catalogo: { precio: cat.unitPrice, costo: cat.unitCost, stock: cat.stock },
+            catalogo: { precio: cat.unitPrice, costo: cat.unitCost, stock: cat.stock, proveedor: cat.supplier },
             precio: l.precioPuesto ? l.precio : cat.unitPrice != null ? paraCampo(cat.unitPrice) : l.precio,
             costo: l.costoPuesto ? l.costo : cat.unitCost != null ? paraCampo(cat.unitCost) : "",
+            proveedor: l.proveedorPuesto ? l.proveedor : (cat.supplier ?? ""),
           };
         }),
       );
@@ -694,7 +720,7 @@ function Formulario({
       const primera = lineas[0];
       if (lineas.length === 1 && primera && !primera.productId && !primera.nuevo && !primera.precio.trim()) {
         setLineas([{ ...lineaDeLaFoto(r.productoLeido, moneda), key: primera.key }]);
-        const n = r.productoLeido.venta?.nota;
+        const n = notaLeida(r.productoLeido, moneda, usdEur);
         if (n && !nota.trim()) setNota(n.slice(0, 500));
         if (!otrosPagos.length) aplicarPagosDeLaFoto(r.productoLeido.venta?.pagos ?? [], r.productoLeido.venta?.moneda ?? null, moneda);
       }
@@ -778,7 +804,7 @@ function Formulario({
           marginRetailPct: margen != null ? String(margen) : null,
           marginWholesalePct: null,
           stockOpening: null,
-          supplier: null,
+          supplier: l.proveedor.trim() || null,
           wholesaleMinQuantity: null,
           publishedRetail: false,
           publishedWholesale: false,
@@ -792,6 +818,18 @@ function Formulario({
         ids[l.key] = r.id;
         // Into the phone's copy at once, so the next sale finds it (rule 2 of the search rule).
         cambiarLinea(l.key, { productId: r.id, nuevo: false });
+      }
+
+      // D84, «Campo en el paso 2»: a supplier that differs from the catalogue's changes the
+      // product first, so the sale's line freezes the new one. Empty never wipes it.
+      for (const l of lineas) {
+        const prov = l.proveedor.trim();
+        if (!l.productId || l.nuevo || !prov || prov === (l.catalogo?.proveedor ?? "")) continue;
+        const r = await cambiarProveedorDesdeVenta(l.productId, prov);
+        if (r.error) {
+          toast.error(r.error);
+          return;
+        }
       }
 
       let clientId = clienteId;
@@ -943,8 +981,10 @@ function Formulario({
   const montoLeido = (p: PagoLeido) =>
     p.moneda === "VES" ? formatBs(p.monto) : formatPriceAmount(p.monto, p.moneda as PriceCurrency, usdEur);
 
+  // The title, the × and the bar stay at the top while the step scrolls (D50's border: in the
+  // window and on the phone's full screen, the title and the step's button stay in view).
   const cabecera = (
-    <>
+    <div className="sticky top-0 z-10 -mx-4 -mt-4 flex flex-col gap-4 bg-background px-4 pt-4 pb-1">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1">
           {numeroDePaso > 1 ? (
@@ -964,7 +1004,7 @@ function Formulario({
         </button>
       </div>
       <StepProgress step={numeroDePaso} total={3} label={numeroDePaso === 1 ? "Producto" : numeroDePaso === 2 ? "Precio" : "Pago"} />
-    </>
+    </div>
   );
 
   const miniaturas = fotos.length ? (
@@ -1008,7 +1048,7 @@ function Formulario({
     // Only a text that says something about the sale gets its card: a stray caption is noise.
     const textoLeido = productoLeido?.venta ? productoLeido.texto : null;
     return (
-      <div className="flex flex-col gap-4 px-4 pt-4 pb-6">
+      <div className="flex min-h-full shrink-0 flex-col gap-4 px-4 pt-4">
         {cabecera}
 
         {pagoLeido ? (
@@ -1125,9 +1165,11 @@ function Formulario({
           );
         })}
 
-        <Button type="button" className="h-10 w-full text-base" disabled={subiendo} onClick={() => siguiente("producto")}>
-          Siguiente
-        </Button>
+        <StickyActions>
+          <Button type="button" className="h-10 w-full text-base" disabled={subiendo} onClick={() => siguiente("producto")}>
+            Siguiente
+          </Button>
+        </StickyActions>
 
         {paso === "foto" && fotos.length ? (
           <FotoCompleta
@@ -1145,7 +1187,7 @@ function Formulario({
   // ── Step 2 · Precio ─────────────────────────────────────────────────────────────────────────
   if (paso === "precio") {
     return (
-      <div className="flex flex-col gap-4 px-4 pt-4 pb-6">
+      <div className="flex min-h-full shrink-0 flex-col gap-4 px-4 pt-4">
         {cabecera}
         {lineas.map((l, i) => {
           const c = cuentas[i];
@@ -1219,13 +1261,15 @@ function Formulario({
           </div>
         ) : null}
 
-        <div className="flex items-center justify-between">
-          <span className="text-sm text-muted-foreground">Total</span>
-          <span className="text-lg font-semibold tabular-nums">{fmt(total)}</span>
-        </div>
-        <Button type="button" className="h-10 w-full text-base" onClick={() => siguiente("precio")}>
-          Siguiente
-        </Button>
+        <StickyActions>
+          <div className="flex items-center justify-between">
+            <span className="text-sm text-muted-foreground">Total</span>
+            <span className="text-lg font-semibold tabular-nums">{fmt(total)}</span>
+          </div>
+          <Button type="button" className="h-10 w-full text-base" onClick={() => siguiente("precio")}>
+            Siguiente
+          </Button>
+        </StickyActions>
       </div>
     );
   }
@@ -1249,7 +1293,7 @@ function Formulario({
     </Select>
   );
   return (
-    <div className="flex flex-col gap-4 px-4 pt-4 pb-6">
+    <div className="flex min-h-full shrink-0 flex-col gap-4 px-4 pt-4">
       {cabecera}
 
       <Campo label="¿Cómo paga?">
@@ -1521,14 +1565,15 @@ function Formulario({
         </p>
       </div>
 
-      <div className="flex items-center justify-between">
-        <span className="text-sm font-medium">Total</span>
-        <span className="text-lg font-semibold tabular-nums">{fmt(total)}</span>
-      </div>
-
-      <Button type="button" className="h-10 w-full text-base" disabled={subiendo} onClick={() => siguiente("pago")}>
-        Revisar venta
-      </Button>
+      <StickyActions>
+        <div className="flex items-center justify-between">
+          <span className="text-sm font-medium">Total</span>
+          <span className="text-lg font-semibold tabular-nums">{fmt(total)}</span>
+        </div>
+        <Button type="button" className="h-10 w-full text-base" disabled={subiendo} onClick={() => siguiente("pago")}>
+          Revisar venta
+        </Button>
+      </StickyActions>
     </div>
   );
 }
@@ -1589,7 +1634,7 @@ function ayudaDeProducto(l: Linea): string | undefined {
  * read. Several photos pass sideways. Closing (×, or the phone's back, which is this step's own
  * history position) returns to step 1 with nothing lost.
  */
-function FotoCompleta({
+export function FotoCompleta({
   fotos,
   urls,
   inicial,
@@ -1651,6 +1696,26 @@ function FotoCompleta({
       </DialogContent>
     </Dialog>
   );
+}
+
+/**
+ * «Ganancia: 13.25$» with «55$»: this sale's unit cost is 55 − 13.25 = 41.75, so the computed
+ * profit reads what the photo says (owner's decision of 2026-12-28, «Costo de esta venta»). Only
+ * with the photo's own price in the book's currency, and a cost above zero.
+ */
+function costoDesdeGanancia(v: ProductoLeido["venta"], m: PriceCurrency, usdEur: UsdEurDecimals): number | null {
+  if (!v || v.ganancia == null || v.precio == null || (v.moneda != null && v.moneda !== m)) return null;
+  const cantidad = v.cantidad && v.cantidad > 0 ? v.cantidad : 1;
+  const costo = roundMoney(v.precio - v.ganancia / cantidad, m, usdEur);
+  return costo > 0 ? costo : null;
+}
+
+/** The photo's note; a written profit that could not set the cost goes there, not lost. */
+function notaLeida(leido: ProductoLeido, m: PriceCurrency, usdEur: UsdEurDecimals): string | null {
+  const v = leido.venta;
+  if (!v) return null;
+  const sinUsar = v.ganancia != null && costoDesdeGanancia(v, m, usdEur) == null ? `Ganancia escrita en la foto: ${v.ganancia}.` : null;
+  return [v.nota, sinUsar].filter(Boolean).join(" ") || null;
 }
 
 /** «$50,00 el 5 de enero y $50,00 el 12 de enero.» */
@@ -1752,10 +1817,31 @@ function CamposDeLinea({
       : l.precioDeFoto
         ? "Leído de la foto."
         : undefined;
-  const costoCatalogo =
-    l.catalogo?.costo != null && c.costo != null && Math.abs(c.costo - l.catalogo.costo) > 0.000001
+  const costoCatalogo = l.gananciaDeFoto != null
+    ? // D84: the cost that makes the profit written on the photo, for this sale only.
+      `Sale de la ganancia escrita en la foto (${fmt(l.gananciaDeFoto)}). Solo en esta venta${l.catalogo?.costo != null ? `; en tu catálogo cuesta ${fmt(l.catalogo.costo)}` : ""}.`
+    : l.catalogo?.costo != null && c.costo != null && Math.abs(c.costo - l.catalogo.costo) > 0.000001
       ? `Solo en esta venta. En el catálogo: ${fmt(l.catalogo.costo)}.`
       : undefined;
+  // D84, «Campo en el paso 2»: a supplier that differs from the catalogue's changes the product.
+  const provTecleado = l.proveedor.trim();
+  const provCatalogo = l.catalogo?.proveedor ?? null;
+  const proveedorAyuda = !provTecleado
+    ? provCatalogo
+      ? undefined
+      : "Si lo escribes, queda como proveedor del producto en tu catálogo."
+    : [
+        l.proveedorDeFoto ? "Leído de la foto." : null,
+        l.nuevo || !l.productId
+          ? "Queda como proveedor del producto nuevo."
+          : provCatalogo && provCatalogo === provTecleado
+            ? null
+            : provCatalogo
+              ? `Cambia el proveedor en tu catálogo: hoy es ${provCatalogo}.`
+              : "Queda como proveedor del producto en tu catálogo.",
+      ]
+        .filter(Boolean)
+        .join(" ") || undefined;
 
   const gananciaAyuda = (() => {
     if (c.ganancia == null) return c.precio != null ? "Escribe el costo para calcular la ganancia." : undefined;
@@ -1825,9 +1911,18 @@ function CamposDeLinea({
       </Campo>
       <Campo label="Costo unitario" ayuda={[bsHoy(l.costo), costoCatalogo].filter(Boolean).join(" ") || undefined}>
         <div className="flex gap-2">
-          <Input inputMode="decimal" value={l.costo} placeholder="0,00" onChange={(e) => onCambio({ costo: e.target.value, costoPuesto: true })} className="flex-1 bg-background" />
+          <Input inputMode="decimal" value={l.costo} placeholder="0,00" onChange={(e) => onCambio({ costo: e.target.value, costoPuesto: true, gananciaDeFoto: null })} className="flex-1 bg-background" />
           {selectorDeMoneda}
         </div>
+      </Campo>
+      <Campo label="Proveedor (opcional)" ayuda={proveedorAyuda}>
+        <Input
+          value={l.proveedor}
+          maxLength={80}
+          placeholder="Nombre del proveedor"
+          onChange={(e) => onCambio({ proveedor: e.target.value, proveedorPuesto: true, proveedorDeFoto: false })}
+          className="bg-background"
+        />
       </Campo>
       <Campo label="Comisiones e impuestos (opcional)" ayuda="Lo que se llevan Cashea, el banco o los impuestos en esta venta.">
         <div className="flex gap-2">
@@ -1977,10 +2072,23 @@ function Revision({
     }
     return [`Solo ${stock === 1 ? "queda 1" : `quedan ${formatAmountForInput(stock)}`} de ${l.nombre} y vendes ${n}. Se guarda igual y queda en 0.`];
   });
+  // D84: who supplies each product, and whether saving changes the catalogue.
+  const proveedores = [
+    ...new Set(
+      lineas
+        .map((l) => {
+          const p = l.proveedor.trim();
+          if (!p) return null;
+          const cambia = l.productId && !l.nuevo && p !== (l.catalogo?.proveedor ?? "");
+          return cambia ? `${p} (cambia en tu catálogo)` : p;
+        })
+        .filter((x): x is string => Boolean(x)),
+    ),
+  ].join(", ");
   const notaYFotos = [nota ? "1 nota" : null, nFotos ? `${nFotos} ${nFotos === 1 ? "foto" : "fotos"}` : null].filter(Boolean).join(" · ");
 
   return (
-    <div className="flex flex-col gap-4 px-4 pt-4 pb-6">
+    <div className="flex min-h-full shrink-0 flex-col gap-4 px-4 pt-4">
       <h2 className="text-lg font-semibold">Revisa la venta</h2>
       <div className="flex flex-col gap-2">
         {lineas.map((l, i) => (
@@ -2002,6 +2110,7 @@ function Revision({
         </>
       ) : null}
       {gananciaVenta != null ? <Fila rotulo="Ganancia" valor={fmt(gananciaVenta)} /> : null}
+      {proveedores ? <Fila rotulo="Proveedor" valor={proveedores} /> : null}
       {notaYFotos ? <Fila rotulo="Nota y fotos" valor={notaYFotos} /> : null}
       {inventario.length ? (
         <div className="flex flex-col gap-1 rounded-lg bg-[#f5f5f5] p-3 text-sm dark:bg-muted">
@@ -2011,12 +2120,14 @@ function Revision({
           ))}
         </div>
       ) : null}
-      <Button type="button" className="h-10 w-full text-base" disabled={guardando} onClick={onRegistrar}>
-        {guardando ? "Registrando…" : "Registrar venta"}
-      </Button>
-      <Button type="button" variant="outline" className="h-10 w-full text-base" disabled={guardando} onClick={onVolver}>
-        Volver a editar
-      </Button>
+      <StickyActions>
+        <Button type="button" className="h-10 w-full text-base" disabled={guardando} onClick={onRegistrar}>
+          {guardando ? "Registrando…" : "Registrar venta"}
+        </Button>
+        <Button type="button" variant="outline" className="h-10 w-full text-base" disabled={guardando} onClick={onVolver}>
+          Volver a editar
+        </Button>
+      </StickyActions>
     </div>
   );
 }

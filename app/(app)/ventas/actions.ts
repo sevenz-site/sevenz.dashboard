@@ -1574,7 +1574,8 @@ async function resolverLineasDeVenta(
 // price is the one `registrarVenta` would charge, from the same `resolverLineasDeVenta` (tier,
 // today's promotion), so «unchanged» in the form means exactly «what the catalogue charges», and
 // the cost is the one it would freeze (`costoParaCongelar`). Read-only, owner only (D1).
-export type PrecioDelAsistente = { unitPrice: number | null; unitCost: number | null; stock: number | null };
+// `supplier`: the catalogue's, so step 2's «Proveedor» field can tell a change from the same one (D84).
+export type PrecioDelAsistente = { unitPrice: number | null; unitCost: number | null; stock: number | null; supplier: string | null };
 
 export async function preciosParaElAsistente(
   lineas: { productId: string; quantity: number; currency: PriceCurrency }[],
@@ -1604,14 +1605,14 @@ export async function preciosParaElAsistente(
       usdEur,
     );
     const linea = r.ok ? r.lineas[0] : null;
-    out.push({ unitPrice: linea?.unitPrice ?? null, unitCost: null, stock: null });
+    out.push({ unitPrice: linea?.unitPrice ?? null, unitCost: null, stock: null, supplier: null });
   }
   // The costs and stock, read once for every product, owner-filtered.
   const ids = [...new Set(lineas.map((l) => String(l.productId)))];
   // bounded: the products on the lines of ONE sale (at most 60, checked above).
   const { data: filas } = await supabase
     .from("products")
-    .select("id, cost, cost_currency, stock_opening")
+    .select("id, cost, cost_currency, stock_opening, supplier")
     .eq("owner_id", ctx.ownerId)
     .in("id", ids);
   const porId = new Map((filas ?? []).map((f) => [f.id as string, f]));
@@ -1625,6 +1626,7 @@ export async function preciosParaElAsistente(
       usdEur,
     );
     out[i].stock = f.stock_opening == null ? null : Number(f.stock_opening);
+    out[i].supplier = ((f.supplier as string | null) ?? "").trim() || null;
   });
   return out;
 }

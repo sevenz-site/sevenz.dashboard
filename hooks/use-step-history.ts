@@ -51,6 +51,13 @@ export function useStepHistory<T extends string | number>(position: T, onBack: (
       index.current = earlier;
       return;
     }
+    // THE ENTRY BEING LEFT GETS ITS MARK BACK if it lost it. Next rewrites the current entry's
+    // state when a server action revalidates the page, and that drops our mark: in the assistant,
+    // a reply arrived, the owner opened a photo, and back from it found an unmarked entry and did
+    // nothing (measured 2026-12-28). It is ours for sure: it is the screen on display right now.
+    if (!markOf(window.history.state)) {
+      window.history.replaceState({ ...window.history.state, sevenzSteps: { flow, i: index.current } }, "");
+    }
     stack.current = [...stack.current.slice(0, index.current + 1), position];
     index.current += 1;
     window.history.pushState({ sevenzSteps: { flow, i: index.current } }, "");

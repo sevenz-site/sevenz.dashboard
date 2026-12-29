@@ -1728,6 +1728,35 @@ export async function setProductPublished(
   return { error: null };
 }
 
+// THE SUPPLIER, FROM THE ASSISTANT'S SALE (MS-58, D84). Owner's decision of 2026-12-28, «Campo en
+// el paso 2»: step 2 carries a «Proveedor» field per product, prefilled with the one the photo
+// names («pago móvil Leonardo»), and a change there changes the catalogue product. It runs BEFORE
+// the sale is saved, so `sale_lines.supplier`, frozen from the product at save, already carries it.
+// Its own action and not `updateProduct`, for `setProductPublished`'s reason: one column, without
+// revalidating the whole row. An empty supplier is refused here: clearing it is the editor's job,
+// and the sale's field never wipes a supplier by being left empty.
+export async function cambiarProveedorDesdeVenta(productId: string, supplier: string): Promise<ProductResult> {
+  const { supabase, user, ok } = await ownsProduct(productId);
+  if (!user) return { error: "Sesión expirada, vuelve a entrar." };
+  if (!ok) return { error: "No encontramos ese producto." };
+  if (!(await puedeEscribir(supabase, user.id))) return { error: MENSAJE_CUENTA_PAUSADA };
+  const limpio = cleanSupplier(typeof supplier === "string" ? supplier : null);
+  if (!limpio) return { error: "Escribe el proveedor." };
+
+  const { error } = await supabase
+    .from("products")
+    .update({ supplier: limpio, updated_at: new Date().toISOString() })
+    .eq("id", productId)
+    .eq("owner_id", user.id);
+  if (error) {
+    console.error("[cambiarProveedorDesdeVenta]", error.message);
+    return { error: "No pudimos cambiar el proveedor. Intenta de nuevo." };
+  }
+  revalidatePath("/productos");
+  revalidatePath("/proveedores");
+  return { error: null };
+}
+
 // A LA PAPELERA, NO BORRADO. Misma forma que un cliente: `trashed_at` en vez
 // de un `delete`. El dato sobrevive porque un producto borrado explica por qué
 // un movimiento viejo menciona algo que ya no está en el catálogo.

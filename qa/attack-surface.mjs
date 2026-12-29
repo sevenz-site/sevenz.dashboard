@@ -802,6 +802,7 @@ export const MANIFEST = {
     "app/(app)/productos/personalizar/actions.ts#saveCatalogBranding": "atacada",
     "app/(app)/productos/actions.ts#restoreProduct": "atacada",
     "app/(app)/productos/actions.ts#setProductPublished": "atacada",
+    "app/(app)/productos/actions.ts#cambiarProveedorDesdeVenta": "atacada",
     "app/(app)/productos/actions.ts#trashProduct": "atacada",
     "app/(app)/productos/actions.ts#updateProduct": "atacada",
     "app/(app)/productos/actions.ts#productoParaEdicionRapida": "atacada",

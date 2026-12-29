@@ -221,8 +221,11 @@ try {
     // D84 (migration 308): each sale's payment carries a capture reference, so «is this reference
     // already used?» can be asked across businesses. Before 308 the update fails and the control
     // of `referenciaDelPagoUsada` says so.
+    // Its OWN sale: `s${quien}` is trashed by another action's control earlier in the run, and a
+    // trashed sale never warns, so the control read null (measured 2026-12-28).
     ctx[`ref${quien}`] = `ZZREF${quien}${Math.random().toString(10).slice(2, 10)}`;
-    await svc.from("sale_payments").update({ reference: ctx[`ref${quien}`] }).eq("sale_id", ctx[`s${quien}`]);
+    const ventaRef = (await svc.from("sales").insert({ owner_id: o.id, client_id: ctx[`c${quien}`] }).select("id").single()).data.id;
+    await svc.from("sale_payments").insert({ sale_id: ventaRef, amount: 10, currency: "USD", reference: ctx[`ref${quien}`] });
     ctx[`o${quien}`] = (await svc.from("catalog_orders").insert({ owner_id: o.id, customer_name: `Pedido de ${quien}`, customer_document: "1234567", customer_whatsapp: "584121112233", customer_whatsapp_raw: "04121112233" }).select("id").single()).data.id;
     ctx[`l${quien}`] = (await svc.from("catalog_order_items").insert({ order_id: ctx[`o${quien}`], product_id: ctx[`p${quien}`], product_name: `Producto de ${quien}`, quantity: 1, unit_price: 10, currency: "USD", tier: "retail" }).select("id").single()).data?.id;
     ctx[`tok${quien}`] = `zzact${quien}${Math.random().toString(16).slice(2, 12)}`;
@@ -485,6 +488,8 @@ try {
     { clave: P("dashboard/actions.ts#guardarWhatsappDeCliente"), fase: 2, ataques: [["con el cliente de B", A.cookie, () => [ctx.cB, "04121110000"]]], control: [A.cookie, () => [ctx.cA, "04121110000"]] },
     { clave: P("clients/[id]/actions.ts#updateClient"), fase: 2, ataques: [["con el cliente de B", A.cookie, () => [null, fd({ client_id: ctx.cB, name: "HACKED", whatsapp: "", document_id: "34567890", document_type: "V", address: "" })]]], control: [A.cookie, () => [null, fd({ client_id: ctx.cA, name: "Cliente de A", whatsapp: "", document_id: "34567890", document_type: "V", address: "" })]] },
     { clave: P("clients/[id]/actions.ts#flagClient"), fase: 2, ataques: [["con el cliente de B", A.cookie, () => [null, fd({ client_id: ctx.cB, reason: "zz" })]]], control: [A.cookie, () => [null, fd({ client_id: ctx.cA, reason: "zz" })]] },
+    // D84: the supplier from the assistant's sale. B's product must keep its supplier.
+    { clave: P("productos/actions.ts#cambiarProveedorDesdeVenta"), fase: 2, ataques: [["con el producto de B", A.cookie, () => [ctx.pB, "zz proveedor de A"]]], control: [A.cookie, () => [ctx.pA, "zz proveedor de A"]] },
     { clave: P("productos/actions.ts#setProductPublished"), fase: 2, ataques: [["con el producto de B", A.cookie, () => [ctx.pB, { retail: false, wholesale: false }]]], control: [A.cookie, () => [ctx.pA, { retail: true, wholesale: false }]] },
     { clave: P("productos/ordenes/actions.ts#quitarLineaDelPedido"), fase: 2, ataques: [["con el pedido de B", A.cookie, () => [ctx.oB, ctx.lB]]], control: null, hermana: P("productos/ordenes/actions.ts#descartarPedido"), sinControl: "su control es descartarPedido (mismo pedido, misma comprobación de dueño)" },
     { clave: P("productos/ordenes/actions.ts#quitarMonedaDelPedido"), fase: 2, ataques: [["con el pedido de B", A.cookie, () => [ctx.oB, "USD"]]], control: null, hermana: P("productos/ordenes/actions.ts#descartarPedido"), sinControl: "su control es descartarPedido (mismo pedido, misma comprobación de dueño)" },

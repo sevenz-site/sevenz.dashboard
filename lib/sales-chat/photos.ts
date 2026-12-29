@@ -66,6 +66,18 @@ export type ProductoLeido = {
     precio: number | null;
     moneda: "VES" | "USD" | "EUR" | "COP" | null;
     pagos: { metodo: string; monto: number | null }[];
+    /**
+     * Who the money or the goods went to, when the text names someone: «pago móvil Leonardo» →
+     * «Leonardo». The owner reads it as the product's supplier (decision of 2026-12-28, «Campo en
+     * el paso 2»): it prefills step 2's «Proveedor».
+     */
+    proveedor: string | null;
+    /**
+     * The sale's whole profit when the text writes it («Ganancia: 13.25$»), in the price's currency.
+     * It sets THIS sale's cost (price − profit), never the catalogue's: owner's decision of
+     * 2026-12-28, «Costo de esta venta».
+     */
+    ganancia: number | null;
     nota: string | null;
   } | null;
 };
@@ -88,7 +100,7 @@ El dueño de la tienda adjuntó ${n === 1 ? "1 foto" : `${n} fotos`} al registra
     "nombre": texto o null,
     "busqueda": [texto, ...],
     "texto": texto o null,
-    "venta": { "nombre": texto o null, "cantidad": número o null, "precio": número o null, "moneda": "VES" | "USD" | "EUR" | "COP" | null, "pagos": [{ "metodo": texto, "monto": número o null }], "nota": texto o null } o null
+    "venta": { "nombre": texto o null, "cantidad": número o null, "precio": número o null, "moneda": "VES" | "USD" | "EUR" | "COP" | null, "pagos": [{ "metodo": texto, "monto": número o null }], "proveedor": texto o null, "ganancia": número o null, "nota": texto o null } o null
   } o null
 }
 
@@ -103,7 +115,7 @@ Reglas:
   - "nombre": un nombre corto para crearlo en un catálogo ("Zapatos deportivos azul marino"). Si se lee la marca o el modelo, úsalos.
   - "busqueda": de 1 a 4 palabras para buscarlo en un inventario: marca, modelo, tipo, color ("vans", "zapatos", "azul").
   - "texto": el texto ESCRITO sobre la foto o junto al producto (una nota, un mensaje), copiado tal cual, una línea por renglón. null si no hay texto escrito. No copies textos impresos en el producto mismo (la marca en una etiqueta no cuenta como texto escrito) ni los de la pantalla del teléfono o de la app donde sale la foto (nombres de contactos, horas, botones, el nombre del banco).
-  - "venta": solo si ese texto describe la venta. "nombre": el producto que dice; "precio": el precio unitario como número; "moneda": "USD" si dice $ o dólares, "VES" si dice Bs; "pagos": cada forma de pago que nombra, con su monto si lo dice. Con Cashea el cliente paga una «inicial» en la tienda con OTRO método y Cashea paga el resto: "cashea inicial 20$ pago móvil" quiere decir que la inicial de 20 se pagó por pago móvil, así que son dos y en este orden: { "metodo": "pago móvil", "monto": 20 } y { "metodo": "cashea", "monto": null }. El monto de la inicial NUNCA va en cashea; "nota": lo demás que no es nombre, precio, cantidad ni forma de pago (una talla, un color, a quién se le pagó), copiado con sus palabras, en frases cortas terminadas en punto ("Talla: 36. Pago móvil Leonardo."). NO pongas en "nota" una ganancia ni un costo: esos los calcula la app.
+  - "venta": solo si ese texto describe la venta. "nombre": el producto que dice; "precio": el precio unitario como número; "moneda": "USD" si dice $ o dólares, "VES" si dice Bs; "pagos": cada forma de pago que nombra, con su monto si lo dice. Con Cashea el cliente paga una «inicial» en la tienda con OTRO método y Cashea paga el resto: "cashea inicial 20$ pago móvil" quiere decir que la inicial de 20 se pagó por pago móvil, así que son dos y en este orden: { "metodo": "pago móvil", "monto": 20 } y { "metodo": "cashea", "monto": null }. El monto de la inicial NUNCA va en cashea; "proveedor": la persona o el negocio que el texto nombra junto a un pago o a la mercancía ("pago móvil Leonardo" → "Leonardo"), o null si no nombra a nadie; "ganancia": la ganancia que el texto escribe, como número ("Ganancia: 13.25$" → 13.25), o null si no la escribe; "nota": lo demás que no es nombre, precio, cantidad, forma de pago, proveedor ni ganancia (una talla, un color), copiado con sus palabras, en frases cortas terminadas en punto. Si el texto nombra la tasa ("BCV", "tasa BCV", "paralelo"), va en la nota como "Venta a tasa BCV." (o la tasa que diga). Ejemplo: "Talla: 36. Venta a tasa BCV.". NO pongas en "nota" el proveedor, una ganancia ni un costo.
 - No inventes nada. Lo que no se lee va null.`;
 
 const MONEDAS = ["VES", "USD", "EUR", "COP"] as const;
@@ -137,9 +149,11 @@ function validarProducto(bruto: unknown): ProductoLeido | null {
       precio: numero(v.precio),
       moneda: esMoneda(v.moneda) ? v.moneda : null,
       pagos,
+      proveedor: texto(v.proveedor, 80),
+      ganancia: numero(v.ganancia),
       nota: texto(v.nota, 300),
     };
-    if (!venta.nombre && venta.precio == null && !venta.pagos.length && !venta.nota) venta = null;
+    if (!venta.nombre && venta.precio == null && !venta.pagos.length && !venta.nota && !venta.proveedor && venta.ganancia == null) venta = null;
   }
   const leido: ProductoLeido = {
     descripcion: texto(p.descripcion, 160),
