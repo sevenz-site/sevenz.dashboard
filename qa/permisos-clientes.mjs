@@ -201,8 +201,11 @@ try {
   check("Editar con el permiso: guarda", r.value?.success === true && (await row(pedro.id)).name === "Pedro Editado", JSON.stringify(r.value));
 
   // Ana's document on Pedro: the answer names Ana, and her $77 must not travel.
+  // Looked for as a VALUE (`:77`), not anywhere in the text: her random document number can start
+  // with 77 («77932716», 2026-12-28), and that failed this row with the balance correctly null.
+  const OWED_77 = /:\s*77(\.0+)?\b/;
   r = await edit({ document_id: ana.document_id });
-  check("Cédula repetida sin «Ver saldo»: nombra a Ana y no manda lo que debe", r.value?.duplicados?.[0]?.name === "Ana" && r.value.duplicados[0].balance_usd === null && !r.text.includes("77"), JSON.stringify(r.value));
+  check("Cédula repetida sin «Ver saldo»: nombra a Ana y no manda lo que debe", r.value?.duplicados?.[0]?.name === "Ana" && r.value.duplicados[0].balance_usd === null && !OWED_77.test(r.text), JSON.stringify(r.value));
   await grant("clients.edit", "clients.balance");
   r = await edit({ document_id: ana.document_id });
   check("La misma con «Ver saldo»: sí lo dice", r.value?.duplicados?.[0]?.balance_usd === 77, JSON.stringify(r.value?.duplicados?.[0]));
