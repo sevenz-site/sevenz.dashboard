@@ -19,7 +19,7 @@ import {
   type Opcion,
   type Turno,
 } from "@/lib/sales-chat/assistant";
-import type { PagoLeido } from "@/lib/sales-chat/photos";
+import type { PagoLeido, ProductoLeido } from "@/lib/sales-chat/photos";
 
 // THE ASSISTANT OF SEVENZ, ITS TWO DOORS (MS-58, frames B1, B8, B9).
 //
@@ -76,6 +76,7 @@ export async function contestarOpcion(opcion: Opcion): Promise<ResultadoAsistent
 //   · `clientesDelFormulario`: the clients a fiado can go to.
 //   · `leerFotosDelFormularioAccion`: a photo added inside the form, labelled and read (D71, D72).
 //   · `registrarVentaDelAsistente`: saves with `registrarVenta` (D30), then tells the chat (B7).
+//   · `referenciaDelPagoUsada`: whether a capture's reference is already in another sale (D84, B14).
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
 export type BorradorDelFormulario =
@@ -135,16 +136,46 @@ export async function clientesDelFormulario(): Promise<ClienteDelFormulario[]> {
 
 export async function leerFotosDelFormularioAccion(
   fotos: string[],
-): Promise<{ ok: true; fotos: FotoDeVenta[]; pagoLeido: PagoLeido | null } | { ok: false; error: string }> {
+): Promise<
+  { ok: true; fotos: FotoDeVenta[]; pagoLeido: PagoLeido | null; productoLeido: ProductoLeido | null } | { ok: false; error: string }
+> {
   const c = await contexto();
   if (!c.ok) return { ok: false, error: c.error };
   const rutas = Array.isArray(fotos) ? fotos.filter((p): p is string => typeof p === "string") : [];
   return leerFotosDelFormulario({ ownerId: c.ownerId, country: c.country, fotos: rutas });
 }
 
+export type ReferenciaUsada = { cliente: string | null; mostrador: boolean; fecha: string } | null;
+
+/**
+ * D84 (frame B14): the capture's reference is already in another sale of this business. A WARNING,
+ * never a block: one transfer can pay two sales. Read with the owner's session
+ * (`my_sale_payment_reference_use` checks `auth.uid()`), so a reference only ever finds this
+ * business's own sales. Without migration 308 the function does not exist yet: no warning, and
+ * nothing else changes.
+ */
+export async function referenciaDelPagoUsada(referencia: string): Promise<ReferenciaUsada> {
+  const c = await contexto();
+  if (!c.ok) return null;
+  const ref = typeof referencia === "string" ? referencia.trim().slice(0, 40) : "";
+  if (ref.length < 4) return null;
+  const { data, error } = await c.supabase.rpc("my_sale_payment_reference_use", { p_reference: ref });
+  if (error) {
+    console.error("[asistente] referencia:", error.message);
+    return null;
+  }
+  const fila = (Array.isArray(data) ? data[0] : data) as { client_name: string | null; is_walk_in: boolean; created_at: string } | undefined;
+  return fila ? { cliente: fila.client_name, mostrador: Boolean(fila.is_walk_in), fecha: fila.created_at } : null;
+}
+
 export type VentaDelAsistente = {
   /** The draft the form opened with, marked used once the sale is saved. */
   draftId: string | null;
+  /**
+   * The capture's reference (D84), kept on the sale's first payment so a later capture with the
+   * same one can be warned about (B14). Best effort: a sale is never lost over it.
+   */
+  referencia?: string | null;
   venta: VentaEntrada;
   /** «Vans Hilary × 2 y Gorra negra × 3.⏎$180,00 de contado · Pago móvil.⏎Ganancia: $72,00.» */
   resumen: string;
@@ -168,6 +199,15 @@ export async function registrarVentaDelAsistente(entrada: VentaDelAsistente): Pr
   }
   const r = await registrarVenta({ ...entrada.venta, canal: "assistant", pedidoId: undefined });
   if (!r.ok) return r;
+
+  if (typeof entrada.referencia === "string" && entrada.referencia.trim()) {
+    const { error } = await c.supabase.rpc("set_my_sale_payment_reference", {
+      p_sale: r.saleId,
+      p_reference: entrada.referencia.trim().slice(0, 40),
+    });
+    // The sale is saved; without migration 308, or on any failure, only the B14 warning is lost.
+    if (error) console.error("[asistente] guardar referencia:", error.message);
+  }
 
   if (typeof entrada.draftId === "string" && /^[0-9a-f-]{36}$/i.test(entrada.draftId)) {
     const { error } = await c.supabase.rpc("use_my_sales_chat_draft", { p_id: entrada.draftId });

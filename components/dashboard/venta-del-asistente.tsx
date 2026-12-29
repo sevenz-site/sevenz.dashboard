@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { Camera, ChevronDown, Loader2, Minus, Plus, X } from "lucide-react";
+import { Camera, ChevronDown, ChevronLeft, Loader2, Minus, Plus, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -22,12 +22,16 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CuotasSelect } from "@/components/dashboard/cuotas-select";
+import { StepProgress } from "@/components/dashboard/step-progress";
+import { ProductThumbnail } from "@/components/product-thumbnail";
+import { ProductInitials } from "@/components/product-initials";
 import { useUsdEurDecimals } from "@/components/money-decimals";
 import { useZonaDelNegocio } from "@/components/fecha";
 import { useSaleCatalog, loadSaleCatalog } from "@/lib/products/sale-catalog";
 import { formatAmountForInput, formatPriceAmount, marginFromPrice, parseMoneyInput, type PriceCurrency } from "@/lib/products/price";
 import { formatBs, formatBsHoy } from "@/lib/exchange-rate/format";
-import { forgivingSearch } from "@/lib/search/forgiving";
+import { forgivingScore, forgivingSearch } from "@/lib/search/forgiving";
+import { precioEnMoneda } from "@/lib/products/public-pricing";
 import { methodLabel, methodsForBook, type PaymentMethod } from "@/lib/payments/methods";
 import { FALTA_METODO, mostrarCampo } from "@/lib/payments/required-method";
 import { PLAZO_PAGO_OPTIONS } from "@/lib/types";
@@ -42,11 +46,13 @@ import {
   borradorDelFormulario,
   clientesDelFormulario,
   leerFotosDelFormularioAccion,
+  referenciaDelPagoUsada,
   registrarVentaDelAsistente,
   type ClienteDelFormulario,
+  type ReferenciaUsada,
 } from "@/app/(app)/asistente/actions";
 import type { CamposDelBorrador, FotoDeVenta, Turno } from "@/lib/sales-chat/assistant";
-import type { PagoLeido } from "@/lib/sales-chat/photos";
+import type { PagoLeido, ProductoLeido } from "@/lib/sales-chat/photos";
 
 // THE SHORT SALE FORM OF THE ASSISTANT (MS-58). Frames B2 (one product, cash), B3 (fiado), B5
 // (two products or more, each with its own figures, D69) and B6 (the review), in the
@@ -61,6 +67,19 @@ import type { PagoLeido } from "@/lib/sales-chat/photos";
 //   · Up to 5 photos labelled «Pago» or «Producto» (D71), and the payment capture read (D72).
 //   · A product that is not in the catalogue is created with name, price and cost (D40).
 //
+// THREE STEPS SINCE 2026-12-28 (D84, frames B10 to B19 in «Chat de ventas · MS-58 · producto y
+// pago leídos de la foto»). Owner's request that day: «veo muy largo el sheet, dividámoslo en
+// pantallas con progress bar». Step 1 «Producto»: the payment read from the capture and the photos
+// (a tap opens one whole), and the product (search, cards suggested from the photo, create).
+// Step 2 «Precio»: quantity, price, cost, commissions, profit, «Agregar otro producto». Step 3
+// «Pago»: how it is paid, the payments, note, photos. Back steps back one, the phone's too
+// (CLAUDE.md, «VOLVER REGRESA A DONDE SE ENTRÓ»): each step is a position of the page's history.
+//
+// TWO PAYMENTS OR MORE in a cash sale (owner's decision of 2026-12-28, «Dos pagos»): Cashea with a
+// down payment by Pago móvil is two payments, each with its method, so Reportes matches the bank.
+// They MUST add up to the total (owner's decision the same day, «No, debe cuadrar»), with his
+// error text. A fiado's abono keeps one method.
+//
 // WHAT IS NOT IN THE FRAMES AND IS HERE, said so it is not taken for the design:
 //   · B5 draws each product card with price, cost, commissions and profit only. The product and
 //     its quantity are in the card too, and a «Quitar» to remove it; without them a second
@@ -68,7 +87,10 @@ import type { PagoLeido } from "@/lib/sales-chat/photos";
 //   · One currency for the whole sale. The frame's currency selectors on price and cost change
 //     it for every line: a sale in two currencies goes through «Registrar».
 
-type Paso = "form" | "review";
+/** «foto» is step 1 with one photo open whole: its own position, so the phone's back closes it. */
+export type PasoVenta = "producto" | "foto" | "precio" | "pago" | "review";
+type Paso = PasoVenta;
+const PASO_ANTERIOR: Partial<Record<Paso, Paso>> = { foto: "producto", precio: "producto", pago: "precio", review: "pago" };
 type Pago = "contado" | "fiado";
 type MonedaAbono = PriceCurrency | "VES";
 
@@ -89,7 +111,14 @@ type Linea = {
   // Typed by the shopkeeper or said in the chat: the catalogue no longer overwrites it.
   precioPuesto: boolean;
   costoPuesto: boolean;
+  // D84: the line the photo speaks about (cards suggested under it), and a price written on it.
+  deFoto: boolean;
+  precioDeFoto: boolean;
 };
+
+// One payment of a cash sale beyond the first (D84, «Dos pagos»). `puesto`: typed by the
+// shopkeeper or read from the photo; the last one, while untouched, carries what is missing.
+type OtroPago = { key: string; metodo: PaymentMethod | ""; monto: string; puesto: boolean; deFoto?: boolean };
 
 const nuevaLinea = (parcial: Partial<Linea> = {}): Linea => ({
   key: crypto.randomUUID(),
@@ -104,10 +133,15 @@ const nuevaLinea = (parcial: Partial<Linea> = {}): Linea => ({
   catalogo: null,
   precioPuesto: false,
   costoPuesto: false,
+  deFoto: false,
+  precioDeFoto: false,
   ...parcial,
 });
 
 const MAX_FOTOS = 5;
+// Words that say nothing about which product it is, left out of the photo's search (D84).
+const COLORES = new Set(["azul", "azules", "blanco", "blanca", "blancos", "blancas", "negro", "negra", "negros", "negras", "rojo", "roja", "rojos", "rojas", "verde", "verdes", "gris", "grises", "marino", "amarillo", "amarilla", "rosado", "rosada", "rosa", "morado", "morada", "marron", "marrón", "beige", "naranja", "dorado", "dorada", "plateado", "plateada", "celeste", "vinotinto"]);
+const PALABRAS_VACIAS = new Set(["con", "sin", "para", "por", "del", "los", "las", "una", "uno", "unos", "unas", "color", "tipo", "par"]);
 const PLAZOS = PLAZO_PAGO_OPTIONS.filter((o) => o.days != null);
 const NOMBRE_MONEDA: Record<string, string> = { USD: "Dólares", EUR: "Euros", COP: "Pesos", VES: "Bolívares" };
 const SIMBOLO: Record<string, string> = { USD: "$", EUR: "€", COP: "$", VES: "Bs." };
@@ -116,7 +150,12 @@ const SIMBOLO: Record<string, string> = { USD: "$", EUR: "€", COP: "$", VES: "
 // family of words: anything else leaves the field empty and required (2026-11-26).
 const METODO_DICHO: [RegExp, PaymentMethod][] = [
   [/pago\s*m[oó]vil|pagomovil/i, "mobile_payment"],
-  [/efectivo|cash/i, "cash"],
+  // Mercantil's app; what its capture prints as the method (D84, the owner's test of 2026-12-28).
+  [/tpago/i, "mobile_payment"],
+  // «cash» as a whole word only: «cashea» starts with it, and before 2026-12-28 every Cashea the
+  // chat or a photo named was prefilled as Efectivo (found testing D84's two payments).
+  [/cashea/i, "cashea"],
+  [/efectivo|\bcash\b/i, "cash"],
   [/punto|tarjeta|d[eé]bito/i, "card"],
   [/biopago/i, "biopago"],
   [/transferencia/i, "bank_transfer"],
@@ -124,7 +163,6 @@ const METODO_DICHO: [RegExp, PaymentMethod][] = [
   [/zelle/i, "zelle"],
   [/paypal/i, "paypal"],
   [/zinli/i, "zinli"],
-  [/cashea/i, "cashea"],
   [/nequi/i, "nequi"],
 ];
 
@@ -162,8 +200,8 @@ export function VentaDelAsistente({
   const titulo = paso === "review" ? "Revisa la venta" : "Registrar venta";
   // LEAVING THE WHOLE FORM ASKS FIRST when something is in it (CLAUDE.md, «VOLVER REGRESA A DONDE
   // SE ENTRÓ»: leaving a flow is its own button, and it asks). The ×, the overlay, a swipe and
-  // Escape all come through here. The phone's back steps back (review → form → chat), and from
-  // the form to the chat it asks too: owner's decision of 2026-12-28, «Que pregunte». A draft the
+  // Escape all come through here. The phone's back steps back one step (review → Pago → Precio → Producto → chat), and from
+  // the first step to the chat it asks too: owner's decision of 2026-12-28, «Que pregunte». A draft the
   // chat armed is still in its bubble either way.
   const sucio = useRef(false);
   const [preguntar, setPreguntar] = useState(false);
@@ -280,6 +318,14 @@ function Formulario({
   const [fotos, setFotos] = useState<FotoDeVenta[]>([]);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [pagoLeido, setPagoLeido] = useState<PagoLeido | null>(null);
+  const [productoLeido, setProductoLeido] = useState<ProductoLeido | null>(null);
+  // The first payment's amount when there are more (D84); alone, it is the total.
+  const [montoPrimero, setMontoPrimero] = useState("");
+  // The first payment's amount came from the photo's text, and nobody has changed it (B18).
+  const [primeroDeFoto, setPrimeroDeFoto] = useState(false);
+  const [otrosPagos, setOtrosPagos] = useState<OtroPago[]>([]);
+  const [fotoAbierta, setFotoAbierta] = useState(0);
+  const [refUsada, setRefUsada] = useState<ReferenciaUsada>(null);
   const [subiendo, setSubiendo] = useState(false);
   const [errores, setErrores] = useState<Record<string, string>>({});
   const [guardando, setGuardando] = useState(false);
@@ -325,6 +371,9 @@ function Formulario({
     setMoneda(m);
     setMonedaAbono(m);
     const dichas = campos.productos.length ? campos.productos : [];
+    const leidoProducto = campos.productoLeido ?? null;
+    setProductoLeido(leidoProducto);
+    if (!dichas.length && leidoProducto) setLineas([lineaDeLaFoto(leidoProducto, m)]);
     if (dichas.length) {
       setLineas(
         dichas.map((p) => {
@@ -350,13 +399,57 @@ function Formulario({
     }
     if (campos.pago === "fiado") setPago("fiado");
     if (campos.cliente) setClienteDicho(campos.cliente);
-    if (campos.nota) setNota(campos.nota.slice(0, 500));
+    const notaDeLaFoto = !dichas.length ? leidoProducto?.venta?.nota ?? null : null;
+    const notas = [campos.nota, notaDeLaFoto].filter(Boolean).join(" ");
+    if (notas) setNota(notas.slice(0, 500));
     if (campos.fotos?.length) setFotos(campos.fotos.slice(0, MAX_FOTOS));
     const leido = campos.pagoLeido ?? null;
     setPagoLeido(leido);
-    const dicho = metodoDicho(campos.metodo, m) ?? (leido?.moneda === "VES" ? metodoDicho("pago móvil", m) : null);
+    const pagosDeLaFoto = !dichas.length ? leidoProducto?.venta?.pagos ?? [] : [];
+    const dicho =
+      metodoDicho(campos.metodo, m) ??
+      metodoDicho(pagosDeLaFoto[0]?.metodo, m) ??
+      metodoDicho(leido?.metodo, m) ??
+      (leido?.moneda === "VES" ? metodoDicho("pago móvil", m) : null);
     if (dicho) setMetodo(dicho);
+    if (campos.pago !== "fiado") aplicarPagosDeLaFoto(pagosDeLaFoto, leidoProducto?.venta?.moneda ?? null, m);
     if (leido && campos.pago === "fiado") prellenarAbono(leido, m);
+  }
+
+  // D84: a photo with its name and price written («Vendido: vans Hillary · 55$») reads like a chat
+  // message. Only ONE inventory match picks the product by itself (the D48 rule); a price in
+  // bolívares is not carried over, as for a chat price.
+  function lineaDeLaFoto(leido: ProductoLeido, m: PriceCurrency): Linea {
+    const v = leido.venta;
+    const halladas = v?.nombre ? forgivingSearch(v.nombre, productos, (x) => x.name) : [];
+    const elegido = halladas.length === 1 ? halladas[0] : null;
+    const precio = v?.precio != null && (v.moneda == null || v.moneda === m) ? v.precio : null;
+    return nuevaLinea({
+      deFoto: true,
+      productId: elegido?.id ?? null,
+      nombre: elegido?.name ?? "",
+      dicho: elegido ? null : v?.nombre ?? null,
+      cantidad: formatAmountForInput(v?.cantidad && v.cantidad > 0 ? v.cantidad : 1),
+      precio: precio != null ? paraCampo(roundMoney(precio, m, usdEur)) : "",
+      precioPuesto: precio != null,
+      precioDeFoto: precio != null,
+    });
+  }
+
+  // «cashea inicial 20$ pago móvil»: Pago móvil $20,00 first, Cashea with what is missing (D84).
+  // A single payment changes nothing: its amount is the total. Amounts in bolívares are left to
+  // the shopkeeper, as everywhere in this form.
+  function aplicarPagosDeLaFoto(pagos: { metodo: string; monto: number | null }[], monedaLeida: string | null, m: PriceCurrency) {
+    if (pagos.length < 2) return;
+    const enLibro = (n: number | null) => (n != null && (monedaLeida == null || monedaLeida === m) ? paraCampo(roundMoney(n, m, usdEur)) : "");
+    setMontoPrimero(enLibro(pagos[0].monto));
+    setPrimeroDeFoto(enLibro(pagos[0].monto) !== "");
+    setOtrosPagos(
+      pagos.slice(1).map((p) => {
+        const monto = enLibro(p.monto);
+        return { key: crypto.randomUUID(), metodo: metodoDicho(p.metodo, m) ?? "", monto, puesto: monto !== "", deFoto: monto !== "" };
+      }),
+    );
   }
 
   function prellenarAbono(leido: PagoLeido, m: PriceCurrency) {
@@ -453,7 +546,7 @@ function Formulario({
   // The capture against the total, in the capture's own currency (D72 and the approved proposal:
   // a different amount warns with both figures and still lets the sale through).
   const capturaVsTotal = (() => {
-    if (!pagoLeido || pago !== "contado" || total <= 0) return null;
+    if (!pagoLeido || pago !== "contado" || total <= 0 || otrosPagos.length) return null;
     if (pagoLeido.moneda === "VES" && tasa) {
       const totalBs = total * tasa;
       return Math.abs(pagoLeido.monto - totalBs) > Math.max(1, totalBs * 0.005) ? { captura: formatBs(pagoLeido.monto), venta: formatBsHoy(totalBs) } : null;
@@ -463,6 +556,81 @@ function Formulario({
     }
     return null;
   })();
+
+  // ── The payments of a cash sale (D84) ───────────────────────────────────────────────────────
+  // One payment is the total. With more, each has its amount; the LAST one, while nobody typed it,
+  // carries what is missing, so «Pago móvil 20» leaves «Cashea 35» by itself.
+  const filasDePago: OtroPago[] = [{ key: "primero", metodo, monto: montoPrimero, puesto: montoPrimero.trim() !== "", deFoto: primeroDeFoto }, ...otrosPagos];
+  const montosDePago: number[] = (() => {
+    if (!otrosPagos.length) return [total];
+    const tecleados = filasDePago.map((f) => (f.puesto ? num(f.monto) ?? 0 : 0));
+    const ultimo = filasDePago.length - 1;
+    if (!filasDePago[ultimo].puesto) {
+      const otros = tecleados.slice(0, ultimo).reduce((a, b) => a + b, 0);
+      tecleados[ultimo] = Math.max(0, roundMoney(total - otros, moneda, usdEur));
+    }
+    return tecleados.map((n) => roundMoney(n, moneda, usdEur));
+  })();
+  const pagadoEnFilas = roundMoney(montosDePago.reduce((a, b) => a + b, 0), moneda, usdEur);
+  const descuadre = roundMoney(total - pagadoEnFilas, moneda, usdEur);
+  // Owner's text of 2026-12-28: «Los pagos no cuadran. Pago móvil $20 + Cashea $20, faltan $15.»,
+  // with the app's cents.
+  const textoDescuadre = () => {
+    const partes = filasDePago.map((f, i) => `${f.metodo ? methodLabel(f.metodo, moneda) : `Pago ${i + 1}`} ${fmt(montosDePago[i])}`);
+    return `Los pagos no cuadran. ${partes.join(" + ")}, ${descuadre > 0 ? "faltan" : "sobran"} ${fmt(Math.abs(descuadre))}.`;
+  };
+  function agregarPago() {
+    // The first amount stops being «the total» and becomes a figure of its own.
+    if (!otrosPagos.length && !montoPrimero.trim()) setMontoPrimero("");
+    setOtrosPagos((ps) => [
+      // The one that was last keeps the figure it was showing.
+      ...ps.map((p, i) => (i === ps.length - 1 && !p.puesto ? { ...p, monto: paraCampo(montosDePago[i + 1]), puesto: true } : p)),
+      { key: crypto.randomUUID(), metodo: "", monto: "", puesto: false },
+    ]);
+    setErrores((e) => ({ ...e, pagos: "" }));
+  }
+
+  // ── What the capture says that deserves a second look (D84, B10 and B14) ───────────────────
+  const hoyYmd = ymdInZone(new Date(), zona);
+  const capturaVieja = pagoLeido?.fecha && pagoLeido.fecha !== hoyYmd ? pagoLeido.fecha : null;
+  useEffect(() => {
+    const ref = pagoLeido?.referencia?.trim();
+    if (!ref) return;
+    let vivo = true;
+    referenciaDelPagoUsada(ref).then((r) => vivo && setRefUsada(r));
+    return () => {
+      vivo = false;
+    };
+  }, [pagoLeido?.referencia]);
+
+  // ── The cards suggested from a product photo (D84, B10) ────────────────────────────────────
+  // Only products that exist, at most 3, none picked by itself. A name written on the photo
+  // searches as typed; without one, each word of what Sevenz saw scores the product's name.
+  const sugerencias = useMemo(() => {
+    if (!productoLeido) return [] as ProductoParaVenta[];
+    const escrito = productoLeido.venta?.nombre;
+    if (escrito) return forgivingSearch(escrito, productos, (x) => x.name).slice(0, 3);
+    const palabras = [productoLeido.nombre, productoLeido.descripcion, ...productoLeido.busqueda]
+      .filter((x): x is string => Boolean(x))
+      .flatMap((x) => x.toLowerCase().split(/[^a-záéíóúñü0-9]+/i))
+      .filter((w) => w.length >= 3 && !PALABRAS_VACIAS.has(w));
+    const unicas = [...new Set(palabras)];
+    // A colour only breaks ties between products that already match by WHAT they are: alone,
+    // «blanco» from a pair of shoes brought «Arroz blanco» and «Queso blanco» (measured in DEV on
+    // 2026-12-28 with the owner's photo).
+    const que = unicas.filter((w) => !COLORES.has(w));
+    const colores = unicas.filter((w) => COLORES.has(w));
+    if (!que.length) return [];
+    return productos
+      .map((p, i) => {
+        const base = que.reduce((acc, w) => acc + forgivingScore(w, p.name), 0);
+        return { p, i, score: base > 0 ? base + colores.reduce((acc, w) => acc + forgivingScore(w, p.name), 0) : 0 };
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score || a.i - b.i)
+      .slice(0, 3)
+      .map((x) => x.p);
+  }, [productoLeido, productos]);
 
   // ── Lines ───────────────────────────────────────────────────────────────────────────────────
   function cambiarLinea(key: string, cambio: Partial<Linea>) {
@@ -514,11 +682,22 @@ function Formulario({
     setFotos((f) => [...f, ...nuevas].slice(0, MAX_FOTOS));
     if (r.ok && r.pagoLeido && !pagoLeido) {
       setPagoLeido(r.pagoLeido);
-      if (!metodo && r.pagoLeido.moneda === "VES") {
-        const pm = metodoDicho("pago móvil", moneda);
+      if (!metodo) {
+        const pm = metodoDicho(r.pagoLeido.metodo, moneda) ?? (r.pagoLeido.moneda === "VES" ? metodoDicho("pago móvil", moneda) : null);
         if (pm) setMetodo(pm);
       }
       if (pago === "fiado" && !abono) prellenarAbono(r.pagoLeido, moneda);
+    }
+    // A product photo added here fills only an EMPTY first line, never one already chosen.
+    if (r.ok && r.productoLeido && !productoLeido) {
+      setProductoLeido(r.productoLeido);
+      const primera = lineas[0];
+      if (lineas.length === 1 && primera && !primera.productId && !primera.nuevo && !primera.precio.trim()) {
+        setLineas([{ ...lineaDeLaFoto(r.productoLeido, moneda), key: primera.key }]);
+        const n = r.productoLeido.venta?.nota;
+        if (n && !nota.trim()) setNota(n.slice(0, 500));
+        if (!otrosPagos.length) aplicarPagosDeLaFoto(r.productoLeido.venta?.pagos ?? [], r.productoLeido.venta?.moneda ?? null, moneda);
+      }
     }
   }
   function quitarFoto(path: string) {
@@ -530,37 +709,48 @@ function Formulario({
     setFotos((f) => f.map((x) => (x.path === path ? { ...x, kind: x.kind === "pago" ? "producto" : "pago" } : x)));
   }
 
-  // ── Checks before the review ────────────────────────────────────────────────────────────────
-  function revisar() {
+  // ── Checks, step by step ────────────────────────────────────────────────────────────────────
+  // Each step checks its own fields before the next opens; the first one missing from the top is
+  // scrolled to (CLAUDE.md, «UN CAMPO OBLIGATORIO QUE FALTA, LA PANTALLA VA HASTA ÉL»).
+  function siguiente(desde: "producto" | "precio" | "pago") {
     const e: Record<string, string> = {};
-    lineas.forEach((l) => {
-      if (!l.productId && !l.nuevo) e[`linea-${l.key}`] = l.dicho ? `Elige cuál es «${l.dicho}».` : "Elige el producto.";
-      if (!((num(l.cantidad) ?? 0) > 0)) e[`cantidad-${l.key}`] = "Escribe la cantidad.";
-      if (!((num(l.precio) ?? 0) > 0)) e[`precio-${l.key}`] = "Escribe el precio.";
-    });
-    if (pago === "contado" && !metodo) e.metodo = FALTA_METODO;
-    if (pago === "fiado") {
-      if (!clienteId) e.cliente = "Elige el cliente.";
-      if (abonoTecleado != null && abonoTecleado > 0 && !metodo) e.metodo = FALTA_METODO;
-      if (abonoTecleado != null && abonoTecleado > 0 && monedaAbono === "VES" && !tasa) e.abono = "Ahora mismo no tenemos la tasa del BCV para convertir los bolívares.";
-      if (abonoEnLibro > total) e.abono = "El abono es más que la venta.";
-      if (total > 0 && queda <= 0) e.abono = "Si paga todo hoy, es de contado.";
+    const orden: string[] = [];
+    if (desde === "producto") {
+      lineas.forEach((l) => {
+        if (!l.productId && !l.nuevo) e[`linea-${l.key}`] = l.dicho ? `Elige cuál es «${l.dicho}».` : "Elige el producto.";
+        orden.push(`linea-${l.key}`);
+      });
+    } else if (desde === "precio") {
+      lineas.forEach((l) => {
+        if (!((num(l.cantidad) ?? 0) > 0)) e[`cantidad-${l.key}`] = "Escribe la cantidad.";
+        if (!((num(l.precio) ?? 0) > 0)) e[`precio-${l.key}`] = "Escribe el precio.";
+        orden.push(`cantidad-${l.key}`, `precio-${l.key}`);
+      });
+    } else {
+      if (pago === "contado") {
+        if (!metodo) e.metodo = FALTA_METODO;
+        otrosPagos.forEach((p) => {
+          if (!p.metodo) e[`metodo-${p.key}`] = FALTA_METODO;
+        });
+        // Owner's decision of 2026-12-28, «No, debe cuadrar»: the payments add up to the total.
+        if (otrosPagos.length && Math.abs(descuadre) > 0.000001) e.pagos = textoDescuadre();
+      }
+      if (pago === "fiado") {
+        if (!clienteId) e.cliente = "Elige el cliente.";
+        if (abonoTecleado != null && abonoTecleado > 0 && !metodo) e.metodo = FALTA_METODO;
+        if (abonoTecleado != null && abonoTecleado > 0 && monedaAbono === "VES" && !tasa) e.abono = "Ahora mismo no tenemos la tasa del BCV para convertir los bolívares.";
+        if (abonoEnLibro > total) e.abono = "El abono es más que la venta.";
+        if (total > 0 && queda <= 0) e.abono = "Si paga todo hoy, es de contado.";
+      }
+      orden.push("cliente", "abono", "metodo", ...otrosPagos.map((p) => `metodo-${p.key}`), "pagos");
     }
     setErrores(e);
-    // The first missing field from the top, as the shopkeeper sees them (CLAUDE.md, «UN CAMPO
-    // OBLIGATORIO QUE FALTA, LA PANTALLA VA HASTA ÉL»).
-    const orden = [
-      ...lineas.flatMap((l) => [`linea-${l.key}`, `cantidad-${l.key}`, `precio-${l.key}`]),
-      "cliente",
-      "abono",
-      "metodo",
-    ];
     const primero = orden.find((k) => e[k]);
     if (primero) {
       mostrarCampo(`campo-${primero}`);
       return;
     }
-    onPaso("review");
+    onPaso(desde === "producto" ? "precio" : desde === "precio" ? "pago" : "review");
   }
 
   // ── Save ────────────────────────────────────────────────────────────────────────────────────
@@ -632,7 +822,13 @@ function Formulario({
       });
 
       const pagos =
-        pago === "contado"
+        pago === "contado" && otrosPagos.length
+          ? // D84: one payment per row, each with its method, adding up to the total (checked in
+            // `siguiente`, and `registrarVenta` refuses more than the sale anyway).
+            filasDePago
+              .map((f, i) => ({ currency: moneda, amount: montosDePago[i], paymentMethod: (f.metodo || null) as PaymentMethod | null }))
+              .filter((p) => p.amount > 0)
+          : pago === "contado"
           ? [
               {
                 currency: moneda,
@@ -659,6 +855,7 @@ function Formulario({
 
       const r = await registrarVentaDelAsistente({
         draftId: abrir === "nueva" ? null : abrir,
+        referencia: pagoLeido?.referencia ?? null,
         resumen: resumen(),
         venta: {
           clientId,
@@ -683,9 +880,16 @@ function Formulario({
     }
   }
 
+  // «Pago móvil» alone; «Pago móvil $20,00 + Cashea $35,00» with two payments (D84).
+  const comoSePaga = otrosPagos.length
+    ? filasDePago.map((f, i) => `${f.metodo ? methodLabel(f.metodo, moneda) : `Pago ${i + 1}`} ${fmt(montosDePago[i])}`).join(" + ")
+    : metodo
+      ? methodLabel(metodo, moneda)
+      : "";
+
   function resumen(): string {
     const productos = productosVendidos(lineas.map((l) => ({ nombre: l.nombre, cantidad: num(l.cantidad) ?? 1 })));
-    const como = pago === "contado" ? `de contado${metodo ? ` · ${methodLabel(metodo, moneda)}` : ""}` : `a fiado de ${cliente?.name ?? ""}`;
+    const como = pago === "contado" ? `de contado${comoSePaga ? ` · ${comoSePaga}` : ""}` : `a fiado de ${cliente?.name ?? ""}`;
     const lineasResumen = [productos, `${fmt(total)} ${como}.`];
     if (gananciaVenta != null) lineasResumen.push(`Ganancia: ${fmt(gananciaVenta)}.`);
     return lineasResumen.join("\n");
@@ -718,7 +922,7 @@ function Formulario({
         gananciaVenta={gananciaVenta}
         como={
           pago === "contado"
-            ? `De contado${metodo ? ` · ${methodLabel(metodo, moneda)}` : ""}`
+            ? `De contado${comoSePaga ? ` · ${comoSePaga}` : ""}`
             : `Fiado · ${cliente?.name ?? ""}`
         }
         abono={pago === "fiado" && abonoEnLibro > 0 ? { abona: fmt(abonoEnLibro), queda: fmt(queda) } : null}
@@ -726,7 +930,7 @@ function Formulario({
         nFotos={fotos.length}
         guardando={guardando}
         onRegistrar={registrar}
-        onVolver={() => onPaso("form")}
+        onVolver={() => onPaso("pago")}
       />
     );
   }
@@ -735,72 +939,318 @@ function Formulario({
   const plazoDias = Number(plazo);
   const hoy = ymdInZone(new Date(), zona);
   const nCuotas = Number(cuotas);
+  const numeroDePaso = paso === "precio" ? 2 : paso === "pago" ? 3 : 1;
+  const montoLeido = (p: PagoLeido) =>
+    p.moneda === "VES" ? formatBs(p.monto) : formatPriceAmount(p.monto, p.moneda as PriceCurrency, usdEur);
 
-  return (
-    <div className="flex flex-col gap-4 px-4 pt-4 pb-6">
+  const cabecera = (
+    <>
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold">Registrar venta</h2>
+        <div className="flex min-w-0 items-center gap-1">
+          {numeroDePaso > 1 ? (
+            <button
+              type="button"
+              aria-label="Volver al paso anterior"
+              onClick={() => onPaso(PASO_ANTERIOR[paso] ?? "producto")}
+              className="-ml-1 flex size-8 items-center justify-center rounded-md hover:bg-muted"
+            >
+              <ChevronLeft className="size-5" />
+            </button>
+          ) : null}
+          <h2 className="text-lg font-semibold">Registrar venta</h2>
+        </div>
         <button type="button" aria-label="Cerrar" onClick={onCerrar} className="flex size-8 items-center justify-center rounded-md hover:bg-muted">
           <X className="size-5" />
         </button>
       </div>
+      <StepProgress step={numeroDePaso} total={3} label={numeroDePaso === 1 ? "Producto" : numeroDePaso === 2 ? "Precio" : "Pago"} />
+    </>
+  );
 
-      {lineas.map((l, i) => {
-        const c = cuentas[i];
-        const campos = (
-          <CamposDeLinea
-            linea={l}
-            cuenta={c}
-            productos={productos}
-            moneda={moneda}
-            monedas={monedas}
-            onMoneda={setMoneda}
-            tasa={tasa}
-            fmt={fmt}
-            errores={errores}
-            enTarjeta={varias}
-            onCambio={(cambio) => cambiarLinea(l.key, cambio)}
-            onElegir={(p) => elegirProducto(l.key, p)}
-            onCrear={(nombre) => crearProducto(l.key, nombre)}
-          />
-        );
-        if (!varias) return <div key={l.key} className="flex flex-col gap-4">{campos}</div>;
-        return (
-          <div key={l.key} className="flex flex-col gap-3 rounded-lg bg-[#f5f5f5] px-3 py-2.5 dark:bg-muted">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-medium">
-                {l.nombre || l.dicho || "Producto"} × {formatAmountForInput(c.cantidad ?? 0)}
-              </span>
-              <span className="flex items-center gap-2">
-                <span className="text-sm font-medium tabular-nums">{c.importe != null ? fmt(c.importe) : "—"}</span>
+  const miniaturas = fotos.length ? (
+    <div className="flex flex-col gap-1">
+      <div className="flex flex-wrap gap-1">
+        {fotos.map((f, i) => (
+          <button
+            key={f.path}
+            type="button"
+            aria-label={`Ver la foto ${i + 1} completa`}
+            onClick={() => {
+              setFotoAbierta(i);
+              onPaso("foto");
+            }}
+            className="relative size-16 shrink-0"
+          >
+            {urls[f.path] ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={urls[f.path]} alt="" className="size-16 rounded-lg border object-cover" />
+            ) : (
+              <span className="block size-16 rounded-lg border bg-muted" />
+            )}
+            <span className="absolute bottom-1 left-1 rounded bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground">
+              {f.kind === "pago" ? "Pago" : "Producto"}
+            </span>
+          </button>
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground">Toca la foto para verla completa.</p>
+    </div>
+  ) : null;
+
+  // ── Step 1 · Producto ───────────────────────────────────────────────────────────────────────
+  if (paso === "producto" || paso === "foto") {
+    const avisos = [
+      capturaVieja ? `La captura es del ${diaCorto(capturaVieja)} y hoy es ${diaCorto(hoy)}. Revisa que no sea un pago viejo.` : null,
+      refUsada && pagoLeido?.referencia
+        ? `La ref. ${pagoLeido.referencia} ya está en ${refUsada.mostrador || !refUsada.cliente ? "una venta de contado" : `la venta de ${refUsada.cliente}`} del ${diaCorto(ymdInZone(new Date(refUsada.fecha), zona))}. Revisa que no sea la misma captura.`
+        : null,
+    ].filter((x): x is string => Boolean(x));
+    // Only a text that says something about the sale gets its card: a stray caption is noise.
+    const textoLeido = productoLeido?.venta ? productoLeido.texto : null;
+    return (
+      <div className="flex flex-col gap-4 px-4 pt-4 pb-6">
+        {cabecera}
+
+        {pagoLeido ? (
+          <div className="flex flex-col gap-1 rounded-lg bg-[#f5f5f5] p-3 dark:bg-muted">
+            <span className="text-sm font-medium">Pago leído de la captura</span>
+            <span className="text-base font-semibold tabular-nums">
+              {montoLeido(pagoLeido)}
+              {pagoLeido.referencia ? ` · ref. ${pagoLeido.referencia}` : ""}
+            </span>
+            {detalleDelPago(pagoLeido, moneda) ? <span className="text-xs text-muted-foreground">{detalleDelPago(pagoLeido, moneda)}</span> : null}
+            <span className="text-xs text-muted-foreground">Revísalo antes de registrar.</span>
+            {avisos.map((a) => (
+              <p key={a} className="rounded-md bg-amber-50 px-2.5 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-400">
+                {a}
+              </p>
+            ))}
+            {!textoLeido ? miniaturas : null}
+          </div>
+        ) : null}
+
+        {textoLeido ? (
+          <div className="flex flex-col gap-1 rounded-lg bg-[#f5f5f5] p-3 dark:bg-muted">
+            <span className="text-sm font-medium">Texto leído de la foto</span>
+            <p className="whitespace-pre-line text-xs text-[#525252] dark:text-muted-foreground">{textoLeido}</p>
+            <span className="text-xs text-muted-foreground">Cada dato va a su campo en los pasos siguientes. Lo que no tiene campo va a la nota.</span>
+            {miniaturas}
+          </div>
+        ) : null}
+
+        {!pagoLeido && !textoLeido ? miniaturas : null}
+
+        {lineas.map((l, i) => {
+          const sinElegir = !l.productId && !l.nuevo;
+          // The cards stay once one is picked, that one marked, so another tap changes it (B11).
+          const escrito = productoLeido?.venta?.nombre ?? null;
+          // A name WRITTEN in the photo that found its product picks it like a name said in the
+          // chat, with no cards (B15); cards picked from what the photo shows stay, marked (B11).
+          const conSugerencias =
+            l.deFoto && productoLeido && (sinElegir || (!escrito && sugerencias.some((p) => p.id === l.productId)));
+          const ayudaFoto = conSugerencias && sinElegir
+            ? escrito
+              ? sugerencias.length
+                ? `Leído de la foto: «${escrito}». Elige cuál es, o créalo.`
+                : `No encontré «${escrito}» ni nada parecido en tu inventario.`
+              : productoLeido.descripcion
+                ? `En la foto: ${productoLeido.descripcion.replace(/\.$/, "").replace(/^./, (c) => c.toLowerCase())}.`
+                : undefined
+            : undefined;
+          const nombreParaCrear = escrito ?? productoLeido?.nombre ?? null;
+          return (
+            <div key={l.key} className="flex flex-col gap-3">
+              <CamposDeLinea
+                parte="producto"
+                etiqueta={varias ? `Producto ${i + 1}` : "Producto"}
+                ayudaExtra={ayudaFoto}
+                onQuitar={varias ? () => setLineas((ls) => ls.filter((x) => x.key !== l.key)) : undefined}
+                linea={l}
+                cuenta={cuentas[i]}
+                productos={productos}
+                moneda={moneda}
+                monedas={monedas}
+                onMoneda={setMoneda}
+                tasa={tasa}
+                fmt={fmt}
+                errores={errores}
+                enTarjeta={false}
+                onCambio={(cambio) => cambiarLinea(l.key, cambio)}
+                onElegir={(p) => elegirProducto(l.key, p)}
+                onCrear={(nombre) => crearProducto(l.key, nombre)}
+              />
+              {conSugerencias && sugerencias.length ? (
+                <div className="flex flex-col gap-2">
+                  <span className="text-sm font-medium">¿Es alguno de estos?</span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {sugerencias.map((p) => {
+                      const precio = precioEnMoneda(p.producto.retail, moneda, rates, usdEur);
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => elegirProducto(l.key, p)}
+                          aria-pressed={l.productId === p.id}
+                          className={cn(
+                            "flex flex-col gap-1 rounded-lg border bg-background p-1.5 pb-2 text-left",
+                            l.productId === p.id && "border-2 border-foreground",
+                          )}
+                        >
+                          <span className="relative block aspect-square w-full overflow-hidden rounded-md bg-muted">
+                            {p.photoPath ? (
+                              <ProductThumbnail path={p.photoPath} alt="" fill sizes="110px" fit="card" />
+                            ) : (
+                              <ProductInitials name={p.name} className="text-sm" />
+                            )}
+                          </span>
+                          <span className="line-clamp-2 text-xs font-medium">{p.name}</span>
+                          {precio != null ? <span className="text-xs tabular-nums">{fmt(precio)}</span> : null}
+                          {p.stock != null ? <span className="text-xs text-muted-foreground">Disponible: {formatAmountForInput(p.stock)}</span> : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+              {conSugerencias && sinElegir && nombreParaCrear ? (
                 <button
                   type="button"
-                  className="text-xs text-muted-foreground underline"
-                  onClick={() => setLineas((ls) => ls.filter((x) => x.key !== l.key))}
+                  onClick={() => crearProducto(l.key, nombreParaCrear)}
+                  className="flex items-center gap-2 self-start text-sm font-medium"
                 >
-                  Quitar
+                  <Plus className="size-4" /> Crear «{nombreParaCrear}»
                 </button>
-              </span>
+              ) : null}
             </div>
-            {campos}
+          );
+        })}
+
+        <Button type="button" className="h-10 w-full text-base" disabled={subiendo} onClick={() => siguiente("producto")}>
+          Siguiente
+        </Button>
+
+        {paso === "foto" && fotos.length ? (
+          <FotoCompleta
+            fotos={fotos}
+            urls={urls}
+            inicial={Math.min(fotoAbierta, fotos.length - 1)}
+            pagoLeido={pagoLeido ? `${montoLeido(pagoLeido)}${pagoLeido.referencia ? ` · ref. ${pagoLeido.referencia}` : ""}` : null}
+            onCerrar={() => onPaso("producto")}
+          />
+        ) : null}
+      </div>
+    );
+  }
+
+  // ── Step 2 · Precio ─────────────────────────────────────────────────────────────────────────
+  if (paso === "precio") {
+    return (
+      <div className="flex flex-col gap-4 px-4 pt-4 pb-6">
+        {cabecera}
+        {lineas.map((l, i) => {
+          const c = cuentas[i];
+          const campos = (
+            <CamposDeLinea
+              parte="cifras"
+              linea={l}
+              cuenta={c}
+              productos={productos}
+              moneda={moneda}
+              monedas={monedas}
+              onMoneda={setMoneda}
+              tasa={tasa}
+              fmt={fmt}
+              errores={errores}
+              enTarjeta={varias}
+              onCambio={(cambio) => cambiarLinea(l.key, cambio)}
+              onElegir={(p) => elegirProducto(l.key, p)}
+              onCrear={(nombre) => crearProducto(l.key, nombre)}
+            />
+          );
+          if (!varias) {
+            return (
+              <div key={l.key} className="flex flex-col gap-4">
+                <div className="flex flex-col gap-0.5">
+                  <span className="text-base font-semibold">{l.nombre}</span>
+                  {ayudaDeProducto(l) ? <span className="text-xs text-muted-foreground">{ayudaDeProducto(l)}</span> : null}
+                </div>
+                {campos}
+              </div>
+            );
+          }
+          return (
+            <div key={l.key} className="flex flex-col gap-3 rounded-lg bg-[#f5f5f5] px-3 py-2.5 dark:bg-muted">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-medium">
+                  {l.nombre || l.dicho || "Producto"} × {formatAmountForInput(c.cantidad ?? 0)}
+                </span>
+                <span className="flex items-center gap-2">
+                  <span className="text-sm font-medium tabular-nums">{c.importe != null ? fmt(c.importe) : "—"}</span>
+                  <button
+                    type="button"
+                    className="text-xs text-muted-foreground underline"
+                    onClick={() => setLineas((ls) => ls.filter((x) => x.key !== l.key))}
+                  >
+                    Quitar
+                  </button>
+                </span>
+              </div>
+              {campos}
+            </div>
+          );
+        })}
+
+        {/* «+ Agregar otro producto» goes back to step 1 for the next one (frame B12's note). */}
+        <button
+          type="button"
+          onClick={() => {
+            setLineas((ls) => [...ls, nuevaLinea()]);
+            onPaso("producto");
+          }}
+          className="flex items-center gap-2 self-start text-sm font-medium"
+        >
+          <Plus className="size-4" /> Agregar otro producto
+        </button>
+
+        {varias ? (
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-medium">Ganancia de la venta</span>
+            <span className="text-base font-semibold tabular-nums">{gananciaVenta != null ? fmt(gananciaVenta) : "—"}</span>
           </div>
-        );
-      })}
+        ) : null}
 
-      <button
-        type="button"
-        onClick={() => setLineas((ls) => [...ls, nuevaLinea()])}
-        className="flex items-center gap-2 self-start text-sm font-medium"
-      >
-        <Plus className="size-4" /> Agregar otro producto
-      </button>
-
-      {varias ? (
         <div className="flex items-center justify-between">
-          <span className="text-sm font-medium">Ganancia de la venta</span>
-          <span className="text-base font-semibold tabular-nums">{gananciaVenta != null ? fmt(gananciaVenta) : "—"}</span>
+          <span className="text-sm text-muted-foreground">Total</span>
+          <span className="text-lg font-semibold tabular-nums">{fmt(total)}</span>
         </div>
-      ) : null}
+        <Button type="button" className="h-10 w-full text-base" onClick={() => siguiente("precio")}>
+          Siguiente
+        </Button>
+      </div>
+    );
+  }
+
+  // ── Step 3 · Pago ───────────────────────────────────────────────────────────────────────────
+  const ayudaMetodo = pagoLeido
+    ? `Leído de la captura: ${montoLeido(pagoLeido)}${pagoLeido.referencia ? `, ref. ${pagoLeido.referencia}` : ""}. Revísalo antes de registrar.`
+    : undefined;
+  const selectorDeMetodo = (valor: PaymentMethod | "", onValor: (m: PaymentMethod) => void, className?: string) => (
+    <Select value={valor} onValueChange={(v) => onValor(v as PaymentMethod)}>
+      <SelectTrigger className={cn("w-full", className)}>
+        <SelectValue placeholder="Seleccionar opción" />
+      </SelectTrigger>
+      <SelectContent>
+        {methodsForBook(moneda).map((m) => (
+          <SelectItem key={m.value} value={m.value}>
+            {m.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+  return (
+    <div className="flex flex-col gap-4 px-4 pt-4 pb-6">
+      {cabecera}
 
       <Campo label="¿Cómo paga?">
         <div className="flex gap-6">
@@ -881,33 +1331,98 @@ function Formulario({
         </>
       ) : null}
 
-      {pago === "contado" || (abonoTecleado != null && abonoTecleado > 0) ? (
+      {pago === "contado" && otrosPagos.length ? (
+        // D84 (frames B18 and B19): one row per payment, method and amount.
+        <div id="campo-pagos" className="flex flex-col gap-2">
+          <span className="text-sm font-medium">Pagos</span>
+          {filasDePago.map((f, i) => {
+            const errorMetodo = i === 0 ? errores.metodo : errores[`metodo-${f.key}`];
+            const esUltimoAuto = i === filasDePago.length - 1 && !f.puesto;
+            return (
+              <div key={f.key} id={i === 0 ? "campo-metodo" : `campo-metodo-${f.key}`} className="flex flex-col gap-1">
+                <div className="flex gap-2">
+                  {selectorDeMetodo(
+                    f.metodo,
+                    (m) => {
+                      if (i === 0) setMetodo(m);
+                      else setOtrosPagos((ps) => ps.map((p) => (p.key === f.key ? { ...p, metodo: m } : p)));
+                      setErrores((e) => ({ ...e, [i === 0 ? "metodo" : `metodo-${f.key}`]: "", pagos: "" }));
+                    },
+                    "flex-1",
+                  )}
+                  <div className={cn("flex h-9 w-32 shrink-0 items-center gap-1 rounded-md border px-3", errores.pagos && i === filasDePago.length - 1 && "border-destructive")}>
+                    <span className="text-sm text-muted-foreground">{SIMBOLO[moneda]}</span>
+                    <input
+                      inputMode="decimal"
+                      aria-label={`Monto del pago ${i + 1}`}
+                      value={esUltimoAuto ? (montosDePago[i] > 0 ? paraCampo(montosDePago[i]) : "") : f.monto}
+                      placeholder="0,00"
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        if (i === 0) {
+                          setMontoPrimero(v);
+                          setPrimeroDeFoto(false);
+                        } else setOtrosPagos((ps) => ps.map((p) => (p.key === f.key ? { ...p, monto: v, puesto: true, deFoto: false } : p)));
+                        setErrores((er) => ({ ...er, pagos: "" }));
+                      }}
+                      className="w-full min-w-0 bg-transparent text-sm tabular-nums outline-none"
+                    />
+                  </div>
+                </div>
+                {errorMetodo ? (
+                  <p className="text-xs text-destructive">{errorMetodo}</p>
+                ) : f.deFoto ? (
+                  <p className="text-xs text-muted-foreground">Leído de la foto.</p>
+                ) : i === 0 && ayudaMetodo ? (
+                  <p className="text-xs text-muted-foreground">{ayudaMetodo}</p>
+                ) : esUltimoAuto && i > 0 ? (
+                  // B18: the sum it comes from, and who pays it when the method says so.
+                  <p className="text-xs text-muted-foreground">
+                    {`Lo que falta: ${fmt(total)} − ${fmt(montosDePago.slice(0, i).reduce((a, b) => a + b, 0))}.`}
+                    {f.metodo === "cashea" ? " Cashea te lo paga después." : ""}
+                  </p>
+                ) : null}
+                {i > 0 ? (
+                  <button
+                    type="button"
+                    className="self-start text-xs text-muted-foreground underline"
+                    onClick={() => {
+                      setOtrosPagos((ps) => ps.filter((p) => p.key !== f.key));
+                      if (otrosPagos.length === 1) setMontoPrimero("");
+                      setErrores((e) => ({ ...e, pagos: "" }));
+                    }}
+                  >
+                    Quitar pago
+                  </button>
+                ) : null}
+              </div>
+            );
+          })}
+          <button type="button" onClick={agregarPago} className="flex items-center gap-2 self-start text-sm font-medium">
+            <Plus className="size-4" /> Agregar otro pago
+          </button>
+          <p className="rounded-md bg-[#f5f5f5] px-2.5 py-2 text-xs text-[#525252] tabular-nums dark:bg-muted dark:text-muted-foreground">
+            Pagado: {fmt(pagadoEnFilas)} de {fmt(total)}.
+          </p>
+          {errores.pagos ? <p className="text-xs text-destructive">{errores.pagos}</p> : null}
+        </div>
+      ) : pago === "contado" || (abonoTecleado != null && abonoTecleado > 0) ? (
         <Campo
           id="campo-metodo"
           label={pago === "contado" ? "Método de pago" : "Método de pago del abono"}
           error={errores.metodo}
-          ayuda={
-            pagoLeido
-              ? `Leído de la captura: ${pagoLeido.moneda === "VES" ? formatBs(pagoLeido.monto) : formatPriceAmount(pagoLeido.monto, pagoLeido.moneda as PriceCurrency, usdEur)}${pagoLeido.referencia ? `, ref. ${pagoLeido.referencia}` : ""}. Revísalo antes de registrar.`
-              : undefined
-          }
+          ayuda={ayudaMetodo}
         >
-          <Select value={metodo} onValueChange={(v) => {
-            setMetodo(v as PaymentMethod);
+          {selectorDeMetodo(metodo, (m) => {
+            setMetodo(m);
             setErrores((e) => ({ ...e, metodo: "" }));
-          }}>
-            <SelectTrigger className="w-full">
-              <SelectValue placeholder="Seleccionar opción" />
-            </SelectTrigger>
-            <SelectContent>
-              {methodsForBook(moneda).map((m) => (
-                <SelectItem key={m.value} value={m.value}>
-                  {m.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          })}
         </Campo>
+      ) : null}
+      {pago === "contado" && !otrosPagos.length ? (
+        <button type="button" onClick={agregarPago} className="-mt-2 flex items-center gap-2 self-start text-sm font-medium">
+          <Plus className="size-4" /> Agregar otro pago
+        </button>
       ) : null}
       {capturaVsTotal && pago === "contado" ? (
         <p className="-mt-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-700 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-400">
@@ -1011,7 +1526,7 @@ function Formulario({
         <span className="text-lg font-semibold tabular-nums">{fmt(total)}</span>
       </div>
 
-      <Button type="button" className="h-10 w-full text-base" disabled={subiendo} onClick={revisar}>
+      <Button type="button" className="h-10 w-full text-base" disabled={subiendo} onClick={() => siguiente("pago")}>
         Revisar venta
       </Button>
     </div>
@@ -1024,6 +1539,118 @@ const TILE =
 function fechaLarga(ymd: string): string {
   const [y, m, d] = ymd.split("-").map(Number);
   return new Intl.DateTimeFormat("es-VE", { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(y, m - 1, d, 12)));
+}
+
+/** «17 dic»: the capture's day, for the D84 warnings. */
+function diaCorto(ymd: string): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Intl.DateTimeFormat("es-VE", { day: "numeric", month: "short", timeZone: "UTC" })
+    .format(new Date(Date.UTC(y, m - 1, d, 12)))
+    .replace(".", "");
+}
+
+/** «Pago móvil a Bancamiga · 17 dic 2026, 11:08 a. m.», with what the capture showed. */
+function detalleDelPago(p: PagoLeido, moneda: PriceCurrency): string {
+  const conocido = metodoDicho(p.metodo, moneda);
+  const metodo = conocido ? methodLabel(conocido, moneda) : p.metodo ? p.metodo.charAt(0).toUpperCase() + p.metodo.slice(1) : null;
+  // «Bancamiga, Banco Universal» reads «Bancamiga»: the bank's legal tail says nothing here.
+  const banco = p.banco ? p.banco.split(",")[0].trim() : null;
+  const quien = metodo && banco ? `${metodo} a ${banco}` : metodo ?? banco;
+  const hora = horaDoce(p.hora);
+  const cuando = p.fecha ? `${diaCorto(p.fecha)} ${p.fecha.slice(0, 4)}${hora ? `, ${hora}` : ""}` : hora;
+  return [quien, cuando].filter(Boolean).join(" · ");
+}
+
+/** «11:08» → «11:08 a. m.», «15:30» → «3:30 p. m.»: the app's way of writing an hour (frame B10). */
+function horaDoce(hhmm: string | null | undefined): string | null {
+  const m = hhmm?.match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return hhmm ?? null;
+  const h = Number(m[1]);
+  if (h > 23) return hhmm ?? null;
+  return `${h % 12 === 0 ? 12 : h % 12}:${m[2]} ${h < 12 ? "a. m." : "p. m."}`;
+}
+
+/** What the product field says under it: from the catalogue with its stock, or new. */
+function ayudaDeProducto(l: Linea): string | undefined {
+  const stock = l.catalogo?.stock;
+  return l.nuevo
+    ? "Producto nuevo: se crea en tu catálogo con este precio y costo."
+    : l.productId
+      ? stock != null
+        ? `Del catálogo. ${stock === 1 ? "Queda 1" : `Quedan ${formatAmountForInput(stock)}`} en inventario.`
+        : "Del catálogo."
+      : l.dicho
+        ? `Dijiste «${l.dicho}». Elige cuál es, o créalo.`
+        : undefined;
+}
+
+/**
+ * B10b: one photo open whole, over a dark background, to check with one's own eyes what Sevenz
+ * read. Several photos pass sideways. Closing (×, or the phone's back, which is this step's own
+ * history position) returns to step 1 with nothing lost.
+ */
+function FotoCompleta({
+  fotos,
+  urls,
+  inicial,
+  pagoLeido,
+  onCerrar,
+}: {
+  fotos: FotoDeVenta[];
+  urls: Record<string, string>;
+  inicial: number;
+  pagoLeido: string | null;
+  onCerrar: () => void;
+}) {
+  const [i, setI] = useState(inicial);
+  const tira = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = tira.current;
+    if (el) el.scrollLeft = inicial * el.clientWidth;
+  }, [inicial]);
+  const f = fotos[i] ?? fotos[0];
+  return (
+    <Dialog open onOpenChange={(o) => !o && onCerrar()}>
+      <DialogContent
+        showCloseButton={false}
+        className="flex h-[100dvh] max-h-[100dvh] w-screen max-w-none flex-col gap-4 rounded-none border-0 bg-[#0a0a0a] p-4 text-[#f5f5f5] sm:max-w-none"
+      >
+        <DialogTitle className="sr-only">Foto completa</DialogTitle>
+        <div className="flex items-center justify-between">
+          <span className="text-sm">
+            Foto {i + 1} de {fotos.length}
+          </span>
+          <button type="button" aria-label="Cerrar la foto" onClick={onCerrar} className="flex size-8 items-center justify-center rounded-md">
+            <X className="size-6" />
+          </button>
+        </div>
+        <div
+          ref={tira}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            const n = Math.round(el.scrollLeft / Math.max(1, el.clientWidth));
+            if (n !== i && n >= 0 && n < fotos.length) setI(n);
+          }}
+          className="flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto"
+        >
+          {fotos.map((x) => (
+            <div key={x.path} className="flex h-full w-full shrink-0 snap-center items-center justify-center">
+              {urls[x.path] ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={urls[x.path]} alt="" className="max-h-full max-w-full rounded-lg object-contain" />
+              ) : (
+                <div className="h-full w-full rounded-lg bg-[#262626]" />
+              )}
+            </div>
+          ))}
+        </div>
+        <span className="self-start rounded-md bg-[#f5f5f5] px-2.5 py-1 text-xs font-medium text-[#272727]">
+          {f.kind === "pago" ? "Pago" : "Producto"}
+        </span>
+        {f.kind === "pago" && pagoLeido ? <p className="text-sm text-[#d4d4d4]">Pago leído: {pagoLeido}</p> : null}
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 /** «$50,00 el 5 de enero y $50,00 el 12 de enero.» */
@@ -1055,6 +1682,10 @@ function Campo({
 }
 
 function CamposDeLinea({
+  parte,
+  etiqueta = "Producto",
+  ayudaExtra,
+  onQuitar,
   linea: l,
   cuenta: c,
   productos,
@@ -1069,6 +1700,12 @@ function CamposDeLinea({
   onElegir,
   onCrear,
 }: {
+  /** Step 1 draws the product; step 2 its figures (D84). */
+  parte: "producto" | "cifras";
+  etiqueta?: string;
+  /** What the photo said about this line, in place of the usual help (D84, B10, B16). */
+  ayudaExtra?: string;
+  onQuitar?: () => void;
   linea: Linea;
   cuenta: { cantidad: number | null; precio: number | null; costo: number | null; comision: number; ganancia: number | null; pct: number | null };
   productos: ProductoParaVenta[];
@@ -1083,16 +1720,7 @@ function CamposDeLinea({
   onElegir: (p: ProductoParaVenta) => void;
   onCrear: (nombre: string) => void;
 }) {
-  const stock = l.catalogo?.stock;
-  const ayudaProducto = l.nuevo
-    ? "Producto nuevo: se crea en tu catálogo con este precio y costo."
-    : l.productId
-      ? stock != null
-        ? `Del catálogo. ${stock === 1 ? "Queda 1" : `Quedan ${formatAmountForInput(stock)}`} en inventario.`
-        : "Del catálogo."
-      : l.dicho
-        ? `Dijiste «${l.dicho}». Elige cuál es, o créalo.`
-        : undefined;
+  const ayudaProducto = ayudaExtra ?? ayudaDeProducto(l);
 
   const bsHoy = (s: string) => {
     const n = num(s);
@@ -1118,8 +1746,12 @@ function CamposDeLinea({
 
   const precioCatalogo =
     l.catalogo?.precio != null && c.precio != null && Math.abs(c.precio - l.catalogo.precio) > 0.000001
-      ? `Solo en esta venta. En el catálogo: ${fmt(l.catalogo.precio)}.`
-      : undefined;
+      ? l.precioDeFoto
+        ? `Leído de la foto. En tu catálogo cuesta ${fmt(l.catalogo.precio)}.`
+        : `Solo en esta venta. En el catálogo: ${fmt(l.catalogo.precio)}.`
+      : l.precioDeFoto
+        ? "Leído de la foto."
+        : undefined;
   const costoCatalogo =
     l.catalogo?.costo != null && c.costo != null && Math.abs(c.costo - l.catalogo.costo) > 0.000001
       ? `Solo en esta venta. En el catálogo: ${fmt(l.catalogo.costo)}.`
@@ -1135,12 +1767,12 @@ function CamposDeLinea({
     return `Se calcula sola: ${conComision} = ${fmt(c.ganancia)}${c.pct != null ? `, un ${c.pct} % sobre el costo` : ""}.`;
   })();
 
-  return (
-    <>
-      <Campo id={`campo-linea-${l.key}`} label="Producto" error={errores[`linea-${l.key}`]} ayuda={ayudaProducto}>
+  if (parte === "producto") {
+    return (
+      <Campo id={`campo-linea-${l.key}`} label={etiqueta} error={errores[`linea-${l.key}`]} ayuda={ayudaProducto}>
         <Buscador
           valor={l.nombre}
-          placeholder="Elige el producto"
+          placeholder="Buscar producto"
           inicial={l.dicho ?? ""}
           opciones={productos}
           nombre={(p) => p.name}
@@ -1148,7 +1780,17 @@ function CamposDeLinea({
           onCrear={onCrear}
           fondo={enTarjeta}
         />
+        {onQuitar ? (
+          <button type="button" className="self-start text-xs text-muted-foreground underline" onClick={onQuitar}>
+            Quitar
+          </button>
+        ) : null}
       </Campo>
+    );
+  }
+
+  return (
+    <>
       <Campo id={`campo-cantidad-${l.key}`} label="Cantidad" error={errores[`cantidad-${l.key}`]}>
         <div className="flex items-center gap-3">
           <button
@@ -1175,9 +1817,9 @@ function CamposDeLinea({
           </button>
         </div>
       </Campo>
-      <Campo id={`campo-precio-${l.key}`} label="Precio unitario" error={errores[`precio-${l.key}`]} ayuda={[bsHoy(l.precio), precioCatalogo].filter(Boolean).join(" ") || undefined}>
+      <Campo id={`campo-precio-${l.key}`} label="Precio unitario" error={errores[`precio-${l.key}`]} ayuda={(l.precioDeFoto ? [precioCatalogo, bsHoy(l.precio)] : [bsHoy(l.precio), precioCatalogo]).filter(Boolean).join(" ") || undefined}>
         <div className="flex gap-2">
-          <Input inputMode="decimal" value={l.precio} placeholder="0,00" onChange={(e) => onCambio({ precio: e.target.value, precioPuesto: true })} className="flex-1 bg-background" />
+          <Input inputMode="decimal" value={l.precio} placeholder="0,00" onChange={(e) => onCambio({ precio: e.target.value, precioPuesto: true, precioDeFoto: false })} className="flex-1 bg-background" />
           {selectorDeMoneda}
         </div>
       </Campo>

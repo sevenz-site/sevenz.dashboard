@@ -12,7 +12,7 @@ import {
   productoParaVentaPorId,
   resolverMostrador,
 } from "@/app/(app)/ventas/actions";
-import { borradorDelFormulario, clientesDelFormulario, leerFotosDelFormularioAccion } from "@/app/(app)/asistente/actions";
+import { borradorDelFormulario, clientesDelFormulario, leerFotosDelFormularioAccion, referenciaDelPagoUsada } from "@/app/(app)/asistente/actions";
 import {
   buscarProductos,
   codigosDelProducto,
@@ -68,6 +68,8 @@ const READS = [
   borradorDelFormulario,
   clientesDelFormulario,
   leerFotosDelFormularioAccion,
+  // D84: whether a capture's reference is already in a sale. A read, asked when a capture is read.
+  referenciaDelPagoUsada,
   forgetKeptScreens,
 ];
 

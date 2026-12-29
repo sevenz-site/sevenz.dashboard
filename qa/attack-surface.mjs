@@ -627,6 +627,11 @@ export const MANIFEST = {
     // server; `my_product_photo_cap` answers only about auth.uid(). qa:fotos covers both.
     product_photo_cap: "service",
     my_product_photo_cap: "owner",
+    // 308 (MS-58, D84): the payment reference read from a capture. Both act only on auth.uid()'s
+    // own sales (owner_id = auth.uid()); qa:attack-actions asks another owner's reference through
+    // referenciaDelPagoUsada and expects nothing back.
+    set_my_sale_payment_reference: "owner",
+    my_sale_payment_reference_use: "owner",
     // 243 (CT-186, stage 7): the layaway's WhatsApp notices. Called only by the server with the
     // service key (lib/whatsapp/layaway-notices.ts) or from inside other definer functions.
     // Revoked from public, anon and authenticated.
@@ -674,6 +679,7 @@ export const MANIFEST = {
     "app/(app)/asistente/actions.ts#clientesDelFormulario": "atacada",
     "app/(app)/asistente/actions.ts#leerFotosDelFormularioAccion": "atacada",
     "app/(app)/asistente/actions.ts#registrarVentaDelAsistente": "atacada",
+    "app/(app)/asistente/actions.ts#referenciaDelPagoUsada": "atacada",
     "app/(app)/ventas/actions.ts#preciosParaElAsistente": "atacada",
     "app/(app)/abonos/actions.ts#registrarAbonoDirigido": "cubierta: qa:abono-accion, abono dirigido a un fiado de OTRO dueño",
     "app/(app)/abonos/actions.ts#registrarAbonoRepartido": "atacada",

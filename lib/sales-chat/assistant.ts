@@ -4,7 +4,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { usdEurDecimalsByOwner } from "@/lib/money/owner-decimals";
 import { cargarCierreDelMesServidor, hoyDelNegocio } from "@/lib/reports/cierre-del-mes";
 import { entender, type VentaDicha } from "@/lib/sales-chat/understand";
-import { leerFotos, type FotoTipo, type PagoLeido } from "@/lib/sales-chat/photos";
+import { leerFotos, type FotoTipo, type PagoLeido, type ProductoLeido } from "@/lib/sales-chat/photos";
 import { spanOfPeriod, SIMBOLO } from "@/lib/sales-chat/periods";
 import * as T from "@/lib/sales-chat/text";
 import { answerBusinessQuestion, isBusinessQuestion } from "@/lib/sales-chat/business-answer";
@@ -105,7 +105,7 @@ export type Turno = {
 export type Abrir = string | "nueva" | null;
 
 /** The fields a draft carries for the form: what was said, plus the photos and what was read. */
-export type CamposDelBorrador = VentaDicha & { fotos?: FotoDeVenta[]; pagoLeido?: PagoLeido | null };
+export type CamposDelBorrador = VentaDicha & { fotos?: FotoDeVenta[]; pagoLeido?: PagoLeido | null; productoLeido?: ProductoLeido | null };
 
 type TurnoNuevo = {
   role: Turno["role"];
@@ -219,11 +219,13 @@ export async function responderEnLaApp(opts: {
   // The photos first: their labels go into the owner's own turn.
   let fotos: FotoDeVenta[] = [];
   let pagoLeido: PagoLeido | null = null;
+  let productoLeido: ProductoLeido | null = null;
   if (rutas.length) {
     const imagenes = (await Promise.all(rutas.map((p) => descargar(service, p)))).filter((x) => x !== null);
     const leidas = imagenes.length === rutas.length ? await leerFotos(imagenes) : null;
     fotos = rutas.map((path, i) => ({ path, kind: leidas?.tipos[i] ?? (rutas.length === 1 ? "pago" : "producto") }));
     pagoLeido = leidas?.pago ?? null;
+    productoLeido = leidas?.producto ?? null;
   }
   turnos.push({ role: "owner", source: "app", body: texto, photos: fotos.length ? fotos : null });
 
@@ -265,7 +267,7 @@ export async function responderEnLaApp(opts: {
       intencion.tipo === "venta"
         ? intencion.venta
         : { productos: [], cliente: null, pago: null, metodo: null, moneda: null, nota: null };
-    const campos: CamposDelBorrador = { ...venta, fotos, pagoLeido };
+    const campos: CamposDelBorrador = { ...venta, fotos, pagoLeido, productoLeido };
     const dudoso = venta.productos.findIndex((p) => p.precioEs === "dudoso" && p.precio != null && (p.cantidad ?? 1) > 1);
     const { data: draftId, error } = await service.rpc("sales_chat_create_app_draft", {
       p_owner: opts.ownerId,
@@ -382,7 +384,9 @@ export async function leerFotosDelFormulario(opts: {
   ownerId: string;
   country: string | null;
   fotos: string[];
-}): Promise<{ ok: true; fotos: FotoDeVenta[]; pagoLeido: PagoLeido | null } | { ok: false; error: string }> {
+}): Promise<
+  { ok: true; fotos: FotoDeVenta[]; pagoLeido: PagoLeido | null; productoLeido: ProductoLeido | null } | { ok: false; error: string }
+> {
   const rutas = opts.fotos.filter((p) => /^[0-9a-f-]{36}\/chat\/[0-9a-f-]{36}\.(jpg|jpeg|png|webp)$/i.test(p) && p.startsWith(`${opts.ownerId}/`));
   if (!rutas.length || rutas.length !== opts.fotos.length || rutas.length > MAX_FOTOS) return { ok: false, error: T.APP_FOTOS_INVALIDAS };
   const service = createServiceClient();
@@ -396,6 +400,7 @@ export async function leerFotosDelFormulario(opts: {
     ok: true,
     fotos: rutas.map((path, i) => ({ path, kind: leidas?.tipos[i] ?? "producto" })),
     pagoLeido: leidas?.pago ?? null,
+    productoLeido: leidas?.producto ?? null,
   };
 }
 

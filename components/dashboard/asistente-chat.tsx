@@ -12,7 +12,7 @@ import { uploadFile, discardUploads } from "@/lib/storage/upload";
 import { BIENVENIDA_APP, PREGUNTAS_DE_BIENVENIDA, horaDelNegocio, VER_CIERRE, VER_VENTA } from "@/lib/sales-chat/text";
 import { useStepHistory } from "@/hooks/use-step-history";
 import { ASSISTANT_SEND_DISC, AssistantSendIcon } from "@/components/dashboard/assistant-send";
-import { VentaDelAsistente } from "@/components/dashboard/venta-del-asistente";
+import { VentaDelAsistente, type PasoVenta } from "@/components/dashboard/venta-del-asistente";
 import { contestarOpcion, enviarAlAsistente, type ResultadoAsistente } from "@/app/(app)/asistente/actions";
 import type { Abrir, Opcion, Turno } from "@/lib/sales-chat/assistant";
 
@@ -76,19 +76,20 @@ export function AsistenteChat({
   const [pendientes, setPendientes] = useState<Pendiente[]>([]);
   const [subiendo, setSubiendo] = useState(0);
   // THE FORM IS A STEP OF THIS PAGE (CLAUDE.md, «VOLVER REGRESA A DONDE SE ENTRÓ»): the phone's
-  // back closes the review to the form and the form to the chat, and once a sale is saved the
+  // back steps back one step (review → Pago → Precio → Producto → chat; an open photo closes to
+  // Producto, D84) and the first step to the chat, and once a sale is saved the
   // form's entries leave the history, so back never reopens it («Un registro terminado NUNCA se
   // reabre con "<"»). The chat is always the first entry, also when the page opens with the form
   // (the WhatsApp door, D64), so back from that form lands on the chat and not out of the app.
   const [formulario, setFormulario] = useState<string | null>(null);
-  const [vista, setVista] = useState<"chat" | "form" | "review">("chat");
+  const [vista, setVista] = useState<"chat" | PasoVenta>("chat");
   // Back from a form with something typed asks before leaving, like its ×. Owner's decision of
   // 2026-12-28, «Que pregunte», with the case of a back tapped by mistake in front of the client.
   // The form answers whether it asked; if it did, the form's entry is put back, so the history
   // still holds chat → form and «Salir» rewinds it as any close does.
   const atrasDelFormularioRef = useRef<(() => boolean) | null>(null);
   useStepHistory(vista, (to) => {
-    if (to === "chat" && vista === "form" && atrasDelFormularioRef.current?.()) {
+    if (to === "chat" && vista === "producto" && atrasDelFormularioRef.current?.()) {
       window.history.forward();
       return;
     }
@@ -97,7 +98,8 @@ export function AsistenteChat({
   function abrirFormulario(abrir: Abrir) {
     if (!abrir) return;
     setFormulario(abrir);
-    setVista("form");
+    // D84: the form opens on its first step, «Producto».
+    setVista("producto");
   }
   useEffect(() => {
     if (!abrirAlEntrar) return;
