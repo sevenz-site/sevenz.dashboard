@@ -116,7 +116,10 @@ check("D48 · «en total» deja $75,00 cada uno", p.lineas[0].precio === 75 && p
 
 p = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Gorra roja de colección", cantidad: 1, precio: 12, precioEs: "unidad" }], metodo: "efectivo", costo: 7 } }, cat, usdEur);
 c = C.cuentas(p, usdEur, rates);
-check("Un producto que no está en el inventario se crea al guardar, con su costo", p.lineas[0].nuevo && p.lineas[0].nombre === "Gorra roja de colección" && c.lineas[0].costo === 7 && c.listo, { l: p.lineas[0], c });
+// V6 (owner's decision of 2026-12-29, «Igual que V6»): written, with nothing alike, it is no longer
+// created on save without asking (D40); it waits for «Crear producto», and with a cost said, only that.
+check("V6 · escrito y sin parecidos: no se crea solo al guardar, pregunta", !p.lineas[0].nuevo && !p.lineas[0].productId && p.lineas[0].dicho === "Gorra roja de colección" && p.lineas[0].dichoDe === "chat" && !C.todasNombradas(p) && !c.listo, { l: p.lineas[0], c });
+check("V6 · con su costo dicho, «Venderlo sin crearlo» no se ofrece, y se dice por qué", !C.puedeVenderSinCrear(p, 0) && C.porQueHayQueCrearlo(p, 0) === "costo", p.lineas[0]);
 
 p = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Harina PAN", cantidad: 1, precio: 3, precioEs: "unidad" }], pago: "fiado", cliente: "Jesús" } }, cat, usdEur);
 c = C.cuentas(p, usdEur, rates);
@@ -158,6 +161,33 @@ p = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { fotos: [{ path: "o/chat/3.jpg", k
 check("Sin parecidos, la línea guarda el nombre leído para el botón «Crear»", p.lineas[0]?.dicho === "Ron Santa Teresa Gran Reserva" && !p.lineas[0].productId && p.lineas[0].opciones.length === 0, p.lineas[0]);
 p = C.crearEnLaTarjeta(p, 0, p.lineas[0].dicho);
 check("«Crear» deja la línea como producto nuevo y la tarjeta ya se dibuja", p.lineas[0].nuevo && C.todasNombradas(p), p.lineas[0]);
+
+// ── V6 «Venderlo sin crearlo» (frame `2874:42986`, owner's decisions of 2026-12-29).
+const gorra = { descripcion: "Gorra New Era negra de visera plana.", nombre: "Gorra New Era negra", busqueda: ["gorra", "new era"], texto: null, venta: null };
+p = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { fotos: [{ path: "o/chat/g1.jpg", kind: "producto" }], productoLeido: gorra }, cat, usdEur);
+check("V6 · foto sin parecidos: la línea espera con el nombre y la descripción leídos", C.sinNombrar(p.lineas[0]) && p.lineas[0].dicho === "Gorra New Era negra" && p.lineas[0].dichoDe === "foto" && p.lineas[0].descripcion === "Gorra New Era negra de visera plana.", p.lineas[0]);
+check("V6 · el único producto y sin costo: se ofrece «Venderlo sin crearlo»", C.puedeVenderSinCrear(p, 0) && C.porQueHayQueCrearlo(p, 0) === null);
+p = C.sumarALaTarjeta(p, { venta: { productos: [{ nombre: null, cantidad: 1, precio: 20, precioEs: "unidad" }], metodo: "efectivo" } }, cat, usdEur);
+p = C.venderSinCrear(p, 0);
+c = C.cuentas(p, usdEur, rates);
+check("V6 · «Venderlo sin crearlo»: la línea queda nombrada, sin producto ni «nuevo», y se puede guardar", p.lineas[0].sinCrear && !p.lineas[0].nuevo && !p.lineas[0].productId && p.lineas[0].nombre === "Gorra New Era negra" && C.todasNombradas(p) && c.listo && c.total === 20, { l: p.lineas[0], c });
+const filasSin = C.filasDeTarjeta(p, c, usdEur, rates);
+check("V6 · la tarjeta lo dice: «Venta sin producto: no se agrega a tu inventario.»", filasSin[0].valor === "Gorra New Era negra × 1" && filasSin[0].ayuda === "Venta sin producto: no se agrega a tu inventario.", filasSin[0]);
+let p2 = C.sumarALaTarjeta(p, { venta: { productos: [{ nombre: null, cantidad: null, precio: null }], costo: 12 } }, cat, usdEur);
+check("V6 · «me costó 12» después: vuelve a preguntar, ya sin «Venderlo sin crearlo»", !p2.lineas[0].sinCrear && C.sinNombrar(p2.lineas[0]) && !C.todasNombradas(p2) && C.porQueHayQueCrearlo(p2, 0) === "costo", p2.lineas[0]);
+p2 = C.sumarALaTarjeta(p, { venta: { productos: [{ nombre: "Harina PAN", cantidad: 1, precio: 3, precioEs: "unidad" }] } }, cat, usdEur);
+check("V6 · otro producto en la venta: la gorra vuelve a preguntar, solo «Crear producto»", p2.lineas.length === 2 && C.sinNombrar(p2.lineas[0]) && p2.lineas[0].dicho === "Gorra New Era negra" && C.porQueHayQueCrearlo(p2, 0) === "otros" && !C.puedeVenderSinCrear(p2, 0), p2.lineas.map((l) => [l.nombre, l.dicho, l.sinCrear]));
+p2 = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "gorra New Era", cantidad: 1, precio: 20, precioEs: "unidad" }] } }, cat, usdEur);
+p2 = C.sumarALaTarjeta(p2, { venta: { productos: [{ nombre: "Harina PAN", cantidad: 1, precio: 3, precioEs: "unidad" }] } }, cat, usdEur);
+check("V6 · «vendí una gorra New Era» y luego «y una harina PAN»: dos productos, la gorra no se renombra", p2.lineas.length === 2 && p2.lineas[0].dicho === "gorra New Era" && p2.lineas[1].productId === "33333333-3333-3333-3333-333333333333", p2.lineas.map((l) => [l.nombre, l.dicho]));
+p2 = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "gorra New Era", cantidad: 1, precio: 20, precioEs: "unidad" }] } }, cat, usdEur);
+p2 = C.sumarALaTarjeta(p2, { venta: { productos: [{ nombre: "la gorra", cantidad: null, precio: 25, precioEs: "unidad" }] } }, cat, usdEur);
+check("V6 · «la gorra a 25» sobre «gorra New Era»: el mismo producto, con su nombre completo y el precio nuevo", p2.lineas.length === 1 && p2.lineas[0].dicho === "gorra New Era" && p2.lineas[0].precio === 25, p2.lineas[0]);
+p2 = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { fotos: [{ path: "o/chat/g2.jpg", kind: "producto" }], productoLeido: { ...gorra, nombre: null } }, cat, usdEur);
+p2 = C.sumarALaTarjeta(p2, { venta: { productos: [{ nombre: "Vans Hilary", cantidad: 1, precio: 75, precioEs: "unidad" }] } }, cat, usdEur);
+check("Una foto sin nombre leído sigue tomando el nombre escrito después (V1)", p2.lineas.length === 1 && p2.lineas[0].productId === "11111111-1111-1111-1111-111111111111", p2.lineas.map((l) => [l.nombre, l.dicho]));
+p2 = C.elegirProducto(C.venderSinCrear(p, 0), 0, { id: "99999999-9999-9999-9999-999999999999", name: "Gorra New Era negra", stock: null });
+check("V6 · el producto creado en el formulario entra en la línea y deja de ser «sin crear»", p2.lineas[0].productId === "99999999-9999-9999-9999-999999999999" && !p2.lineas[0].sinCrear && p2.lineas[0].precio === 20, p2.lineas[0]);
 
 // ── The owner's ron of 2026-12-29, saved as $949.000,00 with a capture of Bs. 1.900,00. Past 20 %
 // from the price, the capture STOPS the card until «Sí, guardar así» (owner's decision, «Pregunta antes»).

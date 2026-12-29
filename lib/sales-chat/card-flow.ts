@@ -17,9 +17,13 @@ import {
   elegirCliente,
   elegirPrecio,
   elegirProducto,
+  porQueHayQueCrearlo,
+  puedeVenderSinCrear,
+  sinNombrar,
   sumarALaTarjeta,
   tarjetaVacia,
   todasNombradas,
+  venderSinCrear,
   vistaAbierta,
   type FichaDeOpcion,
   type FotoDeTarjeta,
@@ -126,10 +130,15 @@ export function leiElPago(p: PagoLeido, country: string | null, now: Date): stri
 // producto», which for now makes the product on save with the name read (V6, its form prefilled
 // from the photo, replaces that next). V5's «Lo traje de otro lado» is NOT drawn: owner's decision
 // of 2026-12-29, «V5 sin ese botón»; it arrives with the whole of V9 in tanda 3.
-// With nothing alike, V6's sentence and its «Crear producto» (V6's «Venderlo sin crearlo» comes
-// with V6 itself).
+// With nothing alike, V6's sentence and its «Crear producto».
+//
+// V6 (frame `2874:42986`, built 2026-12-29). «Crear producto» / «No es ninguno: crear producto» no
+// longer marks the line to be created on save: the chat opens the product's form filled from the
+// card (`/productos/nuevo?desde=asistente`), and on save the product enters the card. «Venderlo sin
+// crearlo» goes under it, in V5 too (owner's decision that day, «Igual que V6»), only while
+// `puedeVenderSinCrear` holds.
 function botonesDelProducto(t: Tarjeta, draftId: string): NonNullable<Dicho["choices"]> {
-  const i = t.lineas.findIndex((l) => !l.productId && !l.nuevo);
+  const i = t.lineas.findIndex(sinNombrar);
   if (i < 0) return [];
   const l = t.lineas[i];
   const out: NonNullable<Dicho["choices"]> = l.opciones.slice(0, 3).map((op) => ({
@@ -138,6 +147,7 @@ function botonesDelProducto(t: Tarjeta, draftId: string): NonNullable<Dicho["cho
     producto: { productId: op.id, moneda: t.moneda, precio: null, quedan: null, foto: null },
   }));
   if (l.dicho?.trim()) out.push({ id: `nuevo:${draftId}:${i}`, title: l.opciones.length ? T.NO_ES_NINGUNO : T.CREAR_PRODUCTO });
+  if (puedeVenderSinCrear(t, i)) out.push({ id: `sincrear:${draftId}:${i}`, title: T.VENDERLO_SIN_CREARLO });
   return out;
 }
 
@@ -198,14 +208,15 @@ export function respuestaDeLaTarjeta(o: {
   if (!todasNombradas(t)) {
     const partes: string[] = [];
     if (o.leido.pago) partes.push(leiElPago(o.leido.pago, o.country, o.now));
-    const sinNombre = t.lineas.find((l) => !l.productId && !l.nuevo);
+    const k = t.lineas.findIndex(sinNombrar);
+    const sinNombre = k >= 0 ? t.lineas[k] : undefined;
     if (o.leido.producto && sinNombre) {
       const veo = o.leido.producto.descripcion ?? o.leido.producto.nombre;
       if (veo) partes.push(`Veo ${veo.charAt(0).toLowerCase()}${veo.slice(1).replace(/\.$/, "")}.`);
-      const p = preguntaDelProducto(sinNombre);
+      const p = preguntaDelProducto(t, k);
       if (p) partes.push(p);
     } else if (sinNombre) {
-      const p = preguntaDelProducto(sinNombre);
+      const p = preguntaDelProducto(t, k);
       if (p) partes.push(p);
     } else {
       partes.push(t.lineas.length ? (c.faltan[0] ?? T.QUE_VENDISTE) : T.QUE_VENDISTE);
@@ -246,10 +257,16 @@ export function respuestaDeLaTarjeta(o: {
  * What is said about a product not yet known. With products alike, nothing: V5's card says it
  * («¿Es alguno de tu inventario?»). With none, V6's sentence.
  */
-function preguntaDelProducto(l: Tarjeta["lineas"][number]): string | null {
+function preguntaDelProducto(t: Tarjeta, i: number): string | null {
+  const l = t.lineas[i];
   if (l.opciones.length) return null;
   const cual = l.dicho?.trim();
-  return cual ? `No encontré nada parecido en tu inventario. Te propongo crearlo como «${cual}».` : "No lo encontré en tu inventario. ¿Cómo se llama?";
+  if (!cual) return "No lo encontré en tu inventario. ¿Cómo se llama?";
+  // Why only «Crear producto» (owner's decisions of 2026-12-29): said, so a «Venderlo sin crearlo»
+  // that vanished after «me costó 12» does not read as a broken button.
+  const porQue = porQueHayQueCrearlo(t, i);
+  const nota = porQue === "otros" ? ` ${T.CREARLO_POR_OTROS}` : porQue === "costo" ? ` ${T.CREARLO_POR_COSTO}` : "";
+  return `No encontré nada parecido en tu inventario. Te propongo crearlo como «${cual}».${nota}`;
 }
 
 /**
@@ -263,7 +280,7 @@ export async function repetirLaPregunta(o: Parameters<typeof repetirSinFichas>[0
 
 async function repetirSinFichas(o: { supabase: SupabaseClient; ownerId: string; country: string | null; now: Date; abierta: VentaEnCurso }): Promise<Dicho[]> {
   const t = o.abierta.tarjeta;
-  const i = t.lineas.findIndex((l) => !l.productId && !l.nuevo);
+  const i = t.lineas.findIndex(sinNombrar);
   if (i >= 0 && t.lineas[i].opciones.length === 1) {
     const r = await contestarSinFichas({ ...o, id: `prod:${o.abierta.draftId}:${i}:${t.lineas[i].opciones[0].id}` });
     if (r) return r;
@@ -347,6 +364,37 @@ async function referenciaUsada(supabase: SupabaseClient, referencia: string) {
   return fila?.sale_id ? fila : null;
 }
 
+/**
+ * V6 «Crear producto», back from the product's form: the product just created takes the line it
+ * was created for. Only this owner's product (explicit ownership check) and only a line still
+ * waiting for its product; otherwise the product stays in the inventory and the chat says the sale
+ * is no longer open. The price said in the chat stays the sale's (D74), as with «Es este».
+ */
+export async function ponerProductoCreado(o: {
+  supabase: SupabaseClient;
+  ownerId: string;
+  country: string | null;
+  now: Date;
+  draftId: string;
+  linea: number;
+  productId: string;
+}): Promise<Dicho[]> {
+  // bounded: one product, by id, of this owner.
+  const { data: p, error } = await o.supabase.from("products").select("id, name, stock_opening").eq("id", o.productId).eq("owner_id", o.ownerId).is("trashed_at", null).maybeSingle();
+  if (error) console.error("[tarjeta] producto creado:", error.message);
+  if (!p) return [];
+  const producto = { id: p.id as string, name: p.name as string, stock: p.stock_opening == null ? null : Number(p.stock_opening) };
+  const b = await leerBorrador(o.supabase, o.draftId);
+  const l = b?.tarjeta?.lineas[o.linea];
+  if (!b?.tarjeta || !l || !sinNombrar(l)) return [{ body: T.productoCreadoSinVenta(producto.name) }];
+  const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
+  const t = await conPrecios(elegirProducto(b.tarjeta, o.linea, producto));
+  const nuevo = await guardarVersion({ supabase: o.supabase, ownerId: o.ownerId, tarjeta: t, anterior: o.draftId });
+  if (!nuevo) return [{ body: T.productoCreadoSinVenta(producto.name) }];
+  const r = respuestaDeLaTarjeta({ antes: null, t, draftId: nuevo, leido: { pago: null, producto: null }, usdEur, rates: libros.rates, country: o.country, now: o.now });
+  return conFichas(o.supabase, o.ownerId, [{ body: T.productoCreadoEnLaVenta(producto.name) }, ...r]);
+}
+
 /** A button of the card or of V12, tapped. The owner's own turn is the caller's. */
 export async function contestarEnLaTarjeta(o: Parameters<typeof contestarSinFichas>[0]): Promise<Dicho[] | null> {
   const r = await contestarSinFichas(o);
@@ -366,8 +414,9 @@ async function contestarSinFichas(o: {
   const prod = /^prod:([0-9a-f-]{36}):(\d{1,2}):([0-9a-f-]{36})$/.exec(o.id);
   const nuevoProd = /^nuevo:([0-9a-f-]{36}):(\d{1,2})$/.exec(o.id);
   const cuadre = /^cuadre:([0-9a-f-]{36}):(si|corregir)$/.exec(o.id);
-  if (!precio && !cli && !ref && !prod && !nuevoProd && !cuadre) return null;
-  const draft = (precio ?? cli ?? ref ?? prod ?? nuevoProd ?? cuadre)![1];
+  const sinCrear = /^sincrear:([0-9a-f-]{36}):(\d{1,2})$/.exec(o.id);
+  if (!precio && !cli && !ref && !prod && !nuevoProd && !cuadre && !sinCrear) return null;
+  const draft = (precio ?? cli ?? ref ?? prod ?? nuevoProd ?? cuadre ?? sinCrear)![1];
   const b = await leerBorrador(o.supabase, draft);
   if (!b?.tarjeta) return [{ body: T.YA_NO_ABIERTA }];
   const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
@@ -412,10 +461,18 @@ async function contestarSinFichas(o: {
     const p = cat.productos.find((x) => x.id === prod[3]);
     if (!p) return [{ body: "No encontré ese producto en tu inventario." }];
     t = await conPrecios(elegirProducto(t, i, p));
+  } else if (sinCrear) {
+    const i = Number(sinCrear[2]);
+    const l = t.lineas[i];
+    if (!l || !sinNombrar(l)) return [{ body: T.YA_NO_ABIERTA }];
+    if (!puedeVenderSinCrear(t, i)) return [{ body: porQueHayQueCrearlo(t, i) === "costo" ? T.CREARLO_POR_COSTO : T.CREARLO_POR_OTROS }];
+    t = venderSinCrear(t, i);
   } else if (nuevoProd) {
+    // Since V6 the chat opens the form for this button and never sends it here; a turn drawn before
+    // that, tapped from an old screen, still marks the line to be created on save (D40).
     const i = Number(nuevoProd[2]);
     const l = t.lineas[i];
-    if (!l || l.productId || l.nuevo || !l.dicho?.trim()) return [{ body: T.YA_NO_ABIERTA }];
+    if (!l || !sinNombrar(l) || !l.dicho?.trim()) return [{ body: T.YA_NO_ABIERTA }];
     t = crearEnLaTarjeta(t, i, l.dicho.trim());
   } else if (cli) {
     // bounded: one client, checked against this owner.

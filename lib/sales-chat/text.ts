@@ -225,6 +225,13 @@ export const AVISO_DESCUENTO = "Si eliges uno, lo descuento de tu inventario cua
 export const NO_ES_NINGUNO = "No es ninguno: crear producto";
 /** V6: nothing alike in the inventory. */
 export const CREAR_PRODUCTO = "Crear producto";
+// V6 (frame `2874:42986`, 2026-12-29).
+export const VENDERLO_SIN_CREARLO = "Venderlo sin crearlo";
+// Why V6 offers only «Crear producto» (owner's decisions of 2026-12-29). Not in the frame: mine.
+export const CREARLO_POR_OTROS = "Como va junto a otros productos en la venta, tiene que estar en tu inventario.";
+export const CREARLO_POR_COSTO = "Como dijiste su costo, tiene que estar en tu inventario para que Reportes cuente la ganancia.";
+export const productoCreadoEnLaVenta = (nombre: string) => `Creé «${nombre}» en tu inventario y lo puse en la venta.`;
+export const productoCreadoSinVenta = (nombre: string) => `Creé «${nombre}» en tu inventario. La venta ya no estaba abierta: escríbemela otra vez para registrarla.`;
 export const TOCA_GUARDAR =
   "Para guardar la venta toca «Guardar venta» en la tarjeta. Si quieres cambiar algo, escríbemelo.";
 /** V8, the header's «Registrar» and the WhatsApp «Registrar venta» with nothing said yet. */

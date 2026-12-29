@@ -47,8 +47,23 @@ export type LineaTarjeta = {
   dicho: string | null;
   /** Two inventory names or more answered it: the owner picks one (V1, V5). */
   opciones: Opcion[];
-  /** Created on save with this line's name, price, cost and supplier (D40). */
+  /**
+   * Created on save with this line's name, price, cost and supplier (D40). Since V6 (2026-12-29) no
+   * new line is marked this way: a product that is not in the inventory is created in its form or
+   * sold without creating it. Kept so a card written before that still saves as it said it would.
+   */
   nuevo: boolean;
+  /**
+   * V6 «Venderlo sin crearlo»: saved as a sale with no product (`sinProducto`), named `nombre`.
+   * Only for the sale's one product, with no cost, profit or commission said (owner's decisions of
+   * 2026-12-29: «Solo si es el único», and «si hay costo debe crear el producto para que reportes
+   * sea exacto»). `revisarSinCrear` takes it back when either stops being true.
+   */
+  sinCrear?: boolean;
+  /** Where `dicho` came from: a photo's reading or the chat. Absent on cards before V6. */
+  dichoDe?: "foto" | "chat" | null;
+  /** What the photo showed («Gorra New Era negra, visera plana»), for the product's form (V6). */
+  descripcion?: string | null;
   cantidad: number;
   /** Unit price in the card's currency. */
   precio: number | null;
@@ -269,8 +284,55 @@ function nombrar(l: LineaTarjeta, nombre: string, cat: CatalogoDeTarjeta): Linea
   if (halladas.length > 1) {
     return { ...l, productId: null, nombre: "", dicho: nombre, opciones: halladas.slice(0, 3).map((p) => ({ id: p.id, name: p.name })), nuevo: false };
   }
-  // Nothing like it in the inventory: it is created on save with this name (D40), and the card says so.
-  return { ...l, productId: null, nombre: nombre.slice(0, 120), dicho: nombre, opciones: [], nuevo: true };
+  // NOTHING LIKE IT IN THE INVENTORY: V6 asks, «Crear producto» or «Venderlo sin crearlo». Until
+  // 2026-12-29 it was created on save with this name, with no question (D40); the owner moved the
+  // written case to V6 too that day («Igual que V6»): a typo («gora») would otherwise become a
+  // product of the catalogue without his seeing it.
+  return { ...l, productId: null, nombre: "", dicho: nombre.slice(0, 120), opciones: [], nuevo: false, sinCrear: false };
+}
+
+/** A line whose product is still to be chosen, created or sold without creating (V5, V6). */
+export function sinNombrar(l: LineaTarjeta): boolean {
+  return !l.productId && !l.nuevo && !l.sinCrear;
+}
+
+/**
+ * V6 «Venderlo sin crearlo» is offered for this line: it is the sale's only product and no cost,
+ * profit or commission was said for it (owner's decisions of 2026-12-29). A sale cannot mix
+ * catalogue products with an amount that has none (`registrarVenta` refuses it), and a cost said
+ * for a product that is not created would never reach Reportes.
+ */
+export function puedeVenderSinCrear(t: Tarjeta, i: number): boolean {
+  const l = t.lineas[i];
+  return Boolean(l && t.lineas.length === 1 && l.dicho?.trim() && !l.productId && !conCosto(l));
+}
+
+/** Why V6 cannot offer «Venderlo sin crearlo» for this line, said under its question. */
+export function porQueHayQueCrearlo(t: Tarjeta, i: number): "otros" | "costo" | null {
+  const l = t.lineas[i];
+  if (!l) return null;
+  if (t.lineas.length > 1) return "otros";
+  return conCosto(l) ? "costo" : null;
+}
+
+function conCosto(l: LineaTarjeta): boolean {
+  return l.costo != null || l.gananciaEscrita != null || l.costoDe === "ganancia" || l.comision > 0;
+}
+
+/** V6 «Venderlo sin crearlo», tapped. */
+export function venderSinCrear(t: Tarjeta, linea: number): Tarjeta {
+  const lineas = t.lineas.map((l, i) => (i === linea ? { ...l, productId: null, nombre: (l.dicho ?? "").trim().slice(0, 120), opciones: [], nuevo: false, sinCrear: true } : l));
+  return { ...t, lineas };
+}
+
+/**
+ * A line sold without creating stops being so when a second product joins the sale or a cost is
+ * said for it: the V6 question comes back, with «Crear producto» only and the reason under it.
+ */
+export function revisarSinCrear(t: Tarjeta): Tarjeta {
+  if (!t.lineas.some((l) => l.sinCrear)) return t;
+  const lineas = t.lineas.map((l) => (l.sinCrear && (t.lineas.length > 1 || conCosto(l)) ? { ...l, sinCrear: false, nombre: "" } : l));
+  return { ...t, lineas };
 }
 
 /** The product of the card a said name is about, if any. */
@@ -338,10 +400,16 @@ export function sumarALaTarjeta(
     for (const p of fuente.productos) {
       let i = lineaQueDice(t, p.nombre);
       // A product said while the card has one line still unnamed (a photo nobody chose yet) names it.
-      if (i < 0 && p.nombre) i = t.lineas.findIndex((l) => !l.productId && !l.nuevo);
+      // Not a line whose name was itself said in the chat and is waiting on V6: «vendí una gorra»
+      // and then «y un arroz» are two products, not the gorra renamed (2026-12-29).
+      if (i < 0 && p.nombre) i = t.lineas.findIndex((l) => sinNombrar(l) && (l.dichoDe !== "chat" || forgivingScore(p.nombre!, l.dicho ?? "") > 0));
       let l: LineaTarjeta = i >= 0 ? t.lineas[i] : lineaVacia();
-      if (p.nombre && (i < 0 || (!l.productId && !l.nuevo) || (l.nuevo && l.nombre !== p.nombre && forgivingScore(p.nombre, l.nombre) === 0))) {
-        l = nombrar(l, p.nombre, cat);
+      if (p.nombre && (i < 0 || sinNombrar(l) || ((l.nuevo || l.sinCrear) && l.nombre !== p.nombre && forgivingScore(p.nombre, l.nombre) === 0))) {
+        const n = nombrar(l, p.nombre, cat);
+        // «la gorra a 25» about a «gorra New Era» still waiting on V6: the same product, and its
+        // fuller name stays (it is what «Crear producto» opens the form with).
+        const mismo = sinNombrar(n) && !n.opciones.length && !!l.dicho && forgivingScore(p.nombre, l.dicho) > 0;
+        l = mismo ? { ...n, dicho: l.dicho, dichoDe: l.dichoDe ?? null } : { ...n, dichoDe: esFoto ? "foto" : "chat" };
       }
       if (p.cantidad != null && p.cantidad > 0) l.cantidad = p.cantidad;
       if (p.precio != null && precioOk) {
@@ -363,7 +431,7 @@ export function sumarALaTarjeta(
         l.gananciaEscrita = null;
       }
       if (i >= 0) t.lineas[i] = l;
-      else if (l.productId || l.nuevo || l.dicho || l.precio != null) t.lineas.push(l);
+      else if (l.productId || l.nuevo || l.sinCrear || l.dicho || l.precio != null) t.lineas.push(l);
     }
     // The supplier said or read (V1: «pago móvil Leonardo»). With one product it is that product's.
     if (fuente.proveedor?.trim()) {
@@ -431,16 +499,24 @@ export function sumarALaTarjeta(
 
   // A product photo with no name written on it: the inventory products it looks like (V5).
   if (leido && !deLaFoto?.productos.length) {
-    const sinNombrar = t.lineas.findIndex((l) => !l.productId && !l.nuevo);
-    if (!t.lineas.length || sinNombrar >= 0) {
+    const k = t.lineas.findIndex(sinNombrar);
+    if (!t.lineas.length || k >= 0) {
       const opciones = parecidosDeLaFoto(leido, cat.productos);
-      const l = sinNombrar >= 0 ? t.lineas[sinNombrar] : lineaVacia();
-      const nueva = { ...l, opciones, dicho: leido.nombre ?? l.dicho, nombre: "" };
-      if (sinNombrar >= 0) t.lineas[sinNombrar] = nueva;
+      const l = k >= 0 ? t.lineas[k] : lineaVacia();
+      const nueva: LineaTarjeta = {
+        ...l,
+        opciones,
+        dicho: leido.nombre ?? l.dicho,
+        dichoDe: leido.nombre ? "foto" : (l.dichoDe ?? null),
+        descripcion: leido.descripcion ?? l.descripcion ?? null,
+        nombre: "",
+      };
+      if (k >= 0) t.lineas[k] = nueva;
       else t.lineas.push(nueva);
     }
   }
 
+  t = revisarSinCrear(t);
   t = conLaCaptura(t);
   return t;
 }
@@ -506,7 +582,7 @@ export function conElCatalogo(
 /** Picks one of the offered products for a line (V1, V5). */
 export function elegirProducto(t: Tarjeta, linea: number, producto: { id: string; name: string; stock: number | null }): Tarjeta {
   const lineas = t.lineas.map((l, i) =>
-    i === linea ? { ...l, productId: producto.id, nombre: producto.name, dicho: null, opciones: [], nuevo: false, stock: producto.stock, precioCatalogo: null, costoCatalogo: null } : l,
+    i === linea ? { ...l, productId: producto.id, nombre: producto.name, dicho: null, opciones: [], nuevo: false, sinCrear: false, stock: producto.stock, precioCatalogo: null, costoCatalogo: null } : l,
   );
   return { ...t, lineas };
 }
@@ -591,7 +667,7 @@ export function cuentas(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates 
   const avisos: string[] = [];
   if (!t.lineas.length) faltan.push("¿Qué vendiste? Mándame la foto del producto o escríbemelo.");
   t.lineas.forEach((l) => {
-    if (!l.productId && !l.nuevo) {
+    if (sinNombrar(l)) {
       faltan.push(l.opciones.length ? `¿Cuál de tus productos es${l.dicho ? ` «${l.dicho}»` : ""}?` : "¿Qué producto es?");
     } else if (l.precio == null && l.precioDudoso != null) {
       faltan.push(`¿${fmt(l.precioDudoso)} es el total de los ${formatCantidad(l.cantidad)} o cada uno?`);
@@ -769,13 +845,15 @@ export function filasDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, r
   const varias = t.lineas.length > 1;
   t.lineas.forEach((l, i) => {
     const cu = c.lineas[i];
-    const nombre = l.productId || l.nuevo ? l.nombre : l.dicho ? `«${l.dicho}»` : "Sin elegir";
+    const nombre = l.productId || l.nuevo || l.sinCrear ? l.nombre : l.dicho ? `«${l.dicho}»` : "Sin elegir";
     filas.push({
       rotulo: varias ? `Producto ${i + 1}` : "Producto",
       valor: `${nombre} × ${formatCantidad(l.cantidad)}`,
       ayuda: l.nuevo
         ? "No está en tu inventario: se crea al guardar."
-        : l.productId && l.stock != null
+        : l.sinCrear
+          ? "Venta sin producto: no se agrega a tu inventario."
+          : l.productId && l.stock != null
           ? `Del catálogo. Quedan ${formatCantidad(l.stock)}; al guardar quedarán ${formatCantidad(l.stock - l.cantidad)}.`
           : undefined,
     });
@@ -818,7 +896,9 @@ export function filasDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, r
       const ayuda =
         l.costoDe === "ganancia" && l.gananciaEscrita != null
           ? `Sale de la ganancia escrita (${fmt(l.gananciaEscrita)}). Solo en esta venta${l.costoCatalogo != null ? `; en tu catálogo cuesta ${fmt(l.costoCatalogo)}` : ""}.`
-          : l.costoDe === "chat"
+          : // Equal to the catalogue's (a product just created in V6's form with that cost): nothing
+            // to tell apart, as the price row does.
+            l.costoDe === "chat" && (l.costoCatalogo == null || Math.abs(l.costoCatalogo - cu.costo) > 0.000001)
             ? `Lo dijiste en el chat. Solo en esta venta${l.costoCatalogo != null ? `; en tu catálogo cuesta ${fmt(l.costoCatalogo)}` : ""}.`
             : undefined;
       filas.push({ rotulo: varias ? `Costo ${i + 1}` : "Costo", valor: fmt(cu.costo), ayuda });
@@ -856,7 +936,7 @@ export function resumenDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals)
   const m = t.moneda;
   const fmt = (n: number) => formatPriceAmount(n, m, usdEur);
   const productos = t.lineas
-    .map((l) => `${l.productId || l.nuevo ? l.nombre : (l.dicho ?? "Producto sin elegir")} × ${formatCantidad(l.cantidad)}`)
+    .map((l) => `${l.productId || l.nuevo || l.sinCrear ? l.nombre : (l.dicho ?? "Producto sin elegir")} × ${formatCantidad(l.cantidad)}`)
     .join(", ");
   const filas = [`Venta: ${productos || "Sin producto"} · ${fmt(c.total)}`];
   if (t.pago === "contado") {
@@ -905,5 +985,5 @@ export function vistaAbierta(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarR
 
 /** Every line has its product (chosen, or to be created): the card can be drawn (V1). */
 export function todasNombradas(t: Tarjeta): boolean {
-  return t.lineas.length > 0 && t.lineas.every((l) => l.productId || l.nuevo);
+  return t.lineas.length > 0 && t.lineas.every((l) => !sinNombrar(l));
 }

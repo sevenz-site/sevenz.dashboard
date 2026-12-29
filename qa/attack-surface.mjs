@@ -686,6 +686,8 @@ export const MANIFEST = {
     "app/(app)/asistente/actions.ts#contestarOpcion": "atacada",
     "app/(app)/asistente/actions.ts#guardarVentaDelChat": "atacada",
     "app/(app)/asistente/actions.ts#descartarVentaDelChat": "atacada",
+    // V6 (2026-12-29): the product's form puts the product it just created in the sale's card.
+    "app/(app)/asistente/actions.ts#productoCreadoEnLaVenta": "atacada",
     "app/(app)/asistente/actions.ts#abrirVentaDeWhatsApp": "atacada",
     "app/(app)/asistente/actions.ts#buscarEnElChat": "atacada",
     "app/(app)/asistente/actions.ts#listaDelAsistente": "atacada",

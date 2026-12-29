@@ -25,7 +25,7 @@ import {
 } from "@/lib/sales-chat/assistant";
 import { cuentas, type Tarjeta } from "@/lib/sales-chat/card";
 import { leerBorrador, librosYTasas, retirar } from "@/lib/sales-chat/card-server";
-import { cuerpoDeGuardada, seguirLaVenta, ventaEnCurso } from "@/lib/sales-chat/card-flow";
+import { cuerpoDeGuardada, ponerProductoCreado, seguirLaVenta, ventaEnCurso } from "@/lib/sales-chat/card-flow";
 import * as T from "@/lib/sales-chat/text";
 import { clientesDeLaLista, type ClienteDeLista, type ListaDelAsistente } from "@/lib/sales-chat/business";
 import { businessRowsInApp } from "@/lib/sales-chat/business-read";
@@ -236,7 +236,16 @@ export async function guardarVentaDelChat(draftId: string): Promise<ResultadoDeT
       return { ok: false, error: "¿A quién se lo fiaste?" };
     }
 
-    const lineas = t.lineas.map((l, i) => {
+    // V6 «Venderlo sin crearlo»: the sale's one product, saved as a sale with no product, named as
+    // the card named it. Never mixed with catalogue lines: `registrarVenta` refuses that, and the
+    // card only offers it for the only product (`puedeVenderSinCrear`). Checked here again because
+    // the draft is the only thing this action trusts.
+    const sinCrear = t.lineas.some((l) => l.sinCrear);
+    if (sinCrear && (t.lineas.length !== 1 || cu.lineas[0].importe == null)) {
+      await soltar();
+      return { ok: false, error: T.CREARLO_POR_OTROS };
+    }
+    const lineas = sinCrear ? [] : t.lineas.map((l, i) => {
       const costo = cu.lineas[i].costo;
       const canal: { precio?: number; costo?: number; comision?: number } = {};
       // Only what differs from the catalogue travels: an untouched price keeps the promotion.
@@ -263,9 +272,18 @@ export async function guardarVentaDelChat(draftId: string): Promise<ResultadoDeT
         : [];
     const credito = t.pago === "fiado" ? [{ currency: t.moneda, plazoDias: t.plazoDias, cuotas: t.cuotas > 1 ? t.cuotas : null }] : [];
 
+    const unico = t.lineas[0];
     const entrada: VentaEntrada = {
       clientId,
       lineas,
+      ...(sinCrear
+        ? {
+            sinProducto: {
+              montos: [{ currency: t.moneda, amount: cu.lineas[0].importe! }],
+              descripcion: unico.cantidad !== 1 ? `${unico.nombre} × ${unico.cantidad}` : unico.nombre,
+            },
+          }
+        : {}),
       pagos,
       credito,
       nota: t.nota?.trim() ? t.nota.trim().slice(0, 500) : null,
@@ -360,6 +378,27 @@ export async function descartarVentaDelChat(draftId: string): Promise<ResultadoD
  * The sale «Venta nueva» left waiting (owner's decision of 2026-12-29), now a card of its own. The
  * card above is already saved or discarded: a failure here only leaves the waiting sale waiting.
  */
+/**
+ * V6 «Crear producto»: called by the product's form after it saved the product (it waits for this
+ * before going back to the chat). Ids from the browser: the draft is read through the owner's own
+ * session (`my_sales_chat_draft` returns only his) and the product is checked against him.
+ */
+export async function productoCreadoEnLaVenta(draftId: string, linea: number, productId: string): Promise<{ ok: boolean }> {
+  const c = await contexto();
+  if (!c.ok) return { ok: false };
+  const uuid = /^[0-9a-f-]{36}$/i;
+  if (typeof draftId !== "string" || !uuid.test(draftId) || typeof productId !== "string" || !uuid.test(productId)) return { ok: false };
+  if (!Number.isInteger(linea) || linea < 0 || linea > 60) return { ok: false };
+  try {
+    const dichos = await ponerProductoCreado({ supabase: c.supabase, ownerId: c.ownerId, country: c.country, now: new Date(), draftId, linea, productId });
+    if (dichos.length) await decirEnElChat({ ownerId: c.ownerId, country: c.country, dichos });
+    return { ok: dichos.length > 0 };
+  } catch (e) {
+    console.error("[asistente] producto creado:", e instanceof Error ? e.message : e);
+    return { ok: false };
+  }
+}
+
 async function laQueEspera(supabase: SupabaseClient, ownerId: string, country: string | null) {
   try {
     const dichos = await armarLaQueEspera({ supabase, ownerId, country, now: new Date() });

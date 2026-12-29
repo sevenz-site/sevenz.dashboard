@@ -191,7 +191,8 @@ export function ProductoFlujo({
 }: {
   // Which door opened it, for the events («Product Created»): `photo` and `excel` are the forms
   // opened from a line that was read.
-  source?: "wizard" | "photo" | "excel";
+  // `assistant`: the form opened from the sales chat's «Crear producto» (V6, 2026-12-29).
+  source?: "wizard" | "photo" | "excel" | "assistant";
   // «CREAR CON AI» (2026-12-13): a line read from an invoice or a product photo opens this
   // form already filled. Creating only, and every field stays editable: it is a suggestion.
   // A value the reading did not have arrives as null and the field stays EMPTY -- never the
@@ -202,8 +203,10 @@ export function ProductoFlujo({
   // REGRESA A DONDE SE ENTRÓ»).
   exitHref?: string;
   exitLabel?: string;
-  // Called with the new product's id after a successful create, before leaving.
-  onCreated?: (productId: string | null) => void;
+  // Called with the new product's id after a successful create, before leaving. Waited for when it
+  // returns a promise: the assistant's form puts the product in the sale before the chat is drawn
+  // again (V6), or the chat would open without it.
+  onCreated?: (productId: string | null) => void | Promise<void>;
   // How many photos this business's plan allows per product (migration 235).
   photoCap: number;
   product: ProductRow | null;
@@ -1072,7 +1075,14 @@ export function ProductoFlujo({
       // «guardó» de «se arrepintió» y limpiara el formulario solo en el
       // primer caso. Con una pantalla propia ese problema desaparece: salir
       // la desmonta, y volver a entrar la monta vacía.
-      if (!editing) onCreated?.(result.id ?? null);
+      if (!editing) {
+        try {
+          await onCreated?.(result.id ?? null);
+        } catch (e) {
+          // The product is saved: what the caller does with it never keeps the form from leaving.
+          console.error("[ProductoFlujo] onCreated:", e);
+        }
+      }
       finishFlow("product", exitHref);
       salir();
       router.refresh();

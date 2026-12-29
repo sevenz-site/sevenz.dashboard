@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ArrowLeft, ChevronDown, ChevronUp, Loader2, Search, X } from "lucide-react";
 import { SearchField } from "@/components/dashboard/client-search-sheet";
 import { toast } from "sonner";
@@ -277,6 +278,7 @@ export function AsistenteChat({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [enviando, startEnvio] = useTransition();
+  const router = useRouter();
   const campoRef = useRef<HTMLTextAreaElement>(null);
   const isMobile = useIsMobile();
   const galeriaRef = useRef<HTMLInputElement>(null);
@@ -444,6 +446,13 @@ export function AsistenteChat({
     if (rec) {
       if (rec[2] === "guardar") guardar(rec[1]);
       else descartar(rec[1]);
+      return;
+    }
+    // V6 «Crear producto» / «No es ninguno: crear producto» (2026-12-29): the product's form, filled
+    // from the card; on save it puts the product in the sale and comes back here.
+    const crear = /^nuevo:([0-9a-f-]{36}):(\d{1,2})$/.exec(opcion.id);
+    if (crear) {
+      router.push(`/productos/nuevo?desde=asistente&venta=${crear[1]}&linea=${crear[2]}`);
       return;
     }
     const optimista = `local-${crypto.randomUUID()}`;
@@ -854,7 +863,12 @@ function Opciones({
             type="button"
             disabled={desactivado}
             onClick={() => onElegir(c)}
-            className="rounded-lg border border-[#272727] bg-white px-3 py-1.5 text-sm font-medium text-[#272727] disabled:opacity-50"
+            className={cn(
+              "rounded-lg border bg-white text-sm font-medium text-[#272727] disabled:opacity-50",
+              // V6's «Crear producto» and «Venderlo sin crearlo» (`2874:43003`, `2874:43005`): #e5e5e5
+              // border, 12/8, the text to the left, the bubble's whole width.
+              /^(nuevo|sincrear):/.test(c.id) ? "w-full border-[#e5e5e5] px-3 py-2 text-left" : "border-[#272727] px-3 py-1.5",
+            )}
           >
             {c.title}
           </button>
