@@ -9,15 +9,16 @@ import { AsistenteChat } from "@/components/dashboard/asistente-chat";
 // (D68), read on the server so it is in the first paint.
 //
 // `?venta=<draft>` or `?venta=nueva` opens the short form on arrival: it is what the WhatsApp
-// «Registrar venta» button links to (D64).
+// «Registrar venta» button links to (D64). `?escribir=1` puts the cursor in the field: the
+// «Pregunta por tus ventas» field of Reportes' card links here (A1, D44).
 
 export default async function AsistentePage({
   searchParams,
 }: {
-  searchParams: Promise<{ venta?: string; volver?: string }>;
+  searchParams: Promise<{ venta?: string; volver?: string; escribir?: string }>;
 }) {
   const ctx = await requirePageContext();
-  const { venta, volver } = await searchParams;
+  const { venta, volver, escribir } = await searchParams;
   const supabase = await getRequestClient();
   const { data: owner } = await getOwnerShellRow(supabase, ctx.ownerId);
   const country = (owner?.country as string | undefined) ?? null;
@@ -32,6 +33,7 @@ export default async function AsistentePage({
       turnosIniciales={turnos}
       fotosIniciales={fotos}
       abrirAlEntrar={abrir}
+      escribirAlEntrar={escribir === "1"}
       back={assistantBack(assistantOriginFrom(volver))}
     />
   );

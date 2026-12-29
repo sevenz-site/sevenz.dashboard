@@ -11,6 +11,7 @@ import { fileToResizedBlob } from "@/lib/image";
 import { uploadFile, discardUploads } from "@/lib/storage/upload";
 import { BIENVENIDA_APP, PREGUNTAS_DE_BIENVENIDA, horaDelNegocio, VER_CIERRE, VER_VENTA } from "@/lib/sales-chat/text";
 import { useStepHistory } from "@/hooks/use-step-history";
+import { ASSISTANT_SEND_DISC, AssistantSendIcon } from "@/components/dashboard/assistant-send";
 import { VentaDelAsistente } from "@/components/dashboard/venta-del-asistente";
 import { contestarOpcion, enviarAlAsistente, type ResultadoAsistente } from "@/app/(app)/asistente/actions";
 import type { Abrir, Opcion, Turno } from "@/lib/sales-chat/assistant";
@@ -56,6 +57,7 @@ export function AsistenteChat({
   turnosIniciales,
   fotosIniciales,
   abrirAlEntrar,
+  escribirAlEntrar = false,
   back,
 }: {
   ownerId: string;
@@ -63,6 +65,9 @@ export function AsistenteChat({
   turnosIniciales: Turno[];
   fotosIniciales: Record<string, string>;
   abrirAlEntrar: Abrir;
+  // Arrived from the field in Reportes' card (A1, D44): «Tocar el campo o el botón abre la
+  // pantalla del asistente (B1) con el teclado arriba».
+  escribirAlEntrar?: boolean;
   back: { href: string; label: string };
 }) {
   const [turnos, setTurnos] = useState<Turno[]>(turnosIniciales);
@@ -116,6 +121,14 @@ export function AsistenteChat({
   const camaraRef = useRef<HTMLInputElement>(null);
   const finRef = useRef<HTMLDivElement>(null);
   const campoRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!escribirAlEntrar || abrirAlEntrar) return;
+    // The cursor goes in the field. Android raises the keyboard with it; iOS Safari only raises it
+    // for a focus inside the tap itself, and this tap happened on the page before, so on an iPhone
+    // the field is ready but the keyboard waits for one more tap. Not testable here (no device).
+    campoRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // The newest turn in view, on arrival and after every answer.
   useLayoutEffect(() => {
@@ -354,9 +367,9 @@ export function AsistenteChat({
               onClick={() => enviar()}
               disabled={!puedeEnviar}
               aria-label="Enviar"
-              className="flex size-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#A908B1] to-[#0024A8] text-[#dadada] disabled:opacity-50"
+              className={cn(ASSISTANT_SEND_DISC, "disabled:opacity-50")}
             >
-              {enviando ? <Loader2 className="size-5 animate-spin" aria-hidden="true" /> : <IconoEnviar />}
+              {enviando ? <Loader2 className="size-5 animate-spin" aria-hidden="true" /> : <AssistantSendIcon />}
             </button>
           </div>
         </div>
@@ -518,10 +531,3 @@ function IconoCamara() {
   );
 }
 
-function IconoEnviar() {
-  return (
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path transform="translate(3 4)" d="M 0 16 L 0 0 L 19 8 L 0 16 Z M 2 13 L 13.850000381469727 8 L 2 3 L 2 6.5 L 8 8 L 2 9.5 L 2 13 Z" />
-    </svg>
-  );
-}

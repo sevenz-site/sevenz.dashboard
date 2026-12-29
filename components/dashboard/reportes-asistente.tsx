@@ -12,6 +12,7 @@ import { ENLACES, type Enlace } from "@/lib/reports/assistant/links";
 import { useUnreadReport } from "@/components/dashboard/unread-report-context";
 import { useUsdEurDecimals } from "@/components/money-decimals";
 import { keepNote, rateKeptNote, readKeptNote } from "@/lib/reports/assistant/note-cache";
+import { ASSISTANT_SEND_DISC, AssistantSendIcon } from "@/components/dashboard/assistant-send";
 
 // ═══════════════════════════════════════════════════════════════════════
 // EL ASISTENTE — frame `1804:15424`
@@ -128,7 +129,11 @@ export function ReportesAsistente({ ownerId }: { ownerId: string }) {
   // --sin red, sesión caducada-- el bloque desaparece en vez de quedarse
   // cargando para siempre. Es lo único que esta pantalla no puede resolver
   // sola, y un hueco silencioso estorba menos que una animación infinita.
-  if (fallo || (nota && !nota.summary)) return null;
+  //
+  // SINCE THE FIELD (A1, D44, 2026-12-28) the card is no longer empty without a note: it keeps
+  // its title and the field, so the owner can still ask on a day the note failed. Only the note's
+  // own parts (its question, the text, the chevron, the thumbs) go. Not drawn in the frames.
+  const sinNota = fallo || Boolean(nota && !nota.summary);
 
   return (
     <div
@@ -167,7 +172,10 @@ export function ReportesAsistente({ ownerId }: { ownerId: string }) {
               cosas distintas --lo que contesta y cada cuánto se rehace-- y el
               dueño las escribió juntas en una línea. El color las separa sin
               inventar puntuación que él no puso. */}
-          {abierto ? (
+          {/* VISIBLE CLOSED TOO since A1b (2026-12-28): «con la tarjeta cerrada, el campo sigue a
+              la vista dentro de ella, debajo del título», and the frame keeps this line between them.
+              Until then it lived inside the fold, by my own reading of `1804:15424`. */}
+          {!sinNota ? (
             <p className="text-xs leading-4">
               {/* SEMIBOLD, TWO WEIGHTS ABOVE THE REGULAR BODY -- the owner's
                   request of 2026-10-31, together with «Recomendaciones» and
@@ -178,7 +186,7 @@ export function ReportesAsistente({ ownerId }: { ownerId: string }) {
             </p>
           ) : null}
 
-          {abierto ? (
+          {abierto && !sinNota ? (
             nota ? (
               <div className="flex flex-col gap-0 text-xs leading-4">
                 <p className="whitespace-pre-wrap">
@@ -229,6 +237,7 @@ export function ReportesAsistente({ ownerId }: { ownerId: string }) {
           ) : null}
         </div>
 
+        {sinNota ? null : (
         <button
           type="button"
           onClick={() => setAbierto((v) => !v)}
@@ -240,6 +249,7 @@ export function ReportesAsistente({ ownerId }: { ownerId: string }) {
         >
           <ChevronUp className={cn("size-4 transition-transform", !abierto && "rotate-180")} aria-hidden />
         </button>
+        )}
       </div>
 
       {/* EL PIE SOLO CUANDO HAY ALGO QUE CALIFICAR. Preguntar «¿qué tan útil
@@ -250,7 +260,7 @@ export function ReportesAsistente({ ownerId }: { ownerId: string }) {
           que dice que todavía no hay nada que reportar es preguntar por algo
           que no existe -- y la respuesta, cualquiera que fuese, no diría nada
           sobre el asistente. */}
-      {abierto && nota && !nota.empty ? (
+      {abierto && !sinNota && nota && !nota.empty ? (
         <div className="flex w-full items-center justify-between border-t pt-2">
           <span className="text-xs leading-4 text-muted-foreground">
             {calificacion ? "Gracias, lo tendremos en cuenta." : "¿Qué tan útil te parece este reporte?"}
@@ -271,6 +281,22 @@ export function ReportesAsistente({ ownerId }: { ownerId: string }) {
           )}
         </div>
       ) : null}
+
+      {/* ── «PREGUNTA POR TUS VENTAS» (A1 `2831:22943`, A1b `2834:23033`, D44) ──────────────
+          The owner's adjustment: the field goes INSIDE this card, at the bottom, with the round
+          send button; open, after the thumbs; closed, under the title. It is a door, not a field:
+          tapping it or its button opens the assistant (B1) with the cursor in its own field, and
+          the assistant's back arrow returns here (`?volver=reportes`, lib/assistant-origin.ts). */}
+      <Link
+        href="/asistente?volver=reportes&escribir=1"
+        aria-label="Pregunta por tus ventas al asistente"
+        className="flex w-full items-center gap-2 rounded-lg border border-[#e5e5e5] bg-white py-1.5 pr-1.5 pl-3"
+      >
+        <span className="min-w-0 flex-1 truncate text-sm leading-[18px] text-[#737373]">Pregunta por tus ventas</span>
+        <span className={ASSISTANT_SEND_DISC}>
+          <AssistantSendIcon />
+        </span>
+      </Link>
     </div>
   );
 
