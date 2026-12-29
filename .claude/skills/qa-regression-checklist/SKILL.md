@@ -904,6 +904,43 @@ Y se mira en producción **aunque el diff no toque nada de esto**: el síntoma n
 es un error, es un número creíble, así que la única forma de saber que no está
 pasando es preguntarlo.
 
+## 4c2. La cartera grande se lee a tiempo — PARADA DURA
+
+**En cada lanzamiento, toque lo que toque el diff.** Decisión del dueño del
+2026-12-28: *«qa:cartera-grande: hazlo parada fija del checklist»*.
+
+En dev, desde la rama release:
+
+```sh
+npm run qa:cartera-grande
+```
+
+Arma, si falta, un negocio de 300 clientes con 8 movimientos cada uno y lee sus
+saldos **como el dueño**, igual que Inicio, Clientes, la venta, Reportes y Malas
+pagas. Cuatro controles: el dueño ve sus 300 clientes; Inicio y Reportes leen en
+menos de 2.500 ms (la mediana de tres lecturas); y en Malas pagas la vista y el
+conteo por `clients` dan el mismo número.
+
+- **Corre SOLA.** Mide tiempo: otra suite a la vez la pone en rojo en falso.
+- **Deja el negocio armado** para la siguiente pasada. Al terminar el checklist
+  se borra con `node qa/cartera-grande.mjs --clean`.
+- **Si sale roja, no se lanza**, y el tope no se sube para que pase. Son 2,5 s en
+  dev porque la base corta a los 8 s en producción y varias pantallas leen a la vez.
+- **Se corre aunque el diff no toque saldos.** El costo sale de las reglas de
+  lectura de `movements` y de la vista `client_summary`, y una migración que no
+  parece tener que ver lo cambia.
+
+**Por qué es parada.** El 2026-12-28 la `v0.23.0` dejó la cartera de una dueña con
+277 clientes en «Por cobrar $0,00» en producción, y su checklist había pasado 119
+suites. Todas leen con la clave de servicio, que se salta las reglas de lectura, o
+con negocios de pocos clientes. Medido ese día en producción, la misma lectura
+tardaba 0,24 s como administrador y 2,1 s como la dueña: ninguna suite podía verlo.
+Es la regla de CLAUDE.md «A `qa/` script runs as the service role. The owner does
+not», aplicada al tiempo en vez de al permiso.
+
+**Lo que no cubre**: producción, y un negocio mayor (`CARTERA_CLIENTES=600 npm run
+qa:cartera-grande` arma uno de 600; el costo crece con los clientes, ficha `PL-54`).
+
 ## 4d. Lo que el dueño ve nuevo, ¿lo ve el cliente?
 
 **Pregunta fija de todo lanzamiento que añada un dato a una pantalla del
