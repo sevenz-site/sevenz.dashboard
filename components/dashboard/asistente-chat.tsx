@@ -983,7 +983,8 @@ function enlaceSeguro(href: string): string | null {
 // deben tener el mismo estilo outlined y texto centrado (igual a botones "Es otra venta")»). It
 // displaces V5's dark «Es este», V6's left-aligned grey-bordered «Crear producto» / «Venderlo sin
 // crearlo», the welcome's pills and the underlined «Ver venta» / «Ver cierre del día». The card's
-// «Guardar venta» and «Descartar» are its save and discard, not answers, and keep V1's look.
+// «Guardar venta» (V1's dark, filled button) and «Descartar» (bare text) take it too: owner's decision
+// of 2026-12-30, «Cámbialos también», asked after they were first left with V1's look.
 const BOTON =
   "block rounded-lg border border-[#272727] bg-white px-3 py-1.5 text-center text-sm font-medium text-[#272727] disabled:opacity-50";
 const BOTON_FUENTE = BOTON;
@@ -1270,12 +1271,12 @@ function TarjetaDeVenta({
         type="button"
         onClick={onGuardar}
         disabled={!a.listo || ocupada || desactivado}
-        className="flex h-[41px] items-center justify-center gap-2 rounded-lg bg-[#272727] px-4 text-base font-semibold text-white disabled:opacity-50"
+        className={cn(BOTON, "flex w-full items-center justify-center gap-2")}
       >
         {ocupada ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
         {GUARDAR_VENTA}
       </button>
-      <button type="button" onClick={onDescartar} disabled={ocupada || desactivado} className="px-4 py-1.5 text-sm font-medium text-[#272727] disabled:opacity-50">
+      <button type="button" onClick={onDescartar} disabled={ocupada || desactivado} className={cn(BOTON, "w-full")}>
         {DESCARTAR}
       </button>
     </div>
