@@ -208,8 +208,60 @@ const FLOWS = [
     await c.path(/^\/productos$/);
     return "/dashboard";
   } },
+  // «CREAR DESDE FOTO (AI)», with «Finalizar» since 6273cdf2 (owner, 2026-12-30: «Siempre, y
+  // pregunta si falta algo»). The reading is the suite's (see `fake` in back-after-finish.mjs), so
+  // the photo is a blank PNG and no AI quota is spent. Back from the catalogue lands like the Excel
+  // flow: `finishFlow` also closes the catalogue entry the flow was opened from.
+  { key: "foto-pendientes", name: "Crear desde foto, terminando con productos sin crear", run: async (c) => {
+    await readPhoto(c, [line("ZZ arroz"), line("ZZ pasta")]);
+    await c.click("Finalizar");
+    await c.until("aviso", "!!document.querySelector('[role=alertdialog]')");
+    await c.check(`${c.width}px · Crear desde foto: el aviso cuenta los que faltan`, await c.evaluate(TEXT("Te faltan 2 productos por crear")), await c.evaluate("document.querySelector('[role=alertdialog]')?.innerText"));
+    await c.click("Seguir aquí");
+    await c.until("sigue en la lista", "!document.querySelector('[role=alertdialog]') && location.pathname === '/productos/crear-con-ai'");
+    await c.click("Finalizar");
+    await c.until("aviso otra vez", "!!document.querySelector('[role=alertdialog]')");
+    await c.click("Terminar");
+    await c.path(/^\/productos$/);
+    await c.fake(null);
+    return "/dashboard";
+  } },
+  { key: "foto-sin-pendientes", name: "Crear desde foto, sin productos pendientes", run: async (c) => {
+    await readPhoto(c, []);
+    await c.click("Finalizar");
+    await c.path(/^\/productos$/);
+    await c.fake(null);
+    return "/dashboard";
+  } },
 ];
 export default FLOWS;
+
+// A loose product as the reading returns it: no pack question, so a line only waits to be created.
+const line = (nombre) => ({ id: crypto.randomUUID(), nombre, texto_crudo: nombre, cantidad: 2, costo_unitario: 1.5, costo_total: 3, presentacion: null, unidades_por_presentacion: null, kilos_por_presentacion: null, nombre_unidad: null, requiere_revision: false, observaciones: [] });
+const BLANK_PNG = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAI0lEQVR4nGP8//8/AymAiSTVDKMaiANMRKqDg1ENxACSQwkAVW0DHeN02ZEAAAAASUVORK5CYII=";
+async function readPhoto(c, productos) {
+  const blank = { numero: null, fecha: null, hora: null, moneda: "USD", total: null, tasa: null };
+  const nada = (keys) => Object.fromEntries(keys.map((k) => [k, null]));
+  await c.visit("/productos");
+  await c.visit("/productos/crear-con-ai");
+  await c.evaluate("[...document.querySelectorAll('button')].find((x) => /^Saltar/.test(x.textContent.trim()))?.click(); 1");
+  // Turned on only now, right before the photo. With it on before the navigations, the first walk
+  // of a run got stuck on its way to /productos in three runs of 2026-12-30; with it here, none did
+  // in the next three. The cause was not proven.
+  await c.fake("*/api/extract-productos*", {
+    reading: {
+      tipo: "ticket", comprobante: blank,
+      proveedor: nada(["nombre", "rif", "telefono", "redes", "direccion", "correo", "ciudad", "estado", "pais", "sitio_web", "vendedor", "datos_bancarios", "condiciones_de_pago", "otros_datos", "texto_completo"]),
+      compra: nada(["cajero", "metodo_de_pago", "comprador", "identificacion_comprador", "factura_fiscal", "iva", "monto_iva", "subtotal", "descuentos", "monto_descuento", "garantia", "plazo_devoluciones", "politicas"]),
+      productos, textos_visibles: [], observaciones: [],
+    },
+    matches: {}, receiptKey: null, alreadyAddedAt: null, invoice: null, invoiceId: null, officialRate: null, country: "VE",
+  });
+  await c.upload("#ai-photos", "ticket.png", Buffer.from(BLANK_PNG, "base64"));
+  await c.until("lectura", `/Ver resultados \\(${productos.length} /.test(document.body.innerText)`);
+  await c.click("Ver resultados");
+  await c.until("lista", TEXT("Productos leídos"));
+}
 
 // THE EDGES: what must keep working, and the doors into the history that are not «<» from a fresh
 // success screen. Each returns the list of [what, passed, detail].

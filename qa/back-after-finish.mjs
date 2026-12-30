@@ -79,6 +79,7 @@ async function openBrowser() {
     const m = JSON.parse(e.data);
     // The browser's own «¿Salir del sitio?» (unsaved changes) freezes the page until it is answered.
     if (m.method === "Page.javascriptDialogOpening") return void send("Page.handleJavaScriptDialog", { accept: true });
+    if (m.method === "Fetch.requestPaused") return void answerPaused(m.params);
     const p = m.id && pending.get(m.id);
     if (!p) return;
     pending.delete(m.id);
@@ -181,10 +182,25 @@ async function visit(href) {
   await sleep(900);
 }
 
-const helpers = { evaluate, until, tap, click, type, upload, path, open, reload, visit, where, sleep, check, must, admin };
+// A REQUEST ANSWERED BY THE SUITE, NOT BY THE SERVER: «Crear desde foto (AI)» sends each photo to the
+// model, which is slow (one reading took 39 s and timed out on 2026-12-30) and spends the business's
+// AI quota. What this suite checks is the history after «Finalizar», not the reading, so the walk
+// answers /api/extract-productos with a fixed reading. `fake(null)` turns it off.
+let faked = null;
+async function fake(urlPattern, body) {
+  faked = body == null ? null : { body: Buffer.from(JSON.stringify(body), "utf8").toString("base64") };
+  if (faked) await send("Fetch.enable", { patterns: [{ urlPattern, requestStage: "Request" }] });
+  else await send("Fetch.disable");
+}
+function answerPaused({ requestId }) {
+  if (!faked) return void send("Fetch.continueRequest", { requestId });
+  send("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: "application/json" }], body: faked.body });
+}
+
+const helpers = { evaluate, until, tap, click, type, upload, path, open, reload, visit, where, sleep, check, must, admin, fake };
 
 // ── The screens that belong to a registration ──────────────────────────
-const FLOW = /^\/(ventas\/nueva|abonos\/nuevo|clients\/nuevo|productos\/nuevo|productos\/importar-excel|productos\/[0-9a-f-]{36}\/editar|productos\/ordenes\/[^/]+\/registrar|productos\/promociones\/(nueva|[^/]+\/editar)|c\/[^/]+\/carrito|profile\/equipo\/nuevo)/;
+const FLOW = /^\/(ventas\/nueva|abonos\/nuevo|clients\/nuevo|productos\/nuevo|productos\/importar-excel|productos\/crear-con-ai|productos\/[0-9a-f-]{36}\/editar|productos\/ordenes\/[^/]+\/registrar|productos\/promociones\/(nueva|[^/]+\/editar)|c\/[^/]+\/carrito|profile\/equipo\/nuevo)/;
 
 // PRESS BACK UNTIL THE VISIT RUNS OUT, sampling the screen all the way: not only where each press
 // lands, but anything of the flow that was painted on the way there.
