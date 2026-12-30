@@ -236,6 +236,10 @@ export const LE_DEBO = (monto: string) => `Le debo ${monto}`;
 export const noCubre = (metodo: string, aLaQuePusiste: boolean) =>
   `${metodo} no cubre el precio a ${aLaQuePusiste ? "la tasa que pusiste" : "tasa BCV"}. ¿Qué pasó?`;
 export const FUE_UNA_REBAJA = (monto: string) => `Fue una rebaja: dejar ${monto}`;
+/** Not in the frames: the owner's decision of 2026-12-30 for a sale with several products. */
+export const aCualRebaja = (falta: string) => `¿A cuál producto le rebajaste ${falta}?`;
+export const rebajaEn = (nombre: string, antes: string, despues: string) => `${nombre}: ${antes} → ${despues}`;
+export const VOLVER_A_LAS_OPCIONES = "Volver";
 export const ME_DEBE_LA_DIFERENCIA = "Me debe la diferencia";
 export const COBRE_A_OTRA_TASA = "Cobré a otra tasa";
 export const A_QUE_TASA = "¿A qué tasa cobraste?";

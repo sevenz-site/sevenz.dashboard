@@ -42,6 +42,8 @@ import {
   conDiferenciaFiada,
   conRebaja,
   conTasa,
+  lineasParaRebaja,
+  pidiendoLaRebaja,
   formatTasa,
   leerTasa,
   pidiendoLaTasa,
@@ -357,6 +359,18 @@ function botonesDelCobroCorto(t: Tarjeta, c: ReturnType<typeof cuentas>, draftId
       },
     ];
   }
+  // «¿A cuál producto le rebajaste $0,50?» (owner's decision of 2026-12-30): one button per product
+  // that can take it, with its price before and after, and a way back to the three answers.
+  if (t.pidiendoRebaja) {
+    const fmt = (n: number) => formatPriceAmount(n, t.moneda, usdEur);
+    return [
+      ...lineasParaRebaja(t, c, usdEur).map((o) => {
+        const l = t.lineas[o.k];
+        return { id: `${base}:rebajaen:${o.k}`, title: T.rebajaEn(l.nombre, fmt(l.precio ?? 0), fmt(o.precio)).slice(0, 40) };
+      }),
+      { id: `${base}:volver`, title: T.VOLVER_A_LAS_OPCIONES },
+    ];
+  }
   const out: { id: string; title: string }[] = [];
   if (rebajaPosible(t, c, usdEur)) out.push({ id: `${base}:rebaja`, title: T.FUE_UNA_REBAJA(formatPriceAmount(cc.enLibro, t.moneda, usdEur)).slice(0, 40) });
   out.push({ id: `${base}:debe`, title: T.ME_DEBE_LA_DIFERENCIA }, { id: `${base}:tasa`, title: T.COBRE_A_OTRA_TASA });
@@ -633,7 +647,7 @@ async function contestarSinFichas(o: {
   const deuda = /^deuda:([0-9a-f-]{36}):(\d{1,2}):(pagada|debe)$/.exec(o.id);
   // V10. `usar` carries the rate as typed in the field («945,45» or «945.45»), and `:si` when a rate
   // far from the BCV was confirmed.
-  const bcv = /^bcv:([0-9a-f-]{36}):(\d{1,2}):(rebaja|debe|tasa|usar)(?::([\d.,]{1,16}))?(:si)?$/.exec(o.id);
+  const bcv = /^bcv:([0-9a-f-]{36}):(\d{1,2}):(rebaja|rebajaen|volver|debe|tasa|usar)(?::([\d.,]{1,16}))?(:si)?$/.exec(o.id);
   if (!precio && !cli && !ref && !prod && !nuevoProd && !cuadre && !sinCrear && !moneda && !lectura && !otroLado && !ninguno && !deuda && !bcv) return null;
   const draft = (precio ?? cli ?? ref ?? prod ?? nuevoProd ?? cuadre ?? sinCrear ?? moneda ?? lectura ?? otroLado ?? ninguno ?? deuda ?? bcv)![1];
   const b = await leerBorrador(o.supabase, draft);
@@ -679,8 +693,17 @@ async function contestarSinFichas(o: {
     const tasaBcv = tasaDelLibro(t, libros.rates);
     if (!c.cobroCorto || c.cobroCorto.i !== i || !tasaBcv) return [{ body: T.YA_NO_ABIERTA }];
     if (bcv[3] === "rebaja") {
-      if (!rebajaPosible(t, c, usdEur)) return [{ body: T.YA_NO_ABIERTA }];
-      t = conRebaja(t, c, usdEur);
+      const opciones = lineasParaRebaja(t, c, usdEur);
+      if (!opciones.length) return [{ body: T.YA_NO_ABIERTA }];
+      // One product that can take it: done. Several: ask which (owner's decision of 2026-12-30).
+      t = opciones.length === 1 ? conRebaja(t, c, usdEur, opciones[0].k)! : pidiendoLaRebaja(t);
+    } else if (bcv[3] === "rebajaen") {
+      const k = Number(bcv[4]);
+      const con = Number.isInteger(k) && t.pidiendoRebaja ? conRebaja(t, c, usdEur, k) : null;
+      if (!con) return [{ body: T.YA_NO_ABIERTA }];
+      t = con;
+    } else if (bcv[3] === "volver") {
+      t = { ...t, pidiendoRebaja: null, pidiendoTasa: null };
     } else if (bcv[3] === "debe") {
       t = conDiferenciaFiada(t, i);
     } else if (bcv[3] === "tasa") {
@@ -744,7 +767,7 @@ async function contestarSinFichas(o: {
   // V10b and «Me debe la diferencia» draw only the card with its question: the Pago row showing
   // bolívares while the rate is asked, or «Cambié el cliente a Sin elegir», are not changes to
   // announce (frame `2875:43818`); the card's own «¿A quién se lo fiaste?» says what comes next.
-  const antes = bcv?.[3] === "tasa" || bcv?.[3] === "debe" ? null : b.tarjeta;
+  const antes = bcv && ["tasa", "debe", "volver"].includes(bcv[3]) ? null : bcv?.[3] === "rebaja" && t.pidiendoRebaja ? null : b.tarjeta;
   return respuestaDeLaTarjeta({ antes, t, draftId: nuevo, leido: { pago: null, producto: null }, usdEur, rates: libros.rates, country: o.country, now: o.now });
 }
 

@@ -167,6 +167,8 @@ export type Tarjeta = {
    * a rate more than 20 % from the BCV, waiting for «Sí, usar …».
    */
   pidiendoTasa?: { i: number; porConfirmar?: number | null } | null;
+  /** V10 «Fue una rebaja» with several products: «¿A cuál producto le rebajaste …?» is asked. */
+  pidiendoRebaja?: boolean | null;
 };
 
 /** What the server knows to build a card: the shop's names, its book and its rates. */
@@ -459,24 +461,46 @@ function elMetodo(p: PagoTarjeta): string {
 }
 
 /**
- * «Fue una rebaja: dejar $54,73» is offered only when the sale has one product and one payment, and
- * the new price splits into whole cents per unit. With several products it has two readings (which
- * one takes the rebaja), so it is not offered until the owner says which.
+ * The products that can take V10's rebaja, with the unit price each would be left at: those whose
+ * amount is larger than what is missing and whose new price splits into whole cents per unit. One
+ * cash payment only. With several (owner's decision of 2026-12-30, «El asistente debe preguntar a
+ * cuál producto se le rebajó»), the card asks which one; the rebaja is never spread or guessed.
  */
-export function rebajaPosible(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals): boolean {
+export function lineasParaRebaja(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals): { k: number; precio: number }[] {
   const cc = c.cobroCorto;
-  if (!cc || t.lineas.length !== 1 || t.pagos.length !== 1 || cc.enLibro <= 0) return false;
-  const l = t.lineas[0];
-  const unidad = roundMoney(cc.enLibro / l.cantidad, t.moneda, usdEur);
-  return Math.abs(unidad * l.cantidad - cc.enLibro) <= moneyTolerance(t.moneda) / 2;
+  if (!cc || t.pagos.length !== 1 || cc.enLibro <= 0 || cc.falta <= 0) return [];
+  const out: { k: number; precio: number }[] = [];
+  t.lineas.forEach((l, k) => {
+    const importe = c.lineas[k]?.importe;
+    if (importe == null || l.cantidad <= 0) return;
+    const queda = roundMoney(importe - cc.falta, t.moneda, usdEur);
+    if (queda <= 0) return;
+    const precio = roundMoney(queda / l.cantidad, t.moneda, usdEur);
+    if (Math.abs(precio * l.cantidad - queda) <= moneyTolerance(t.moneda) / 2) out.push({ k, precio });
+  });
+  return out;
 }
 
-/** «Fue una rebaja»: the price becomes what the capture is worth at the rate. */
-export function conRebaja(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals): Tarjeta {
-  const cc = c.cobroCorto!;
-  const l = t.lineas[0];
-  const precio = roundMoney(cc.enLibro / l.cantidad, t.moneda, usdEur);
-  return { ...t, pidiendoTasa: null, lineas: [{ ...l, precio, precioDe: "chat", precioDudoso: null, precioBs: null }] };
+/** «Fue una rebaja: dejar $54,73» is offered when at least one product can take it. */
+export function rebajaPosible(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals): boolean {
+  return lineasParaRebaja(t, c, usdEur).length > 0;
+}
+
+/**
+ * «Fue una rebaja» on product `k`: its price goes down by what is missing. Without `k`, only when one
+ * product can take it. Null when that product cannot.
+ */
+export function conRebaja(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, k?: number): Tarjeta | null {
+  const opciones = lineasParaRebaja(t, c, usdEur);
+  const elegida = k == null ? (opciones.length === 1 ? opciones[0] : undefined) : opciones.find((o) => o.k === k);
+  if (!elegida) return null;
+  const lineas = t.lineas.map((l, i) => (i === elegida.k ? { ...l, precio: elegida.precio, precioDe: "chat" as const, precioDudoso: null, precioBs: null } : l));
+  return { ...t, pidiendoTasa: null, pidiendoRebaja: null, lineas };
+}
+
+/** «Fue una rebaja» with several products: the card asks «¿A cuál producto le rebajaste $0,50?». */
+export function pidiendoLaRebaja(t: Tarjeta): Tarjeta {
+  return { ...t, pidiendoRebaja: true, pidiendoTasa: null };
 }
 
 /**
@@ -485,12 +509,12 @@ export function conRebaja(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals): Tarje
  */
 export function conDiferenciaFiada(t: Tarjeta, i: number): Tarjeta {
   const p = t.pagos[i];
-  return { ...t, pago: "fiado", abono: { ...p, monto: null }, pagos: [], cuadreAceptado: null, pidiendoTasa: null };
+  return { ...t, pago: "fiado", abono: { ...p, monto: null }, pagos: [], cuadreAceptado: null, pidiendoTasa: null, pidiendoRebaja: null };
 }
 
 /** «Cobré a otra tasa»: the card asks it (V10b). `porConfirmar`: a rate far from the BCV, waiting. */
 export function pidiendoLaTasa(t: Tarjeta, i: number, porConfirmar: number | null = null): Tarjeta {
-  return { ...t, pidiendoTasa: { i, porConfirmar } };
+  return { ...t, pidiendoTasa: { i, porConfirmar }, pidiendoRebaja: null };
 }
 
 /** «Usar esta tasa» (V10c): the payment keeps its bolívares and takes his rate; the note says it. */
@@ -1197,7 +1221,8 @@ export function cuentas(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates 
         // guardar así» on a capture past 20 %: he already said those figures are right, and it stays
         // the warning it was.
         cobroCorto = { i, bs: p.bs, esperado, tasa: suTasa, propia: p.tasa != null, enLibro, falta };
-        if (t.pidiendoTasa?.i === i) faltan.push(t.pidiendoTasa.porConfirmar != null ? T.tasaLejos(formatTasa(t.pidiendoTasa.porConfirmar), formatTasa(tasa)) : T.A_QUE_TASA);
+        if (t.pidiendoRebaja) faltan.push(T.aCualRebaja(fmt(falta)));
+        else if (t.pidiendoTasa?.i === i) faltan.push(t.pidiendoTasa.porConfirmar != null ? T.tasaLejos(formatTasa(t.pidiendoTasa.porConfirmar), formatTasa(tasa)) : T.A_QUE_TASA);
         else faltan.push(T.noCubre(elMetodo(p), p.tasa != null));
       } else if (Math.abs(p.bs - esperado) > Math.max(1, esperado * 0.005)) {
         avisos.push(`Recibiste ${formatBs(p.bs)}; a ${p.tasa != null ? "la tasa que pusiste" : "tasa BCV"} eran ${formatBs(esperado)}: ${p.bs < esperado ? "faltan" : "sobran"} ${formatBs(Math.abs(esperado - p.bs))}.`);

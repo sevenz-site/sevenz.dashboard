@@ -405,11 +405,24 @@ check("«Zapatos blancos» no es pregunta; «¿cuántos me quedan?» y «a cómo
   const pago10 = C.filasDeTarjeta(v10, c10, usdEur, rates).find((f) => f.rotulo === "Pago");
   check("V10: la fila Pago, como el frame", pago10?.valor === "Pago móvil $55,00" && pago10.ayuda === "Recibiste Bs. 52.000,0000; a tasa BCV (950,0484) eran Bs. 52.252,6620: faltan Bs. 252,6620 ($0,27).", pago10);
   check("V10: la rebaja se ofrece con un producto", C.rebajaPosible(v10, c10, usdEur));
-  const reb = C.conRebaja(v10, c10, usdEur);
+  const reb = C.conRebaja(v10, c10, usdEur, 0);
   const cr = C.cuentas(reb, usdEur, rates);
   check("V10 «Fue una rebaja»: precio $54,73, ya se puede guardar", reb.lineas[0].precio === 54.73 && cr.listo && !cr.cobroCorto, { p: reb.lineas[0].precio, f: cr.faltan });
-  const dos = { ...v10, lineas: [v10.lineas[0], { ...v10.lineas[0], nombre: "Harina PAN", productId: "33333333-3333-3333-3333-333333333333", precio: 0, cantidad: 1 }] };
-  check("V10: con dos productos no se ofrece la rebaja (falta decidir a cuál)", !C.rebajaPosible(dos, C.cuentas(dos, usdEur, rates), usdEur));
+  // Owner's decision of 2026-12-30: with several products the card asks which one took the rebaja.
+  // Vans $55 + medias $5 = $60, the capture worth $59,50 (at 950,0484: Bs. 56.527,8798).
+  const dos = { ...v10, lineas: [v10.lineas[0], { ...v10.lineas[0], nombre: "Medias", productId: "33333333-3333-3333-3333-333333333333", precio: 5, cantidad: 1 }], pagos: [{ ...v10.pagos[0], bs: 56527.88 }] };
+  const cdos = C.cuentas(dos, usdEur, rates);
+  const ops = C.lineasParaRebaja(dos, cdos, usdEur);
+  check("Rebaja con dos productos: faltan $0,50 y se puede en los dos", cdos.cobroCorto?.falta === 0.5 && ops.length === 2 && ops[0].precio === 54.5 && ops[1].precio === 4.5, { cc: cdos.cobroCorto, ops });
+  check("Rebaja con dos productos: sin elegir no se aplica", C.conRebaja(dos, cdos, usdEur) === null);
+  const preg = C.pidiendoLaRebaja(dos);
+  check("Rebaja con dos productos: pregunta «¿A cuál producto le rebajaste $0,50?»", C.cuentas(preg, usdEur, rates).faltan.includes("¿A cuál producto le rebajaste $0,50?"), C.cuentas(preg, usdEur, rates).faltan);
+  const enMedias = C.conRebaja(preg, C.cuentas(preg, usdEur, rates), usdEur, 1);
+  const cm = C.cuentas(enMedias, usdEur, rates);
+  check("Rebaja en las medias: $4,50, las Vans siguen a $55,00, total $59,50 y se puede guardar", enMedias.lineas[1].precio === 4.5 && enMedias.lineas[0].precio === 55 && cm.total === 59.5 && cm.listo && !enMedias.pidiendoRebaja, { t: cm.total, f: cm.faltan });
+  const caro = { ...dos, pagos: [{ ...dos.pagos[0], bs: 51000 }] };
+  const ccaro = C.cuentas(caro, usdEur, rates);
+  check("Si falta más de lo que vale un producto, ese no se ofrece", C.lineasParaRebaja(caro, ccaro, usdEur).map((o) => o.k).join() === "0", { cc: ccaro.cobroCorto, ops: C.lineasParaRebaja(caro, ccaro, usdEur) });
   const tres = { ...v10, lineas: [{ ...v10.lineas[0], cantidad: 3, precio: 55 / 3 }] };
   check("V10: 3 unidades que no parten en céntimos tampoco", !C.rebajaPosible(tres, C.cuentas(tres, usdEur, rates), usdEur));
   const fia = C.conDiferenciaFiada(v10, 0);
