@@ -2,7 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
 import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
-import { DEFAULT_USD_EUR_DECIMALS } from "@/lib/money/decimals";
+import { DEFAULT_USD_EUR_DECIMALS, moneyTolerance, roundMoney } from "@/lib/money/decimals";
 import { fechaLocal, hoyDelNegocio } from "@/lib/reports/cierre-del-mes";
 import { formatPriceAmount, type BolivarRates } from "@/lib/products/price";
 import { preciosParaElAsistente } from "@/app/(app)/ventas/actions";
@@ -38,6 +38,19 @@ import {
   ningunoDeEstos,
   deudasDeTarjeta,
   contestarDeuda,
+  montoDelAbono,
+  conDiferenciaFiada,
+  conRebaja,
+  conTasa,
+  formatTasa,
+  leerTasa,
+  pidiendoLaTasa,
+  rebajaPosible,
+  rotuloDeTasa,
+  tasaDeLaCaptura,
+  tasaDelLibro,
+  TASA_LEJOS,
+  type CampoDeOpcion,
   respuestaDeDeudaEscrita,
 } from "@/lib/sales-chat/card";
 import {
@@ -69,7 +82,7 @@ export type Dicho = {
   body: string;
   draftId?: string | null;
   link?: "registrar" | "venta" | null;
-  choices?: { id: string; title: string; producto?: FichaDeOpcion }[] | null;
+  choices?: { id: string; title: string; producto?: FichaDeOpcion; campo?: CampoDeOpcion }[] | null;
   tarjeta?: VistaTarjeta | null;
   venta?: { saleId: string; book: "usd" | "eur" | "cop"; fiadoId?: string | null } | null;
 };
@@ -125,7 +138,10 @@ export function leiElPago(p: PagoLeido, country: string | null, now: Date): stri
   if (p.referencia) partes.push(`ref. ${p.referencia}`);
   const hoy = fechaDeHoy(country, now);
   if (p.hora) partes.push(p.fecha === hoy ? `hoy a las ${p.hora}` : p.fecha ? `el ${p.fecha.split("-").reverse().join("/")} a las ${p.hora}` : `a las ${p.hora}`);
-  return `${partes.join(", ")}.`;
+  // A time read as «05:45 p. m.» already ends in a dot: «p. m..» was what the chat said until
+  // 2026-12-30.
+  const frase = partes.join(", ");
+  return frase.endsWith(".") ? frase : `${frase}.`;
 }
 
 /**
@@ -279,7 +295,7 @@ export function respuestaDeLaTarjeta(o: {
   }
   // The answers the card waits for, as buttons (NOT IN V1, which draws a sale with nothing missing):
   // a price with two readings (D48) and the client of a fiado with several of the same name.
-  const choices: { id: string; title: string }[] = [];
+  const choices: { id: string; title: string; campo?: CampoDeOpcion }[] = [];
   const dudosa = t.lineas.findIndex((l) => l.precioDudoso != null);
   if (dudosa >= 0) {
     const l = t.lineas[dudosa];
@@ -290,6 +306,8 @@ export function respuestaDeLaTarjeta(o: {
   } else if (c.cuadreDudoso) {
     // A capture far from the price (owner's decision of 2026-12-29, «Pregunta antes»).
     choices.push({ id: `cuadre:${o.draftId}:si`, title: T.SI_GUARDAR_ASI }, { id: `cuadre:${o.draftId}:corregir`, title: T.CORREGIR_PRECIO });
+  } else if (c.cobroCorto) {
+    choices.push(...botonesDelCobroCorto(t, c, o.draftId, usdEur, rates));
   } else {
     // V9: «¿Ya le pagaste los $40,00 a Leonardo?», the first supplier still unanswered.
     const ds = deudasDeTarjeta(t, usdEur);
@@ -308,6 +326,40 @@ export function respuestaDeLaTarjeta(o: {
     choices: choices.length ? choices : null,
     tarjeta: vistaAbierta(t, usdEur, rates, fechaDeHoy(o.country, o.now)),
   });
+  return out;
+}
+
+/**
+ * V10's buttons (frame `2874:43155`): «Fue una rebaja», «Me debe la diferencia», «Cobré a otra tasa».
+ * Once «Cobré a otra tasa» is tapped, V10b's field (`2875:43818`); for a rate far from the BCV, the
+ * confirmation (not drawn: the frame's note says it «asks before using it»).
+ */
+function botonesDelCobroCorto(t: Tarjeta, c: ReturnType<typeof cuentas>, draftId: string, usdEur: Parameters<typeof cuentas>[1], rates: BolivarRates | null): { id: string; title: string; campo?: CampoDeOpcion }[] {
+  const cc = c.cobroCorto!;
+  const base = `bcv:${draftId}:${cc.i}`;
+  const bcv = tasaDelLibro(t, rates);
+  const pedida = t.pidiendoTasa?.i === cc.i ? t.pidiendoTasa : null;
+  if (pedida?.porConfirmar != null) {
+    return [
+      { id: `${base}:usar:${pedida.porConfirmar}:si`, title: T.SI_USAR(formatTasa(pedida.porConfirmar)).slice(0, 40) },
+      { id: `${base}:tasa`, title: T.CORREGIR_TASA },
+    ];
+  }
+  if (pedida) {
+    const sugerida = tasaDeLaCaptura(c, c.montos);
+    if (sugerida == null || !bcv) return [];
+    const precio = formatPriceAmount(c.montos[cc.i], t.moneda, usdEur);
+    return [
+      {
+        id: `${base}:usar`,
+        title: T.USAR_ESTA_TASA,
+        campo: { rotulo: rotuloDeTasa(t.moneda), valor: formatTasa(Math.round(sugerida * 100) / 100), ayuda: T.conTuCapturaSale(formatTasa(sugerida), formatBs(cc.bs), precio, formatTasa(bcv)) },
+      },
+    ];
+  }
+  const out: { id: string; title: string }[] = [];
+  if (rebajaPosible(t, c, usdEur)) out.push({ id: `${base}:rebaja`, title: T.FUE_UNA_REBAJA(formatPriceAmount(cc.enLibro, t.moneda, usdEur)).slice(0, 40) });
+  out.push({ id: `${base}:debe`, title: T.ME_DEBE_LA_DIFERENCIA }, { id: `${base}:tasa`, title: T.COBRE_A_OTRA_TASA });
   return out;
 }
 
@@ -492,6 +544,69 @@ export async function contestarDeudaEscrita(o: {
   return contestarEnLaTarjeta({ supabase: o.supabase, ownerId: o.ownerId, country: o.country, now: o.now, id: `deuda:${o.abierta.draftId}:${k}:${respuesta}` });
 }
 
+/**
+ * «Usar esta tasa» (V10c), or the rate written in the chat. A rate more than 20 % from the BCV is
+ * asked once more before it is used (V10b's note); «Sí, usar …» comes back with `confirmada`.
+ */
+async function usarTasa(o: {
+  supabase: SupabaseClient;
+  ownerId: string;
+  country: string | null;
+  now: Date;
+  draft: string;
+  antes: Tarjeta;
+  t: Tarjeta;
+  i: number;
+  tasa: number;
+  confirmada: boolean;
+  usdEur: Parameters<typeof cuentas>[1];
+  rates: BolivarRates | null;
+}): Promise<Dicho[]> {
+  const bcv = tasaDelLibro(o.t, o.rates);
+  const p = o.t.pagos[o.i];
+  if (!bcv || !p || p.bs == null) return [{ body: T.YA_NO_ABIERTA }];
+  const lejos = Math.abs(o.tasa - bcv) > bcv * TASA_LEJOS;
+  const yaPreguntada = o.confirmada && o.t.pidiendoTasa?.porConfirmar != null && Math.abs(o.t.pidiendoTasa.porConfirmar - o.tasa) < 0.00005;
+  const t = lejos && !yaPreguntada ? pidiendoLaTasa(o.t, o.i, o.tasa) : conTasa(o.t, o.i, o.tasa);
+  const nuevo = await guardarVersion({ supabase: o.supabase, ownerId: o.ownerId, tarjeta: t, anterior: o.draft });
+  if (!nuevo) return [{ body: "No pude cambiar la venta. Vuelve a intentarlo en un momento." }];
+  const tarjeta = respuestaDeLaTarjeta({ antes: null, t, draftId: nuevo, leido: { pago: null, producto: null }, usdEur: o.usdEur, rates: o.rates, country: o.country, now: o.now });
+  if (t.pidiendoTasa) return tarjeta;
+  const c = cuentas(t, o.usdEur, o.rates);
+  const monto = roundMoney(p.bs / o.tasa, t.moneda, o.usdEur);
+  const justo = !c.cobroCorto && Math.abs(monto - (c.montos[o.i] ?? 0)) <= moneyTolerance(t.moneda);
+  return [{ body: T.tasaUsada(formatTasa(o.tasa), formatBs(p.bs), formatPriceAmount(monto, t.moneda, o.usdEur), justo) }, ...tarjeta];
+}
+
+/**
+ * The rate WRITTEN in the chat («a 945,45», frame `2875:43818`'s note) while the card asks about a
+ * capture that does not cover the price. Only a figure near the BCV is a rate: «a 55» is a price,
+ * and goes on to the model as a change.
+ */
+export async function contestarTasaEscrita(o: {
+  supabase: SupabaseClient;
+  ownerId: string;
+  country: string | null;
+  now: Date;
+  abierta: { draftId: string; tarjeta: Tarjeta };
+  texto: string;
+}): Promise<Dicho[] | null> {
+  const t = o.abierta.tarjeta;
+  if (t.pago !== "contado" || t.pagos.length !== 1 || t.pagos[0].bs == null || !todasNombradas(t) || t.lecturaDudosa || t.montosSinMoneda?.length) return null;
+  const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
+  const bcv = tasaDelLibro(t, libros.rates);
+  if (!bcv) return null;
+  const tasa = leerTasa(o.texto, bcv);
+  if (tasa == null) return null;
+  const c = cuentas(t, usdEur, libros.rates);
+  if (!c.cobroCorto) return null;
+  return conFichas(
+    o.supabase,
+    o.ownerId,
+    await usarTasa({ ...o, draft: o.abierta.draftId, antes: t, t, i: c.cobroCorto.i, tasa, confirmada: false, usdEur, rates: libros.rates }),
+  );
+}
+
 export async function contestarEnLaTarjeta(o: Parameters<typeof contestarSinFichas>[0]): Promise<Dicho[] | null> {
   const r = await contestarSinFichas(o);
   return r ? conFichas(o.supabase, o.ownerId, r) : null;
@@ -516,8 +631,11 @@ async function contestarSinFichas(o: {
   const otroLado = /^otrolado:([0-9a-f-]{36}):(\d{1,2})$/.exec(o.id);
   const ninguno = /^ninguno:([0-9a-f-]{36}):(\d{1,2})$/.exec(o.id);
   const deuda = /^deuda:([0-9a-f-]{36}):(\d{1,2}):(pagada|debe)$/.exec(o.id);
-  if (!precio && !cli && !ref && !prod && !nuevoProd && !cuadre && !sinCrear && !moneda && !lectura && !otroLado && !ninguno && !deuda) return null;
-  const draft = (precio ?? cli ?? ref ?? prod ?? nuevoProd ?? cuadre ?? sinCrear ?? moneda ?? lectura ?? otroLado ?? ninguno ?? deuda)![1];
+  // V10. `usar` carries the rate as typed in the field («945,45» or «945.45»), and `:si` when a rate
+  // far from the BCV was confirmed.
+  const bcv = /^bcv:([0-9a-f-]{36}):(\d{1,2}):(rebaja|debe|tasa|usar)(?::([\d.,]{1,16}))?(:si)?$/.exec(o.id);
+  if (!precio && !cli && !ref && !prod && !nuevoProd && !cuadre && !sinCrear && !moneda && !lectura && !otroLado && !ninguno && !deuda && !bcv) return null;
+  const draft = (precio ?? cli ?? ref ?? prod ?? nuevoProd ?? cuadre ?? sinCrear ?? moneda ?? lectura ?? otroLado ?? ninguno ?? deuda ?? bcv)![1];
   const b = await leerBorrador(o.supabase, draft);
   if (!b?.tarjeta) return [{ body: T.YA_NO_ABIERTA }];
   const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
@@ -554,6 +672,24 @@ async function contestarSinFichas(o: {
     const l = t.lineas[i];
     if (!l || !sinNombrar(l) || !l.opciones.length || (ninguno && !l.deOtroLado) || (otroLado && l.deOtroLado)) return [{ body: T.YA_NO_ABIERTA }];
     t = otroLado ? traerDeOtroLado(t, i) : ningunoDeEstos(t, i);
+  } else if (bcv) {
+    // V10: only while the card still asks about THAT payment.
+    const c = cuentas(t, usdEur, libros.rates);
+    const i = Number(bcv[2]);
+    const tasaBcv = tasaDelLibro(t, libros.rates);
+    if (!c.cobroCorto || c.cobroCorto.i !== i || !tasaBcv) return [{ body: T.YA_NO_ABIERTA }];
+    if (bcv[3] === "rebaja") {
+      if (!rebajaPosible(t, c, usdEur)) return [{ body: T.YA_NO_ABIERTA }];
+      t = conRebaja(t, c, usdEur);
+    } else if (bcv[3] === "debe") {
+      t = conDiferenciaFiada(t, i);
+    } else if (bcv[3] === "tasa") {
+      t = pidiendoLaTasa(t, i);
+    } else {
+      const tasa = bcv[4] ? leerTasa(bcv[4], tasaBcv) : tasaDeLaCaptura(c, c.montos);
+      if (tasa == null) return [{ body: T.ESCRIBE_LA_TASA }];
+      return usarTasa({ ...o, draft, antes: b.tarjeta, t, i, tasa, confirmada: !!bcv[5], usdEur, rates: libros.rates });
+    }
   } else if (deuda) {
     // V9: the question as it was drawn: the same supplier at the same index, still unanswered.
     const d = deudasDeTarjeta(t, usdEur)[Number(deuda[2])];
@@ -605,7 +741,11 @@ async function contestarSinFichas(o: {
   }
   const nuevo = await guardarVersion({ supabase: o.supabase, ownerId: o.ownerId, tarjeta: t, anterior: draft });
   if (!nuevo) return [{ body: "No pude cambiar la venta. Vuelve a intentarlo en un momento." }];
-  return respuestaDeLaTarjeta({ antes: b.tarjeta, t, draftId: nuevo, leido: { pago: null, producto: null }, usdEur, rates: libros.rates, country: o.country, now: o.now });
+  // V10b and «Me debe la diferencia» draw only the card with its question: the Pago row showing
+  // bolívares while the rate is asked, or «Cambié el cliente a Sin elegir», are not changes to
+  // announce (frame `2875:43818`); the card's own «¿A quién se lo fiaste?» says what comes next.
+  const antes = bcv?.[3] === "tasa" || bcv?.[3] === "debe" ? null : b.tarjeta;
+  return respuestaDeLaTarjeta({ antes, t, draftId: nuevo, leido: { pago: null, producto: null }, usdEur, rates: libros.rates, country: o.country, now: o.now });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -703,6 +843,10 @@ export function cuerpoDeGuardada(t: Tarjeta, usdEur: Parameters<typeof cuentas>[
       ? `de contado${t.pagos.length ? ` · ${t.pagos.map((p, i) => `${p.metodo ? methodLabel(p.metodo, t.moneda) : "Pago"} ${fmt(c.montos[i] ?? 0)}`).join(" + ")}` : ""}`
       : `a fiado de ${t.cliente?.name ?? ""}`;
   const lineas = [`${productos}. ${fmt(c.total)} ${como}.`];
+  // A fiado's abono today (V10 «Me debe la diferencia»): what was paid and what is left, so the
+  // shopkeeper sees the capture was kept. Not drawn in any frame, added on 2026-12-30.
+  const abono = t.pago === "fiado" ? montoDelAbono(t, rates, usdEur) : null;
+  if (abono != null && abono > 0) lineas.push(`Abonó ${fmt(abono)}; queda debiendo ${fmt(roundMoney(c.total - abono, t.moneda, usdEur))}.`);
   if (c.ganancia != null) lineas.push(`Ganancia: ${fmt(c.ganancia)}.`);
   for (const l of t.lineas) {
     // V9: a product brought from a colleague did not leave the shelf, so its stock is unchanged and

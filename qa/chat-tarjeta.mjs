@@ -158,7 +158,14 @@ check("Comisión dicha: se resta de la ganancia ($3 − $2 − $0,50)", c.gananc
 const bsMal = { ...captura, monto: 18000 };
 p = sumar(C.tarjetaVacia("USD"), { pagoLeido: bsMal, venta: { productos: [{ nombre: "Vans Hilary", cantidad: 1, precio: 20, precioEs: "unidad" }] } });
 c = C.cuentas(p, usdEur, rates);
-check("Una captura que no cuadra con la tasa BCV avisa, sin bloquear", c.listo && c.avisos.some((a) => /faltan Bs\./.test(a)), c.avisos);
+// Since V10 (2026-12-30) a capture SHORT of the price, within 20 %, asks «¿Qué pasó?» instead of
+// warning: frame `2874:43155`, «no corrige solo». One over the price still only warns (V11 is the change).
+check("V10: una captura que no cubre el precio a tasa BCV para y pregunta", !c.listo && c.cobroCorto?.i === 0 && c.faltan.includes("El pago móvil no cubre el precio a tasa BCV. ¿Qué pasó?"), { f: c.faltan, cc: c.cobroCorto });
+{
+  const sobra = sumar(C.tarjetaVacia("USD"), { pagoLeido: { ...captura, monto: 19500 }, venta: { productos: [{ nombre: "Vans Hilary", cantidad: 1, precio: 20, precioEs: "unidad" }] } });
+  const cs = C.cuentas(sobra, usdEur, rates);
+  check("V10: una captura que sobra solo avisa, como antes", cs.listo && !cs.cobroCorto && cs.avisos.some((a) => /sobran Bs\./.test(a)), cs);
+}
 const vista = C.vistaAbierta(p, usdEur, rates, "2026-12-30");
 check("Una captura de otro día avisa «no de hoy»", vista.abierta?.avisos[0]?.startsWith("La captura es del 29/12/2026, no de hoy"), vista.abierta?.avisos);
 
@@ -222,7 +229,9 @@ check("Aceptada y después cambia el precio: vuelve a preguntar", !C.cuentas(otr
 const bien = { ...p, lineas: p.lineas.map((l) => ({ ...l, precio: 2 })) };
 check("El mismo ron a $2,00 con Bs. 1.900: cuadra, sin pregunta ni aviso", C.cuentas(bien, usdEur, rates).listo && !C.cuentas(bien, usdEur, rates).avisos.length, C.cuentas(bien, usdEur, rates));
 const cerca = { ...p, lineas: p.lineas.map((l) => ({ ...l, precio: 2.3 })) };
-check("A $2,30 (13 % lejos): solo el aviso amarillo, se puede guardar", C.cuentas(cerca, usdEur, rates).listo && C.cuentas(cerca, usdEur, rates).avisos.length === 1, C.cuentas(cerca, usdEur, rates));
+// Until V10 this was «solo el aviso amarillo, se puede guardar» (owner's decision of 2026-12-29: within
+// 20 % it stays a warning). V10's frame (`2874:43155`) displaces it for a capture SHORT of the price.
+check("A $2,30 (13 % lejos, corta): V10 pregunta «¿Qué pasó?»", !C.cuentas(cerca, usdEur, rates).listo && C.cuentas(cerca, usdEur, rates).cobroCorto?.falta === 0.3, C.cuentas(cerca, usdEur, rates));
 
 // ── «¿Es la misma venta o una nueva?»: what may be another sale.
 const fotoPago = [{ path: "o/chat/x.jpg", kind: "pago" }];
@@ -384,6 +393,51 @@ check("«Zapatos blancos» no es pregunta; «¿cuántos me quedan?» y «a cómo
   check("El modelo: «de_otro_lado» true pasa; cualquier otra cosa no", leidaDeOtroLado?.venta?.deOtroLado === true && validarIntencion({ tipo: "venta", ventas_distintas: 1, venta: { productos: [{ nombre: "vans", cantidad: 1, precio: 55 }], de_otro_lado: "sí", nota: null } })?.venta?.deOtroLado === false);
   const pregunta = validarIntencion({ tipo: "deuda_proveedor", proveedor_buscado: "Leonardo" });
   check("V16: «deuda_proveedor» con su proveedor", pregunta?.tipo === "deuda_proveedor" && pregunta.proveedor === "Leonardo", pregunta);
+}
+
+// ── V10, V10b, V10c: «La captura no cuadra con la tasa BCV», with the frames' own figures. ──
+{
+  const cap = { ...captura, monto: 52000 };
+  const v10 = sumar(C.tarjetaVacia("USD"), { pagoLeido: cap, venta: { productos: [{ nombre: "Vans Hilary", cantidad: 1, precio: 55, precioEs: "unidad" }] } });
+  const c10 = C.cuentas(v10, usdEur, rates);
+  const cc = c10.cobroCorto;
+  check("V10: $55 con Bs. 52.000,0000: faltan $0,27 y vale $54,73", cc && cc.enLibro === 54.73 && cc.falta === 0.27 && !c10.listo, cc);
+  const pago10 = C.filasDeTarjeta(v10, c10, usdEur, rates).find((f) => f.rotulo === "Pago");
+  check("V10: la fila Pago, como el frame", pago10?.valor === "Pago móvil $55,00" && pago10.ayuda === "Recibiste Bs. 52.000,0000; a tasa BCV (950,0484) eran Bs. 52.252,6620: faltan Bs. 252,6620 ($0,27).", pago10);
+  check("V10: la rebaja se ofrece con un producto", C.rebajaPosible(v10, c10, usdEur));
+  const reb = C.conRebaja(v10, c10, usdEur);
+  const cr = C.cuentas(reb, usdEur, rates);
+  check("V10 «Fue una rebaja»: precio $54,73, ya se puede guardar", reb.lineas[0].precio === 54.73 && cr.listo && !cr.cobroCorto, { p: reb.lineas[0].precio, f: cr.faltan });
+  const dos = { ...v10, lineas: [v10.lineas[0], { ...v10.lineas[0], nombre: "Harina PAN", productId: "33333333-3333-3333-3333-333333333333", precio: 0, cantidad: 1 }] };
+  check("V10: con dos productos no se ofrece la rebaja (falta decidir a cuál)", !C.rebajaPosible(dos, C.cuentas(dos, usdEur, rates), usdEur));
+  const tres = { ...v10, lineas: [{ ...v10.lineas[0], cantidad: 3, precio: 55 / 3 }] };
+  check("V10: 3 unidades que no parten en céntimos tampoco", !C.rebajaPosible(tres, C.cuentas(tres, usdEur, rates), usdEur));
+  const fia = C.conDiferenciaFiada(v10, 0);
+  const cf = C.cuentas(fia, usdEur, rates);
+  check("V10 «Me debe la diferencia»: fiado, la captura es el abono, y pide el cliente", fia.pago === "fiado" && fia.pagos.length === 0 && fia.abono?.bs === 52000 && C.montoDelAbono(fia, rates, usdEur) === 54.73 && cf.faltan.includes("¿A quién se lo fiaste?"), cf.faltan);
+  const conCli = C.elegirCliente(fia, { id: "cccccccc-cccc-cccc-cccc-cccccccccccc", name: "María Rodríguez" });
+  const fAbono = C.filasDeTarjeta(conCli, C.cuentas(conCli, usdEur, rates), usdEur, rates).find((f) => f.rotulo === "Abonó");
+  check("El fiado enseña lo que abonó y lo que queda", fAbono?.valor === "Pago móvil $54,73" && /Queda debiendo \$0,27\./.test(fAbono.ayuda ?? "") && C.cuentas(conCli, usdEur, rates).listo, fAbono);
+  const pide = C.pidiendoLaTasa(v10, 0);
+  const cp = C.cuentas(pide, usdEur, rates);
+  const pagoP = C.filasDeTarjeta(pide, cp, usdEur, rates).find((f) => f.rotulo === "Pago");
+  check("V10b: pregunta «¿A qué tasa cobraste?» y la fila dice solo lo recibido", cp.faltan.includes("¿A qué tasa cobraste?") && pagoP?.valor === "Pago móvil · Bs. 52.000,0000" && pagoP.ayuda === "Recibiste Bs. 52.000,0000.", { f: cp.faltan, pagoP });
+  check("V10b: la tasa de la captura es 945,4545", C.tasaDeLaCaptura(cp, cp.montos) === 945.4545 && C.formatTasa(945.4545) === "945,4545");
+  check("V10b: sin «Guardar venta» mientras pregunta", C.vistaAbierta(pide, usdEur, rates).abierta?.sinGuardar === true);
+  const usada = C.conTasa(pide, 0, 945.45);
+  const cu = C.cuentas(usada, usdEur, rates);
+  const pagoU = C.filasDeTarjeta(usada, cu, usdEur, rates).find((f) => f.rotulo === "Pago");
+  check("V10c: a 945,45 cuadra: se puede guardar, nota «Venta a tasa 945,45.»", cu.listo && !cu.cobroCorto && usada.nota === "Venta a tasa 945,45." && usada.pagos[0].bs === 52000, { f: cu.faltan, nota: usada.nota });
+  check("V10c: la fila Pago, como el frame", pagoU?.valor === "Pago móvil $55,00" && pagoU.ayuda === "Bs. 52.000,0000 a la tasa que pusiste: 945,45. BCV hoy: 950,0484.", pagoU);
+  check("V10c: otra tasa cambia la nota, no la duplica", C.conTasa(usada, 0, 946).nota === "Venta a tasa 946,00.");
+  check("V10c: «Venta a tasa BCV.» sale de la nota", C.conTasa({ ...pide, nota: "Talla: 36. Venta a tasa BCV." }, 0, 945.45).nota === "Talla: 36. Venta a tasa 945,45.");
+  const corta = C.conTasa(pide, 0, 949);
+  check("V10c: una tasa que tampoco cubre vuelve a preguntar, «a la tasa que pusiste»", C.cuentas(corta, usdEur, rates).faltan.includes("El pago móvil no cubre el precio a la tasa que pusiste. ¿Qué pasó?"));
+  const lecturas = [["945,45", 945.45], ["945.45", 945.45], ["a 945,45", 945.45], ["tasa 945,45 bs", 945.45], ["cobré a 945,45", 945.45], ["1.020,5", 1020.5], ["950.048", 950.048], ["a 55", null], ["fueron 2", null], ["945,45 y el precio 50", null]];
+  const mal = lecturas.filter(([t, n]) => C.leerTasa(t, 950.0484) !== n);
+  check("leerTasa: lee la tasa escrita y no confunde un precio", mal.length === 0, mal.map(([t]) => [t, C.leerTasa(t, 950.0484)]));
+  const dosPagos = { ...v10, pagos: [{ ...v10.pagos[0], monto: 30 }, { metodo: "cash", dicho: null, monto: null, bs: null }] };
+  check("V10: con dos pagos no pregunta (sigue el aviso de antes)", !C.cuentas(dosPagos, usdEur, rates).cobroCorto);
 }
 
 const ok = filas.filter(Boolean).length;

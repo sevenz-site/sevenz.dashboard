@@ -23,7 +23,7 @@ import {
   type Opcion,
   type Turno,
 } from "@/lib/sales-chat/assistant";
-import { claveDeProveedor, cuentas, proveedorDeOtroLado, type Tarjeta } from "@/lib/sales-chat/card";
+import { claveDeProveedor, cuentas, montoDelAbono, proveedorDeOtroLado, type Tarjeta } from "@/lib/sales-chat/card";
 import { leerBorrador, librosYTasas, retirar } from "@/lib/sales-chat/card-server";
 import { cuerpoDeGuardada, ponerProductoCreado, seguirLaVenta, ventaEnCurso } from "@/lib/sales-chat/card-flow";
 import * as T from "@/lib/sales-chat/text";
@@ -122,6 +122,25 @@ export async function contestarOpcion(opcion: Opcion): Promise<ResultadoAsistent
 // D85 («Se quita»); what it saved, this saves, with the same checks (`registrarVenta`, D30).
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * A fiado's abono today, as the sale's payment: the rest is the fiado. Before 2026-12-30 a fiado's
+ * capture was kept on the card and never sent, so the client was left owing the whole sale. V10's
+ * «Me debe la diferencia» is the case that found it. Its bolívares go as typed, with his rate when he
+ * gave one (V10c).
+ */
+function abonoDelFiado(t: Tarjeta, monto: number | null, venezuela: boolean): PagoDeVentaEntrada[] {
+  const a = t.abono;
+  if (!a || monto == null || !(monto > 0)) return [];
+  return [
+    {
+      currency: t.moneda,
+      amount: monto,
+      paymentMethod: a.metodo,
+      ...(a.bs != null && venezuela ? { entryCurrency: "VES" as const, entryAmount: a.bs, ...(a.tasa != null ? { tasaEscrita: a.tasa } : {}) } : {}),
+    },
+  ];
+}
+
 export type ResultadoDeTarjeta = { ok: true; turnos: Turno[] } | { ok: false; error: string };
 
 // Without migration 309 there is no claim: the draft is read and the sale saved as the form did,
@@ -165,6 +184,7 @@ export async function guardarVentaDelChat(draftId: string): Promise<ResultadoDeT
     const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(supabase, ownerId), librosYTasas(supabase, ownerId)]);
     const t = tarjeta;
     const cu = cuentas(t, usdEur, libros.rates);
+    const abonoHoy = t.pago === "fiado" ? montoDelAbono(t, libros.rates, usdEur) : null;
     if (!cu.listo) {
       await soltar();
       return { ok: false, error: cu.faltan[0] ?? "A esta venta le falta algo." };
@@ -277,11 +297,11 @@ export async function guardarVentaDelChat(draftId: string): Promise<ResultadoDeT
                 amount: cu.montos[i] ?? 0,
                 paymentMethod: p.metodo,
                 // The capture's bolívares are what was paid, as read: stored as typed, never recomputed.
-                ...(p.bs != null && venezuela ? { entryCurrency: "VES" as const, entryAmount: p.bs } : {}),
+                ...(p.bs != null && venezuela ? { entryCurrency: "VES" as const, entryAmount: p.bs, ...(p.tasa != null ? { tasaEscrita: p.tasa } : {}) } : {}),
               }))
               .filter((p) => p.amount > 0)
           : [{ currency: t.moneda, amount: cu.total, paymentMethod: null }]
-        : [];
+        : abonoDelFiado(t, abonoHoy, venezuela);
     const credito = t.pago === "fiado" ? [{ currency: t.moneda, plazoDias: t.plazoDias, cuotas: t.cuotas > 1 ? t.cuotas : null }] : [];
 
     const unico = t.lineas[0];
@@ -315,7 +335,7 @@ export async function guardarVentaDelChat(draftId: string): Promise<ResultadoDeT
     // direct update is refused by migration 180's guard. Without 310, only the first reference is
     // kept, on the sale's first payment, as migration 308 did. The sale was just created by this
     // owner (`r.saleId` comes from `registrarVenta`, never from the browser).
-    const conRef = venezuela ? t.pagos.filter((p) => p.bs != null && p.ref?.trim()) : [];
+    const conRef = venezuela ? (t.pago === "fiado" ? (t.abono ? [t.abono] : []) : t.pagos).filter((p) => p.bs != null && p.ref?.trim()) : [];
     let porMonto = conRef.length > 1;
     if (porMonto) {
       for (const p of conRef) {

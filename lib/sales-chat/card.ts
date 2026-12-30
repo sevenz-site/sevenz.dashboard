@@ -4,6 +4,7 @@ import { roundMoney, moneyTolerance, type UsdEurDecimals } from "@/lib/money/dec
 import { methodLabel, methodsForBook, type PaymentMethod } from "@/lib/payments/methods";
 import { formatPriceAmount, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
 import { formatBs } from "@/lib/exchange-rate/format";
+import * as T from "@/lib/sales-chat/text";
 import type { PagoLeido, ProductoLeido, FotoTipo } from "@/lib/sales-chat/photos";
 
 // THE SALE CARD OF THE CHAT (MS-58, D85 to D87, frames V1 to V21 in «Chat de ventas · MS-58 · venta
@@ -26,6 +27,13 @@ import type { PagoLeido, ProductoLeido, FotoTipo } from "@/lib/sales-chat/photos
 
 export type FotoDeTarjeta = { path: string; kind: FotoTipo };
 export type Opcion = { id: string; name: string };
+
+/**
+ * V10b's field inside a button: «Bs. por $1», filled with the capture's rate. The screen sends the
+ * button's id with the typed rate after it (`bcv:<draft>:<i>:usar:945.45`); without it (an old
+ * screen, WhatsApp), the server uses `valor`.
+ */
+export type CampoDeOpcion = { rotulo: string; valor: string; ayuda: string };
 
 /**
  * V5 «¿Es alguno de tu inventario?»: what a product the card offers shows next to its «Es este».
@@ -109,6 +117,11 @@ export type PagoTarjeta = {
   ref?: string | null;
   /** `bs` was set from the sale's price said in bolívares, not read or said for this payment. */
   bsDelPrecio?: boolean;
+  /**
+   * V10c: the rate the owner says he charged at («Cobré a otra tasa»), in Bs per unit of the book.
+   * Stored as the payment's `rate_used` instead of the BCV's; nothing recomputes it afterwards.
+   */
+  tasa?: number | null;
 };
 
 export type Tarjeta = {
@@ -149,6 +162,11 @@ export type Tarjeta = {
    * still owed is saved as an account payable (migration 311).
    */
   deudas?: Record<string, "pagada" | "debe"> | null;
+  /**
+   * V10b: «Cobré a otra tasa» was tapped for payment `i`, so the card asks the rate; `porConfirmar`,
+   * a rate more than 20 % from the BCV, waiting for «Sí, usar …».
+   */
+  pidiendoTasa?: { i: number; porConfirmar?: number | null } | null;
 };
 
 /** What the server knows to build a card: the shop's names, its book and its rates. */
@@ -423,6 +441,98 @@ export function deudasDeTarjeta(t: Tarjeta, usdEur: UsdEurDecimals): DeudaDeTarj
     d.lineas.push(i);
   });
   return out;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// V10: A CAPTURE THAT DOES NOT COVER THE PRICE AT THE BCV RATE (frames `2874:43155`, `2875:43818`,
+// `2875:43876`; D85: «55$ BCV» is paid in bolívares at the BCV rate). The card says both figures and
+// the difference and asks; it never corrects alone. Only a cash sale with ONE payment: with two, the
+// shortfall cannot be pinned on one of them, and the old warning stays.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** «El pago móvil no cubre…». */
+function elMetodo(p: PagoTarjeta): string {
+  if (p.metodo === "mobile_payment") return "El pago móvil";
+  if (p.metodo === "bank_transfer") return "La transferencia";
+  if (p.metodo === "biopago") return "El biopago";
+  return "El pago";
+}
+
+/**
+ * «Fue una rebaja: dejar $54,73» is offered only when the sale has one product and one payment, and
+ * the new price splits into whole cents per unit. With several products it has two readings (which
+ * one takes the rebaja), so it is not offered until the owner says which.
+ */
+export function rebajaPosible(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals): boolean {
+  const cc = c.cobroCorto;
+  if (!cc || t.lineas.length !== 1 || t.pagos.length !== 1 || cc.enLibro <= 0) return false;
+  const l = t.lineas[0];
+  const unidad = roundMoney(cc.enLibro / l.cantidad, t.moneda, usdEur);
+  return Math.abs(unidad * l.cantidad - cc.enLibro) <= moneyTolerance(t.moneda) / 2;
+}
+
+/** «Fue una rebaja»: the price becomes what the capture is worth at the rate. */
+export function conRebaja(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals): Tarjeta {
+  const cc = c.cobroCorto!;
+  const l = t.lineas[0];
+  const precio = roundMoney(cc.enLibro / l.cantidad, t.moneda, usdEur);
+  return { ...t, pidiendoTasa: null, lineas: [{ ...l, precio, precioDe: "chat", precioDudoso: null, precioBs: null }] };
+}
+
+/**
+ * «Me debe la diferencia» (frame note: «la deja como fiado del cliente, que hay que nombrar»): the
+ * capture becomes the abono of a fiado, and the card asks who it is.
+ */
+export function conDiferenciaFiada(t: Tarjeta, i: number): Tarjeta {
+  const p = t.pagos[i];
+  return { ...t, pago: "fiado", abono: { ...p, monto: null }, pagos: [], cuadreAceptado: null, pidiendoTasa: null };
+}
+
+/** «Cobré a otra tasa»: the card asks it (V10b). `porConfirmar`: a rate far from the BCV, waiting. */
+export function pidiendoLaTasa(t: Tarjeta, i: number, porConfirmar: number | null = null): Tarjeta {
+  return { ...t, pidiendoTasa: { i, porConfirmar } };
+}
+
+/** «Usar esta tasa» (V10c): the payment keeps its bolívares and takes his rate; the note says it. */
+export function conTasa(t: Tarjeta, i: number, tasa: number): Tarjeta {
+  const pagos = t.pagos.map((p, k) => (k === i ? { ...p, tasa } : p));
+  // A rate changed twice leaves one note, the last.
+  // «Venta a tasa BCV.» (D85, from «55$ BCV») goes too: the sale was not at the BCV's after all.
+  const sinLaVieja = t.nota?.replace(/Venta a tasa (?:BCV|[\d.,]+)\.\s?/g, "").trim() || null;
+  return { ...t, pagos, pidiendoTasa: null, cuadreAceptado: null, nota: juntarNota(sinLaVieja, T.ventaATasa(formatTasa(tasa))) };
+}
+
+/** The suggestion of V10b's field: the bolívares received over what the payment is in the book. */
+export function tasaDeLaCaptura(c: Cuentas, montos: number[]): number | null {
+  const cc = c.cobroCorto;
+  if (!cc || !(montos[cc.i] > 0)) return null;
+  return Math.round((cc.bs / montos[cc.i]) * 10000) / 10000;
+}
+
+/** A rate further than this from the BCV is confirmed before it is used (V10b's note). */
+export const TASA_LEJOS = 0.2;
+
+/**
+ * A rate as written: «945,45», «945.45», «1.020,5», «a 945,45», «tasa 945,45 bs». A dot with three
+ * digits after it is ambiguous («950.048» or «950048»), so the reading closest to the BCV wins.
+ * Null for anything that is not only a rate, or for a figure nowhere near one (a price, a quantity).
+ */
+export function leerTasa(texto: string, bcv: number): number | null {
+  const s = foldForSearch(texto).trim().replace(/\.$/, "");
+  const m = /^(?:(?:la )?tasa (?:de |fue |es )?|(?:cobre |la cobre )?a (?:la tasa de |una tasa de |tasa )?)?(\d[\d.,]*)(?: ?(?:bs|bolivares))?(?: por (?:dolar|\$|euro|€))?$/.exec(s);
+  if (!m) return null;
+  const crudo = m[1];
+  const lecturas: number[] = [];
+  if (crudo.includes(",")) {
+    const n = Number(crudo.replace(/\./g, "").replace(",", "."));
+    if (Number.isFinite(n)) lecturas.push(n);
+  } else {
+    const comoDecimal = Number(crudo);
+    if (Number.isFinite(comoDecimal)) lecturas.push(comoDecimal);
+    if (/^\d{1,3}(\.\d{3})+$/.test(crudo)) lecturas.push(Number(crudo.replace(/\./g, "")));
+  }
+  const cerca = lecturas.filter((n) => n > 0 && Math.abs(n - bcv) <= bcv * 0.5).sort((a, b) => Math.abs(a - bcv) - Math.abs(b - bcv));
+  return cerca[0] ?? null;
 }
 
 /** «Ya le pagué» or «Le debo $40,00», tapped. */
@@ -936,7 +1046,35 @@ export type Cuentas = {
   listo: boolean;
   /** A capture far from the price stops the sale until it is answered (`cuadre:` buttons). */
   cuadreDudoso: boolean;
+  /**
+   * V10: a capture that covers less than its payment at the rate (BCV, or the one he typed), within
+   * the 20 % above which `cuadreDudoso` asks instead. Answered with `bcv:` buttons.
+   */
+  cobroCorto: CobroCorto | null;
 };
+
+export type CobroCorto = {
+  i: number;
+  /** Bolívares received, and what the payment needed at the rate. */
+  bs: number;
+  esperado: number;
+  tasa: number;
+  /** The rate is the one he typed, not the BCV's. */
+  propia: boolean;
+  /** What the capture is worth in the book, and what is missing, both rounded. */
+  enLibro: number;
+  falta: number;
+};
+
+/** A rate as the frames write it: «950,0484», «945,45». Never fewer than two decimals. */
+export function formatTasa(n: number): string {
+  return new Intl.NumberFormat("es-VE", { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(n);
+}
+
+/** Bs. per $1 or €1, the label of V10b's field. */
+export function rotuloDeTasa(moneda: PriceCurrency): string {
+  return moneda === "EUR" ? "Bs. por €1" : "Bs. por $1";
+}
 
 export function cuentas(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates | null): Cuentas {
   const m = t.moneda;
@@ -1018,6 +1156,7 @@ export function cuentas(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates 
   // it is the warning it always was.
   const tasa = tasaDelLibro(t, rates);
   let cuadreDudoso = false;
+  let cobroCorto: CobroCorto | null = null;
   if (t.pago === "contado" && tasa) {
     const aceptado = t.cuadreAceptado != null && t.cuadreAceptado === claveDeCuadre(t, total);
     // Two captures summed («Sumar los dos»): every payment has its bolívares, so what decides is
@@ -1041,13 +1180,27 @@ export function cuentas(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates 
         return;
       }
       if (todasConBs && cuadreDudoso) return;
-      const esperado = montos[i] * tasa;
+      // V10c: the rate he typed for this payment, when he did; otherwise the BCV's.
+      const suTasa = p.tasa != null && p.tasa > 0 ? p.tasa : tasa;
+      const esperado = montos[i] * suTasa;
       const lejos = Math.abs(p.bs - esperado) > esperado * DESCUADRE_QUE_PARA;
-      if (lejos && !aceptado) {
+      // Short by at least one unit of the book once rounded: the frame's own case is Bs. 252,66 on
+      // Bs. 52.252,66 (0,48 %), which the old 0,5 % «✓» tolerance called a match.
+      const enLibro = r(p.bs / suTasa);
+      const falta = r(montos[i] - enLibro);
+      if (lejos && !aceptado && p.tasa == null) {
         cuadreDudoso = true;
         faltan.push(`¿Cobraste ${fmt(montos[i])}? La captura dice ${formatBs(p.bs)}, unos ${fmt(r(p.bs / tasa))}.`);
+      } else if (t.pagos.length === 1 && falta > moneyTolerance(m) && !cuadreDudoso && !aceptado) {
+        // V10 (frame `2874:43155`): short of the price, within 20 %, is a question, not a warning.
+        // The owner's decision of 2026-12-29 behind the frame: «no corrige solo». Not after «Sí,
+        // guardar así» on a capture past 20 %: he already said those figures are right, and it stays
+        // the warning it was.
+        cobroCorto = { i, bs: p.bs, esperado, tasa: suTasa, propia: p.tasa != null, enLibro, falta };
+        if (t.pidiendoTasa?.i === i) faltan.push(t.pidiendoTasa.porConfirmar != null ? T.tasaLejos(formatTasa(t.pidiendoTasa.porConfirmar), formatTasa(tasa)) : T.A_QUE_TASA);
+        else faltan.push(T.noCubre(elMetodo(p), p.tasa != null));
       } else if (Math.abs(p.bs - esperado) > Math.max(1, esperado * 0.005)) {
-        avisos.push(`Recibiste ${formatBs(p.bs)}; a tasa BCV eran ${formatBs(esperado)}: ${p.bs < esperado ? "faltan" : "sobran"} ${formatBs(Math.abs(esperado - p.bs))}.`);
+        avisos.push(`Recibiste ${formatBs(p.bs)}; a ${p.tasa != null ? "la tasa que pusiste" : "tasa BCV"} eran ${formatBs(esperado)}: ${p.bs < esperado ? "faltan" : "sobran"} ${formatBs(Math.abs(esperado - p.bs))}.`);
       }
     });
   }
@@ -1060,7 +1213,7 @@ export function cuentas(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates 
     if (l.productId && !l.deOtroLado && l.stock != null && l.stock - l.cantidad < 0) avisos.push(`Tu inventario dice que quedan ${l.stock} de ${l.nombre}.`);
   });
 
-  return { total, lineas, montos, descuadre, ganancia, pct, faltan, avisos, listo: faltan.length === 0 && total > 0, cuadreDudoso };
+  return { total, lineas, montos, descuadre, ganancia, pct, faltan, avisos, listo: faltan.length === 0 && total > 0, cuadreDudoso, cobroCorto };
 }
 
 /**
@@ -1140,7 +1293,7 @@ export function montoDelAbono(t: Tarjeta, rates: BolivarRates | null, usdEur: Us
   const a = t.abono;
   if (!a) return null;
   if (a.monto != null) return roundMoney(a.monto, t.moneda, usdEur);
-  const tasa = tasaDelLibro(t, rates);
+  const tasa = a.tasa != null && a.tasa > 0 ? a.tasa : tasaDelLibro(t, rates);
   return a.bs != null && tasa ? roundMoney(a.bs / tasa, t.moneda, usdEur) : null;
 }
 
@@ -1190,14 +1343,29 @@ export function filasDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, r
   if (t.pago === "contado") {
     if (t.pagos.length) {
       const valor = t.pagos
-        .map((p, i) => `${p.metodo ? methodLabel(p.metodo, m) : (p.dicho ?? "Sin método")} ${fmt(c.montos[i] ?? 0)}`)
+        .map((p, i) => `${p.metodo ? methodLabel(p.metodo, m) : (p.dicho ?? "Sin método")} ${t.pidiendoTasa?.i === i && p.bs != null ? `· ${formatBs(p.bs)}` : fmt(c.montos[i] ?? 0)}`)
         .join(" + ");
       const ayudas: string[] = [];
       const tasa = tasaDelLibro(t, rates);
       t.pagos.forEach((p, i) => {
         if (p.bs == null) return;
+        // V10b: while the rate is asked, only what was received (frame `2875:43818`).
+        if (t.pidiendoTasa?.i === i) {
+          ayudas.push(`Recibiste ${formatBs(p.bs)}.`);
+          return;
+        }
+        // V10c: the rate he typed, with today's BCV next to it (frame `2875:43876`).
+        if (p.tasa != null && p.tasa > 0) {
+          ayudas.push(`${formatBs(p.bs)} a la tasa que pusiste: ${formatTasa(p.tasa)}.${tasa ? ` BCV hoy: ${formatTasa(tasa)}.` : ""}`);
+          return;
+        }
         const esperado = tasa && c.montos[i] > 0 ? c.montos[i] * tasa : null;
         const cuadra = esperado != null && Math.abs(p.bs - esperado) <= Math.max(1, esperado * 0.005);
+        // V10: short of the price, both figures and the difference (frame `2874:43155`).
+        if (c.cobroCorto?.i === i && esperado != null && tasa) {
+          ayudas.push(`Recibiste ${formatBs(p.bs)}; a tasa BCV (${formatTasa(tasa)}) eran ${formatBs(esperado)}: faltan ${formatBs(esperado - p.bs)} (${fmt(c.cobroCorto.falta)}).`);
+          return;
+        }
         ayudas.push(`Recibiste ${formatBs(p.bs)}${esperado != null ? `; a tasa BCV eran ${formatBs(esperado)}${cuadra ? " ✓" : ""}` : ""}.`);
       });
       if (t.pagos.some((p) => p.metodo === "cashea")) ayudas.push(`Cashea te paga los ${fmt(c.montos[t.pagos.findIndex((p) => p.metodo === "cashea")])} después.`);
@@ -1206,6 +1374,18 @@ export function filasDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, r
   } else {
     filas.push({ rotulo: "Fiado a", valor: t.cliente?.name ?? (t.clienteDicho ? `«${t.clienteDicho}»` : "Sin elegir") });
     filas.push({ rotulo: "Plazo", valor: `${t.plazoDias} días${t.cuotas > 1 ? ` · ${t.cuotas} cuotas` : ""}` });
+    // What he paid today, saved as the sale's payment. NOT IN THE FRAMES: before 2026-12-30 the
+    // card kept a fiado's capture as its abono and neither drew it nor saved it, so the client was
+    // left owing the whole sale. «Me debe la diferencia» (V10) goes through here.
+    const abono = montoDelAbono(t, rates, usdEur);
+    if (t.abono && abono != null && abono > 0) {
+      const a = t.abono;
+      const queda = roundMoney(c.total - abono, m, usdEur);
+      const ayudas: string[] = [];
+      if (a.bs != null) ayudas.push(a.tasa != null ? `${formatBs(a.bs)} a la tasa que pusiste: ${formatTasa(a.tasa)}.` : `Recibiste ${formatBs(a.bs)}, a tasa BCV.`);
+      if (queda > 0) ayudas.push(`Queda debiendo ${fmt(queda)}.`);
+      filas.push({ rotulo: "Abonó", valor: `${a.metodo ? methodLabel(a.metodo, m) : (a.dicho ?? "Sin método")} ${fmt(abono)}`, ayuda: ayudas.join(" ") || undefined });
+    }
   }
 
   t.lineas.forEach((l, i) => {
@@ -1298,7 +1478,14 @@ export type VistaTarjeta = {
   estado: "abierta" | "anterior" | "guardada" | "descartada";
   /** «3:42 p. m.», for «Guardada · 3:42 p. m.» (V4). */
   hora?: string | null;
-  abierta?: { filas: FilaDeTarjeta[]; faltan: string[]; avisos: string[]; listo: boolean } | null;
+  abierta?: {
+    filas: FilaDeTarjeta[];
+    faltan: string[];
+    avisos: string[];
+    listo: boolean;
+    /** V10b: while the rate is asked the card shows only «Descartar» (frame `2875:43818`). */
+    sinGuardar?: boolean;
+  } | null;
 };
 
 /** `hoy`: the business's date, YYYY-MM-DD, for the «not today» warning of the form (D84). */
@@ -1308,7 +1495,10 @@ export function vistaAbierta(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarR
   if (hoy && t.captura?.fecha && t.captura.fecha !== hoy) {
     avisos.unshift(`La captura es del ${t.captura.fecha.split("-").reverse().join("/")}, no de hoy. Revisa que sea de esta venta.`);
   }
-  return { estado: "abierta", abierta: { filas: filasDeTarjeta(t, c, usdEur, rates), faltan: c.faltan, avisos, listo: c.listo } };
+  return {
+    estado: "abierta",
+    abierta: { filas: filasDeTarjeta(t, c, usdEur, rates), faltan: c.faltan, avisos, listo: c.listo, ...(t.pidiendoTasa ? { sinGuardar: true } : {}) },
+  };
 }
 
 /** Every line has its product (chosen, or to be created): the card can be drawn (V1). */

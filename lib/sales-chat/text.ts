@@ -230,6 +230,26 @@ export const NINGUNO = "Ninguno";
 export const CREARLO_DE_OTRO_LADO = (cual: string) => `No es ninguno de tu inventario. Te propongo crearlo como «${cual}»; no se descuenta de tu inventario.`;
 export const YA_LE_PAGUE = "Ya le pagué";
 export const LE_DEBO = (monto: string) => `Le debo ${monto}`;
+
+// V10 (frames `2874:43155`, `2875:43818`, `2875:43876`): a capture that does not cover the price at
+// the BCV rate. The texts are the frames'.
+export const noCubre = (metodo: string, aLaQuePusiste: boolean) =>
+  `${metodo} no cubre el precio a ${aLaQuePusiste ? "la tasa que pusiste" : "tasa BCV"}. ¿Qué pasó?`;
+export const FUE_UNA_REBAJA = (monto: string) => `Fue una rebaja: dejar ${monto}`;
+export const ME_DEBE_LA_DIFERENCIA = "Me debe la diferencia";
+export const COBRE_A_OTRA_TASA = "Cobré a otra tasa";
+export const A_QUE_TASA = "¿A qué tasa cobraste?";
+export const USAR_ESTA_TASA = "Usar esta tasa";
+export const conTuCapturaSale = (tasa: string, bs: string, precio: string, bcv: string) =>
+  `Con tu captura sale ${tasa} (${bs} ÷ ${precio}). BCV hoy: ${bcv}.`;
+/** Not in the frames: a rate more than 20 % from the BCV asks first (V10b's note). */
+export const tasaLejos = (tasa: string, bcv: string) => `La tasa ${tasa} está lejos de la BCV de hoy (${bcv}). ¿La uso?`;
+export const SI_USAR = (tasa: string) => `Sí, usar ${tasa}`;
+export const CORREGIR_TASA = "Corregir la tasa";
+export const tasaUsada = (tasa: string, bs: string, monto: string, justo: boolean) =>
+  `Usé la tasa ${tasa}: los ${bs} que recibiste son ${monto}${justo ? ", justo el precio" : ""}.`;
+export const ventaATasa = (tasa: string) => `Venta a tasa ${tasa}.`;
+export const ESCRIBE_LA_TASA = "Escríbeme la tasa a la que cobraste. Por ejemplo: «a 945,45».";
 export const NO_ES_NINGUNO = "No es ninguno: crear producto";
 /** V6: nothing alike in the inventory. */
 export const CREAR_PRODUCTO = "Crear producto";

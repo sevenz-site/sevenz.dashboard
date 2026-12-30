@@ -6,6 +6,7 @@ import { cargarCierreDelMesServidor, hoyDelNegocio } from "@/lib/reports/cierre-
 import { entender, entenderCambio } from "@/lib/sales-chat/understand";
 import {
   contestarDeudaEscrita,
+  contestarTasaEscrita,
   contestarEnLaTarjeta,
   esperaDeHoy,
   guardarEspera,
@@ -17,7 +18,7 @@ import {
   type Espera,
   type VentaEnCurso,
 } from "@/lib/sales-chat/card-flow";
-import { conMonedaEscrita, esPregunta, juntarCapturas, puedeSerOtraVenta, sinNombrar, todasNombradas, type FichaDeOpcion, type VentaParaTarjeta, type VistaTarjeta } from "@/lib/sales-chat/card";
+import { conMonedaEscrita, esPregunta, juntarCapturas, puedeSerOtraVenta, sinNombrar, todasNombradas, type CampoDeOpcion, type FichaDeOpcion, type VentaParaTarjeta, type VistaTarjeta } from "@/lib/sales-chat/card";
 import { librosYTasas, retirar } from "@/lib/sales-chat/card-server";
 import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { formatBs } from "@/lib/exchange-rate/format";
@@ -104,7 +105,7 @@ export type FotoDeVenta = { path: string; kind: FotoTipo };
  * `business-answer.ts`): a link to the screen, or «Ver lista completa» opening the list in a sheet.
  * Those two are never sent back to the server as an answer.
  */
-export type Opcion = { id: string; title: string; producto?: FichaDeOpcion; href?: string; lista?: ListaDelAsistente };
+export type Opcion = { id: string; title: string; producto?: FichaDeOpcion; href?: string; lista?: ListaDelAsistente; campo?: CampoDeOpcion };
 
 /** An answer's source as the button the chat draws under it. */
 export function opcionDeFuente(f: FuenteDeRespuesta): Opcion {
@@ -285,7 +286,9 @@ export async function responderEnLaApp(opts: {
   // inventory (owner, 2026-12-30: it was answered with a product's stock and price instead).
   if (empezada?.tipo === "producto" && !esPregunta(texto)) empezada = { tipo: "venta", venta: ventaDeUnNombre(texto), masDeUna: false };
   // V9: «le debo» / «ya le pagué» typed instead of tapped answers the card's debt question.
-  const deudaEscrita = abierta && abierta.draftId && texto && !fotos.length ? await contestarDeudaEscrita({ supabase: opts.supabase, ownerId: opts.ownerId, country: opts.country, now, abierta: { draftId: abierta.draftId, tarjeta: abierta.tarjeta }, texto }) : null;
+  // Answers WRITTEN to the card's question: «le debo» (V9) or a rate, «a 945,45» (V10b).
+  const soloTexto = abierta && abierta.draftId && texto && !fotos.length ? { supabase: opts.supabase, ownerId: opts.ownerId, country: opts.country, now, abierta: { draftId: abierta.draftId, tarjeta: abierta.tarjeta }, texto } : null;
+  const deudaEscrita = soloTexto ? ((await contestarDeudaEscrita(soloTexto)) ?? (await contestarTasaEscrita(soloTexto))) : null;
   if (deudaEscrita) {
     decirTodo(deudaEscrita);
   } else if (abierta && fotos.length && puedeSerOtraVenta(abierta.tarjeta, fotos, pagoLeido)) {

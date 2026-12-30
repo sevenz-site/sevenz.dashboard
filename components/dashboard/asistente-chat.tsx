@@ -32,6 +32,7 @@ import {
 } from "@/lib/sales-chat/text";
 import { useStepHistory } from "@/hooks/use-step-history";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Input } from "@/components/ui/input";
 import { clientHref } from "@/lib/client-origin";
 import type { ClienteDeLista, ListaDelAsistente } from "@/lib/sales-chat/business";
 import { ASSISTANT_SEND_DISC, AssistantSendIcon } from "@/components/dashboard/assistant-send";
@@ -1050,6 +1051,51 @@ function Opciones({
   );
 }
 
+// V10b's field (frame `2875:43818`): «Bs. por $1», filled with the capture's rate, and «Usar esta
+// tasa». The rate goes after the button's id as typed; the server reads it (`leerTasa`) and asks
+// again if it is far from the BCV.
+function CampoDeTasa({
+  opcion,
+  campo,
+  onElegir,
+  desactivado,
+}: {
+  opcion: Opcion;
+  campo: NonNullable<Opcion["campo"]>;
+  onElegir: (o: Opcion) => void;
+  desactivado: boolean;
+}) {
+  const [valor, setValor] = useState(campo.valor);
+  const limpio = valor.trim();
+  const valido = /^\d[\d.,]{0,15}$/.test(limpio);
+  const id = `tasa-${opcion.id}`;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className="text-xs font-medium text-[#272727]">
+        {campo.rotulo}
+      </label>
+      <Input
+        id={id}
+        inputMode="decimal"
+        autoComplete="off"
+        value={valor}
+        onChange={(e) => setValor(e.target.value)}
+        className="h-10 bg-white"
+        aria-invalid={!valido || undefined}
+      />
+      <p className="text-xs text-[#737373]">{campo.ayuda}</p>
+      <button
+        type="button"
+        disabled={desactivado || !valido}
+        onClick={() => onElegir({ ...opcion, id: `${opcion.id}:${limpio}` })}
+        className={cn(BOTON, "w-full")}
+      >
+        {opcion.title}
+      </button>
+    </div>
+  );
+}
+
 // The sheet behind «Ver lista completa»: every client of the list, each one opening their page and
 // coming back here (client-origin `asistente`). Same rows as the answer, from the same function.
 function HojaDeLista({
@@ -1262,7 +1308,13 @@ function TarjetaDeVenta({
   // V9 (frame `2874:43090`): what he owes the colleague is asked in its own yellow notice, with its
   // two answers inside it, not in the grey list.
   const deuda = turno.choices?.some((c) => c.id.startsWith("deuda:")) ? a.faltan.find((x) => x.startsWith("¿Ya le pagaste")) : undefined;
-  const lista = [...a.faltan, ...a.avisos].filter((x) => x !== deuda);
+  // V10 (frames `2874:43155`, `2875:43818`): a capture short of the price at the rate, asked in the
+  // same yellow notice, with its answers (and V10b's rate field) inside it.
+  const cobro = turno.choices?.some((c) => c.id.startsWith("bcv:"))
+    ? a.faltan.find((x) => /no cubre el precio|^¿A qué tasa cobraste\?|^La tasa .* lejos/.test(x))
+    : undefined;
+  const aviso = deuda ?? cobro;
+  const lista = [...a.faltan, ...a.avisos].filter((x) => x !== aviso);
   return (
     <div className="flex flex-col gap-2.5 rounded-xl border border-[#e5e5e5] bg-white p-3">
       <p className="text-base font-semibold text-[#272727]">{TARJETA_TITULO}</p>
@@ -1276,24 +1328,34 @@ function TarjetaDeVenta({
           ))}
         </ul>
       ) : null}
-      {deuda ? (
+      {aviso ? (
         <div className="flex flex-col gap-2 rounded-lg bg-[#fff7e5] px-2.5 py-2">
-          <p className="text-[13px] font-medium text-[#995405]">{deuda}</p>
-          <Opciones opciones={turno.choices!} onElegir={onElegir} desactivado={desactivado} apagada={apagada} />
+          <p className="text-[13px] font-medium text-[#995405]">{aviso}</p>
+          {turno.choices!.some((c) => c.campo) ? (
+            turno.choices!.map((c) =>
+              c.campo ? (
+                <CampoDeTasa key={c.id} opcion={c} campo={c.campo} onElegir={onElegir} desactivado={desactivado || !!apagada(c)} />
+              ) : null,
+            )
+          ) : (
+            <Opciones opciones={turno.choices!} onElegir={onElegir} desactivado={desactivado} apagada={apagada} />
+          )}
         </div>
       ) : turno.choices?.length ? (
         <Opciones opciones={turno.choices} onElegir={onElegir} desactivado={desactivado} apagada={apagada} />
       ) : null}
       <p className="text-xs text-[#737373]">{TARJETA_CORREGIR}</p>
-      <button
-        type="button"
-        onClick={onGuardar}
-        disabled={!a.listo || ocupada || desactivado}
-        className={cn(BOTON, "flex w-full items-center justify-center gap-2")}
-      >
-        {ocupada ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
-        {GUARDAR_VENTA}
-      </button>
+      {a.sinGuardar ? null : (
+        <button
+          type="button"
+          onClick={onGuardar}
+          disabled={!a.listo || ocupada || desactivado}
+          className={cn(BOTON, "flex w-full items-center justify-center gap-2")}
+        >
+          {ocupada ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+          {GUARDAR_VENTA}
+        </button>
+      )}
       <button type="button" onClick={onDescartar} disabled={ocupada || desactivado} className={cn(BOTON, "w-full")}>
         {DESCARTAR}
       </button>

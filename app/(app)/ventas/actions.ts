@@ -1018,6 +1018,12 @@ export type PagoDeVentaEntrada = {
   // day the flag reached only the fiado left over, so a sale paid in bolívares with the box
   // ticked sealed (and showed) today's rate.
   usarPrevista?: boolean;
+  // THE RATE HE SAYS HE CHARGED AT (MS-58 V10c, owner's adjustment of 2026-12-29 behind frame
+  // `2875:43818`): «Cobré a otra tasa», typed in the assistant's card. Only for a payment in
+  // bolívares, and only from the assistant: the form still seals the BCV's, as below. It is the
+  // shopkeeper's own figure about his own sale, like `entryAmount`, so it is stored as typed and
+  // the amount in the book is still the one sent (never bolívares divided by it).
+  tasaEscrita?: number | null;
 };
 
 // EL PLAZO DEL RESTO QUE QUEDA FIADO, por moneda. Va por moneda porque una
@@ -1859,6 +1865,12 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
         return rechazar("rate_missing", "Ahora mismo no tenemos la tasa del BCV para convertir los bolívares.");
       }
       rateUsed = tasa;
+      if (pago.tasaEscrita != null) {
+        if (entrada.canal !== "assistant" || !Number.isFinite(pago.tasaEscrita) || pago.tasaEscrita <= 0 || pago.tasaEscrita > 10_000_000) {
+          return rechazar("invalid_amount", "Revisa la tasa a la que cobraste.");
+        }
+        rateUsed = pago.tasaEscrita;
+      }
     } else if (rates && (pago.currency === "USD" || pago.currency === "EUR")) {
       // A CURRENCY PAYMENT SEALS THE SALE'S RATE TOO, since 2026-12-17. The success screen shows
       // each total «al día de la venta» (owner's choice that day), and a figure about the past
