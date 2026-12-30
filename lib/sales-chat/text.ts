@@ -303,3 +303,10 @@ export function capturaRepetida(referencia: string, cuando: string, mostrador: b
   const de = cuando.startsWith("el ") ? `del ${cuando.slice(3)}` : `de ${cuando}`;
   return `Esa captura (ref. ${referencia}) ya está en ${venta} ${de.replace(/\.$/, "")}. ¿Es otra venta?`;
 }
+
+// V7 (frame `2874:43023`): ««Hillary» puede ser el modelo o la clienta. ¿Qué es?». The frame's
+// «el modelo» and «la clienta» are its example's; the app cannot know a client's gender or whether
+// the product is a model, so it says «el producto» and «el cliente».
+export const dosLecturas = (palabra: string) => `«${palabra}» puede ser el producto o el cliente. ¿Qué es?`;
+export const lecturaProducto = (nombre: string) => `El producto: ${nombre}`;
+export const lecturaCliente = (nombre: string) => `El cliente: ${nombre}`;

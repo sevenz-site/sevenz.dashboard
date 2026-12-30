@@ -90,6 +90,10 @@ export type DatosRapidos = {
   inventario?: string | null;
 };
 
+// What a NEW product opens with, when the door already knows it (the sales chat's «Crear producto»,
+// 2026-12-30). Unlike `editando` it changes nothing about the sheet's mode: saving still creates.
+export type ProductoInicial = Omit<ProductoRapido, "productId" | "precio"> & { precio: number | null };
+
 // A product this sheet created, as «Editar» reopens it.
 export type ProductoRapido = DatosRapidos & {
   productId: string;
@@ -112,6 +116,8 @@ export function QuickProductSheet({
   textoBoton,
   delCatalogo,
   sinCantidad = false,
+  inicial = null,
+  fuente = "quick_sheet",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -143,13 +149,20 @@ export function QuickProductSheet({
   // Opened from the product's detail, where nothing is being added: no «¿Cuántas unidades
   // compra?» and a plain «Guardar». The cart's «Editar» keeps the quantity, as before.
   sinCantidad?: boolean;
+  // The fields a new product starts with (see `ProductoInicial`). Ignored when editing.
+  inicial?: ProductoInicial | null;
+  // The door, for `Product Created`: the sales chat files its products as "assistant", like its
+  // full form did (2026-12-29), so the sheet does not inflate «quick_sheet».
+  fuente?: "quick_sheet" | "assistant";
 }) {
   const usdEur = useUsdEurDecimals();
   const bloqueo = delCatalogo ?? { precio: false, moneda: false, foto: false, costo: false };
   const [listaDeCodigos, setListaDeCodigos] = useState<string[]>(codigos ?? []);
-  const [nombre, setNombre] = useState(editando?.nombre ?? "");
-  const [precio, setPrecio] = useState(editando ? String(editando.precio).replace(".", ",") : "");
-  const [moneda, setMoneda] = useState<PriceCurrency>(editando?.moneda ?? monedas[0] ?? "USD");
+  // Editing reopens the product; a new one may start from what its door already knows.
+  const base = editando ?? (inicial ? { ...inicial, productId: null } : null);
+  const [nombre, setNombre] = useState(base?.nombre ?? "");
+  const [precio, setPrecio] = useState(base?.precio != null ? String(base.precio).replace(".", ",") : "");
+  const [moneda, setMoneda] = useState<PriceCurrency>(base?.moneda ?? monedas[0] ?? "USD");
   // LA CANTIDAD ES UNA CADENA, NO UN NÚMERO, y por eso el campo se puede
   // escribir. Era `useState(1)` pintado en un `<span>` hasta el 2026-10-19:
   // solo se podía mover con los botones «−» y «+», así que poner 24 eran
@@ -161,10 +174,10 @@ export function QuickProductSheet({
   // rechaza la pulsación. Guardar el texto y parsearlo al leerlo es el mismo
   // patrón que ya usa `components/public/product-detail.tsx`, que es la otra
   // pantalla donde se elige una cantidad.
-  const [cantidad, setCantidad] = useState(editando ? String(editando.cantidad) : "1");
-  const [publicar, setPublicar] = useState(editando?.publicar ?? true);
-  const [photoPath, setPhotoPath] = useState<string | null>(editando?.photoPath ?? null);
-  const [descripcion, setDescripcion] = useState(editando?.descripcion ?? "");
+  const [cantidad, setCantidad] = useState(base ? String(base.cantidad) : "1");
+  const [publicar, setPublicar] = useState(base?.publicar ?? true);
+  const [photoPath, setPhotoPath] = useState<string | null>(base?.photoPath ?? null);
+  const [descripcion, setDescripcion] = useState(base?.descripcion ?? "");
   // «COSTO UNITARIO (OPCIONAL)», THE ONE CATALOGUE FIELD ADDED HERE. Owner's decision of
   // 2026-11-23, asked whether this sheet should carry every field of the catalogue's
   // «Crear producto»: «agreguemos solo el input de costo». It displaces, by one field, the
@@ -178,9 +191,9 @@ export function QuickProductSheet({
   // there is nothing to choose and it stays in pesos.
   const monedasDeCosto: PriceCurrency[] = monedas.includes("COP") ? ["COP"] : ["USD", "EUR"];
   const [costoMoneda, setCostoMoneda] = useState<PriceCurrency>(
-    (editando?.costo ? (editando.costoMoneda ?? editando.moneda) : editando?.costoMoneda) ?? monedasDeCosto[0],
+    (base?.costo ? (base.costoMoneda ?? base.moneda) : base?.costoMoneda) ?? monedasDeCosto[0],
   );
-  const [costo, setCosto] = useState(editando?.costo ?? "");
+  const [costo, setCosto] = useState(base?.costo ?? "");
   // «CANTIDAD EN INVENTARIO», OPTIONAL, 1 BY DEFAULT. Owner's request of 2026-12-11: Reportes'
   // «dinero en inventario» only counted products created in the catalogue, because this sheet
   // saved every product with NO quantity (`stockOpening: null`), and a product nobody counted
@@ -197,7 +210,8 @@ export function QuickProductSheet({
   //
   // Editing a product of this same sale reopens what was typed; a line from before the field
   // reopens empty and is saved uncounted, so an edit never invents a 1 for it.
-  const [inventario, setInventario] = useState(editando ? (editando.inventario ?? "") : "1");
+  // A new product from the chat starts at the line's units, so the sale leaves it at 0 as the 1 does.
+  const [inventario, setInventario] = useState(editando ? (editando.inventario ?? "") : (inicial?.inventario ?? "1"));
   // The cap follows the currency being typed: the business's two or three decimals in dollars and euros,
   // four in bolívares, two in pesos. A fourth decimal typed in dollars was rounded away on save.
   const { ref: refCosto, onChange: alTeclearCosto } = useGroupedAmount(costo, setCosto, moneyDecimals(costoMoneda, usdEur));
@@ -496,7 +510,7 @@ export function QuickProductSheet({
         // set; what changes is only what he can see and edit here.
         r = editando
           ? await updateProduct(editando.productId, { analitica: { source: "quick_sheet" }, ...datos })
-          : await createProduct({ analitica: { source: "quick_sheet" }, ...datos });
+          : await createProduct({ analitica: { source: fuente }, ...datos });
       } catch (e) {
         console.error("[QuickProductSheet] save:", e);
         setError(

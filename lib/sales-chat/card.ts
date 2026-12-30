@@ -1,4 +1,5 @@
 import { forgivingScore, forgivingSearch } from "@/lib/search/forgiving";
+import { foldForSearch } from "@/lib/search/fold";
 import { roundMoney, moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
 import { methodLabel, methodsForBook, type PaymentMethod } from "@/lib/payments/methods";
 import { formatPriceAmount, type BolivarRates, type PriceCurrency } from "@/lib/products/price";
@@ -133,6 +134,11 @@ export type Tarjeta = {
    * as $949.000. Applied whole when he answers, through `conMonedaElegida`.
    */
   montosSinMoneda?: VentaParaTarjeta[] | null;
+  /**
+   * V7 (frame `2874:43023`, «Un nombre con dos lecturas»): a message with a word that is both a
+   * product's and a client's, held whole until the owner says which. Applied by `conLecturaElegida`.
+   */
+  lecturaDudosa?: LecturaDudosa | null;
 };
 
 /** What the server knows to build a card: the shop's names, its book and its rates. */
@@ -142,6 +148,14 @@ export type CatalogoDeTarjeta = {
   rates: BolivarRates | null;
   /** Read only when the message names a client or a fiado. */
   clientes?: { id: string; name: string }[];
+};
+
+/** V7: the word, the message it came in, and the product and client it could be. */
+export type LecturaDudosa = {
+  palabra: string;
+  venta: VentaParaTarjeta;
+  producto: string;
+  cliente: { id: string; name: string };
 };
 
 /** A sale as said in a message or written on a photo, before it is matched. */
@@ -701,6 +715,94 @@ export function montoSinMoneda(t: Tarjeta): number | null {
     if (n != null) return n;
   }
   return null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// V7 · A NAME WITH TWO READINGS (frame `2874:43023`, D86). «vendí unas vans hillary en 55»: Hillary
+// can be the model or the client. The frame's note: «Solo se pregunta cuando las dos lecturas
+// existen: un producto y un cliente con ese nombre (perdonando la ortografía, «hillary» =
+// «Hilary»). Con una sola, se elige sola y la tarjeta lo dice. Elegir «La clienta» deja la venta a
+// su nombre y vuelve a preguntar qué se vendió.»
+//
+// THE WORD HAS TO BE A WHOLE WORD OF BOTH NAMES, not a fragment: the forgiving search alone would
+// find a client «Vanessa» for «vans» and ask about every pair of Vans. «Forgiving» here is accents,
+// case and doubled letters («hillary» = «Hilary»), which is the frame's example.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+const palabraLlana = (w: string) => foldForSearch(w).replace(/[^\p{L}\p{N}]/gu, "").replace(/(.)\1+/g, "$1");
+const palabrasV7 = (s: string) => s.split(/\s+/).map(palabraLlana).filter((w) => w.length >= 3 && /\p{L}/u.test(w));
+const tienePalabra = (nombre: string, w: string) => palabrasV7(nombre).includes(w);
+
+/** The product a phrase names that carries the word: every word of the phrase is in its name. */
+function productoCon(frase: string, w: string, productos: CatalogoDeTarjeta["productos"]): string | null {
+  const dichas = palabrasV7(frase);
+  const p = productos.find((x) => tienePalabra(x.name, w) && dichas.every((d) => tienePalabra(x.name, d) || forgivingScore(d, x.name) > 0));
+  return p?.name ?? null;
+}
+
+/** V7: the word of this message that is both a product's and a client's, if there is one. */
+export function dosLecturas(venta: VentaParaTarjeta | null, cat: CatalogoDeTarjeta): LecturaDudosa | null {
+  if (!venta || !cat.clientes?.length) return null;
+  const clienteCon = (w: string) => cat.clientes!.find((c) => tienePalabra(c.name, w)) ?? null;
+  for (const p of venta.productos) {
+    if (!p.nombre?.trim()) continue;
+    // The model took the word as the client: «vans» and «hillary».
+    const dicho = venta.cliente?.trim() ? palabrasV7(venta.cliente) : [];
+    if (dicho.length === 1) {
+      const producto = productoCon(`${p.nombre} ${venta.cliente}`, dicho[0], cat.productos);
+      const cliente = clienteCon(dicho[0]);
+      if (producto && cliente) return { palabra: venta.cliente!.trim(), venta, producto, cliente };
+    }
+    // The model took the word as part of the product: «vans hillary». A one-word product is only
+    // its name, and is left to the product's own question (V5).
+    if (venta.cliente?.trim()) continue;
+    const crudas = p.nombre.trim().split(/\s+/);
+    if (crudas.length < 2) continue;
+    for (const cruda of crudas) {
+      const w = palabraLlana(cruda);
+      if (w.length < 3) continue;
+      const cliente = clienteCon(w);
+      if (!cliente) continue;
+      const producto = productoCon(p.nombre, w, cat.productos);
+      if (producto) return { palabra: cruda, venta, producto, cliente };
+    }
+  }
+  return null;
+}
+
+/**
+ * The owner's answer to V7. The product: the word stays in the product's name and is no client. The
+ * client: the sale goes to them and the word leaves the product's name, so the card asks again what
+ * was sold (the frame's note).
+ */
+export function conLecturaElegida(t: Tarjeta, eleccion: "producto" | "cliente", cat: CatalogoDeTarjeta, usdEur: UsdEurDecimals): Tarjeta {
+  const d = t.lecturaDudosa;
+  const out: Tarjeta = { ...t, lecturaDudosa: null };
+  if (!d) return out;
+  const w = palabraLlana(d.palabra);
+  const comoCliente = d.venta.cliente?.trim() && palabraLlana(d.venta.cliente) === w;
+  let venta: VentaParaTarjeta;
+  if (eleccion === "producto") {
+    venta = {
+      ...d.venta,
+      cliente: comoCliente ? null : d.venta.cliente,
+      productos: comoCliente ? d.venta.productos.map((p, i) => (i === 0 && p.nombre ? { ...p, nombre: `${p.nombre} ${d.palabra}` } : p)) : d.venta.productos,
+    };
+  } else {
+    venta = {
+      ...d.venta,
+      cliente: d.palabra,
+      productos: d.venta.productos.map((p) => {
+        if (!p.nombre) return p;
+        const resto = p.nombre.split(/\s+/).filter((x) => palabraLlana(x) !== w).join(" ").trim();
+        return { ...p, nombre: resto || null };
+      }),
+    };
+  }
+  let r = sumarALaTarjeta(out, { venta }, cat, usdEur);
+  // «La clienta: Hillary Pérez»: the client the button named, when the word finds more than one.
+  if (eleccion === "cliente" && !r.cliente && r.clienteOpciones.some((c) => c.id === d.cliente.id)) r = elegirCliente(r, d.cliente);
+  return r;
 }
 
 export function elegirCliente(t: Tarjeta, cliente: { id: string; name: string }): Tarjeta {

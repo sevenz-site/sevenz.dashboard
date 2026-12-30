@@ -40,6 +40,8 @@ import { getPublicProductPhotoUrl } from "@/lib/supabase/storage";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { foldForSearch } from "@/lib/search/fold";
 import { leaveChat, useChatSheetOpen } from "@/lib/navigation/chat-sheet";
+import { QuickProductSheet, type ProductoInicial } from "@/components/dashboard/quick-product-sheet";
+import { uploadProductPhoto } from "@/lib/products/upload-photo";
 import { filasDelResumen, type FilaDeTarjeta, type VistaTarjeta } from "@/lib/sales-chat/card";
 import {
   abrirVentaDeWhatsApp,
@@ -47,6 +49,8 @@ import {
   contestarOpcion,
   listaDelAsistente,
   descartarVentaDelChat,
+  productoCreadoEnElChat,
+  productoParaLaHoja,
   enviarAlAsistente,
   guardarVentaDelChat,
   type Coincidencia,
@@ -178,7 +182,10 @@ export function AsistenteChat({
   // «chat-foto»: a photo of the chat open whole. Owner's request of 2026-12-28: «la foto en el
   // chat al seleccionarla debe abrirse completa en la pantalla». «buscar»: the search of V20. Both
   // are steps of the page, so the phone's back closes them and stays in the chat.
-  const [vista, setVista] = useState<"chat" | "chat-foto" | "buscar" | "lista" | "ayuda">("chat");
+  const [vista, setVista] = useState<"chat" | "chat-foto" | "buscar" | "lista" | "ayuda" | "producto">("chat");
+  // «Crear producto» (owner's request of 2026-12-30): the sale's own quick sheet, with «Ver más»,
+  // filled from the card's line. A step of the page like the others: back closes it.
+  const [productoNuevo, setProductoNuevo] = useState<{ draftId: string; linea: number; inicial: ProductoInicial } | null>(null);
   // The Ayuda, read in a sheet over the chat (owner's rule of 2026-12-30, «nada saca al usuario del
   // chat»). A step of the page like the others: back closes it.
   const [ayuda, setAyuda] = useState<string | null>(null);
@@ -478,6 +485,58 @@ export function AsistenteChat({
     });
   }
 
+  function abrirProductoNuevo(draftId: string, linea: number) {
+    startEnvio(async () => {
+      const r = await productoParaLaHoja(draftId, linea);
+      if (!r.ok) {
+        toast.error(r.error);
+        return;
+      }
+      const p = r.producto;
+      // The card's photo is copied into the product's own bucket first, as the full form did: the
+      // chat's photos are deleted by the nightly cleanup once nothing points to them.
+      let photoPath: string | null = null;
+      if (p.photoUrl) {
+        try {
+          const res = await fetch(p.photoUrl);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const blob = await res.blob();
+          photoPath = await uploadProductPhoto(ownerId, new File([blob], "foto.jpg", { type: blob.type || "image/jpeg" }));
+        } catch (e) {
+          console.error("[asistente] foto del producto:", e);
+          toast.error("No pudimos copiar la foto del chat. Puedes agregarla en la hoja.");
+        }
+      }
+      setProductoNuevo({
+        draftId,
+        linea,
+        inicial: {
+          nombre: p.nombre,
+          precio: p.precio,
+          moneda: p.moneda,
+          cantidad: p.cantidad,
+          publicar: true,
+          descripcion: p.descripcion,
+          costo: p.costo,
+          costoMoneda: p.costoMoneda,
+          inventario: String(p.cantidad),
+          photoPath,
+        },
+      });
+      setVista("producto");
+    });
+  }
+
+  function productoCreado(productId: string, cantidad: number) {
+    const abierto = productoNuevo;
+    if (!abierto) return;
+    startEnvio(async () => {
+      const r = await productoCreadoEnElChat(abierto.draftId, abierto.linea, productId, cantidad);
+      if (r.ok) recibirTurnos(r.turnos, r.fotos);
+      else toast.warning(r.error);
+    });
+  }
+
   function elegir(opcion: Opcion) {
     if (enviando) return;
     // The reminder's buttons are the card's own «Guardar venta» and «Descartar».
@@ -489,9 +548,12 @@ export function AsistenteChat({
     }
     // V6 «Crear producto» / «No es ninguno: crear producto» (2026-12-29): the product's form, filled
     // from the card; on save it puts the product in the sale and comes back here.
+    // Since 2026-12-30 it is the sale's quick sheet, not the full form (owner: «debe mostrar el
+    // sheet de creación rápida en el flujo de ventas con el botón text "Ver más"»). The full form's
+    // door, `/productos/nuevo?desde=asistente`, stays: nothing that used it is lost.
     const crear = /^nuevo:([0-9a-f-]{36}):(\d{1,2})$/.exec(opcion.id);
     if (crear) {
-      router.push(`/productos/nuevo?desde=asistente&venta=${crear[1]}&linea=${crear[2]}`);
+      abrirProductoNuevo(crear[1], Number(crear[2]));
       return;
     }
     const optimista = `local-${crypto.randomUUID()}`;
@@ -503,6 +565,33 @@ export function AsistenteChat({
       recibir(await contestarOpcion(opcion), optimista);
     });
   }
+
+  // SPENT BUTTONS (owner's request of 2026-12-30: «deben desactivarse cuando la acción/transacción de
+  // ese producto o item ya se completó»). An answer button (not a link to a source, which stays
+  // live on an old turn) turns off when its sale moved on: its card version was replaced, saved or
+  // discarded, a newer card came, or a newer turn asks something else. Until then it stays live,
+  // also when the shopkeeper asked something unrelated in between.
+  const posicion = new Map(turnos.map((t, i) => [t.id, i]));
+  const ultimoDelDueno = turnos.reduce((m, t, i) => (t.role === "owner" ? i : m), -1);
+  const conRespuestas = (t: Turno) => t.role === "assistant" && !!t.choices?.some((c) => !c.href && !c.lista);
+  const cerradas = new Set(
+    turnos
+      .filter((t) => t.draftId && (t.link === "venta" || (t.link === "registrar" && t.tarjeta && t.tarjeta.estado !== "abierta")))
+      .map((t) => t.draftId!),
+  );
+  const apagada = (turno: Turno, c: Opcion): boolean => {
+    const i = posicion.get(turno.id);
+    if (i == null) return true;
+    const d = /^[a-z]+:([0-9a-f-]{36})/.exec(c.id)?.[1] ?? null;
+    if (d && cerradas.has(d)) return true;
+    const despues = turnos.slice(i + 1);
+    // A newer version of the card: each version is a draft of its own, so the button's is spent. It
+    // also covers what was done outside the chat's text (the quick sheet's product, 2026-12-30),
+    // which leaves no turn of the shopkeeper's to count from.
+    if (d && despues.some((x) => x.link === "registrar" && x.draftId && x.draftId !== d)) return true;
+    if (i > ultimoDelDueno) return false;
+    return despues.some(conRespuestas);
+  };
 
   // While searching, the matches of other days join the conversation under their date (V20).
   const mostrados =
@@ -623,6 +712,7 @@ export function AsistenteChat({
                 setVista("chat-foto");
               }}
               desactivado={enviando}
+              apagada={(c) => apagada(t, c)}
             />
           </div>
         ))}
@@ -727,6 +817,22 @@ export function AsistenteChat({
 
       <HojaDeLista lista={hoja} abierta={vista === "lista"} onCerrar={() => setVista("chat")} onIr={irDesdeLaLista} />
       {vista === "ayuda" && ayuda ? <HojaDeAyuda url={ayuda} onCerrar={() => setVista("chat")} /> : null}
+      {vista === "producto" && productoNuevo ? (
+        <QuickProductSheet
+          key={`${productoNuevo.draftId}:${productoNuevo.linea}`}
+          open
+          onOpenChange={(o) => {
+            if (!o) setVista("chat");
+          }}
+          ownerId={ownerId}
+          // The card's book: the price said in the chat is in it, and the sale is in it.
+          monedas={[productoNuevo.inicial.moneda]}
+          inicial={productoNuevo.inicial}
+          fuente="assistant"
+          textoBoton="Guardar y agregar"
+          onCreado={(id, unidades) => productoCreado(id, unidades)}
+        />
+      ) : null}
       {vista === "chat-foto" && fotoDelChat ? (
         <FotoCompleta fotos={fotoDelChat.fotos} urls={fotoDelChat.urls ?? urls} inicial={fotoDelChat.i} pagoLeido={null} onCerrar={() => setVista("chat")} />
       ) : null}
@@ -749,7 +855,9 @@ function Burbuja({
   onAbrirLista,
   onAbrirAyuda,
   desactivado,
+  apagada,
 }: {
+  apagada: (c: Opcion) => boolean;
   onAbrirLista: (l: ListaDelAsistente, titulo: string) => void;
   onAbrirAyuda: (url: string) => void;
   turno: Turno;
@@ -779,6 +887,7 @@ function Burbuja({
           onGuardar={() => onGuardar(turno.draftId!)}
           onDescartar={() => onDescartar(turno.draftId!)}
           onElegir={onElegir}
+          apagada={apagada}
         />
       </div>
     );
@@ -793,7 +902,7 @@ function Burbuja({
             <Texto texto={turno.body} q={q} />
           </div>
         ) : null}
-        <OpcionesDeProducto opciones={turno.choices!} onElegir={onElegir} onVerFoto={onVerFotoDeProducto} desactivado={desactivado} q={q} />
+        <OpcionesDeProducto opciones={turno.choices!} onElegir={onElegir} onVerFoto={onVerFotoDeProducto} desactivado={desactivado} apagada={apagada} q={q} />
       </div>
     );
   }
@@ -843,17 +952,19 @@ function Burbuja({
                 ? `/transacciones/${turno.venta.fiadoId}?volver=asistente`
                 : `/transacciones/venta/${turno.venta.saleId}/${turno.venta.book}?volver=asistente`
             }
-            className="w-fit font-medium underline underline-offset-2"
+            className={BOTON}
           >
             {VER_VENTA}
           </Link>
         ) : null}
         {turno.link === "cierre" ? (
-          <Link href="/reportes?tab=facturacion&seccion=cierre-del-dia" className="w-fit font-medium underline underline-offset-2">
+          <Link href="/reportes?tab=facturacion&seccion=cierre-del-dia" className={BOTON}>
             {VER_CIERRE}
           </Link>
         ) : null}
-        {turno.choices?.length ? <Opciones opciones={turno.choices} onElegir={onElegir} onAbrirLista={onAbrirLista} onAbrirAyuda={onAbrirAyuda} desactivado={desactivado} /> : null}
+        {turno.choices?.length ? (
+          <Opciones opciones={turno.choices} onElegir={onElegir} onAbrirLista={onAbrirLista} onAbrirAyuda={onAbrirAyuda} desactivado={desactivado} apagada={apagada} />
+        ) : null}
       </div>
     </div>
   );
@@ -868,7 +979,14 @@ function enlaceSeguro(href: string): string | null {
   return null;
 }
 
-const BOTON_FUENTE = "block rounded-lg border border-[#272727] bg-white px-3 py-1.5 text-center text-sm font-medium text-[#272727]";
+// ONE BUTTON FOR THE WHOLE CHAT (owner's request of 2026-12-30: «Todos los botones que muestra el chat
+// deben tener el mismo estilo outlined y texto centrado (igual a botones "Es otra venta")»). It
+// displaces V5's dark «Es este», V6's left-aligned grey-bordered «Crear producto» / «Venderlo sin
+// crearlo», the welcome's pills and the underlined «Ver venta» / «Ver cierre del día». The card's
+// «Guardar venta» and «Descartar» are its save and discard, not answers, and keep V1's look.
+const BOTON =
+  "block rounded-lg border border-[#272727] bg-white px-3 py-1.5 text-center text-sm font-medium text-[#272727] disabled:opacity-50";
+const BOTON_FUENTE = BOTON;
 
 function Opciones({
   opciones,
@@ -876,12 +994,14 @@ function Opciones({
   onAbrirLista,
   onAbrirAyuda,
   desactivado,
+  apagada,
 }: {
   opciones: Opcion[];
   onElegir: (o: Opcion) => void;
   onAbrirLista?: (l: ListaDelAsistente, titulo: string) => void;
   onAbrirAyuda?: (url: string) => void;
   desactivado: boolean;
+  apagada?: (c: Opcion) => boolean;
 }) {
   return (
     <div className="flex flex-col gap-2">
@@ -913,14 +1033,9 @@ function Opciones({
           <button
             key={c.id}
             type="button"
-            disabled={desactivado}
+            disabled={desactivado || !!apagada?.(c)}
             onClick={() => onElegir(c)}
-            className={cn(
-              "rounded-lg border bg-white text-sm font-medium text-[#272727] disabled:opacity-50",
-              // V6's «Crear producto» and «Venderlo sin crearlo» (`2874:43003`, `2874:43005`): #e5e5e5
-              // border, 12/8, the text to the left, the bubble's whole width.
-              /^(nuevo|sincrear):/.test(c.id) ? "w-full border-[#e5e5e5] px-3 py-2 text-left" : "border-[#272727] px-3 py-1.5",
-            )}
+            className={cn(BOTON, "w-full")}
           >
             {c.title}
           </button>
@@ -1003,12 +1118,14 @@ function OpcionesDeProducto({
   onElegir,
   onVerFoto,
   desactivado,
+  apagada,
   q,
 }: {
   opciones: Opcion[];
   onElegir: (o: Opcion) => void;
   onVerFoto: (path: string) => void;
   desactivado: boolean;
+  apagada: (c: Opcion) => boolean;
   q: string;
 }) {
   const productos = opciones.filter((c) => c.producto);
@@ -1042,10 +1159,10 @@ function OpcionesDeProducto({
             </div>
             <button
               type="button"
-              disabled={desactivado}
+              disabled={desactivado || apagada(c)}
               onClick={() => onElegir(c)}
               aria-label={`${ES_ESTE}: ${c.title}`}
-              className="shrink-0 rounded-lg bg-[#272727] px-2.5 py-1.5 text-[13px] font-medium text-white disabled:opacity-50"
+              className={cn(BOTON, "shrink-0")}
             >
               {ES_ESTE}
             </button>
@@ -1057,9 +1174,9 @@ function OpcionesDeProducto({
         <button
           key={c.id}
           type="button"
-          disabled={desactivado}
+          disabled={desactivado || apagada(c)}
           onClick={() => onElegir(c)}
-          className="rounded-lg border border-[#e5e5e5] px-4 py-2.5 text-sm font-semibold disabled:opacity-50"
+          className={BOTON}
         >
           {c.title}
         </button>
@@ -1094,7 +1211,9 @@ function TarjetaDeVenta({
   onGuardar,
   onDescartar,
   onElegir,
+  apagada,
 }: {
+  apagada: (c: Opcion) => boolean;
   turno: Turno;
   vista: VistaTarjeta;
   q: string;
@@ -1145,7 +1264,7 @@ function TarjetaDeVenta({
           ))}
         </ul>
       ) : null}
-      {turno.choices?.length ? <Opciones opciones={turno.choices} onElegir={onElegir} desactivado={desactivado} /> : null}
+      {turno.choices?.length ? <Opciones opciones={turno.choices} onElegir={onElegir} desactivado={desactivado} apagada={apagada} /> : null}
       <p className="text-xs text-[#737373]">{TARJETA_CORREGIR}</p>
       <button
         type="button"
@@ -1180,7 +1299,7 @@ function Bienvenida({ onPreguntar, desactivado }: { onPreguntar: (q: string) => 
               type="button"
               disabled={desactivado}
               onClick={() => onPreguntar(q)}
-              className="rounded-full border border-[#272727] bg-white px-3 py-1.5 text-sm font-medium text-[#272727] disabled:opacity-50"
+              className={BOTON}
             >
               {q}
             </button>

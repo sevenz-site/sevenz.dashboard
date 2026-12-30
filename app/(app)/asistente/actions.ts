@@ -27,6 +27,8 @@ import { cuentas, type Tarjeta } from "@/lib/sales-chat/card";
 import { leerBorrador, librosYTasas, retirar } from "@/lib/sales-chat/card-server";
 import { cuerpoDeGuardada, ponerProductoCreado, seguirLaVenta, ventaEnCurso } from "@/lib/sales-chat/card-flow";
 import * as T from "@/lib/sales-chat/text";
+import { formularioDesdeLaVenta } from "@/lib/sales-chat/product-form";
+import type { PriceCurrency } from "@/lib/products/price";
 import { clientesDeLaLista, type ClienteDeLista, type ListaDelAsistente } from "@/lib/sales-chat/business";
 import { businessRowsInApp } from "@/lib/sales-chat/business-read";
 import { permissionLabel } from "@/lib/permissions/catalog";
@@ -396,6 +398,76 @@ export async function productoCreadoEnLaVenta(draftId: string, linea: number, pr
   } catch (e) {
     console.error("[asistente] producto creado:", e instanceof Error ? e.message : e);
     return { ok: false };
+  }
+}
+
+/**
+ * «Crear producto» in the chat (owner's request of 2026-12-30): what the sale's quick sheet opens
+ * with, read from the card's line. The same reading as the full form's door
+ * (`formularioDesdeLaVenta`): through the owner's own session, so another business's draft id gets
+ * nothing, and a line already named gets nothing either.
+ */
+export async function productoParaLaHoja(draftId: string, linea: number): Promise<{ ok: true; producto: ProductoDeLaHoja } | { ok: false; error: string }> {
+  const c = await contexto();
+  if (!c.ok) return { ok: false, error: c.error };
+  if (typeof draftId !== "string" || !Number.isInteger(linea)) return { ok: false, error: T.YA_NO_ABIERTA };
+  const f = await formularioDesdeLaVenta(c.supabase, c.ownerId, draftId, linea);
+  if (!f) return { ok: false, error: T.YA_NO_ABIERTA };
+  const coma = (n: number | null | undefined) => (n == null ? null : String(n).replace(".", ","));
+  return {
+    ok: true,
+    producto: {
+      nombre: f.prefill.name ?? "",
+      precio: f.prefill.price ?? null,
+      moneda: f.currency,
+      cantidad: f.cantidad,
+      costo: coma(f.prefill.cost),
+      costoMoneda: f.prefill.costCurrency && f.prefill.costCurrency !== "OTHER" ? f.prefill.costCurrency : undefined,
+      descripcion: f.prefill.description ?? null,
+      photoUrl: f.photoUrl,
+    },
+  };
+}
+
+export type ProductoDeLaHoja = {
+  nombre: string;
+  precio: number | null;
+  moneda: PriceCurrency;
+  cantidad: number;
+  costo: string | null;
+  costoMoneda: PriceCurrency | undefined;
+  descripcion: string | null;
+  photoUrl: string | null;
+};
+
+/**
+ * The quick sheet saved the product: it enters the card's line, with the units the sheet ended
+ * with, and the chat gets the new turns at once (no reload). Ids from the browser: the draft is
+ * read through the owner's own session and the product is checked against him
+ * (`ponerProductoCreado`).
+ */
+export async function productoCreadoEnElChat(draftId: string, linea: number, productId: string, cantidad: number): Promise<ResultadoAsistente> {
+  const c = await contexto();
+  if (!c.ok) return { ok: false, error: c.error };
+  const uuid = /^[0-9a-f-]{36}$/i;
+  if (typeof draftId !== "string" || !uuid.test(draftId) || typeof productId !== "string" || !uuid.test(productId)) return { ok: false, error: T.YA_NO_ABIERTA };
+  if (!Number.isInteger(linea) || linea < 0 || linea > 60) return { ok: false, error: T.YA_NO_ABIERTA };
+  try {
+    const dichos = await ponerProductoCreado({
+      supabase: c.supabase,
+      ownerId: c.ownerId,
+      country: c.country,
+      now: new Date(),
+      draftId,
+      linea,
+      productId,
+      cantidad: typeof cantidad === "number" ? cantidad : undefined,
+    });
+    const turnos = dichos.length ? await decirEnElChat({ ownerId: c.ownerId, country: c.country, dichos }) : [];
+    return { ok: true, turnos, fotos: await firmarFotos(c.ownerId, turnos), abrir: null };
+  } catch (e) {
+    console.error("[asistente] producto creado en el chat:", e instanceof Error ? e.message : e);
+    return { ok: false, error: "El producto quedó en tu inventario. Si no ves la venta, escríbemela otra vez." };
   }
 }
 

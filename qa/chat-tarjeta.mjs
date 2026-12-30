@@ -307,6 +307,32 @@ check("«55$ BCV»: USD (D85)", C.conMonedaEscrita({ ...v, moneda: "VES" }, "55$
 check("«Zapatos blancos» no es pregunta; «¿cuántos me quedan?» y «a cómo vendo el arroz» sí",
   !C.esPregunta("Zapatos blancos") && C.esPregunta("¿cuántos zapatos me quedan?") && C.esPregunta("a cómo vendo el arroz") && C.esPregunta("cuantos quedan de harina"));
 
+// ── V7 (frame `2874:43023`): a word that is a product's and a client's.
+{
+  const conHillary = { ...cat, clientes: [...cat.clientes, { id: "dddddddd-dddd-dddd-dddd-dddddddddddd", name: "Hillary Pérez" }, { id: "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee", name: "Vanessa Ruiz" }] };
+  const comoProducto = { productos: [{ nombre: "vans hillary", cantidad: 1, precio: 55, precioEs: "unidad" }], moneda: "USD", metodo: "pago móvil" };
+  const d1 = C.dosLecturas(comoProducto, conHillary);
+  check("V7: «vans hillary» con Vans Hilary y Hillary Pérez pregunta", d1?.palabra === "hillary" && d1.producto === "Vans Hilary" && d1.cliente.name === "Hillary Pérez", JSON.stringify(d1));
+  const comoCliente = { productos: [{ nombre: "vans", cantidad: 1, precio: 55, precioEs: "unidad" }], cliente: "hillary", moneda: "USD" };
+  const d2 = C.dosLecturas(comoCliente, conHillary);
+  check("V7: el modelo la tomó como clienta: también pregunta", d2?.palabra === "hillary" && d2.producto === "Vans Hilary", JSON.stringify(d2));
+  check("V7: sin una clienta con ese nombre no pregunta", C.dosLecturas(comoProducto, cat) === null);
+  check("V7: «Vanessa» no hace dudar a «vans» (palabra entera, no un trozo)", C.dosLecturas({ productos: [{ nombre: "vans old skool", cantidad: 1, precio: 60 }], moneda: "USD" }, conHillary) === null);
+  check("V7: sin un producto con esa palabra no pregunta", C.dosLecturas({ productos: [{ nombre: "gorra hillary", cantidad: 1, precio: 10 }], moneda: "USD" }, conHillary) === null);
+  // Held: nothing of the message is on the card until he answers.
+  const held = { ...C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: null }, conHillary, usdEur), lecturaDudosa: d1 };
+  check("V7: mientras pregunta, la tarjeta no tiene la venta", held.lineas.length === 0);
+  const p = C.conLecturaElegida(held, "producto", conHillary, usdEur);
+  check("V7 «El producto»: la línea busca «vans hillary» y no hay cliente", !p.lecturaDudosa && p.lineas[0]?.dicho === "vans hillary" && p.lineas[0].opciones.some((o) => o.name === "Vans Hilary") && !p.cliente, JSON.stringify(p.lineas[0]));
+  const c = C.conLecturaElegida(held, "cliente", conHillary, usdEur);
+  check("V7 «El cliente»: la venta es de Hillary Pérez y el producto vuelve a preguntarse («vans»)", c.cliente?.name === "Hillary Pérez" && C.sinNombrar(c.lineas[0]) && c.lineas[0].dicho === "vans", JSON.stringify({ cli: c.cliente, l: c.lineas[0]?.dicho }));
+  const held2 = { ...held, lecturaDudosa: d2 };
+  const p2 = C.conLecturaElegida(held2, "producto", conHillary, usdEur);
+  check("V7 «El producto» cuando el modelo la tomó como clienta: «vans hillary», sin cliente", p2.lineas[0]?.dicho === "vans hillary" && !p2.cliente && !p2.clienteDicho, JSON.stringify({ d: p2.lineas[0]?.dicho, c: p2.clienteDicho }));
+  const soloHillary = C.conLecturaElegida({ ...held, lecturaDudosa: { ...d1, venta: { ...comoProducto, productos: [{ nombre: "hillary", cantidad: 1, precio: 55 }] } } }, "cliente", conHillary, usdEur);
+  check("V7 «El cliente» sin nada más dicho: la línea queda sin producto, para preguntar qué se vendió", soloHillary.cliente?.name === "Hillary Pérez" && C.sinNombrar(soloHillary.lineas[0]) && !soloHillary.lineas[0].dicho);
+}
+
 const ok = filas.filter(Boolean).length;
 console.log(`\n${ok} de ${filas.length} pasan.`);
 process.exit(ok === filas.length ? 0 : 1);

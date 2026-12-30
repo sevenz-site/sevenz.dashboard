@@ -69,6 +69,30 @@ export async function librosYTasas(supabase: SupabaseClient, ownerId: string): P
   return { monedas: ["USD", "EUR"], rates: await getBolivarRates(r.context.effectiveRate).catch(() => null) };
 }
 
+/**
+ * The clients' names only, for V7's check on every product said (2026-12-30): the plain table, not
+ * `client_summary`, which works out every balance and is the read that was cut at 8 s on a
+ * 277-client business (v0.23.1). Same clients: not the walk-in counter, not in the trash.
+ */
+export async function nombresDeClientes(supabase: SupabaseClient, ownerId: string): Promise<{ id: string; name: string }[]> {
+  const filas = await readAllPages<{ id: string; name: string }>((from, to) =>
+    supabase
+      .from("clients")
+      .select("id, name", { count: "exact" })
+      .eq("owner_id", ownerId)
+      .eq("is_walk_in", false)
+      .is("trashed_at", null)
+      .is("deleted_at", null)
+      .order("name")
+      .order("id")
+      .range(from, to),
+  ).catch((e: unknown) => {
+    console.error("[tarjeta] nombres de clientes:", e instanceof Error ? e.message : e);
+    return [];
+  });
+  return filas.map((f) => ({ id: f.id, name: f.name }));
+}
+
 /** Every client a sale can go to: not the walk-in counter, not in the trash. */
 async function clientesDelNegocio(supabase: SupabaseClient, ownerId: string): Promise<{ id: string; name: string }[]> {
   const [{ data: comodin }, filas] = await Promise.all([

@@ -32,6 +32,8 @@ import {
   type Tarjeta,
   type VentaParaTarjeta,
   type VistaTarjeta,
+  conLecturaElegida,
+  dosLecturas,
 } from "@/lib/sales-chat/card";
 import {
   catalogoDeTarjeta,
@@ -42,6 +44,7 @@ import {
   loQueCambio,
   retirar,
   textoDeTarjeta,
+  nombresDeClientes,
 } from "@/lib/sales-chat/card-server";
 import type { PagoLeido, ProductoLeido } from "@/lib/sales-chat/photos";
 
@@ -209,6 +212,21 @@ export function respuestaDeLaTarjeta(o: {
   const c = cuentas(t, usdEur, rates);
   // An amount said with no currency is asked first (owner's decision of 2026-12-30, «Siempre
   // preguntar»): nothing about it is on the card until he answers.
+  // V7 first: until it is answered, nothing of that message is on the card.
+  if (t.lecturaDudosa) {
+    const d = t.lecturaDudosa;
+    const leido = o.leido.pago ? `${leiElPago(o.leido.pago, o.country, o.now)} ` : "";
+    return [
+      {
+        body: `${leido}${T.dosLecturas(d.palabra)}`,
+        draftId: o.draftId,
+        choices: [
+          { id: `lectura:${o.draftId}:producto`, title: T.lecturaProducto(d.producto).slice(0, 40) },
+          { id: `lectura:${o.draftId}:cliente`, title: T.lecturaCliente(d.cliente.name).slice(0, 40) },
+        ],
+      },
+    ];
+  }
   const sinMoneda = montoSinMoneda(t);
   if (sinMoneda != null) {
     const leido = o.leido.pago ? `${leiElPago(o.leido.pago, o.country, o.now)} ` : "";
@@ -327,12 +345,19 @@ async function seguirSinFichas(o: {
   productoLeido: ProductoLeido | null;
 }): Promise<Dicho[]> {
   const conClientes = Boolean(o.venta?.cliente || o.venta?.pago === "fiado" || o.abierta?.tarjeta.pago === "fiado");
-  const [cat, usdEur] = await Promise.all([
+  // V7 needs the clients' names whenever a product is said; the light read, not the balances.
+  const conNombres = !conClientes && !!o.venta?.productos.some((p) => p.nombre?.trim());
+  const [cat0, usdEur, nombres] = await Promise.all([
     catalogoDeTarjeta(o.supabase, o.ownerId, { conClientes }),
     ownerUsdEurDecimals(o.supabase, o.ownerId),
+    conNombres ? nombresDeClientes(o.supabase, o.ownerId) : Promise.resolve(undefined),
   ]);
+  const cat = nombres ? { ...cat0, clientes: nombres } : cat0;
   const base = o.abierta?.tarjeta ?? tarjetaVacia(cat.monedas[0] ?? "USD");
-  let t = sumarALaTarjeta(base, { venta: o.venta, fotos: o.fotos, pagoLeido: o.pagoLeido, productoLeido: o.productoLeido }, cat, usdEur);
+  // V7: a word that is a product's and a client's holds the whole message until the owner says.
+  const duda = dosLecturas(o.venta, cat);
+  let t = sumarALaTarjeta(base, { venta: duda ? null : o.venta, fotos: o.fotos, pagoLeido: o.pagoLeido, productoLeido: o.productoLeido }, cat, usdEur);
+  if (duda) t = { ...t, lecturaDudosa: duda };
   t = await conPrecios(t);
 
   // V12: a capture whose reference is already in a sale asks before it is counted. The new version
@@ -396,6 +421,8 @@ export async function ponerProductoCreado(o: {
   draftId: string;
   linea: number;
   productId: string;
+  // The units the chat's quick sheet ended with (2026-12-30): what the shopkeeper last wrote wins.
+  cantidad?: number;
 }): Promise<Dicho[]> {
   // bounded: one product, by id, of this owner.
   const { data: p, error } = await o.supabase.from("products").select("id, name, stock_opening").eq("id", o.productId).eq("owner_id", o.ownerId).is("trashed_at", null).maybeSingle();
@@ -406,7 +433,9 @@ export async function ponerProductoCreado(o: {
   const l = b?.tarjeta?.lineas[o.linea];
   if (!b?.tarjeta || !l || !sinNombrar(l)) return [{ body: T.productoCreadoSinVenta(producto.name) }];
   const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
-  const t = await conPrecios(elegirProducto(b.tarjeta, o.linea, producto));
+  const cantidad = o.cantidad != null && Number.isFinite(o.cantidad) && o.cantidad > 0 && o.cantidad <= 100000 ? o.cantidad : null;
+  const base = cantidad == null ? b.tarjeta : { ...b.tarjeta, lineas: b.tarjeta.lineas.map((x, i) => (i === o.linea ? { ...x, cantidad } : x)) };
+  const t = await conPrecios(elegirProducto(base, o.linea, producto));
   const nuevo = await guardarVersion({ supabase: o.supabase, ownerId: o.ownerId, tarjeta: t, anterior: o.draftId });
   if (!nuevo) return [{ body: T.productoCreadoSinVenta(producto.name) }];
   const r = respuestaDeLaTarjeta({ antes: null, t, draftId: nuevo, leido: { pago: null, producto: null }, usdEur, rates: libros.rates, country: o.country, now: o.now });
@@ -434,8 +463,9 @@ async function contestarSinFichas(o: {
   const cuadre = /^cuadre:([0-9a-f-]{36}):(si|corregir)$/.exec(o.id);
   const sinCrear = /^sincrear:([0-9a-f-]{36}):(\d{1,2})$/.exec(o.id);
   const moneda = /^moneda:([0-9a-f-]{36}):(VES|LIBRO)$/.exec(o.id);
-  if (!precio && !cli && !ref && !prod && !nuevoProd && !cuadre && !sinCrear && !moneda) return null;
-  const draft = (precio ?? cli ?? ref ?? prod ?? nuevoProd ?? cuadre ?? sinCrear ?? moneda)![1];
+  const lectura = /^lectura:([0-9a-f-]{36}):(producto|cliente)$/.exec(o.id);
+  if (!precio && !cli && !ref && !prod && !nuevoProd && !cuadre && !sinCrear && !moneda && !lectura) return null;
+  const draft = (precio ?? cli ?? ref ?? prod ?? nuevoProd ?? cuadre ?? sinCrear ?? moneda ?? lectura)![1];
   const b = await leerBorrador(o.supabase, draft);
   if (!b?.tarjeta) return [{ body: T.YA_NO_ABIERTA }];
   const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
@@ -466,7 +496,13 @@ async function contestarSinFichas(o: {
   let t = b.tarjeta;
   // «Corregir el precio» changes nothing yet: the corrected price comes as a message (V2).
   if (cuadre?.[2] === "corregir") return [{ body: T.ESCRIBE_EL_PRECIO }];
-  if (moneda) {
+  if (lectura) {
+    // V7: only a card that still holds a message with two readings. The client is looked up in this
+    // owner's clients alone (the catalogue read is his), so a client id cannot come from the button.
+    if (!t.lecturaDudosa) return [{ body: T.YA_NO_ABIERTA }];
+    const cat = await catalogoDeTarjeta(o.supabase, o.ownerId, { conClientes: true });
+    t = await conPrecios(conLecturaElegida(t, lectura[2] as "producto" | "cliente", cat, usdEur));
+  } else if (moneda) {
     // «¿bolívares o dólares?»: only a card that still holds an amount without a currency.
     if (!t.montosSinMoneda?.length) return [{ body: T.YA_NO_ABIERTA }];
     const cat = await catalogoDeTarjeta(o.supabase, o.ownerId, { conClientes: false });

@@ -26,6 +26,8 @@ export type FormularioDesdeLaVenta = {
   prefill: Omit<ProductPrefill, "photoPath">;
   currency: PriceCurrency;
   photoUrl: string | null;
+  // The line's units: the chat's quick sheet starts «¿Cuántas unidades compra?» with them.
+  cantidad: number;
 };
 
 export async function formularioDesdeLaVenta(
@@ -57,5 +59,6 @@ export async function formularioDesdeLaVenta(
     },
     currency: t.moneda,
     photoUrl: foto ? (firmadas[foto.path] ?? null) : null,
+    cantidad: l.cantidad > 0 ? l.cantidad : 1,
   };
 }
