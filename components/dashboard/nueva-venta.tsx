@@ -1814,6 +1814,7 @@ function PasoCarrito({
             descripcion: delCatalogo.descripcion,
             costo: delCatalogo.costo,
             costoMoneda: delCatalogo.costoMoneda ?? undefined,
+            inventario: delCatalogo.inventario,
           }}
           delCatalogo={delCatalogo.bloqueos}
           onEditado={alEditar}

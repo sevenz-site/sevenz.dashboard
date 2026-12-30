@@ -2,7 +2,7 @@
 
 import { useScreenPathname } from "@/lib/navigation/chat-sheet";
 import { cn } from "@/lib/utils";
-import { IMPORT_SHEET_ROUTE, isCatalogBrandingRoute, isProductIntakeRoute, isProductDetailRoute, isPromotionsRoute } from "@/lib/products/routes";
+import { CREATE_WITH_AI_ROUTE, IMPORT_SHEET_ROUTE, isCatalogBrandingRoute, isProductIntakeRoute, isProductDetailRoute, isPromotionsRoute } from "@/lib/products/routes";
 import { isSupplierInvoiceRoute } from "@/lib/suppliers/routes";
 import { isMiNegocioFormRoute, isMiNegocioMenuScreen } from "@/lib/mi-negocio/routes";
 import { useRevisionEnCurso } from "@/components/import/revision-en-curso";
@@ -161,6 +161,8 @@ export function AppMain({ children }: { children: React.ReactNode }) {
     pathname === "/productos/nuevo" ||
     // «Importar excel» (2026-12-18): «Crear N productos» sits in `StickyActions`.
     pathname === IMPORT_SHEET_ROUTE ||
+    // «Crear desde foto (AI)» (2026-12-30): the list of what was read ends in a pinned «Finalizar».
+    pathname === CREATE_WITH_AI_ROUTE ||
     /^\/productos\/[^/]+\/editar$/.test(pathname) ||
     // LA FICHA DEL PRODUCTO, desde el 2026-10-26: el frame `1730:14329` le
     // pone 40px de aire bajo «Eliminar» (nodo `1730:14421`), los mismos que

@@ -1531,6 +1531,9 @@ export type EdicionRapida = {
   descripcion: string | null;
   costo: string | null;
   costoMoneda: PriceCurrency | null;
+  // «Cantidad en inventario» as the catalogue keeps it (`stock_opening`, which sales discount):
+  // "" when nobody counted it. Shown in the sheet since 2026-12-30; see `CambiosRapidos.inventario`.
+  inventario: string;
   bloqueos: BloqueosDeEdicion;
 };
 
@@ -1546,6 +1549,17 @@ export type CambiosRapidos = {
   // The campaigns whose checkbox the owner changed in the sheet (frame 42, approved
   // 2026-11-29). Only the changed ones; `updateProduct` re-checks each against the owner.
   promociones?: NewProductPromoChoice[];
+  // «CANTIDAD EN INVENTARIO», EDITABLE FROM THE SALE SINCE 2026-12-30. Owner's report that day: in
+  // the cart (step 2/4), «more» → edit on a sold-out product showed no field for its stock, «debe
+  // verse siempre». It had been left out on purpose on 2026-11-26 («El inventario … se editan en el
+  // catálogo»); that note now leaves stock out.
+  //
+  // ABSENT (undefined) = UNTOUCHED, and then the stock is the one read HERE, at save time, not the
+  // one the sheet opened with. Otherwise: the sheet shows 10, an employee sells 2 on the tablet, the
+  // owner saves a price change and the stock jumps back to 10 with nothing to say so. The sheet sends
+  // it only when the owner changed the figure. `null` = he emptied it: «sin contar», as in the
+  // catalogue's own form. A string = the count he typed, already in `formatAmountForInput`.
+  inventario?: string | null;
 };
 
 function bloqueosDe(
@@ -1595,6 +1609,7 @@ export async function productoParaEdicionRapida(productId: string): Promise<Edic
     descripcion: product.description,
     costo: product.cost != null ? formatAmountForInput(product.cost, { miles: true }) : null,
     costoMoneda: (product.cost_currency as PriceCurrency | null) ?? null,
+    inventario: formatAmountForInput(product.stock_opening),
     bloqueos: bloqueosDe(product, initialCurrencies, overrides, extraPhotos, contexto.monedasDelLibro),
   };
 }
@@ -1670,7 +1685,7 @@ export async function editarProductoDesdeVenta(productId: string, cambios: Cambi
     costCurrencyOther: product.cost_currency_other,
     marginRetailPct: ventaRetail ? margenDe(precioDetal, "retail") : null,
     marginWholesalePct: ventaWholesale ? margenDe(precioMayor, "wholesale") : null,
-    stockOpening: formatAmountForInput(product.stock_opening) || null,
+    stockOpening: cambios.inventario === undefined ? formatAmountForInput(product.stock_opening) || null : cambios.inventario,
     supplier: product.supplier,
     wholesaleMinQuantity: formatAmountForInput(product.wholesale_min_quantity) || null,
     publishedRetail: ventaRetail && cambios.publicar,

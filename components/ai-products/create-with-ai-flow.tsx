@@ -19,6 +19,18 @@ import {
 import { CurrencyFlagIcon } from "@/components/dashboard/currency-flag-icon";
 import { ScreenBackRow } from "@/components/dashboard/screen-back-row";
 import { ScreenTitle } from "@/components/dashboard/screen-chrome";
+import { StickyActions } from "@/components/dashboard/sticky-actions";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { finishFlow } from "@/lib/navigation/finished-flows";
 import { MAX_AI_PHOTOS, useCreateWithAi, type AiJob, type AiJobStatus, type LineOutcome } from "@/components/ai-products/create-with-ai-provider";
 import { addStockFromReading, catalogueForReadings, pricingForReadings } from "@/app/(app)/productos/crear-con-ai/actions";
 import { CostChangeNote } from "@/components/ai-products/cost-change-note";
@@ -111,6 +123,7 @@ export function CreateWithAiFlow() {
   const [adding, startAdding] = useTransition();
   const [addingLine, setAddingLine] = useState<string | null>(null);
   const usdEur = useUsdEurDecimals();
+  const [askFinish, setAskFinish] = useState(false);
 
   // THE CATALOGUE IS ASKED FOR ON EVERY ENTRY AND AFTER EVERY CHANGE, from here and not from the
   // page. The phone's back restores the page with the catalogue of before, so a product saved whose
@@ -259,6 +272,25 @@ export function CreateWithAiFlow() {
     });
   }
 
+  // «FINALIZAR» (owner's request of 2026-12-30): «cuando ya se suben los productos y las cards
+  // quedan en verde no muestra botón Finalizar, el usuario debe ir atrás para poder salirse del
+  // flujo». Asked when it shows and where it goes, he chose «Siempre, y pregunta si falta algo»:
+  // pinned from the moment the list opens, because a line he never means to create (the bag on the
+  // invoice) would otherwise leave him with no way out but back. With a line still undone it asks
+  // first; with none it leaves at once.
+  //
+  // IT ENDS AT THE CATÁLOGO, whichever door he came in by: that is where what he just created is.
+  // The photos and what was read are cleared, so the next invoice starts on an empty screen instead
+  // of this list; and the flow's entries are closed, so the phone's back from the Catálogo does not
+  // reopen it (CLAUDE.md, «Un registro terminado NUNCA se reabre con "<"»).
+  const pendingCount = doneJobs.reduce((n, j) => n + jobLines(j).filter((l) => !outcomes[l.id]).length, 0);
+  function finish() {
+    setAskFinish(false);
+    finishFlow("ai_import", "/productos");
+    clearJobs();
+    router.push("/productos");
+  }
+
   // ── THE LIST OF WHAT WAS READ ─────────────────────────────────────────
   if (showResults) {
     return (
@@ -285,6 +317,36 @@ export function CreateWithAiFlow() {
         {lineCount === 0 ? (
           <p className="text-sm text-muted-foreground">No se leyó ningún producto en estas fotos. Prueba con otra foto, más cerca y con buena luz.</p>
         ) : null}
+
+        <StickyActions>
+          <Button
+            type="button"
+            className="h-10 w-full text-base font-semibold"
+            disabled={adding}
+            onClick={() => (pendingCount > 0 ? setAskFinish(true) : finish())}
+          >
+            Finalizar
+          </Button>
+        </StickyActions>
+
+        <AlertDialog open={askFinish} onOpenChange={setAskFinish}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {pendingCount === 1 ? "Te falta 1 producto por crear" : `Te faltan ${pendingCount} productos por crear`}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {pendingCount === 1
+                  ? "No lo creaste ni lo sumaste a tu inventario. Si terminas, sale de esta lista."
+                  : "No los creaste ni los sumaste a tu inventario. Si terminas, salen de esta lista."}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Seguir aquí</AlertDialogCancel>
+              <AlertDialogAction onClick={finish}>Terminar</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
     );
   }

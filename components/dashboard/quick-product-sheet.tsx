@@ -286,14 +286,16 @@ export function QuickProductSheet({
   // Null when empty or not a positive number: then no cost is saved at all.
   const costoParsed = parseTypedAmount(costo);
   const costoNumero = costoParsed != null && costoParsed > 0 ? costoParsed : null;
-  // Null when emptied: no quantity is saved. A catalogue product never sends it from here
-  // (`delCatalogo`): its stock is kept by `editarProductoDesdeVenta`.
+  // Null when emptied: no quantity is saved. A catalogue product (`delCatalogo`) sends it only when
+  // the owner changed the figure (`inventarioCambiado`), since 2026-12-30: untouched, the server
+  // keeps the stock it reads at save time (`CambiosRapidos.inventario`).
   //
   // DIGITS AND A COMMA, read as the full form reads its own quantity: the comma is the
   // decimal («2,5» kilos). It travels to the server through `formatAmountForInput`, as the
   // catalogue editor sends it, because the server's reader takes a lone separator with three
   // digits behind it for thousands: «1,125» kilos sent as typed would be saved as 1125.
   const inventarioEscrito = inventario.trim();
+  const inventarioCambiado = inventarioEscrito !== (editando?.inventario ?? "").trim();
   const inventarioParsed = inventarioEscrito === "" ? null : parseTypedAmount(inventarioEscrito);
   const inventarioMal = inventarioEscrito !== "" && (inventarioParsed == null || inventarioParsed < 0);
   // LOS MILES, MIENTRAS SE TECLEA.
@@ -320,7 +322,7 @@ export function QuickProductSheet({
   const ocultoMal =
     !sinCantidad && unidades <= 0
       ? "Revisa «¿Cuántas unidades compra?» en Ver más."
-      : !delCatalogo && inventarioMal
+      : inventarioMal
         ? "Revisa «Cantidad en inventario» en Ver más."
         : null;
 
@@ -400,7 +402,7 @@ export function QuickProductSheet({
 
   function guardar() {
     setError(null);
-    if (!delCatalogo && inventarioMal) {
+    if (inventarioMal) {
       setVerMas(true);
       setError("Escribe la cantidad en inventario con números, o deja el campo vacío.");
       return;
@@ -425,6 +427,9 @@ export function QuickProductSheet({
             costo: costoNumero != null ? costo : null,
             costoMoneda,
             promociones: changedChoices(promos, promoChoices),
+            ...(inventarioCambiado
+              ? { inventario: inventarioParsed != null ? formatAmountForInput(inventarioParsed) : null }
+              : {}),
           });
         } catch (e) {
           console.error("[QuickProductSheet] save catalogue product:", e);
@@ -441,6 +446,7 @@ export function QuickProductSheet({
           descripcion: descripcion.trim() || null,
           costo: costoNumero != null ? costo : null,
           costoMoneda,
+          inventario: inventarioParsed != null ? inventarioEscrito : null,
         });
         onOpenChange(false);
         return;
@@ -571,8 +577,7 @@ export function QuickProductSheet({
         <div className="flex flex-col gap-5 p-4">
           {delCatalogo ? (
             <p className="text-sm text-muted-foreground">
-              Aquí cambias lo básico. El inventario, el precio al mayor y el resto de los datos se editan en el
-              catálogo.
+              Aquí cambias lo básico. El precio al mayor y el resto de los datos se editan en el catálogo.
             </p>
           ) : null}
           {/* First, as frame 8 draws it: the code is what brought the shopkeeper here. */}
@@ -746,9 +751,12 @@ export function QuickProductSheet({
           </div>
           )}
 
-          {/* Not on a catalogue product: its stock is edited in the catalogue, as the note at
-              the top of the sheet says. 16px text on a phone so iOS does not zoom on focus. */}
-          {delCatalogo ? null : (
+          {/* ON EVERY OPENING, a catalogue product's included, since 2026-12-30 (owner: «debe verse
+              siempre», after editing a sold-out product from the cart and finding no field). Until then
+              a catalogue product left it out and the note at the top sent him to the catalogue. It
+              opens with the stock of that moment, 0 for a sold-out one, and empty («Sin contar») for
+              one nobody counted. 16px text on a phone so iOS does not zoom on focus. */}
+          {(
             <div className="flex flex-col gap-1">
               <Label htmlFor="qp-inventario">Cantidad en inventario (opcional)</Label>
               {/* THE SAME CONTROL AS «¿Cuántas unidades compra?» right above it: «−», the typed

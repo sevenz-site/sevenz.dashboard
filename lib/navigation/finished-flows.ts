@@ -34,7 +34,8 @@ export type FlowKind =
   | "promotion"
   | "member"
   | "notebook_import"
-  | "sheet_import";
+  | "sheet_import"
+  | "ai_import";
 
 // The screens each flow is made of. A NEW REGISTRATION FLOW ADDS ITS ROUTES HERE and calls
 // `finishFlow` where it saves; `qa:atras-tras-registrar` fails if a kind has no call.
@@ -48,6 +49,9 @@ export const FLOW_ROUTES: Record<FlowKind, RegExp> = {
   member: /^\/profile\/equipo\/(nuevo|[^/]+)$/,
   notebook_import: /^\/import$/,
   sheet_import: /^\/productos\/importar-excel$/,
+  // «Crear desde foto (AI)»: the upload and the list of what was read, one route. Its «Finalizar»
+  // closes it (2026-12-30). The product form it opens for each line is `product`, closed on its own.
+  ai_import: /^\/productos\/crear-con-ai$/,
 };
 
 const KEY = "sevenz:historial";
