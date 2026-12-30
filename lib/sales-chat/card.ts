@@ -169,6 +169,12 @@ export type Tarjeta = {
   pidiendoTasa?: { i: number; porConfirmar?: number | null } | null;
   /** V10 «Fue una rebaja» with several products: «¿A cuál producto le rebajaste …?» is asked. */
   pidiendoRebaja?: boolean | null;
+  /**
+   * V11 (frame `2874:43214`): what the client handed over, in the book, and the currency the change
+   * went back in (null: not said). The payment stays what is left in the till; the change goes to
+   * the sale's note when it is saved.
+   */
+  vuelto?: { recibido: number; en: "USD" | "EUR" | "VES" | "COP" | null } | null;
 };
 
 /** What the server knows to build a card: the shop's names, its book and its rates. */
@@ -217,6 +223,9 @@ export type VentaParaTarjeta = {
   quitar?: string | null;
   /** V9: «no tenía las vans, se las busqué a Leonardo». */
   deOtroLado?: boolean;
+  /** V11: «me pagó con 20 … le di el vuelto en bolívares». */
+  recibido?: number | null;
+  vueltoEn?: "USD" | "EUR" | "VES" | "COP" | null;
 };
 
 export const MAX_FOTOS_TARJETA = 5;
@@ -451,6 +460,29 @@ export function deudasDeTarjeta(t: Tarjeta, usdEur: UsdEurDecimals): DeudaDeTarj
 // the difference and asks; it never corrects alone. Only a cash sale with ONE payment: with two, the
 // shortfall cannot be pinned on one of them, and the old warning stays.
 // ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+const MONEDA_DEL_VUELTO: Record<"USD" | "EUR" | "VES" | "COP", string> = { USD: "dólares", EUR: "euros", VES: "bolívares", COP: "pesos" };
+
+/**
+ * V11's sentence (frame `2874:43214`): «Te dio $20,00 y le diste $5,00 de vuelto en bolívares (Bs.
+ * 4.750,2420 a tasa BCV). Se anota lo que quedó en tu caja: $15,00.» `caja` false: without the last
+ * sentence, for the sale's note.
+ */
+function fraseDelVuelto(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, rates: BolivarRates | null, caja: boolean): string {
+  const v = c.vuelto!;
+  const fmt = (n: number) => formatPriceAmount(n, t.moneda, usdEur);
+  const tasa = tasaDelLibro(t, rates);
+  const en = v.en && v.en !== t.moneda ? ` en ${MONEDA_DEL_VUELTO[v.en]}${v.en === "VES" && tasa ? ` (${formatBs(v.monto * tasa)} a tasa BCV)` : ""}` : "";
+  return `Te dio ${fmt(v.recibido)} y le diste ${fmt(v.monto)} de vuelto${en}.${caja ? ` Se anota lo que quedó en tu caja: ${fmt(c.total)}.` : ""}`;
+}
+
+/**
+ * V11: the change, for the saved sale's note (frame note: «el vuelto en la nota, con su cifra en
+ * bolívares»). The card does not draw it as a «Nota» row; it is added on save.
+ */
+export function notaDelVuelto(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, rates: BolivarRates | null): string | null {
+  return c.vuelto ? fraseDelVuelto(t, c, usdEur, rates, false) : null;
+}
 
 /** «El pago móvil no cubre…». */
 function elMetodo(p: PagoTarjeta): string {
@@ -766,6 +798,9 @@ export function sumarALaTarjeta(
     if (fuente.comision != null && fuente.comision >= 0 && precioOk && t.lineas.length) {
       t.lineas[0] = { ...t.lineas[0], comision: libro(fuente.comision) };
     }
+    // V11: «me pagó con 20». Kept in the book; whether it is change is decided by `cuentas`, which
+    // knows the total.
+    if (fuente.recibido != null && fuente.recibido > 0 && precioOk) t.vuelto = { recibido: libro(fuente.recibido), en: fuente.vueltoEn ?? null };
     if (fuente.pago) t.pago = fuente.pago;
     if (fuente.plazoDias != null && fuente.plazoDias > 0 && fuente.plazoDias <= 365) t.plazoDias = Math.round(fuente.plazoDias);
     if (fuente.cuotas != null && fuente.cuotas >= 1 && fuente.cuotas <= 24) t.cuotas = Math.round(fuente.cuotas);
@@ -1075,6 +1110,8 @@ export type Cuentas = {
    * the 20 % above which `cuadreDudoso` asks instead. Answered with `bcv:` buttons.
    */
   cobroCorto: CobroCorto | null;
+  /** V11: the change given back, when the client handed over more than a one-payment cash sale. */
+  vuelto: { recibido: number; monto: number; en: "USD" | "EUR" | "VES" | "COP" | null } | null;
 };
 
 export type CobroCorto = {
@@ -1238,7 +1275,16 @@ export function cuentas(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates 
     if (l.productId && !l.deOtroLado && l.stock != null && l.stock - l.cantidad < 0) avisos.push(`Tu inventario dice que quedan ${l.stock} de ${l.nombre}.`);
   });
 
-  return { total, lineas, montos, descuadre, ganancia, pct, faltan, avisos, listo: faltan.length === 0 && total > 0, cuadreDudoso, cobroCorto };
+  // V11: more than the price handed over is change, and the till keeps the price. Less than the price
+  // is not change: said, not decided (NOT IN THE FRAMES, 2026-12-30), since it may be a fiado.
+  let vuelto: Cuentas["vuelto"] = null;
+  if (t.vuelto && t.pago === "contado" && t.pagos.length <= 1 && t.pagos.every((p) => p.bs == null) && total > 0) {
+    const monto = r(t.vuelto.recibido - total);
+    if (monto > moneyTolerance(m)) vuelto = { recibido: t.vuelto.recibido, monto, en: t.vuelto.en };
+    else if (monto < -moneyTolerance(m)) avisos.push(`Dijiste que te dio ${fmt(t.vuelto.recibido)}, menos que el total de ${fmt(total)}.`);
+  }
+
+  return { total, lineas, montos, descuadre, ganancia, pct, faltan, avisos, listo: faltan.length === 0 && total > 0, cuadreDudoso, cobroCorto, vuelto };
 }
 
 /**
@@ -1393,6 +1439,7 @@ export function filasDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, r
         }
         ayudas.push(`Recibiste ${formatBs(p.bs)}${esperado != null ? `; a tasa BCV eran ${formatBs(esperado)}${cuadra ? " ✓" : ""}` : ""}.`);
       });
+      if (c.vuelto) ayudas.push(fraseDelVuelto(t, c, usdEur, rates, true));
       if (t.pagos.some((p) => p.metodo === "cashea")) ayudas.push(`Cashea te paga los ${fmt(c.montos[t.pagos.findIndex((p) => p.metodo === "cashea")])} después.`);
       filas.push({ rotulo: t.pagos.length > 1 ? "Pagos" : "Pago", valor, ayuda: ayudas.join(" ") || undefined });
     }

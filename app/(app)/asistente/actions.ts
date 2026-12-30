@@ -23,7 +23,7 @@ import {
   type Opcion,
   type Turno,
 } from "@/lib/sales-chat/assistant";
-import { claveDeProveedor, cuentas, montoDelAbono, proveedorDeOtroLado, type Tarjeta } from "@/lib/sales-chat/card";
+import { claveDeProveedor, cuentas, montoDelAbono, notaDelVuelto, proveedorDeOtroLado, type Tarjeta } from "@/lib/sales-chat/card";
 import { leerBorrador, librosYTasas, retirar } from "@/lib/sales-chat/card-server";
 import { cuerpoDeGuardada, ponerProductoCreado, seguirLaVenta, ventaEnCurso } from "@/lib/sales-chat/card-flow";
 import * as T from "@/lib/sales-chat/text";
@@ -318,7 +318,8 @@ export async function guardarVentaDelChat(draftId: string): Promise<ResultadoDeT
         : {}),
       pagos,
       credito,
-      nota: t.nota?.trim() ? t.nota.trim().slice(0, 500) : null,
+      // V11: the change goes to the note with its figure in bolívares (frame `2874:43214`).
+      nota: [t.nota?.trim(), notaDelVuelto(t, cu, usdEur, libros.rates)].filter(Boolean).join(" ").slice(0, 500) || null,
       canal: "assistant",
       fotos: t.fotos,
     };

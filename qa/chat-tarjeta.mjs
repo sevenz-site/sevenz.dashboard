@@ -453,6 +453,29 @@ check("«Zapatos blancos» no es pregunta; «¿cuántos me quedan?» y «a cómo
   check("V10: con dos pagos no pregunta (sigue el aviso de antes)", !C.cuentas(dosPagos, usdEur, rates).cobroCorto);
 }
 
+// ── V11 «El vuelto» (frame `2874:43214`): «… 15$, me pagó con 20 en efectivo y le di el vuelto en bolívares».
+{
+  const venta = (extra) => sumar(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Vans Hilary", cantidad: 1, precio: 15, precioEs: "unidad" }], moneda: "USD", metodo: "efectivo", ...extra } });
+  const v11 = C.elegirProducto(venta({ recibido: 20, vueltoEn: "VES" }), 0, cat.productos[0]);
+  const c11 = C.cuentas(v11, usdEur, rates);
+  const pago = C.filasDeTarjeta(v11, c11, usdEur, rates).find((f) => f.rotulo === "Pago");
+  check("V11: el pago es lo que quedó en caja ($15,00)", c11.montos[0] === 15 && c11.listo && c11.vuelto?.monto === 5, { m: c11.montos, v: c11.vuelto, f: c11.faltan });
+  check("V11: la fila Pago, como el frame", pago?.valor === "Efectivo $15,00" && pago.ayuda === "Te dio $20,00 y le diste $5,00 de vuelto en bolívares (Bs. 4.750,2420 a tasa BCV). Se anota lo que quedó en tu caja: $15,00.", pago);
+  check("V11: la nota de la venta guardada lleva el vuelto en bolívares", C.notaDelVuelto(v11, c11, usdEur, rates) === "Te dio $20,00 y le diste $5,00 de vuelto en bolívares (Bs. 4.750,2420 a tasa BCV).");
+  const enDolares = C.elegirProducto(venta({ recibido: 20, vueltoEn: "USD" }), 0, cat.productos[0]);
+  const cd = C.cuentas(enDolares, usdEur, rates);
+  check("V11: vuelto en dólares, sin bolívares", C.filasDeTarjeta(enDolares, cd, usdEur, rates).find((f) => f.rotulo === "Pago")?.ayuda === "Te dio $20,00 y le diste $5,00 de vuelto. Se anota lo que quedó en tu caja: $15,00.");
+  const menos = C.elegirProducto(venta({ recibido: 10, vueltoEn: null }), 0, cat.productos[0]);
+  const cm = C.cuentas(menos, usdEur, rates);
+  check("V11: si dio menos que el precio no es vuelto: solo avisa", !cm.vuelto && cm.avisos.includes("Dijiste que te dio $10,00, menos que el total de $15,00."), cm.avisos);
+  const exacto = C.elegirProducto(venta({ recibido: 15, vueltoEn: null }), 0, cat.productos[0]);
+  check("V11: pagó justo: ni vuelto ni aviso", !C.cuentas(exacto, usdEur, rates).vuelto && !C.cuentas(exacto, usdEur, rates).avisos.some((a) => a.startsWith("Dijiste")));
+  const fiado = { ...v11, pago: "fiado" };
+  check("V11: en un fiado no hay vuelto", !C.cuentas(fiado, usdEur, rates).vuelto);
+  const leida = validarIntencion({ tipo: "venta", ventas_distintas: 1, venta: { productos: [{ nombre: "gorra new era", cantidad: 1, precio: 15 }], metodo: "efectivo", recibido: 20, vuelto_en: "VES", nota: null } });
+  check("El modelo: «recibido» y «vuelto_en» pasan; otro valor no", leida?.venta?.recibido === 20 && leida.venta.vueltoEn === "VES" && validarIntencion({ tipo: "venta", ventas_distintas: 1, venta: { productos: [{ nombre: "gorra", cantidad: 1, precio: 15 }], recibido: "veinte", vuelto_en: "bolos", nota: null } })?.venta?.vueltoEn === null);
+}
+
 const ok = filas.filter(Boolean).length;
 console.log(`\n${ok} de ${filas.length} pasan.`);
 process.exit(ok === filas.length ? 0 : 1);
