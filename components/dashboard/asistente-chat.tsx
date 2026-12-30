@@ -29,6 +29,7 @@ import {
   VER_CIERRE,
   VER_FICHA,
   VER_VENTA,
+  verVentaRepetida,
 } from "@/lib/sales-chat/text";
 import { useStepHistory } from "@/hooks/use-step-history";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -959,7 +960,7 @@ function Burbuja({
             }
             className={BOTON}
           >
-            {VER_VENTA}
+            {verVentaRepetida(turno.body) ?? VER_VENTA}
           </Link>
         ) : null}
         {turno.link === "cierre" ? (

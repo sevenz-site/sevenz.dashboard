@@ -338,6 +338,16 @@ export function capturaRepetida(referencia: string, cuando: string, mostrador: b
   return `Esa captura (ref. ${referencia}) ya está en ${venta} ${de.replace(/\.$/, "")}. ¿Es otra venta?`;
 }
 
+/**
+ * V12's link (frame `2874:43263`): «Ver venta de las 3:42 p. m.», «Ver venta del 27/12». Read back
+ * from the warning itself, since a turn keeps only the sale's id and book; null for any other turn.
+ */
+export function verVentaRepetida(body: string): string | null {
+  const m = /^Esa captura \(ref\. .+\) ya está en .+? (de las .+|del \d{1,2}\/\d{1,2})\. ¿Es otra venta\?$/.exec(body);
+  if (!m) return null;
+  return `${VER_VENTA} ${m[1]}${m[1].startsWith("de las") ? "." : ""}`;
+}
+
 // V7 (frame `2874:43023`): ««Hillary» puede ser el modelo o la clienta. ¿Qué es?». The frame's
 // «el modelo» and «la clienta» are its example's; the app cannot know a client's gender or whether
 // the product is a model, so it says «el producto» and «el cliente».

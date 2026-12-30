@@ -10,6 +10,7 @@
 //   npm run qa:chat-tarjeta
 const C = await import("../lib/sales-chat/card.ts");
 const { validarIntencion } = await import("../lib/sales-chat/understand.ts");
+const T = await import("../lib/sales-chat/text.ts");
 
 const filas = [];
 const check = (nombre, pasa, detalle = "") => {
@@ -485,6 +486,15 @@ check("«Zapatos blancos» no es pregunta; «¿cuántos me quedan?» y «a cómo
   check("V11: en un fiado no hay vuelto", !C.cuentas(fiado, usdEur, rates).vuelto);
   const leida = validarIntencion({ tipo: "venta", ventas_distintas: 1, venta: { productos: [{ nombre: "gorra new era", cantidad: 1, precio: 15 }], metodo: "efectivo", recibido: 20, vuelto_en: "VES", nota: null } });
   check("El modelo: «recibido» y «vuelto_en» pasan; otro valor no", leida?.venta?.recibido === 20 && leida.venta.vueltoEn === "VES" && validarIntencion({ tipo: "venta", ventas_distintas: 1, venta: { productos: [{ nombre: "gorra", cantidad: 1, precio: 15 }], recibido: "veinte", vuelto_en: "bolos", nota: null } })?.venta?.vueltoEn === null);
+}
+
+// ── V12 (frame `2874:43263`): the link of a repeated capture names when that sale was.
+{
+  const hoy = T.capturaRepetida("89248772", "las 3:42 p. m.", true, null);
+  check("V12: el aviso, como el frame", hoy === "Esa captura (ref. 89248772) ya está en la venta de contado de las 3:42 p. m. ¿Es otra venta?", hoy);
+  check("V12: «Ver venta de las 3:42 p. m.»", T.verVentaRepetida(hoy) === "Ver venta de las 3:42 p. m.", T.verVentaRepetida(hoy));
+  check("V12: otro día, «Ver venta del 27/12»", T.verVentaRepetida(T.capturaRepetida("1", "el 27/12", false, "Ender Pacheco")) === "Ver venta del 27/12");
+  check("V12: otro mensaje deja «Ver venta»", T.verVentaRepetida("Venta guardada.\nVans × 1.") === null);
 }
 
 const ok = filas.filter(Boolean).length;
