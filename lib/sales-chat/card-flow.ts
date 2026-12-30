@@ -38,6 +38,7 @@ import {
   ningunoDeEstos,
   deudasDeTarjeta,
   contestarDeuda,
+  respuestaDeDeudaEscrita,
 } from "@/lib/sales-chat/card";
 import {
   catalogoDeTarjeta,
@@ -465,6 +466,32 @@ export async function ponerProductoCreado(o: {
 }
 
 /** A button of the card or of V12, tapped. The owner's own turn is the caller's. */
+/**
+ * «le debo» or «ya le pagué» WRITTEN while the card asks «¿Ya le pagaste los $40,00 a Leonardo?»
+ * (owner's request of 2026-12-30). Answers exactly as the button would, through the same handler, so
+ * the two cannot disagree. Null when the card is not asking that right now (another question comes
+ * first: a product, a price with two readings, a fiado's client, a capture that does not match), or
+ * when the message is not only that answer; the message then goes on as before.
+ */
+export async function contestarDeudaEscrita(o: {
+  supabase: SupabaseClient;
+  ownerId: string;
+  country: string | null;
+  now: Date;
+  abierta: { draftId: string; tarjeta: Tarjeta };
+  texto: string;
+}): Promise<Dicho[] | null> {
+  const respuesta = respuestaDeDeudaEscrita(o.texto);
+  const t = o.abierta.tarjeta;
+  if (!respuesta || !todasNombradas(t) || t.lecturaDudosa || t.montosSinMoneda?.length) return null;
+  if (t.lineas.some((l) => l.precioDudoso != null) || (t.pago === "fiado" && !t.cliente && t.clienteOpciones.length)) return null;
+  const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
+  if (cuentas(t, usdEur, libros.rates).cuadreDudoso) return null;
+  const k = deudasDeTarjeta(t, usdEur).findIndex((d) => !d.respuesta);
+  if (k < 0) return null;
+  return contestarEnLaTarjeta({ supabase: o.supabase, ownerId: o.ownerId, country: o.country, now: o.now, id: `deuda:${o.abierta.draftId}:${k}:${respuesta}` });
+}
+
 export async function contestarEnLaTarjeta(o: Parameters<typeof contestarSinFichas>[0]): Promise<Dicho[] | null> {
   const r = await contestarSinFichas(o);
   return r ? conFichas(o.supabase, o.ownerId, r) : null;

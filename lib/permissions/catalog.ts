@@ -44,6 +44,7 @@ export type PermissionKey =
   | "layaways.manage"
   | "catalog.view"
   | "catalog.costs"
+  | "catalog.supplier_debts"
   | "catalog.create"
   | "catalog.edit"
   | "catalog.stock"
@@ -154,6 +155,9 @@ export const PERMISSION_GROUPS: readonly PermissionGroup[] = [
     permissions: [
       p("catalog.view", "Ver catálogo"),
       p("catalog.costs", "Ver costos y ganancia", ["catalog.view"]),
+      // Owner's decision of 2026-12-30 (MS-58, V16): an employee can mark paid what the business
+      // owes a supplier. It needs the costs box because reading the debts already does (311).
+      p("catalog.supplier_debts", "Marcar pagado lo que le debes a un proveedor", ["catalog.costs"]),
       p("catalog.create", "Crear productos", ["catalog.view"]),
       p("catalog.edit", "Editar productos", ["catalog.view"]),
       p("catalog.stock", "Editar cantidad disponible", ["catalog.view"]),

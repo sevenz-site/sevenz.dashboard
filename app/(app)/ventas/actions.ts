@@ -2365,8 +2365,30 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       used_credit: usoDeSaldo.size > 0,
       has_term: entrada.credito.some((c) => c.plazoDias != null),
       installments: Math.max(0, ...entrada.credito.map((c) => c.cuotas ?? 0)),
+      from_elsewhere_lines: lineasResueltas.filter((l) => l.canal?.deOtroLado === true).length,
     },
   );
+
+  // WHAT THE SHOP OWES ITS COLLEAGUES (MS-58, V16; owner's request of 2026-12-30: «Añade los
+  // eventos de analíticas para deuda y para "Marcar pagado"»).
+  // The question: how many businesses sell what a colleague passed them and stay owing for it, and
+  // how much. What it decides: with `Supplier Debt Paid`, whether the «Le debes» list gets cleared.
+  // If debts are recorded and seldom marked paid, the list goes stale and a reminder (or a «Por
+  // pagar» in Reportes) is the next thing to build; if almost nobody records one, V9's question is
+  // answered «Ya le pagué» and the debt screens are not where the effort goes. Set against
+  // `Sale Completed`.`from_elsewhere_lines` for how often the colleague is paid on the spot.
+  // Once per sale with a debt, after it is saved. Filed under the owner; the supplier's name never
+  // travels (CLAUDE.md, what never goes to Mixpanel).
+  if (deudas.length) {
+    const porMoneda = new Map<string, number>();
+    for (const d of deudas) porMoneda.set(d.currency, redondear((porMoneda.get(d.currency) ?? 0) + d.amount, d.currency, usdEur));
+    trackAs(a, "Supplier Debt Recorded", {
+      sale_id: venta.id,
+      debts: deudas.length,
+      suppliers: new Set(deudas.map((d) => d.supplier_key)).size,
+      ...moneyProps("amount", porMoneda),
+    });
+  }
 
   return {
     ok: true,

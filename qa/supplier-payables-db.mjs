@@ -74,7 +74,7 @@ try {
   const plantada = await B.db.from("supplier_payables").insert({ owner_id: A.id, sale_id: venta, supplier_name: "falso", supplier_key: "falso", currency: "USD", amount: 1 }).select("id");
   check("3c. ni le planta una deuda a A", plantada.error != null || !plantada.data?.length, plantada);
 
-  // 4. An employee: reads them only with «Ver costos y ganancia», never marks them.
+  // 4. An employee: reads them only with «Ver costos y ganancia», marks them only with 312's box.
   const email = `zz-deudas-emp-${Date.now()}@sevenz-qa.test`;
   const fila = bien(await svc.from("business_members").insert({ owner_id: A.id, first_name: "ZZ", last_name: "Emp", email, whatsapp: "584141112277", permissions: ["catalog.view"], status: "invited", invite_expires_at: new Date(Date.now() + 864e5).toISOString() }).select("id, invite_key").single());
   const inv = bien(await svc.auth.admin.generateLink({ type: "invite", email, options: { data: { sevenz_invite_key: fila.invite_key } } }));
@@ -87,6 +87,12 @@ try {
   check("4b. con ese permiso sí las ve", (await emp.from("supplier_payables").select("id")).data?.length === 2);
   const empMarca = await emp.from("supplier_payables").update({ paid_at: new Date().toISOString() }).eq("id", deuda.data.id).select("id");
   check("4c. pero no las marca pagadas", !empMarca.data?.length);
+  // 312 (owner's decision of 2026-12-30): with «Marcar pagado lo que le debes a un proveedor» he can.
+  // Runs only once 312 is in the database; until then it fails, which is the point.
+  bien(await svc.from("business_members").update({ permissions: ["catalog.view", "catalog.costs", "catalog.supplier_debts"] }).eq("id", fila.id));
+  const empPaga = await emp.from("supplier_payables").update({ paid_at: new Date().toISOString(), paid_by: inv.user.id }).eq("id", deuda.data.id).is("paid_at", null).select("id");
+  check("4d. con «Marcar pagado lo que le debes a un proveedor» sí la marca (312)", empPaga.data?.length === 1, empPaga.error);
+  bien(await svc.from("supplier_payables").update({ paid_at: null, paid_by: null }).eq("id", deuda.data.id).select("id"));
 
   // 5. «Marcar pagado», with the owner's session.
   const marca = await A.db.from("supplier_payables").update({ paid_at: new Date().toISOString(), paid_by: A.id }).eq("id", deuda.data.id).is("paid_at", null).select("id");

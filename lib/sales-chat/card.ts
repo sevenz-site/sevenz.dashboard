@@ -431,6 +431,34 @@ export function contestarDeuda(t: Tarjeta, clave: string, respuesta: "pagada" | 
 }
 
 /**
+ * The debt question answered by writing instead of tapping (owner's request of 2026-12-30: «Si María
+ * escribe "le debo" … el chat debería entenderlo»). Read only while the card asks «¿Ya le pagaste los
+ * $40,00 a Leonardo?», so a bare «sí» or «no» answers THAT question. Only short messages that are
+ * nothing but the answer: «le debo, y fueron 2» also changes the sale, so it goes to the model as a
+ * change and the buttons stay. Without accents and in lowercase, as `foldForSearch` leaves it.
+ */
+const DEBE = [
+  /^(no|nop|nel|todavia no|aun no|todavia|aun|pendiente|fiado|a credito)$/,
+  /^(no,? )?(todavia |aun |se lo |se los |le |les |todavia le |aun le )*(debo|debemos|quede debiendo|quedo debiendo|estoy debiendo|queda pendiente|esta pendiente)\b/,
+  /^(no,? )?(todavia |aun )?no (se lo |se los |le |les )?(he|hemos) pagado\b/,
+  /^(no,? )?(todavia |aun )?no (se lo |se los |le |les )?pague\b/,
+];
+const PAGADA = [
+  /^(si|sip|aja|claro|ya|listo|pagado|pagada|cancelado)$/,
+  /^(si,? |claro,? |ya,? )?(ya )?(se lo |se los |le |les )?(pague|pagamos|cancele|cancelamos)\b/,
+  /^(si,? )?(ya )?(esta|estan|quedo|quedaron) (pagado|pagada|pagados|pagadas|cancelado|cancelada)\b/,
+];
+const NO_ES_RESPUESTA = /\b(vend|fueron|eran|precio|cliente|fiad[oa] a|otra venta|cuanto|cuantos|\?)/;
+
+export function respuestaDeDeudaEscrita(texto: string): "pagada" | "debe" | null {
+  const f = foldForSearch(texto).replace(/[¡!.¿]/g, " ").replace(/\s+/g, " ").trim();
+  if (!f || f.split(" ").length > 10 || NO_ES_RESPUESTA.test(f) || texto.includes("?")) return null;
+  if (DEBE.some((r) => r.test(f))) return "debe";
+  if (PAGADA.some((r) => r.test(f))) return "pagada";
+  return null;
+}
+
+/**
  * A line sold without creating stops being so when a second product joins the sale or a cost is
  * said for it: the V6 question comes back, with «Crear producto» only and the reason under it.
  */

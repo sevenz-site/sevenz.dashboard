@@ -263,6 +263,9 @@ export type EventProps = {
       used_credit: boolean;
       has_term: boolean;
       installments: number;
+      // V9 (MS-58), since 2026-12-30: lines brought from a colleague, which do not move stock.
+      // Absent before that day, so 0 and absent are not the same.
+      from_elsewhere_lines?: number;
     };
   "Sale Rejected": FlowContext & {
     origin: "wizard" | "catalog_order" | "assistant";
@@ -490,6 +493,10 @@ export type EventProps = {
   "Supplier Invoice Corrected": { fields: string[] };
   "Supplier Invoice Deleted": { had_photo: boolean };
   "Supplier Invoice Rejected": { action: "correct" | "delete"; reason: "account_paused" | "not_found" | "invalid_value" | "duplicate_number" | "system_error" };
+  // V16 (MS-58). The question each answers is above `registrarVenta`'s and `marcarDeudaPagada`'s calls.
+  "Supplier Debt Recorded": Money<"amount"> & { sale_id: string; debts: number; suppliers: number };
+  "Supplier Debt Paid": Money<"amount"> & { days_open: number };
+  "Supplier Debt Payment Rejected": { reason: "account_paused" | "not_pending" | "system_error" };
   // Its comment, with the question it answers, is above `createProductsFromSheet`.
   "Product Excel Used": FlowContext & {
     action: "file_read" | "file_rejected" | "products_saved" | "save_rejected";

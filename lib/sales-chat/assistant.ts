@@ -5,6 +5,7 @@ import { usdEurDecimalsByOwner } from "@/lib/money/owner-decimals";
 import { cargarCierreDelMesServidor, hoyDelNegocio } from "@/lib/reports/cierre-del-mes";
 import { entender, entenderCambio } from "@/lib/sales-chat/understand";
 import {
+  contestarDeudaEscrita,
   contestarEnLaTarjeta,
   esperaDeHoy,
   guardarEspera,
@@ -283,7 +284,11 @@ export async function responderEnLaApp(opts: {
   // «Zapatos blancos» right after «¿Qué vendiste?» is the sale's product, not a question about the
   // inventory (owner, 2026-12-30: it was answered with a product's stock and price instead).
   if (empezada?.tipo === "producto" && !esPregunta(texto)) empezada = { tipo: "venta", venta: ventaDeUnNombre(texto), masDeUna: false };
-  if (abierta && fotos.length && puedeSerOtraVenta(abierta.tarjeta, fotos, pagoLeido)) {
+  // V9: «le debo» / «ya le pagué» typed instead of tapped answers the card's debt question.
+  const deudaEscrita = abierta && abierta.draftId && texto && !fotos.length ? await contestarDeudaEscrita({ supabase: opts.supabase, ownerId: opts.ownerId, country: opts.country, now, abierta: { draftId: abierta.draftId, tarjeta: abierta.tarjeta }, texto }) : null;
+  if (deudaEscrita) {
+    decirTodo(deudaEscrita);
+  } else if (abierta && fotos.length && puedeSerOtraVenta(abierta.tarjeta, fotos, pagoLeido)) {
     // Owner's decision of 2026-12-29: a second capture or another product photo may be another
     // sale, so the chat asks before it adds anything. What came is kept until the answer.
     const id = await guardarEspera(opts.ownerId, { texto, fotos, pagoLeido, productoLeido });

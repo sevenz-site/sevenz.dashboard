@@ -351,6 +351,14 @@ check("«Zapatos blancos» no es pregunta; «¿cuántos me quedan?» y «a cómo
   check("V9: Producto «No se descuenta de tu inventario: lo trajiste de Leonardo.»", fila("Producto")?.ayuda === "No se descuenta de tu inventario: lo trajiste de Leonardo.", fila("Producto"));
   check("V9: Costo «Lo que te cobró Leonardo. Solo en esta venta.»", fila("Costo")?.ayuda === "Lo que te cobró Leonardo. Solo en esta venta.", fila("Costo"));
   check("V9: Proveedor Leonardo sin «Cambia el proveedor en tu catálogo» (no lo cambia)", fila("Proveedor")?.valor === "Leonardo" && !fila("Proveedor")?.ayuda, fila("Proveedor"));
+  // Typed instead of tapped (owner's request of 2026-12-30).
+  const escrita = (x) => C.respuestaDeDeudaEscrita(x);
+  const frasesDebe = ["le debo", "Le debo $40", "todavía le debo", "no", "aún no", "no le he pagado", "no se lo he pagado todavía", "se lo debo a Leonardo", "quedé debiendo"];
+  const frasesPagada = ["ya le pagué", "Sí, ya le pagué los 40", "sí", "ya", "le pagué", "ya está pagado", "pagado", "ya se lo pagué"];
+  const frasesNada = ["sí, guárdala", "¿cuánto le debo a Leonardo?", "fueron 2, le debo", "vendí otra vans", "el precio fue 50", "cuánto le debo"];
+  check("V9: «le debo» escrito contesta «debe»", frasesDebe.every((x) => escrita(x) === "debe"), frasesDebe.filter((x) => escrita(x) !== "debe"));
+  check("V9: «ya le pagué» escrito contesta «pagada»", frasesPagada.every((x) => escrita(x) === "pagada"), frasesPagada.filter((x) => escrita(x) !== "pagada"));
+  check("V9: una pregunta o un cambio no contestan la deuda", frasesNada.every((x) => escrita(x) === null), frasesNada.filter((x) => escrita(x) !== null));
   const ds = C.deudasDeTarjeta(v9, usdEur);
   check("V9: una deuda, $40,00 a Leonardo", ds.length === 1 && ds[0].monto === 40 && ds[0].proveedor === "Leonardo" && ds[0].respuesta === null, ds);
   const debe = C.contestarDeuda(v9, ds[0].clave, "debe");

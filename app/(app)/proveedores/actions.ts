@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { actionContext, trackAs } from "@/lib/auth/action-context";
 import type { EventProps } from "@/lib/analytics/events";
+import { moneyProps } from "@/lib/analytics/amounts";
 import { puedeEscribir } from "@/lib/cuenta-pausada-server";
 import { MENSAJE_CUENTA_PAUSADA } from "@/lib/cuenta-pausada";
 import { mensajeDeError } from "@/lib/errores-legibles";
@@ -95,29 +96,44 @@ export async function deleteInvoice(id: string): Promise<{ error: string } | { o
   return { ok: true };
 }
 
-// «MARCAR PAGADO» (MS-58, V9, migration 311): a debt he said he owed a colleague, now paid. Only the
-// owner, as 311's update policy says too. The id comes from the browser: the update is limited to
+// «MARCAR PAGADO» (MS-58, V9, migration 311): a debt he said he owed a colleague, now paid. The
+// owner, or an employee with «Marcar pagado lo que le debes a un proveedor» (owner's decision of
+// 2026-12-30), as 312's update policy says too. The id comes from the browser: the update is limited to
 // this business and to a debt still unpaid, so another business's id, or a second tap, changes
 // nothing. Paid stays paid: nothing here undoes it, and the sheet asks before.
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export async function marcarDeudaPagada(id: string): Promise<{ error: string } | { ok: true }> {
-  const a = await actionContext(null);
+  const a = await actionContext("catalog.supplier_debts");
   if (!a.ok) return { error: a.error };
   const { supabase, ctx } = a;
-  if (!ctx.isOwner) return { error: "Solo el dueño del negocio puede marcarla pagada." };
-  if (typeof id !== "string" || !UUID.test(id)) return { error: "Esa deuda ya no está pendiente." };
-  if (!(await puedeEscribir(supabase, ctx.ownerId))) return { error: MENSAJE_CUENTA_PAUSADA };
+  // A box left unticked is not counted (`actionContext` answers before this): the question is which
+  // rule of the app stops it, as in «Supplier Invoice Rejected».
+  const no = (reason: EventProps["Supplier Debt Payment Rejected"]["reason"], error: string) => {
+    trackAs(a, "Supplier Debt Payment Rejected", { reason });
+    return { error };
+  };
+  if (typeof id !== "string" || !UUID.test(id)) return no("not_pending", "Esa deuda ya no está pendiente.");
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) return no("account_paused", MENSAJE_CUENTA_PAUSADA);
   const { data, error } = await supabase
     .from("supplier_payables")
     .update({ paid_at: new Date().toISOString(), paid_by: ctx.userId })
     .eq("id", id)
     .eq("owner_id", ctx.ownerId)
     .is("paid_at", null)
-    .select("id")
+    .select("currency, amount, created_at")
     .maybeSingle();
-  if (error) return { error: mensajeDeError("marcar la deuda pagada", error, "proveedores") };
-  if (!data) return { error: "Esa deuda ya no está pendiente." };
+  if (error) return no("system_error", mensajeDeError("marcar la deuda pagada", error, "proveedores"));
+  if (!data) return no("not_pending", "Esa deuda ya no está pendiente.");
   revalidatePath("/proveedores", "layout");
+  // «MARCAR PAGADO» (MS-58, V16; owner's request of 2026-12-30). The question: are the debts with
+  // colleagues cleared, and how long do they stay open? Set against `Supplier Debt Recorded`: few
+  // paid against many recorded means the list goes stale and needs a reminder; `days_open` says
+  // whether a weekly one would land in time. Marked by an employee, `trackAs` says so. Filed under
+  // the owner; no supplier name travels.
+  trackAs(a, "Supplier Debt Paid", {
+    days_open: Math.max(0, Math.floor((Date.now() - new Date(data.created_at as string).getTime()) / 86_400_000)),
+    ...moneyProps("amount", [[data.currency as string, Number(data.amount)]]),
+  });
   return { ok: true };
 }

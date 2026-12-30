@@ -54,7 +54,7 @@ export default async function SupplierPage({
       <ScreenTitle>{supplier.name}</ScreenTitle>
       {d ? <SupplierDetailsCard d={d} country={country} scrolls={false} /> : null}
       {/* V9 (MS-58): what he owes this supplier, and what he already paid. */}
-      <SupplierDebts supplierName={supplier.name} deudas={supplier.debts} zona={zonaDelNegocio(country)} puedeMarcar={ctx.isOwner} />
+      <SupplierDebts supplierName={supplier.name} deudas={supplier.debts} zona={zonaDelNegocio(country)} puedeMarcar={can(ctx, "catalog.supplier_debts")} />
       {purchases.length > 0 ? (
         <section className="flex flex-col gap-3">
           <h2 className="text-base font-semibold">Costos de sus productos</h2>
