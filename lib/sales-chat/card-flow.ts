@@ -373,7 +373,9 @@ function botonesDelCobroCorto(t: Tarjeta, c: ReturnType<typeof cuentas>, draftId
   }
   const out: { id: string; title: string }[] = [];
   if (rebajaPosible(t, c, usdEur)) out.push({ id: `${base}:rebaja`, title: T.FUE_UNA_REBAJA(formatPriceAmount(cc.enLibro, t.moneda, usdEur)).slice(0, 40) });
-  out.push({ id: `${base}:debe`, title: T.ME_DEBE_LA_DIFERENCIA }, { id: `${base}:tasa`, title: T.COBRE_A_OTRA_TASA });
+  out.push({ id: `${base}:debe`, title: T.ME_DEBE_LA_DIFERENCIA });
+  // «Cobré a otra tasa» only when there are bolívares to read a rate from.
+  if (cc.origen !== "recibido") out.push({ id: `${base}:tasa`, title: T.COBRE_A_OTRA_TASA });
   return out;
 }
 
@@ -691,7 +693,9 @@ async function contestarSinFichas(o: {
     const c = cuentas(t, usdEur, libros.rates);
     const i = Number(bcv[2]);
     const tasaBcv = tasaDelLibro(t, libros.rates);
-    if (!c.cobroCorto || c.cobroCorto.i !== i || !tasaBcv) return [{ body: T.YA_NO_ABIERTA }];
+    if (!c.cobroCorto || c.cobroCorto.i !== i) return [{ body: T.YA_NO_ABIERTA }];
+    const conCaptura = c.cobroCorto.origen !== "recibido";
+    if ((bcv[3] === "tasa" || bcv[3] === "usar") && (!conCaptura || !tasaBcv)) return [{ body: T.YA_NO_ABIERTA }];
     if (bcv[3] === "rebaja") {
       const opciones = lineasParaRebaja(t, c, usdEur);
       if (!opciones.length) return [{ body: T.YA_NO_ABIERTA }];
@@ -705,11 +709,11 @@ async function contestarSinFichas(o: {
     } else if (bcv[3] === "volver") {
       t = { ...t, pidiendoRebaja: null, pidiendoTasa: null };
     } else if (bcv[3] === "debe") {
-      t = conDiferenciaFiada(t, i);
+      t = conDiferenciaFiada(t, i, conCaptura ? null : c.cobroCorto.enLibro);
     } else if (bcv[3] === "tasa") {
       t = pidiendoLaTasa(t, i);
     } else {
-      const tasa = bcv[4] ? leerTasa(bcv[4], tasaBcv) : tasaDeLaCaptura(c, c.montos);
+      const tasa = bcv[4] ? leerTasa(bcv[4], tasaBcv!) : tasaDeLaCaptura(c, c.montos);
       if (tasa == null) return [{ body: T.ESCRIBE_LA_TASA }];
       return usarTasa({ ...o, draft, antes: b.tarjeta, t, i, tasa, confirmada: !!bcv[5], usdEur, rates: libros.rates });
     }

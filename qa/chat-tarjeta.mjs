@@ -460,14 +460,25 @@ check("«Zapatos blancos» no es pregunta; «¿cuántos me quedan?» y «a cómo
   const c11 = C.cuentas(v11, usdEur, rates);
   const pago = C.filasDeTarjeta(v11, c11, usdEur, rates).find((f) => f.rotulo === "Pago");
   check("V11: el pago es lo que quedó en caja ($15,00)", c11.montos[0] === 15 && c11.listo && c11.vuelto?.monto === 5, { m: c11.montos, v: c11.vuelto, f: c11.faltan });
-  check("V11: la fila Pago, como el frame", pago?.valor === "Efectivo $15,00" && pago.ayuda === "Te dio $20,00 y le diste $5,00 de vuelto en bolívares (Bs. 4.750,2420 a tasa BCV). Se anota lo que quedó en tu caja: $15,00.", pago);
-  check("V11: la nota de la venta guardada lleva el vuelto en bolívares", C.notaDelVuelto(v11, c11, usdEur, rates) === "Te dio $20,00 y le diste $5,00 de vuelto en bolívares (Bs. 4.750,2420 a tasa BCV).");
+  // The change in the currency it went back in (owner, 2026-12-30), not the frame's dollars first.
+  check("V11: la fila Pago, con el vuelto en bolívares", pago?.valor === "Efectivo $15,00" && pago.ayuda === "Te dio $20,00 y le diste Bs. 4.750,2420 de vuelto ($5,00 a tasa BCV). Se anota lo que quedó en tu caja: $15,00.", pago);
+  check("V11: la nota de la venta guardada lleva el vuelto en bolívares", C.notaDelVuelto(v11, c11, usdEur, rates) === "Te dio $20,00 y le diste Bs. 4.750,2420 de vuelto ($5,00 a tasa BCV).");
+  const enEuros = C.elegirProducto(venta({ recibido: 20, vueltoEn: "EUR" }), 0, cat.productos[0]);
+  check("V11: vuelto en euros, en euros", C.notaDelVuelto(enEuros, C.cuentas(enEuros, usdEur, rates), usdEur, rates) === "Te dio $20,00 y le diste €4,32 de vuelto ($5,00 a tasa BCV).", C.notaDelVuelto(enEuros, C.cuentas(enEuros, usdEur, rates), usdEur, rates));
+  const enPesos = C.elegirProducto(venta({ recibido: 20, vueltoEn: "COP" }), 0, cat.productos[0]);
+  check("V11: vuelto en pesos, sin tasa: la cifra del libro y la moneda", C.notaDelVuelto(enPesos, C.cuentas(enPesos, usdEur, rates), usdEur, rates) === "Te dio $20,00 y le diste $5,00 de vuelto en pesos.");
   const enDolares = C.elegirProducto(venta({ recibido: 20, vueltoEn: "USD" }), 0, cat.productos[0]);
   const cd = C.cuentas(enDolares, usdEur, rates);
   check("V11: vuelto en dólares, sin bolívares", C.filasDeTarjeta(enDolares, cd, usdEur, rates).find((f) => f.rotulo === "Pago")?.ayuda === "Te dio $20,00 y le diste $5,00 de vuelto. Se anota lo que quedó en tu caja: $15,00.");
   const menos = C.elegirProducto(venta({ recibido: 10, vueltoEn: null }), 0, cat.productos[0]);
   const cm = C.cuentas(menos, usdEur, rates);
-  check("V11: si dio menos que el precio no es vuelto: solo avisa", !cm.vuelto && cm.avisos.includes("Dijiste que te dio $10,00, menos que el total de $15,00."), cm.avisos);
+  // Less than the price asks, as V10 (owner, 2026-12-30: «Puede ser un fiado o una venta de contado con descuento»).
+  check("Pagó menos: pregunta «¿Qué pasó?», sin «Cobré a otra tasa»", !cm.vuelto && !cm.listo && cm.cobroCorto?.origen === "recibido" && cm.cobroCorto.falta === 5 && cm.faltan.includes("Te dio $10,00 y el total es $15,00. ¿Qué pasó?"), cm);
+  const rebM = C.conRebaja(menos, cm, usdEur, 0);
+  check("Pagó menos, «Fue una rebaja»: precio $10,00 y se puede guardar", rebM.lineas[0].precio === 10 && C.cuentas(rebM, usdEur, rates).listo, C.cuentas(rebM, usdEur, rates).faltan);
+  const fiaM = C.elegirCliente(C.conDiferenciaFiada(menos, 0, cm.cobroCorto.enLibro), { id: "cccccccc-cccc-cccc-cccc-cccccccccccc", name: "María Rodríguez" });
+  const cfm = C.cuentas(fiaM, usdEur, rates);
+  check("Pagó menos, «Me debe la diferencia»: fiado con abono de $10,00", fiaM.pago === "fiado" && C.montoDelAbono(fiaM, rates, usdEur) === 10 && cfm.listo && !fiaM.vuelto, cfm.faltan);
   const exacto = C.elegirProducto(venta({ recibido: 15, vueltoEn: null }), 0, cat.productos[0]);
   check("V11: pagó justo: ni vuelto ni aviso", !C.cuentas(exacto, usdEur, rates).vuelto && !C.cuentas(exacto, usdEur, rates).avisos.some((a) => a.startsWith("Dijiste")));
   const fiado = { ...v11, pago: "fiado" };

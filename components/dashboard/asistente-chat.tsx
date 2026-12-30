@@ -1311,7 +1311,7 @@ function TarjetaDeVenta({
   // V10 (frames `2874:43155`, `2875:43818`): a capture short of the price at the rate, asked in the
   // same yellow notice, with its answers (and V10b's rate field) inside it.
   const cobro = turno.choices?.some((c) => c.id.startsWith("bcv:"))
-    ? a.faltan.find((x) => /no cubre el precio|^¿A qué tasa cobraste\?|^La tasa .* lejos|^¿A cuál producto le rebajaste/.test(x))
+    ? a.faltan.find((x) => /no cubre el precio|^¿A qué tasa cobraste\?|^La tasa .* lejos|^¿A cuál producto le rebajaste|^Te dio .* y el total es .*¿Qué pasó\?$/.test(x))
     : undefined;
   const aviso = deuda ?? cobro;
   const lista = [...a.faltan, ...a.avisos].filter((x) => x !== aviso);

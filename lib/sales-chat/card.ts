@@ -471,9 +471,24 @@ const MONEDA_DEL_VUELTO: Record<"USD" | "EUR" | "VES" | "COP", string> = { USD: 
 function fraseDelVuelto(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, rates: BolivarRates | null, caja: boolean): string {
   const v = c.vuelto!;
   const fmt = (n: number) => formatPriceAmount(n, t.moneda, usdEur);
-  const tasa = tasaDelLibro(t, rates);
-  const en = v.en && v.en !== t.moneda ? ` en ${MONEDA_DEL_VUELTO[v.en]}${v.en === "VES" && tasa ? ` (${formatBs(v.monto * tasa)} a tasa BCV)` : ""}` : "";
-  return `Te dio ${fmt(v.recibido)} y le diste ${fmt(v.monto)} de vuelto${en}.${caja ? ` Se anota lo que quedó en tu caja: ${fmt(c.total)}.` : ""}`;
+  // IN THE CURRENCY IT WENT BACK IN (owner's request of 2026-12-30, «el vuelto debe verse en la
+  // moneda que se entregó»): «le diste Bs. 4.753,8520 de vuelto ($5,00 a tasa BCV)». It displaces the
+  // frame's «le diste $5,00 de vuelto en bolívares (Bs. … a tasa BCV)». Without a rate to convert
+  // with (pesos, or no BCV today), the book's figure and the currency's name.
+  const enSuMoneda = vueltoEnSuMoneda(t, v.monto, v.en, rates, usdEur);
+  const dado = enSuMoneda ? `${enSuMoneda} de vuelto (${fmt(v.monto)} a tasa BCV)` : `${fmt(v.monto)} de vuelto${v.en && v.en !== t.moneda ? ` en ${MONEDA_DEL_VUELTO[v.en]}` : ""}`;
+  return `Te dio ${fmt(v.recibido)} y le diste ${dado}.${caja ? ` Se anota lo que quedó en tu caja: ${fmt(c.total)}.` : ""}`;
+}
+
+/** The change written in the currency it was given in, at the BCV's rates; null if it is the book's or cannot be. */
+function vueltoEnSuMoneda(t: Tarjeta, monto: number, en: "USD" | "EUR" | "VES" | "COP" | null, rates: BolivarRates | null, usdEur: UsdEurDecimals): string | null {
+  if (!en || en === t.moneda || !rates) return null;
+  const enBs = t.moneda === "USD" ? monto * rates.usd : t.moneda === "EUR" ? monto * rates.eur : null;
+  if (enBs == null || !(enBs > 0)) return null;
+  if (en === "VES") return formatBs(enBs);
+  if (en === "USD" && rates.usd > 0) return formatPriceAmount(roundMoney(enBs / rates.usd, "USD", usdEur), "USD", usdEur);
+  if (en === "EUR" && rates.eur > 0) return formatPriceAmount(roundMoney(enBs / rates.eur, "EUR", usdEur), "EUR", usdEur);
+  return null;
 }
 
 /**
@@ -539,9 +554,10 @@ export function pidiendoLaRebaja(t: Tarjeta): Tarjeta {
  * «Me debe la diferencia» (frame note: «la deja como fiado del cliente, que hay que nombrar»): the
  * capture becomes the abono of a fiado, and the card asks who it is.
  */
-export function conDiferenciaFiada(t: Tarjeta, i: number): Tarjeta {
+export function conDiferenciaFiada(t: Tarjeta, i: number, monto: number | null = null): Tarjeta {
   const p = t.pagos[i];
-  return { ...t, pago: "fiado", abono: { ...p, monto: null }, pagos: [], cuadreAceptado: null, pidiendoTasa: null, pidiendoRebaja: null };
+  // `monto`: what he said he got («me pagó con 10»), with no capture behind it.
+  return { ...t, pago: "fiado", abono: { ...p, monto }, pagos: [], vuelto: null, cuadreAceptado: null, pidiendoTasa: null, pidiendoRebaja: null };
 }
 
 /** «Cobré a otra tasa»: the card asks it (V10b). `porConfirmar`: a rate far from the BCV, waiting. */
@@ -1125,6 +1141,12 @@ export type CobroCorto = {
   /** What the capture is worth in the book, and what is missing, both rounded. */
   enLibro: number;
   falta: number;
+  /**
+   * «recibido»: no capture, he said the client handed over less than the price («me pagó con 10»
+   * for $15). Same question, without «Cobré a otra tasa» (owner's decision of 2026-12-30: «Puede
+   * ser un fiado o una venta de contado con descuento»). `bs`, `esperado` and `tasa` are 0.
+   */
+  origen?: "captura" | "recibido";
 };
 
 /** A rate as the frames write it: «950,0484», «945,45». Never fewer than two decimals. */
@@ -1281,7 +1303,11 @@ export function cuentas(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates 
   if (t.vuelto && t.pago === "contado" && t.pagos.length <= 1 && t.pagos.every((p) => p.bs == null) && total > 0) {
     const monto = r(t.vuelto.recibido - total);
     if (monto > moneyTolerance(m)) vuelto = { recibido: t.vuelto.recibido, monto, en: t.vuelto.en };
-    else if (monto < -moneyTolerance(m)) avisos.push(`Dijiste que te dio ${fmt(t.vuelto.recibido)}, menos que el total de ${fmt(total)}.`);
+    else if (monto < -moneyTolerance(m) && t.pagos.length === 1 && !cobroCorto) {
+      // Less than the price is a question, as V10's (owner's decision of 2026-12-30).
+      cobroCorto = { i: 0, bs: 0, esperado: 0, tasa: 0, propia: false, enLibro: t.vuelto.recibido, falta: -monto, origen: "recibido" };
+      faltan.push(t.pidiendoRebaja ? T.aCualRebaja(fmt(-monto)) : T.recibioMenos(fmt(t.vuelto.recibido), fmt(total)));
+    } else if (monto < -moneyTolerance(m)) avisos.push(`Dijiste que te dio ${fmt(t.vuelto.recibido)}, menos que el total de ${fmt(total)}.`);
   }
 
   return { total, lineas, montos, descuadre, ganancia, pct, faltan, avisos, listo: faltan.length === 0 && total > 0, cuadreDudoso, cobroCorto, vuelto };
@@ -1440,6 +1466,7 @@ export function filasDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, r
         ayudas.push(`Recibiste ${formatBs(p.bs)}${esperado != null ? `; a tasa BCV eran ${formatBs(esperado)}${cuadra ? " ✓" : ""}` : ""}.`);
       });
       if (c.vuelto) ayudas.push(fraseDelVuelto(t, c, usdEur, rates, true));
+      if (c.cobroCorto?.origen === "recibido") ayudas.push(`Te dio ${fmt(c.cobroCorto.enLibro)}; faltan ${fmt(c.cobroCorto.falta)}.`);
       if (t.pagos.some((p) => p.metodo === "cashea")) ayudas.push(`Cashea te paga los ${fmt(c.montos[t.pagos.findIndex((p) => p.metodo === "cashea")])} después.`);
       filas.push({ rotulo: t.pagos.length > 1 ? "Pagos" : "Pago", valor, ayuda: ayudas.join(" ") || undefined });
     }

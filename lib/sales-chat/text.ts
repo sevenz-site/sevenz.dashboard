@@ -238,6 +238,8 @@ export const noCubre = (metodo: string, aLaQuePusiste: boolean) =>
 export const FUE_UNA_REBAJA = (monto: string) => `Fue una rebaja: dejar ${monto}`;
 /** Not in the frames: the owner's decision of 2026-12-30 for a sale with several products. */
 export const aCualRebaja = (falta: string) => `¿A cuál producto le rebajaste ${falta}?`;
+/** Not in the frames (2026-12-30): «me pagó con 10» for a sale of $15. */
+export const recibioMenos = (recibido: string, total: string) => `Te dio ${recibido} y el total es ${total}. ¿Qué pasó?`;
 export const rebajaEn = (nombre: string, antes: string, despues: string) => `${nombre}: ${antes} → ${despues}`;
 export const VOLVER_A_LAS_OPCIONES = "Volver";
 export const ME_DEBE_LA_DIFERENCIA = "Me debe la diferencia";
