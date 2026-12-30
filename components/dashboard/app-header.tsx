@@ -1,6 +1,6 @@
 "use client";
 
-import { usePathname } from "next/navigation";
+import { useScreenPathname } from "@/lib/navigation/chat-sheet";
 import { cn } from "@/lib/utils";
 import { isProductDetailRoute, isProductIntakeRoute } from "@/lib/products/routes";
 import { isMiNegocioSubScreen } from "@/lib/mi-negocio/routes";
@@ -18,7 +18,8 @@ import { isMiNegocioSubScreen } from "@/lib/mi-negocio/routes";
 // Notificaciones is only reachable after going back to Cartera. Ayuda lives
 // in the sidebar menu now, so it isn't affected by this at all.
 export function AppHeader({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname();
+  // With one of the assistant's sheets up, the chat's frame (2026-12-30, lib/navigation/chat-sheet.ts).
+  const pathname = useScreenPathname();
   // FIVE SCREENS DO NOT CARRY THIS BAR AT ANY WIDTH: the ones that brought
   // their own dark header instead.
   //

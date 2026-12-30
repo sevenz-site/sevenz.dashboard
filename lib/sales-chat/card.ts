@@ -71,6 +71,10 @@ export type LineaTarjeta = {
   /** «2 Vans en 150»: the figure, waiting for «en total» or «cada uno» (D48). */
   precioDudoso: number | null;
   precioCatalogo: number | null;
+  /** The unit price as typed in bolívares, when it was: `precio` is it at the BCV rate (2026-12-30). */
+  precioBs?: number | null;
+  /** D48's doubtful price as typed in bolívares; `precioDudoso` is it at the rate. */
+  precioDudosoBs?: number | null;
   costo: number | null;
   costoDe: "catalogo" | "ganancia" | "chat" | null;
   costoCatalogo: number | null;
@@ -97,6 +101,8 @@ export type PagoTarjeta = {
    * 2026-12-29, which saved `captura.referencia` on the sale's first payment instead.
    */
   ref?: string | null;
+  /** `bs` was set from the sale's price said in bolívares, not read or said for this payment. */
+  bsDelPrecio?: boolean;
 };
 
 export type Tarjeta = {
@@ -121,6 +127,12 @@ export type Tarjeta = {
    * the total or to a payment's bolívares makes the key stale, and the card asks again.
    */
   cuadreAceptado?: string | null;
+  /**
+   * What a message said with an amount and no currency, held until the owner says which (owner's
+   * decision of 2026-12-30, «Siempre preguntar»): «949.000» after a capture in bolívares was taken
+   * as $949.000. Applied whole when he answers, through `conMonedaElegida`.
+   */
+  montosSinMoneda?: VentaParaTarjeta[] | null;
 };
 
 /** What the server knows to build a card: the shop's names, its book and its rates. */
@@ -185,6 +197,11 @@ const METODO_DICHO: [RegExp, PaymentMethod][] = [
 
 export function metodoDicho(texto: string | null | undefined, moneda: PriceCurrency): PaymentMethod | null {
   if (!texto) return null;
+  // A stored method echoed back as it is («mobile_payment»): the correction reader used to be shown
+  // the card's methods by their codes and copy them, and the card then asked «No conozco el método
+  // «mobile_payment»» (found 2026-12-30). The reader is shown the labels now; this stays as a net.
+  const tal = methodsForBook(moneda).find((m) => m.value === texto.trim());
+  if (tal) return tal.value as PaymentMethod;
   const hallado = METODO_DICHO.find(([re]) => re.test(texto))?.[1] ?? null;
   return hallado && methodsForBook(moneda).some((m) => m.value === hallado) ? hallado : null;
 }
@@ -277,12 +294,11 @@ function lineaVacia(): LineaTarjeta {
 /** Puts a name on a line: one inventory match picks it, several are offered, none creates it. */
 function nombrar(l: LineaTarjeta, nombre: string, cat: CatalogoDeTarjeta): LineaTarjeta {
   const halladas = forgivingSearch(nombre, cat.productos, (p) => p.name);
-  if (halladas.length === 1) {
-    const p = halladas[0];
-    return { ...l, productId: p.id, nombre: p.name, dicho: null, opciones: [], nuevo: false, stock: p.stock };
-  }
-  if (halladas.length > 1) {
-    return { ...l, productId: null, nombre: "", dicho: nombre, opciones: halladas.slice(0, 3).map((p) => ({ id: p.id, name: p.name })), nuevo: false };
+  // ONE product alike is asked too, never taken (owner's decision of 2026-12-30, «Preguntar
+  // siempre», even when the name is identical). Until then it was put in the sale silently: «Zapatos
+  // blancos» became «Zapatos deportivos color blanco estilo lona» when they were another pair.
+  if (halladas.length) {
+    return { ...l, productId: null, nombre: "", dicho: nombre.slice(0, 120), opciones: halladas.slice(0, 3).map((p) => ({ id: p.id, name: p.name })), nuevo: false, sinCrear: false };
   }
   // NOTHING LIKE IT IN THE INVENTORY: V6 asks, «Crear producto» or «Venderlo sin crearlo». Until
   // 2026-12-29 it was created on save with this name, with no question (D40); the owner moved the
@@ -383,16 +399,50 @@ export function sumarALaTarjeta(
     m && m !== "VES" && cat.monedas.includes(m as PriceCurrency) ? (m as PriceCurrency) : null;
   if (!base.lineas.length) t.moneda = enLibro(venta?.moneda) ?? enLibro(deLaFoto?.moneda) ?? t.moneda;
   const monedaDicha = (m: string | null | undefined) => m == null || m === t.moneda;
+  // Bolívares said for a sale kept in dollars or euros: each amount at today's BCV rate (owner,
+  // 2026-12-30: «Debió haberlos guardado en bs con la equivalencia del bcv del día»).
+  const tasa = tasaDelLibro(t, cat.rates);
+  const enBs = (m: string | null | undefined) => m === "VES" && tasa != null && t.moneda !== "COP";
+  // An amount with no currency in a business with bolívares is held and asked (owner's decision of
+  // 2026-12-30, «Siempre preguntar»). COP keeps one book and has nothing to ask.
+  const conMontos = (f: VentaParaTarjeta) =>
+    f.productos.some((p) => p.precio != null || p.costo != null) ||
+    f.costo != null || f.ganancia != null || f.comision != null || (f.pagos ?? []).some((p) => p.monto != null);
+  const pendientes: VentaParaTarjeta[] = [];
+  const preguntar = (f: VentaParaTarjeta | null): VentaParaTarjeta | null => {
+    if (!f || f.moneda != null || t.moneda === "COP" || !conMontos(f)) return f;
+    pendientes.push({
+      productos: f.productos
+        .filter((p) => p.precio != null || p.costo != null)
+        .map((p) => ({ nombre: p.nombre, cantidad: null, precio: p.precio, precioEs: p.precioEs ?? null, costo: p.costo ?? null })),
+      pagos: f.pagos?.some((p) => p.monto != null) ? f.pagos : undefined,
+      costo: f.costo ?? null,
+      ganancia: f.ganancia ?? null,
+      comision: f.comision ?? null,
+    });
+    return {
+      ...f,
+      productos: f.productos.map((p) => ({ ...p, precio: null, costo: null })),
+      pagos: f.pagos?.map((p) => ({ ...p, monto: null })),
+      costo: null,
+      ganancia: null,
+      comision: null,
+    };
+  };
+  const fuentes = [preguntar(deLaFoto), preguntar(venta)];
 
   // Photos and the capture.
   if (entrada.fotos?.length) t.fotos = [...t.fotos, ...entrada.fotos.filter((f) => !t.fotos.some((x) => x.path === f.path))].slice(0, MAX_FOTOS_TARJETA);
   if (entrada.pagoLeido) t.captura = entrada.pagoLeido;
 
   // Products, from the photo's text first and then from the message (the message wins a tie).
-  for (const fuente of [deLaFoto, venta]) {
+  for (const [k, fuente] of fuentes.entries()) {
     if (!fuente) continue;
-    const esFoto = fuente === deLaFoto;
-    const precioOk = monedaDicha(fuente.moneda);
+    const esFoto = k === 0;
+    const bs = enBs(fuente.moneda);
+    const precioOk = monedaDicha(fuente.moneda) || bs;
+    // The amount in the book: bolívares at the rate, anything else as said.
+    const libro = (n: number) => roundMoney(bs ? n / tasa! : n, t.moneda, usdEur);
     if (fuente.quitar) {
       const i = lineaQueDice(t, fuente.quitar);
       if (i >= 0) t.lineas.splice(i, 1);
@@ -408,25 +458,30 @@ export function sumarALaTarjeta(
         const n = nombrar(l, p.nombre, cat);
         // «la gorra a 25» about a «gorra New Era» still waiting on V6: the same product, and its
         // fuller name stays (it is what «Crear producto» opens the form with).
-        const mismo = sinNombrar(n) && !n.opciones.length && !!l.dicho && forgivingScore(p.nombre, l.dicho) > 0;
-        l = mismo ? { ...n, dicho: l.dicho, dichoDe: l.dichoDe ?? null } : { ...n, dichoDe: esFoto ? "foto" : "chat" };
+        const mismo = sinNombrar(l) && !!l.dicho && forgivingScore(p.nombre, l.dicho) > 0;
+        if (mismo && !n.opciones.length) l = { ...n, dicho: l.dicho, dichoDe: l.dichoDe ?? null };
+        else l = { ...n, dicho: mismo && l.dicho!.length > (n.dicho?.length ?? 0) ? l.dicho : n.dicho, dichoDe: esFoto ? "foto" : "chat" };
       }
       if (p.cantidad != null && p.cantidad > 0) l.cantidad = p.cantidad;
       if (p.precio != null && precioOk) {
         if (p.precioEs === "dudoso" && l.cantidad > 1) {
           // D48: «2 Vans en 150» has two readings; the card asks instead of choosing.
-          l.precioDudoso = roundMoney(p.precio, t.moneda, usdEur);
+          l.precioDudoso = libro(p.precio);
+          l.precioDudosoBs = bs ? p.precio : null;
           l.precio = null;
+          l.precioBs = null;
           l.precioDe = esFoto ? "foto" : "chat";
         } else {
           const unidad = p.precioEs === "total" ? p.precio / (l.cantidad || 1) : p.precio;
-          l.precio = roundMoney(unidad, t.moneda, usdEur);
+          l.precio = libro(unidad);
+          l.precioBs = bs ? unidad : null;
           l.precioDe = esFoto ? "foto" : "chat";
           l.precioDudoso = null;
+          l.precioDudosoBs = null;
         }
       }
       if (p.costo != null && precioOk) {
-        l.costo = roundMoney(p.costo, t.moneda, usdEur);
+        l.costo = libro(p.costo);
         l.costoDe = "chat";
         l.gananciaEscrita = null;
       }
@@ -441,13 +496,13 @@ export function sumarALaTarjeta(
     }
     // «me costó 40» said for the sale's one product.
     if (fuente.costo != null && precioOk && t.lineas.length === 1) {
-      t.lineas[0] = { ...t.lineas[0], costo: roundMoney(fuente.costo, t.moneda, usdEur), costoDe: "chat", gananciaEscrita: null };
+      t.lineas[0] = { ...t.lineas[0], costo: libro(fuente.costo), costoDe: "chat", gananciaEscrita: null };
     }
     // «Ganancia: 13.25$»: this sale's cost is price − profit (owner, «Costo de esta venta»). Worked
     // out once, when the price is known, and then FROZEN: V2's «fueron 50» keeps $41,75 and the
     // profit drops to $8,25, as the frame draws it.
     if (fuente.ganancia != null && precioOk && t.lineas.length === 1) {
-      t.lineas[0] = { ...t.lineas[0], gananciaEscrita: fuente.ganancia, costoDe: "ganancia", costo: null };
+      t.lineas[0] = { ...t.lineas[0], gananciaEscrita: bs ? libro(fuente.ganancia) : fuente.ganancia, costoDe: "ganancia", costo: null };
     } else if (fuente.ganancia != null) {
       // A written profit that cannot set one line's cost goes to the note, never lost (D84).
       t.nota = juntarNota(t.nota, `Ganancia escrita: ${fuente.ganancia}.`);
@@ -455,7 +510,7 @@ export function sumarALaTarjeta(
     // D66, D76: a commission said for the sale goes to its one line; with several, to the first,
     // which is where the form put a single figure too.
     if (fuente.comision != null && fuente.comision >= 0 && precioOk && t.lineas.length) {
-      t.lineas[0] = { ...t.lineas[0], comision: roundMoney(fuente.comision, t.moneda, usdEur) };
+      t.lineas[0] = { ...t.lineas[0], comision: libro(fuente.comision) };
     }
     if (fuente.pago) t.pago = fuente.pago;
     if (fuente.plazoDias != null && fuente.plazoDias > 0 && fuente.plazoDias <= 365) t.plazoDias = Math.round(fuente.plazoDias);
@@ -472,8 +527,9 @@ export function sumarALaTarjeta(
       t.pagos = fuente.pagos.slice(0, 4).map((p) => ({
         metodo: metodoDicho(p.metodo, t.moneda),
         dicho: metodoDicho(p.metodo, t.moneda) ? null : p.metodo.slice(0, 40),
-        monto: p.monto != null && precioOk ? roundMoney(p.monto, t.moneda, usdEur) : null,
-        bs: null,
+        // Bolívares said for a payment stay as typed; its amount in the book comes at save.
+        monto: p.monto != null && precioOk && !bs ? roundMoney(p.monto, t.moneda, usdEur) : null,
+        bs: p.monto != null && bs ? p.monto : null,
       }));
       // With more than one, the last WITHOUT an amount carries what is missing (D84). Every amount
       // said stays as said: if they do not add up the card says so (owner, «No, debe cuadrar»).
@@ -486,7 +542,9 @@ export function sumarALaTarjeta(
       else if (t.pagos.length === 1) t.pagos[0] = { ...t.pagos[0], metodo: m, dicho: nuevo.dicho };
     }
     if (fuente.nota?.trim()) t.nota = juntarNota(t.nota, fuente.nota.trim());
+    pagoDelPrecioEnBs(t, fuente, bs);
   }
+  if (pendientes.length) t.montosSinMoneda = [...(t.montosSinMoneda ?? []), ...pendientes];
 
   // The written profit becomes a cost as soon as the line has a price; above zero, or to the note.
   t.lineas = t.lineas.map((l) => {
@@ -597,10 +655,52 @@ export function crearEnLaTarjeta(t: Tarjeta, linea: number, nombre: string): Tar
 export function elegirPrecio(t: Tarjeta, linea: number, es: "total" | "unidad", usdEur: UsdEurDecimals): Tarjeta {
   const lineas = t.lineas.map((l, i) => {
     if (i !== linea || l.precioDudoso == null) return l;
-    const unidad = es === "total" ? l.precioDudoso / (l.cantidad || 1) : l.precioDudoso;
-    return { ...l, precio: roundMoney(unidad, t.moneda, usdEur), precioDudoso: null };
+    const n = es === "total" ? l.cantidad || 1 : 1;
+    const precioBs = l.precioDudosoBs != null ? l.precioDudosoBs / n : null;
+    return { ...l, precio: roundMoney(l.precioDudoso / n, t.moneda, usdEur), precioBs, precioDudoso: null, precioDudosoBs: null };
   });
-  return { ...t, lineas };
+  const out = { ...t, lineas };
+  pagoDelPrecioEnBs(out, { productos: [{ nombre: null, cantidad: null, precio: 1 }] }, lineas[linea]?.precioBs != null);
+  return out;
+}
+
+/**
+ * A cash sale priced in bolívares is paid in them: its one payment carries the typed total, so the
+ * sale saves Bs. 949.000 as typed and never their conversion back (CLAUDE.md, «SIEMPRE MANDA EL
+ * MONTO QUE TECLEÓ EL TENDERO»). Not over a capture's bolívares, which the card checks against the
+ * price instead, and not when the payments were said with their own amounts. A price said later in
+ * the book takes back what this set.
+ */
+function pagoDelPrecioEnBs(t: Tarjeta, fuente: VentaParaTarjeta, bs: boolean) {
+  if (!fuente.productos.some((p) => p.precio != null)) return;
+  if (!bs) {
+    t.pagos = t.pagos.map((p) => (p.bsDelPrecio ? { ...p, bs: null, bsDelPrecio: false } : p));
+    return;
+  }
+  if (t.pago !== "contado" || t.captura || fuente.pagos?.some((p) => p.monto != null)) return;
+  if (!t.lineas.length || t.lineas.some((l) => l.precioBs == null)) return;
+  const total = t.lineas.reduce((s, l) => s + l.precioBs! * (l.cantidad || 1), 0);
+  if (!t.pagos.length) t.pagos = [{ metodo: null, dicho: null, monto: null, bs: total, bsDelPrecio: true }];
+  else if (t.pagos.length === 1 && t.pagos[0].monto == null && (t.pagos[0].bs == null || t.pagos[0].bsDelPrecio)) {
+    t.pagos[0] = { ...t.pagos[0], bs: total, bsDelPrecio: true };
+  }
+}
+
+/** The owner's answer to «¿bolívares o dólares?»: what was held is applied in that currency. */
+export function conMonedaElegida(t: Tarjeta, eleccion: "VES" | "LIBRO", cat: CatalogoDeTarjeta, usdEur: UsdEurDecimals): Tarjeta {
+  const pendientes = t.montosSinMoneda ?? [];
+  let out: Tarjeta = { ...t, montosSinMoneda: null };
+  for (const v of pendientes) out = sumarALaTarjeta(out, { venta: { ...v, moneda: eleccion === "VES" ? "VES" : t.moneda } }, cat, usdEur);
+  return out;
+}
+
+/** The first amount held without a currency, for the question («¿Los 949.000 son…?»). */
+export function montoSinMoneda(t: Tarjeta): number | null {
+  for (const v of t.montosSinMoneda ?? []) {
+    const n = v.productos.find((p) => p.precio != null)?.precio ?? v.pagos?.find((p) => p.monto != null)?.monto ?? v.productos.find((p) => p.costo != null)?.costo ?? v.costo ?? v.ganancia ?? v.comision;
+    if (n != null) return n;
+  }
+  return null;
 }
 
 export function elegirCliente(t: Tarjeta, cliente: { id: string; name: string }): Tarjeta {
@@ -859,11 +959,14 @@ export function filasDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, r
     });
     if (l.precio != null) {
       let ayuda: string | undefined;
+      // Said in bolívares: the typed figure, which is what the payment saves (2026-12-30).
+      const enBs = l.precioBs != null ? `Lo dijiste en bolívares: ${formatBs(l.precioBs)}${l.cantidad !== 1 ? " c/u" : ""}, a tasa BCV` : null;
       if (l.precioDe !== "catalogo" && l.precioCatalogo != null && Math.abs(l.precio - l.precioCatalogo) > 0.000001) {
         const dif = l.precio - l.precioCatalogo;
         const pct = Math.round((Math.abs(dif) / l.precioCatalogo) * 100);
-        ayuda = `${l.precioDe === "foto" ? "Leído de la foto" : "Lo dijiste en el chat"}. En tu catálogo: ${fmt(l.precioCatalogo)} (${dif < 0 ? "rebaja" : "aumento"} de ${fmt(Math.abs(dif))}, ${dif < 0 ? "−" : "+"}${pct} %).`;
-      } else if (l.precioDe === "foto") ayuda = "Leído de la foto.";
+        ayuda = `${enBs ?? (l.precioDe === "foto" ? "Leído de la foto" : "Lo dijiste en el chat")}. En tu catálogo: ${fmt(l.precioCatalogo)} (${dif < 0 ? "rebaja" : "aumento"} de ${fmt(Math.abs(dif))}, ${dif < 0 ? "−" : "+"}${pct} %).`;
+      } else if (enBs) ayuda = `${enBs}.`;
+      else if (l.precioDe === "foto") ayuda = "Leído de la foto.";
       filas.push({ rotulo: varias ? `Precio ${i + 1}` : "Precio", valor: l.cantidad !== 1 ? `${fmt(l.precio)} c/u · ${fmt(cu.importe ?? 0)}` : fmt(l.precio), ayuda });
     }
   });
@@ -986,4 +1089,37 @@ export function vistaAbierta(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarR
 /** Every line has its product (chosen, or to be created): the card can be drawn (V1). */
 export function todasNombradas(t: Tarjeta): boolean {
   return t.lineas.length > 0 && t.lineas.every((l) => !sinNombrar(l));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// WHAT THE TEXT ITSELF SAYS (2026-12-30). Read from the owner's words, not from the model: a model
+// that fills «USD» for «949.000» is exactly how $949.000 got saved, and nothing would show it.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+const MARCAS_DE_MONEDA: [VentaParaTarjeta["moneda"] & string, RegExp][] = [
+  ["USD", /\$|d[oó]lar|\busd\b|\bverdes?\b/i],
+  ["EUR", /€|\beuros?\b|\beur\b/i],
+  ["VES", /\bbs\b|\bbs\.|\bbs\d|\bbss\b|bol[ií]var|\bbolos?\b|\bves\b/i],
+  ["COP", /\bpesos?\b|\bcop\b/i],
+];
+
+/**
+ * The sale's currency as the WORDS say it. One currency written: that one, whatever the model read.
+ * None written: none, so the card asks (owner's decision of 2026-12-30, «Siempre preguntar»).
+ * Several: the model's, when it is one of them; it reads which amount each one goes with.
+ */
+export function conMonedaEscrita<V extends { moneda?: VentaParaTarjeta["moneda"] }>(venta: V | null, texto: string): V | null {
+  if (!venta) return venta;
+  const escritas = MARCAS_DE_MONEDA.filter(([, re]) => re.test(texto)).map(([m]) => m);
+  if (!escritas.length) return { ...venta, moneda: null };
+  if (escritas.length === 1) return { ...venta, moneda: escritas[0] };
+  return venta.moneda && escritas.includes(venta.moneda) ? venta : { ...venta, moneda: null };
+}
+
+/**
+ * A message that asks something («¿cuántos zapatos me quedan?», «a cómo vendo el arroz»), as against
+ * a bare name («Zapatos blancos») answering the chat's «¿Qué vendiste?».
+ */
+export function esPregunta(texto: string): boolean {
+  return /[?¿]/.test(texto) || /^\s*(cu[aá]nt[oa]s?|qu[eé]|a\s+c[oó]mo|c[oó]mo|tengo|hay|quedan?|me\s+quedan?|d[oó]nde|cu[aá]l(es)?|precio\s+de)\b/i.test(texto);
 }

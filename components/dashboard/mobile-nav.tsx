@@ -2,7 +2,8 @@
 
 import { useEffect, useState, useTransition, type ComponentType, type MouseEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
+import { useScreenPathname } from "@/lib/navigation/chat-sheet";
 import { ChartColumn, Home, Loader2, Menu, Package, Plus, ScanBarcode, Users } from "lucide-react";
 import { useBarcodeScanner } from "@/components/barcode/scanner-provider";
 import { useSidebar } from "@/components/ui/sidebar";
@@ -241,7 +242,8 @@ function NavItem({
 // Por eso recibe `onRegistrar` en vez de abrir la hoja ella misma: ver el
 // comentario de `MobileNav`, al final del archivo, que cuenta el cuelgue.
 function MobileNavBar({ onRegistrar, onCrearProducto }: { onRegistrar: () => void; onCrearProducto: () => void }) {
-  const pathname = usePathname();
+  // With one of the assistant's sheets up, the chat's frame (2026-12-30, lib/navigation/chat-sheet.ts).
+  const pathname = useScreenPathname();
   const scanner = useBarcodeScanner();
   const router = useRouter();
   const { guard } = useUnsavedChangesGuard();

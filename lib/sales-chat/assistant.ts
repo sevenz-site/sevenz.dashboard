@@ -16,13 +16,14 @@ import {
   type Espera,
   type VentaEnCurso,
 } from "@/lib/sales-chat/card-flow";
-import { juntarCapturas, puedeSerOtraVenta, todasNombradas, type FichaDeOpcion, type VistaTarjeta } from "@/lib/sales-chat/card";
+import { conMonedaEscrita, esPregunta, juntarCapturas, puedeSerOtraVenta, sinNombrar, todasNombradas, type FichaDeOpcion, type VentaParaTarjeta, type VistaTarjeta } from "@/lib/sales-chat/card";
 import { librosYTasas, retirar } from "@/lib/sales-chat/card-server";
 import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { formatBs } from "@/lib/exchange-rate/format";
 import { leerFotos, type FotoTipo, type PagoLeido, type ProductoLeido } from "@/lib/sales-chat/photos";
 import { spanOfPeriod } from "@/lib/sales-chat/periods";
 import * as T from "@/lib/sales-chat/text";
+import { methodLabel } from "@/lib/payments/methods";
 import { answerBusinessQuestion, isBusinessQuestion, type FuenteDeRespuesta } from "@/lib/sales-chat/business-answer";
 import type { ListaDelAsistente } from "@/lib/sales-chat/business";
 import { businessRowsInApp, productSourcesInApp } from "@/lib/sales-chat/business-read";
@@ -278,7 +279,10 @@ export async function responderEnLaApp(opts: {
   // change to it. Found on 2026-12-29: with the correction reader, «vendí 1 arroz blanco en 2$»
   // came back «otra venta» and the chat answered «guarda o descarta la venta de arriba» with no
   // card above to save.
-  const empezada = abierta && abierta.tarjeta.lineas.length === 0 && texto ? (await entender(texto)).intencion : null;
+  let empezada = abierta && abierta.tarjeta.lineas.length === 0 && texto ? (await entender(texto)).intencion : null;
+  // «Zapatos blancos» right after «¿Qué vendiste?» is the sale's product, not a question about the
+  // inventory (owner, 2026-12-30: it was answered with a product's stock and price instead).
+  if (empezada?.tipo === "producto" && !esPregunta(texto)) empezada = { tipo: "venta", venta: ventaDeUnNombre(texto), masDeUna: false };
   if (abierta && fotos.length && puedeSerOtraVenta(abierta.tarjeta, fotos, pagoLeido)) {
     // Owner's decision of 2026-12-29: a second capture or another product photo may be another
     // sale, so the chat asks before it adds anything. What came is kept until the answer.
@@ -305,7 +309,7 @@ export async function responderEnLaApp(opts: {
           country: opts.country,
           now,
           abierta,
-          venta: empezada.venta,
+          venta: conMonedaEscrita(empezada.venta, texto),
           fotos,
           pagoLeido,
           productoLeido,
@@ -332,7 +336,7 @@ export async function responderEnLaApp(opts: {
           country: opts.country,
           now,
           abierta,
-          venta: cambio?.tipo === "cambio" ? cambio.venta : null,
+          venta: cambio?.tipo === "cambio" ? conMonedaEscrita(cambio.venta, texto) : null,
           fotos,
           pagoLeido,
           productoLeido,
@@ -340,6 +344,11 @@ export async function responderEnLaApp(opts: {
       );
     } else if (cambio?.tipo === "sin_modelo") {
       decir({ body: T.SIN_MODELO_VENTA });
+    } else if (cambio?.tipo === "pregunta" && abierta.tarjeta.lineas.some(sinNombrar) && !esPregunta(texto)) {
+      // The card waits for a product's name and this names it (same as above, with a card started).
+      decirTodo(
+        await seguirLaVenta({ supabase: opts.supabase, ownerId: opts.ownerId, country: opts.country, now, abierta, venta: ventaDeUnNombre(texto), fotos, pagoLeido, productoLeido }),
+      );
     } else if (cambio?.tipo === "pregunta") {
       await contestarPregunta(texto);
     } else {
@@ -362,7 +371,7 @@ export async function responderEnLaApp(opts: {
         country: opts.country,
         now,
         abierta: null,
-        venta: intencion.tipo === "venta" ? intencion.venta : null,
+        venta: intencion.tipo === "venta" ? conMonedaEscrita(intencion.venta, texto) : null,
         fotos,
         pagoLeido,
         productoLeido,
@@ -438,7 +447,7 @@ function textoParaElModelo(t: import("@/lib/sales-chat/card").Tarjeta): string {
   return t.lineas
     .map((l, i) => `Producto ${i + 1}: ${l.nombre || l.dicho || "sin nombre"} × ${l.cantidad}${l.precio != null ? `, a ${l.precio} ${t.moneda} cada uno` : ""}${l.proveedor ? `, proveedor ${l.proveedor}` : ""}`)
     .concat([
-      t.pago === "fiado" ? `Fiado a ${t.cliente?.name ?? t.clienteDicho ?? "sin cliente"}` : `De contado${t.pagos.length ? `: ${t.pagos.map((p) => p.metodo ?? p.dicho ?? "sin método").join(" + ")}` : ""}`,
+      t.pago === "fiado" ? `Fiado a ${t.cliente?.name ?? t.clienteDicho ?? "sin cliente"}` : `De contado${t.pagos.length ? `: ${t.pagos.map((p) => (p.metodo ? methodLabel(p.metodo) : (p.dicho ?? "sin método"))).join(" + ")}` : ""}`,
       t.nota ? `Nota: ${t.nota}` : "",
     ])
     .filter(Boolean)
@@ -501,10 +510,10 @@ async function loQueDijo(texto: string, abierta: VentaEnCurso | null) {
   if (!texto) return null;
   if (abierta) {
     const c = await entenderCambio(texto, textoParaElModelo(abierta.tarjeta));
-    return c?.tipo === "cambio" ? c.venta : null;
+    return c?.tipo === "cambio" ? conMonedaEscrita(c.venta, texto) : null;
   }
   const { intencion } = await entender(texto);
-  return intencion.tipo === "venta" ? intencion.venta : null;
+  return intencion.tipo === "venta" ? conMonedaEscrita(intencion.venta, texto) : null;
 }
 
 /** The waiting message, built as a card of its own (no card open any more). */
@@ -700,4 +709,16 @@ export async function conSusFiados(supabase: SupabaseClient, turnos: Turno[]): P
   }
   const fiadoDe = new Map((data ?? []).map((m) => [m.sale_id as string, m.id as string]));
   return turnos.map((t) => (t.venta ? { ...t, venta: { ...t.venta, fiadoId: fiadoDe.get(t.venta.saleId) ?? null } } : t));
+}
+
+/** A bare product name, as the sale's one product with nothing else said. */
+function ventaDeUnNombre(texto: string): VentaParaTarjeta & { productos: { nombre: string; cantidad: null; precio: null; precioEs: null }[]; cliente: null; pago: null; metodo: null; moneda: null; nota: null } {
+  return {
+    productos: [{ nombre: texto.trim().replace(/[.!]+$/, "").slice(0, 120), cantidad: null, precio: null, precioEs: null }],
+    cliente: null,
+    pago: null,
+    metodo: null,
+    moneda: null,
+    nota: null,
+  };
 }

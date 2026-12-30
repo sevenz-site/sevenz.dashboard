@@ -287,6 +287,12 @@ export const DESCARTAR_BOTON = "Descartar";
 // A capture far from the price (owner's decision of 2026-12-29, «Pregunta antes»).
 export const SI_GUARDAR_ASI = "Sí, guardar así";
 export const CORREGIR_PRECIO = "Corregir el precio";
+/**
+ * An amount said with no currency (owner's decision of 2026-12-30, «Siempre preguntar»): «949.000»
+ * after a capture in bolívares had been saved as $949.000.
+ */
+export const preguntaMoneda = (monto: number, libro: string) =>
+  `¿Los ${monto.toLocaleString("es-VE", { maximumFractionDigits: 2 })} son bolívares o ${libro === "EUR" ? "euros" : "dólares"}?`;
 export const ESCRIBE_EL_PRECIO = "Escríbeme el precio correcto. Por ejemplo: «fueron 2$» o «cada uno a 1,50$».";
 
 /** V12: «Esa captura (ref. 89248772) ya está en la venta de contado de las 3:42 p. m. ¿Es otra venta?» */

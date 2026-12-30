@@ -39,6 +39,7 @@ import { productHref } from "@/lib/product-origin";
 import { getPublicProductPhotoUrl } from "@/lib/supabase/storage";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { foldForSearch } from "@/lib/search/fold";
+import { leaveChat, useChatSheetOpen } from "@/lib/navigation/chat-sheet";
 import { filasDelResumen, type FilaDeTarjeta, type VistaTarjeta } from "@/lib/sales-chat/card";
 import {
   abrirVentaDeWhatsApp,
@@ -177,7 +178,45 @@ export function AsistenteChat({
   // «chat-foto»: a photo of the chat open whole. Owner's request of 2026-12-28: «la foto en el
   // chat al seleccionarla debe abrirse completa en la pantalla». «buscar»: the search of V20. Both
   // are steps of the page, so the phone's back closes them and stays in the chat.
-  const [vista, setVista] = useState<"chat" | "chat-foto" | "buscar" | "lista">("chat");
+  const [vista, setVista] = useState<"chat" | "chat-foto" | "buscar" | "lista" | "ayuda">("chat");
+  // The Ayuda, read in a sheet over the chat (owner's rule of 2026-12-30, «nada saca al usuario del
+  // chat»). A step of the page like the others: back closes it.
+  const [ayuda, setAyuda] = useState<string | null>(null);
+  const abrirAyuda = (url: string) => {
+    setAyuda(url);
+    setVista("ayuda");
+  };
+  // A client of «Ver lista completa» opens in the chat's sheet too, over the chat. The list closes
+  // first: its sheet is a step of this page, and a navigation pushed while it rewinds would be
+  // undone by the rewind.
+  const irDesdeLaLista = (href: string) => {
+    let ido = false;
+    const ir = () => {
+      if (ido) return;
+      ido = true;
+      window.removeEventListener("popstate", alVolver);
+      router.push(href);
+    };
+    const alVolver = () => window.setTimeout(ir, 0);
+    window.addEventListener("popstate", alVolver);
+    setVista("chat");
+    window.setTimeout(ir, 400);
+  };
+  // What the chat shows after a sheet: the turns the server reads again when the sheet closes by
+  // address (a product created in the sheet comes back to `/asistente` with its new turns). Only
+  // then: a refresh from another device while typing here keeps this screen's own list.
+  const hojaAbierta = useChatSheetOpen();
+  const [vistos, setVistos] = useState(turnosIniciales);
+  const [huboHoja, setHuboHoja] = useState(false);
+  if (hojaAbierta && !huboHoja) setHuboHoja(true);
+  if (turnosIniciales !== vistos) {
+    setVistos(turnosIniciales);
+    if (huboHoja || hojaAbierta) {
+      setTurnos(turnosIniciales);
+      setUrls((u) => ({ ...u, ...fotosIniciales }));
+      setHuboHoja(hojaAbierta);
+    }
+  }
   // «Ver lista completa» (owner's request of 2026-12-29): the whole list an answer cut at five, read
   // fresh when the sheet opens. `clientes` null while it loads.
   const [hoja, setHoja] = useState<{ pedida: ListaDelAsistente; titulo: string; clientes: ClienteDeLista[] | null; error: string | null } | null>(null);
@@ -525,6 +564,12 @@ export function AsistenteChat({
           <div className="flex items-center justify-between">
             <Link
               href={back.href}
+              // Leaving the chat, not a screen in its sheet: see `leaveChat` (2026-12-30).
+              onClick={(e) => {
+                if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                leaveChat(back.href);
+              }}
               aria-label={back.label}
               className="-m-2 w-fit rounded-md p-2 text-[#f5f5f5] outline-none focus-visible:ring-2 focus-visible:ring-white/40"
             >
@@ -572,6 +617,7 @@ export function AsistenteChat({
                 setVista("chat-foto");
               }}
               onAbrirLista={abrirLista}
+              onAbrirAyuda={abrirAyuda}
               onVerFotoDeProducto={(path) => {
                 setFotoDelChat({ fotos: [{ path, kind: "producto" }], i: 0, urls: { [path]: getPublicProductPhotoUrl(path) } });
                 setVista("chat-foto");
@@ -679,7 +725,8 @@ export function AsistenteChat({
       <input ref={galeriaRef} type="file" accept="image/*" multiple className="sr-only" onChange={(e) => subir(e.target.files)} />
       <input ref={camaraRef} type="file" accept="image/*" capture="environment" className="sr-only" onChange={(e) => subir(e.target.files)} />
 
-      <HojaDeLista lista={hoja} abierta={vista === "lista"} onCerrar={() => setVista("chat")} />
+      <HojaDeLista lista={hoja} abierta={vista === "lista"} onCerrar={() => setVista("chat")} onIr={irDesdeLaLista} />
+      {vista === "ayuda" && ayuda ? <HojaDeAyuda url={ayuda} onCerrar={() => setVista("chat")} /> : null}
       {vista === "chat-foto" && fotoDelChat ? (
         <FotoCompleta fotos={fotoDelChat.fotos} urls={fotoDelChat.urls ?? urls} inicial={fotoDelChat.i} pagoLeido={null} onCerrar={() => setVista("chat")} />
       ) : null}
@@ -700,9 +747,11 @@ function Burbuja({
   onVerFoto,
   onVerFotoDeProducto,
   onAbrirLista,
+  onAbrirAyuda,
   desactivado,
 }: {
   onAbrirLista: (l: ListaDelAsistente, titulo: string) => void;
+  onAbrirAyuda: (url: string) => void;
   turno: Turno;
   urls: Record<string, string>;
   q: string;
@@ -804,7 +853,7 @@ function Burbuja({
             {VER_CIERRE}
           </Link>
         ) : null}
-        {turno.choices?.length ? <Opciones opciones={turno.choices} onElegir={onElegir} onAbrirLista={onAbrirLista} desactivado={desactivado} /> : null}
+        {turno.choices?.length ? <Opciones opciones={turno.choices} onElegir={onElegir} onAbrirLista={onAbrirLista} onAbrirAyuda={onAbrirAyuda} desactivado={desactivado} /> : null}
       </div>
     </div>
   );
@@ -825,11 +874,13 @@ function Opciones({
   opciones,
   onElegir,
   onAbrirLista,
+  onAbrirAyuda,
   desactivado,
 }: {
   opciones: Opcion[];
   onElegir: (o: Opcion) => void;
   onAbrirLista?: (l: ListaDelAsistente, titulo: string) => void;
+  onAbrirAyuda?: (url: string) => void;
   desactivado: boolean;
 }) {
   return (
@@ -851,11 +902,12 @@ function Opciones({
             <Link key={c.id} href={href} className={BOTON_FUENTE}>
               {c.title}
             </Link>
-          ) : (
-            <a key={c.id} href={href} target="_blank" rel="noopener noreferrer" className={BOTON_FUENTE}>
+          ) : onAbrirAyuda ? (
+            // The Ayuda opens in the chat's sheet, not in another tab (2026-12-30).
+            <button key={c.id} type="button" onClick={() => onAbrirAyuda(href)} className={BOTON_FUENTE}>
               {c.title}
-            </a>
-          );
+            </button>
+          ) : null;
         }
         return (
           <button
@@ -884,10 +936,12 @@ function HojaDeLista({
   lista,
   abierta,
   onCerrar,
+  onIr,
 }: {
   lista: { pedida: ListaDelAsistente; titulo: string; clientes: ClienteDeLista[] | null; error: string | null } | null;
   abierta: boolean;
   onCerrar: () => void;
+  onIr: (href: string) => void;
 }) {
   const n = lista?.clientes?.length ?? 0;
   return (
@@ -913,7 +967,14 @@ function HojaDeLista({
             <ul className="divide-y divide-[#e5e5e5]">
               {lista.clientes.map((c) => (
                 <li key={c.clientId}>
-                  <Link href={clientHref(c.clientId, "asistente")} className="flex items-center justify-between gap-3 py-3">
+                  <Link
+                    href={clientHref(c.clientId, "asistente")}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onIr(clientHref(c.clientId, "asistente"));
+                    }}
+                    className="flex items-center justify-between gap-3 py-3"
+                  >
                     <span className="min-w-0">
                       <span className="block truncate text-sm font-medium text-[#272727]">{c.nombre}</span>
                       {c.detalle ? <span className="block text-xs text-[#737373]">{c.detalle}</span> : null}
@@ -1147,3 +1208,26 @@ function IconoCamara() {
   );
 }
 
+// The Ayuda of sevenz.site in the chat's sheet (owner's rule of 2026-12-30): the same frame as the
+// screens' sheet (`hoja-del-chat.tsx`). Sandboxed without top navigation or popups, so a link inside
+// the Ayuda stays in the sheet and never takes the shopkeeper out of the chat.
+function HojaDeAyuda({ url, onCerrar }: { url: string; onCerrar: () => void }) {
+  return (
+    <div className="fixed inset-0 z-[45] flex flex-col justify-end bg-black/40" onClick={(e) => e.target === e.currentTarget && onCerrar()}>
+      <div role="dialog" aria-modal="true" aria-label="Ayuda de Sevenz" className="relative flex h-[92svh] w-full flex-col overflow-hidden rounded-t-xl bg-background shadow-xl md:mx-auto md:max-w-2xl">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-2">
+          <span aria-hidden className="mx-auto h-1 w-10 rounded-full bg-muted-foreground/30" />
+          <button
+            type="button"
+            onClick={onCerrar}
+            aria-label="Cerrar y volver al chat"
+            className="absolute right-2 top-1 inline-flex size-9 items-center justify-center rounded-md text-muted-foreground hover:bg-muted"
+          >
+            <X className="size-5" />
+          </button>
+        </div>
+        <iframe src={url} title="Ayuda de Sevenz" sandbox="allow-scripts allow-same-origin" className="min-h-0 w-full flex-1 border-0" />
+      </div>
+    </div>
+  );
+}

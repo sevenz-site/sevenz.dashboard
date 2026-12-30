@@ -1,6 +1,6 @@
 "use client";
 
-import { usePathname } from "next/navigation";
+import { useScreenPathname } from "@/lib/navigation/chat-sheet";
 import { cn } from "@/lib/utils";
 import { IMPORT_SHEET_ROUTE, isCatalogBrandingRoute, isProductIntakeRoute, isProductDetailRoute, isPromotionsRoute } from "@/lib/products/routes";
 import { isSupplierInvoiceRoute } from "@/lib/suppliers/routes";
@@ -17,7 +17,8 @@ import { useRevisionEnCurso } from "@/components/import/revision-en-curso";
 // Same predicate as MobileNav's: since 2026-12-11 only /clients/nuevo loses the bar; the
 // client's ficha (/clients/<id>) has it again. If one changes the other has to.
 export function AppMain({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname();
+  // With one of the assistant's sheets up, the chat's frame (2026-12-30, lib/navigation/chat-sheet.ts).
+  const pathname = useScreenPathname();
   // Revisando una libreta la barra no está, así que su franja reservada sería
   // aire muerto — y aquí sí puede seguir al estado sin que la página salte
   // debajo del dueño: entrar y salir de la revisión ya cambia la pantalla

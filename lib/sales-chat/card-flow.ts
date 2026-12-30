@@ -12,11 +12,13 @@ import { horaDelNegocio, preguntaPrecio } from "@/lib/sales-chat/text";
 import * as T from "@/lib/sales-chat/text";
 import {
   claveDeCuadre,
+  conMonedaElegida,
   cuentas,
   crearEnLaTarjeta,
   elegirCliente,
   elegirPrecio,
   elegirProducto,
+  montoSinMoneda,
   porQueHayQueCrearlo,
   puedeVenderSinCrear,
   sinNombrar,
@@ -205,6 +207,22 @@ export function respuestaDeLaTarjeta(o: {
 }): Dicho[] {
   const { t, usdEur, rates } = o;
   const c = cuentas(t, usdEur, rates);
+  // An amount said with no currency is asked first (owner's decision of 2026-12-30, «Siempre
+  // preguntar»): nothing about it is on the card until he answers.
+  const sinMoneda = montoSinMoneda(t);
+  if (sinMoneda != null) {
+    const leido = o.leido.pago ? `${leiElPago(o.leido.pago, o.country, o.now)} ` : "";
+    return [
+      {
+        body: `${leido}${T.preguntaMoneda(sinMoneda, t.moneda)}`,
+        draftId: o.draftId,
+        choices: [
+          { id: `moneda:${o.draftId}:VES`, title: formatBs(sinMoneda).slice(0, 20) },
+          { id: `moneda:${o.draftId}:LIBRO`, title: formatPriceAmount(sinMoneda, t.moneda, usdEur).slice(0, 20) },
+        ],
+      },
+    ];
+  }
   if (!todasNombradas(t)) {
     const partes: string[] = [];
     if (o.leido.pago) partes.push(leiElPago(o.leido.pago, o.country, o.now));
@@ -415,8 +433,9 @@ async function contestarSinFichas(o: {
   const nuevoProd = /^nuevo:([0-9a-f-]{36}):(\d{1,2})$/.exec(o.id);
   const cuadre = /^cuadre:([0-9a-f-]{36}):(si|corregir)$/.exec(o.id);
   const sinCrear = /^sincrear:([0-9a-f-]{36}):(\d{1,2})$/.exec(o.id);
-  if (!precio && !cli && !ref && !prod && !nuevoProd && !cuadre && !sinCrear) return null;
-  const draft = (precio ?? cli ?? ref ?? prod ?? nuevoProd ?? cuadre ?? sinCrear)![1];
+  const moneda = /^moneda:([0-9a-f-]{36}):(VES|LIBRO)$/.exec(o.id);
+  if (!precio && !cli && !ref && !prod && !nuevoProd && !cuadre && !sinCrear && !moneda) return null;
+  const draft = (precio ?? cli ?? ref ?? prod ?? nuevoProd ?? cuadre ?? sinCrear ?? moneda)![1];
   const b = await leerBorrador(o.supabase, draft);
   if (!b?.tarjeta) return [{ body: T.YA_NO_ABIERTA }];
   const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
@@ -447,7 +466,12 @@ async function contestarSinFichas(o: {
   let t = b.tarjeta;
   // «Corregir el precio» changes nothing yet: the corrected price comes as a message (V2).
   if (cuadre?.[2] === "corregir") return [{ body: T.ESCRIBE_EL_PRECIO }];
-  if (cuadre) {
+  if (moneda) {
+    // «¿bolívares o dólares?»: only a card that still holds an amount without a currency.
+    if (!t.montosSinMoneda?.length) return [{ body: T.YA_NO_ABIERTA }];
+    const cat = await catalogoDeTarjeta(o.supabase, o.ownerId, { conClientes: false });
+    t = await conPrecios(conMonedaElegida(t, moneda[2] as "VES" | "LIBRO", cat, usdEur));
+  } else if (cuadre) {
     t = { ...t, cuadreAceptado: claveDeCuadre(t, cuentas(t, usdEur, libros.rates).total) };
   } else if (precio) {
     t = elegirPrecio(t, Number(precio[2]), precio[3] as "total" | "unidad", usdEur);

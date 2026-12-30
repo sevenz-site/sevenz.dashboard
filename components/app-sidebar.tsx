@@ -4,6 +4,7 @@ import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { leaveChat, onChatScreen } from "@/lib/navigation/chat-sheet";
 import { Home, ChartColumn, Users, ShieldAlert, Package, Trash2, Truck, Upload, Building2, LogOut, Loader2, CircleHelp, Smartphone } from "lucide-react";
 import {
   Sidebar,
@@ -129,6 +130,12 @@ export function AppSidebar({ businessName }: { businessName: string }) {
                         e.preventDefault();
                         guard(() => {
                           setOpenMobile(false);
+                          // From the assistant a soft navigation would open the screen in the
+                          // chat's sheet (2026-12-30): the menu leaves the chat instead.
+                          if (onChatScreen()) {
+                            leaveChat(item.href, item.href === "/dashboard");
+                            return;
+                          }
                           // Cartera is the app's home screen — replacing (not
                           // pushing) its entry means it never sits stacked
                           // behind whatever screen the user came from, so

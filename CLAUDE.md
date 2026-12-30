@@ -1602,6 +1602,8 @@ botón** que lleva a donde está esa misma cifra.
    contradecirse. Si la lista está vacía, el botón lleva a Clientes, no a una hoja vacía.
 2. **Lo demás lleva a su pantalla**: el cierre del periodo, Por cobrar, la ficha del cliente o del
    producto (que vuelven al asistente), Pedidos, Apartados, Proveedores, Inventario, la Ayuda.
+   **Desde el 2026-12-30 esa pantalla se abre en la hoja del chat**, no fuera de él (regla
+   siguiente).
 3. **Solo dos respuestas van sin botón**: un fallo («No pude…») y la falta de un permiso. Ninguna de
    las dos enseña nada del negocio.
 4. **El texto del botón cabe en 20 letras**, el límite de WhatsApp, para que las dos puertas digan lo
@@ -1617,6 +1619,42 @@ fijos y falla si alguno sale sin botón.
 tendero a salir del chat, buscar la pantalla y rehacer el filtro a mano. El asistente existe para
 ahorrarle eso, y sin el botón la respuesta se queda a medias justo cuando la lista es larga, que es
 cuando más importa.
+
+## TODO LO QUE EL ASISTENTE ABRE SE ABRE EN UNA HOJA DENTRO DEL CHAT
+
+**Regla del dueño, 2026-12-30**: *«Regla: todo se abre dentro del chat en sheet, nada saca al usuario
+del chat»*. Y lo que pasa dentro de la hoja, decidido ese mismo día: *«Sigue en la hoja»*.
+
+**La regla**: cada botón o enlace de una respuesta del asistente (Ver venta, Ver ficha, Crear
+producto, Ver cierre del día, Ver cliente, Ver lista completa, Ver en la Ayuda y los demás) abre su
+pantalla en una hoja encima del chat. El chat sigue debajo, con lo que se estaba escribiendo.
+
+1. **Dentro de la hoja se sigue en la hoja.** Si desde la venta se toca el cliente, la hoja cambia
+   al cliente; su flecha vuelve a la venta, y el atrás del teléfono retrocede una pantalla cada vez
+   hasta el chat. La × cierra todas de una vez.
+2. **Cómo está hecho**: rutas interceptadas de Next en `app/(app)/asistente/@hoja/`, una por pantalla,
+   dibujadas en `HojaDelChat` (`components/dashboard/hoja-del-chat.tsx`). Abierta por su dirección (al
+   recargar, o desde fuera) la misma pantalla sale entera, como siempre.
+3. **Una pantalla nueva a la que el asistente lleve entra en `@hoja/` el mismo día**, con la capa que
+   tenga su ruta (`layout.tsx`): una página interceptada no recibe el layout de la ruta que representa.
+   Lo que no está ahí sale del chat al tocarlo, y es justo lo que la regla prohíbe.
+4. **La Ayuda** (sevenz.site) se lee en la misma hoja, en un `iframe` sin navegación de la ventana
+   de arriba ni ventanas nuevas.
+5. **Lo que SÍ saca del chat, porque el tendero eligió irse**: la flecha del propio chat y el menú
+   lateral. Desde el chat una navegación normal a Inicio o Clientes también la intercepta Next, así
+   que esas dos salen con una carga completa (`leaveChat`, `lib/navigation/chat-sheet.ts`).
+6. **El marco de la app mira `useScreenPathname`**, no `usePathname`: con una hoja arriba la dirección
+   es la de la pantalla de la hoja, y la cabecera, la barra de abajo y el botón flotante se dibujarían
+   alrededor del chat como si fuera esa pantalla.
+
+**Cómo se comprueba**: desde el chat, a 375 y a 1280, se toca cada botón y se mide que la pantalla
+sale en la hoja (`[data-hoja-del-chat]`) con la dirección cambiada; dentro, un enlace a otra pantalla
+sigue en la hoja; atrás retrocede un paso; la × vuelve al chat con la tarjeta intacta; y la flecha del
+chat y el menú lateral salen del chat sin hoja.
+
+**Por qué merece regla propia.** Cada salida del chat obliga a volver a entrar, buscar la tarjeta y
+recordar qué faltaba, con el cliente delante. Y la intercepción tiene un filo que no avisa: una
+pantalla que falte en `@hoja/` funciona, solo que saca al tendero del chat.
 
 ## LA BÚSQUEDA DE PRODUCTOS SE HACE EN EL TELÉFONO, NUNCA EN EL SERVIDOR
 
