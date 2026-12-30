@@ -166,6 +166,7 @@
     "qa:aviso-tasa": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/aviso-tasa.mjs",
     "qa:supplier-invoices": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/supplier-invoices.mjs",
     "qa:supplier-invoices-db": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/supplier-invoices-db.mjs",
+    "qa:supplier-payables-db": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/supplier-payables-db.mjs",
     "qa:purchase-cost": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/purchase-cost.mjs",
     "qa:purchase-cost-db": "node --experimental-strip-types --no-warnings --import ./analytics/register-hooks.mjs qa/purchase-cost-db.mjs",
     "qa:ai-reading": "node --experimental-strip-types --no-warnings qa/ai-reading.mjs",

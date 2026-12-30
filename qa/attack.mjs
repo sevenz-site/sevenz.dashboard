@@ -109,6 +109,8 @@ try {
     ["stock_receipts", { owner_id: B.id, receipt_key: `zz-${stamp}`, supplier_name: "Proveedor de B" }],
     ["stock_entries", { owner_id: B.id, product_id: pB.id, source: "invoice", quantity: 1 }],
     ["supplier_records", { owner_id: B.id, supplier_name: "Proveedor de B", supplier_key: "proveedor de b" }],
+    // 311 (MS-58, V9): what B owes a colleague.
+    ["supplier_payables", { owner_id: B.id, sale_id: sB.id, supplier_name: "Colega de B", supplier_key: "colega de b", currency: "USD", amount: 40 }],
   ]) {
     const { error } = await svc.from(tabla).insert(fila);
     if (error) rec("preparación", `${tabla}: sin fila de B`, "SIN PROBAR", error.message);
@@ -237,6 +239,10 @@ try {
     // CT-197 (285): the owner may now correct and delete his own invoices through REST.
     ["corregir la factura de B", () => A.db.from("supplier_records").update({ supplier_name: "HACKED" }).eq("owner_id", B.id).select("id")],
     ["borrar la factura de B", () => A.db.from("supplier_records").delete().eq("owner_id", B.id).select("id")],
+    // 311 (MS-58, V9): «Marcar pagado» is an update the owner may make on his own debts only.
+    ["marcar pagada la deuda de B con su colega", () => A.db.from("supplier_payables").update({ paid_at: new Date().toISOString() }).eq("owner_id", B.id).select("id")],
+    ["plantar: deuda a nombre de B", () => A.db.from("supplier_payables").insert({ owner_id: B.id, sale_id: sB.id, supplier_name: "falso", supplier_key: "falso", currency: "USD", amount: 1 }).select("id")],
+    ["deuda propia colgada de la venta de B", () => A.db.from("supplier_payables").insert({ owner_id: A.id, sale_id: sB.id, supplier_name: "falso", supplier_key: "falso", currency: "USD", amount: 1 }).select("id")],
     ["bajar el precio de B", () => A.db.from("products").update({ price_retail: 0.01 }).eq("id", pB.id).select("id")],
     ["descartar el pedido de B", () => A.db.from("catalog_orders").update({ status: "discarded" }).eq("id", oB.id).select("id")],
     ["cliente a nombre de B", () => A.db.from("clients").insert({ owner_id: B.id, name: "falso" }).select("id")],

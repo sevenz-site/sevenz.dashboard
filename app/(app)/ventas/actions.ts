@@ -65,6 +65,7 @@ import { mensajeDeError } from "@/lib/errores-legibles";
 import type { ClientSummary, LedgerCurrency, Movement } from "@/lib/types";
 import type { CategoriaConProductos } from "@/components/category-chips";
 import { readAllByIds, readAllPages } from "@/lib/supabase/read-all";
+import { supplierKey } from "@/lib/products/ai-reading";
 
 // LOS PRODUCTOS QUE EL TENDERO PUEDE VENDER, con sus precios ya resueltos.
 //
@@ -981,8 +982,13 @@ export type LineaDeVentaEntrada = {
    * «Comisiones e impuestos» (D66, D76), all in `currency`. It is the one place a price travels
    * from the browser, by the owner's decision of 2026-12-28; the catalogue's is kept next to it in
    * `sale_lines.catalog_price`. Refused on any other sale.
+   *
+   * V9 (D86, migration 311): `deOtroLado`, brought from a colleague, so the line does not discount
+   * the inventory (`sale_lines.from_elsewhere`); `proveedor`, who it came from, frozen on the line
+   * without touching the product's own supplier; and `deuda`, «Le debo»: `costo` × quantity is
+   * saved as what he owes `proveedor` (`supplier_payables`). The debt needs all three.
    */
-  canal?: { precio?: number | null; costo?: number | null; comision?: number | null };
+  canal?: { precio?: number | null; costo?: number | null; comision?: number | null; deOtroLado?: boolean; proveedor?: string | null; deuda?: boolean };
 };
 
 // UN PAGO, Y AQUÍ SÍ MANDA EL NAVEGADOR LA CIFRA — porque es otra clase de
@@ -1713,6 +1719,13 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
     if (!cifraValida(l.canal.precio, false)) return rechazar("invalid_amount", "Revisa el precio de la venta.");
     if (!cifraValida(l.canal.costo, true)) return rechazar("invalid_amount", "Revisa el costo de la venta.");
     if (!cifraValida(l.canal.comision, true)) return rechazar("invalid_amount", "Revisa las comisiones e impuestos.");
+    const prov = l.canal.proveedor;
+    if (prov != null && (typeof prov !== "string" || !prov.trim() || prov.trim().length > 80)) return rechazar("invalid_amount", "Revisa el proveedor de la venta.");
+    if (l.canal.deOtroLado != null && typeof l.canal.deOtroLado !== "boolean") return rechazar("invalid_amount", "Esta venta no se puede registrar así.");
+    // V9: a debt is a cost owed to someone, for a product that came from elsewhere.
+    if (l.canal.deuda != null && (l.canal.deuda !== true || l.canal.deOtroLado !== true || !prov?.trim() || !(Number(l.canal.costo) > 0))) {
+      return rechazar("invalid_amount", "Revisa lo que le debes al proveedor.");
+    }
   }
   const fotosDeVenta = Array.isArray(entrada.fotos) ? entrada.fotos : [];
   const rutaDeChat = new RegExp(`^${ctx.ownerId}/chat/[0-9a-f-]{36}\\.(jpg|jpeg|png|webp)$`);
@@ -2109,7 +2122,7 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       ...(comision ? { commission: comision } : {}),
     };
   };
-  const { error: errorLineas } = await supabase.from("sale_lines").insert(
+  const { data: lineasGuardadas, error: errorLineas } = await supabase.from("sale_lines").insert(
     lineasResueltas.map((l) => ({
       sale_id: venta.id,
       product_id: l.productId,
@@ -2122,15 +2135,48 @@ export async function registrarVenta(entrada: VentaEntrada): Promise<ResultadoVe
       // CT-184 (migration 231): frozen, so an old sale shows that day's discount. Only sent when
       // the line carried a promotion, so a sale without one still saves where 231 has not run.
       ...(l.listPrice != null && l.promoPercent != null ? { list_price: l.listPrice, promo_percent: l.promoPercent } : {}),
-      supplier: (l.productId ? costoPorId.get(l.productId)?.proveedor : null) ?? null,
+      // V9: who he brought it from, said for this sale, wins over the product's usual supplier.
+      supplier: l.canal?.proveedor?.trim() || ((l.productId ? costoPorId.get(l.productId)?.proveedor : null) ?? null),
       // Migration 271: the bolívares typed for a sale with no product. Only sent when there are
       // some, so every other sale still saves where 271 has not run.
       ...(l.entryBs != null ? { entry_currency: "VES", entry_amount: l.entryBs } : {}),
+      // Migration 311: only sent when true, so every other sale still saves where 311 has not run.
+      ...(l.canal?.deOtroLado ? { from_elsewhere: true } : {}),
     })),
-  );
+  ).select("id, product_id");
   if (errorLineas) {
     await deshacer("sale_lines", errorLineas.message);
     return rechazar("db_error", "No pudimos guardar los productos de la venta. Vuelve a intentarlo.");
+  }
+
+  // V9 (D86, migration 311): «Le debo $40,00 a Leonardo». Saved with the sale or not at all: a sale
+  // saved without the debt he said he owes would leave it written nowhere, and nothing would show it.
+  // `sale_line_id` by position, checked against the product: a mismatch keeps the debt and drops
+  // only the link to its line.
+  const deudas = lineasResueltas.flatMap((l, i) => {
+    if (!l.canal?.deuda || !l.canal.proveedor?.trim() || l.canal.costo == null) return [];
+    const nombre = l.canal.proveedor.trim().slice(0, 80);
+    const guardada = lineasGuardadas?.[i];
+    return [
+      {
+        owner_id: ctx.ownerId,
+        created_by: ctx.userId,
+        sale_id: venta.id,
+        sale_line_id: guardada && guardada.product_id === l.productId ? (guardada.id as string) : null,
+        supplier_name: nombre,
+        supplier_key: supplierKey(nombre) || nombre.toLowerCase(),
+        product_name: l.name.slice(0, 200),
+        currency: l.currency,
+        amount: redondear(redondear(l.canal.costo, l.currency, usdEur) * l.quantity, l.currency, usdEur),
+      },
+    ];
+  });
+  if (deudas.length) {
+    const { error: errorDeudas } = await supabase.from("supplier_payables").insert(deudas);
+    if (errorDeudas) {
+      await deshacer("supplier_payables", errorDeudas.message);
+      return rechazar("db_error", "No pudimos guardar lo que le debes al proveedor. Vuelve a intentarlo.");
+    }
   }
 
   if (pagosResueltos.length > 0) {

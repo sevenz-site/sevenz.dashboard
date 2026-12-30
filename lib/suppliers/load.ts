@@ -3,6 +3,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { readAllPages } from "@/lib/supabase/read-all";
 import { supplierKey } from "@/lib/products/ai-reading";
 import { ALL_FIELDS, type SupplierInvoice } from "@/lib/suppliers/invoice";
+import { loadPayables } from "@/lib/suppliers/payables";
+import type { DeudaConProveedor } from "@/lib/suppliers/debt";
 
 // READS OF «PROVEEDORES» (CT-197). With the owner's session: RLS is the second filter, the
 // explicit `owner_id` the first.
@@ -27,7 +29,7 @@ export async function loadInvoiceRows(supabase: SupabaseClient, ownerId: string)
   return rows.map((r) => ({ ...r, document_total: r.document_total == null ? null : Number(r.document_total) })).sort(newestFirst);
 }
 
-export type SupplierRow = { key: string | null; name: string; products: number; invoices: InvoiceRow[] };
+export type SupplierRow = { key: string | null; name: string; products: number; invoices: InvoiceRow[]; debts: DeudaConProveedor[] };
 
 /**
  * EVERY SUPPLIER HE HAS, from both places: the products he typed one on and the invoices read. One
@@ -36,16 +38,22 @@ export type SupplierRow = { key: string | null; name: string; products: number; 
  *
  * The name HE typed wins over the printed one.
  */
-export async function loadSuppliers(supabase: SupabaseClient, ownerId: string): Promise<SupplierRow[]> {
-  const [products, invoices] = await Promise.all([
+export async function loadSuppliers(
+  supabase: SupabaseClient,
+  ownerId: string,
+  // V9 (migration 311): what he owes each one. A debt is a cost, so only who may see costs reads it.
+  opts: { debts?: boolean } = {},
+): Promise<SupplierRow[]> {
+  const [products, invoices, debts] = await Promise.all([
     readAllPages<{ supplier: string | null }>((from, to) =>
       supabase.from("products").select("id, supplier").eq("owner_id", ownerId).is("trashed_at", null).not("supplier", "is", null).order("id").range(from, to),
     ),
     loadInvoiceRows(supabase, ownerId),
+    opts.debts ? loadPayables(supabase, ownerId) : Promise.resolve([] as DeudaConProveedor[]),
   ]);
   const byKey = new Map<string | null, SupplierRow>();
   const row = (key: string | null, name: string) => {
-    const there = byKey.get(key) ?? { key, name, products: 0, invoices: [] };
+    const there = byKey.get(key) ?? { key, name, products: 0, invoices: [], debts: [] };
     byKey.set(key, there);
     return there;
   };
@@ -56,6 +64,8 @@ export async function loadSuppliers(supabase: SupabaseClient, ownerId: string): 
     if (key) row(key, name!).products++;
   }
   for (const i of invoices) row(i.supplier_key, i.supplier_key ? (i.supplier_name ?? "") : "Sin proveedor").invoices.push(i);
+  // A colleague who only exists through a debt (he lent a product once) is listed too.
+  for (const d of debts) row(d.supplierKey, d.supplierName).debts.push(d);
   return [...byKey.values()].sort((a, b) => Number(a.key === null) - Number(b.key === null) || a.name.localeCompare(b.name, "es"));
 }
 

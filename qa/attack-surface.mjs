@@ -262,6 +262,9 @@ export const MANIFEST = {
     stock_receipts: { via: "owner" },
     stock_entries: { via: "owner" },
     supplier_records: { via: "owner" },
+    // 311 (MS-58, V9): what the owner owes a colleague; `qa:attack` plants one of B's and tries to
+    // mark it paid, plant one in B's name and hang one of A's from B's sale.
+    supplier_payables: { via: "owner" },
     sale_returns: { via: "owner" },
     // 183 (CT-162): inventory notices; the owner reads and marks read, only a definer writes
     stock_alerts: { via: "owner" },
@@ -799,6 +802,7 @@ export const MANIFEST = {
     // CT-197: both take an invoice's id from the browser. Need 285.
     "app/(app)/proveedores/actions.ts#correctInvoice": "atacada",
     "app/(app)/proveedores/actions.ts#deleteInvoice": "atacada",
+    "app/(app)/proveedores/actions.ts#marcarDeudaPagada": "atacada",
     // CT-194 (b): both take product ids from the browser. Need 299.
     "app/(app)/productos/crear-con-ai/actions.ts#recordFirstPurchase": "atacada",
     "app/(app)/productos/crear-con-ai/actions.ts#pricingForReadings": "atacada",

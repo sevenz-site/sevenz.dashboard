@@ -333,6 +333,51 @@ check("«Zapatos blancos» no es pregunta; «¿cuántos me quedan?» y «a cómo
   check("V7 «El cliente» sin nada más dicho: la línea queda sin producto, para preguntar qué se vendió", soloHillary.cliente?.name === "Hillary Pérez" && C.sinNombrar(soloHillary.lineas[0]) && !soloHillary.lineas[0].dicho);
 }
 
+// ── V9 (frame `2874:43090`, D86): brought from a colleague, and what is owed to him.
+{
+  const dicho = { productos: [{ nombre: "vans hilary", cantidad: 1, precio: 55, precioEs: "unidad" }], moneda: "USD", metodo: "efectivo", proveedor: "Leonardo", costo: 40, deOtroLado: true, nota: "Talla: 38." };
+  let v9 = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: dicho }, cat, usdEur);
+  check("V9: «se las busqué a Leonardo» marca la línea y aún pregunta cuál es", v9.lineas[0]?.deOtroLado === true && C.sinNombrar(v9.lineas[0]) && v9.lineas[0].opciones.some((o) => o.name === "Vans Hilary"), JSON.stringify(v9.lineas[0]));
+  v9 = C.elegirProducto(v9, 0, cat.productos[0]);
+  v9 = { ...v9, lineas: [C.conElCatalogo(v9.lineas[0], catalogoVans)] };
+  const l = v9.lineas[0];
+  check("V9: elegido, sigue de otro lado, con el costo y el proveedor dichos (no los del catálogo)", l.deOtroLado && l.costo === 40 && l.proveedor === "Leonardo" && l.proveedorDe === "chat", JSON.stringify(l));
+  let c9 = C.cuentas(v9, usdEur, rates);
+  check("V9: ganancia $15,00 · 38 % sobre el costo", c9.ganancia === 15 && c9.pct === 38, { g: c9.ganancia, p: c9.pct });
+  check("V9: «¿Ya le pagaste los $40,00 a Leonardo?» frena el guardado", c9.faltan.includes("¿Ya le pagaste los $40,00 a Leonardo?") && !c9.listo, c9.faltan);
+  check("V9: sin aviso de inventario (no sale de su estante)", !c9.avisos.some((a) => a.includes("inventario")), c9.avisos);
+  const f9 = C.filasDeTarjeta(v9, c9, usdEur, rates);
+  const fila = (r) => f9.find((f) => f.rotulo === r);
+  check("V9: Producto «No se descuenta de tu inventario: lo trajiste de Leonardo.»", fila("Producto")?.ayuda === "No se descuenta de tu inventario: lo trajiste de Leonardo.", fila("Producto"));
+  check("V9: Costo «Lo que te cobró Leonardo. Solo en esta venta.»", fila("Costo")?.ayuda === "Lo que te cobró Leonardo. Solo en esta venta.", fila("Costo"));
+  check("V9: Proveedor Leonardo sin «Cambia el proveedor en tu catálogo» (no lo cambia)", fila("Proveedor")?.valor === "Leonardo" && !fila("Proveedor")?.ayuda, fila("Proveedor"));
+  const ds = C.deudasDeTarjeta(v9, usdEur);
+  check("V9: una deuda, $40,00 a Leonardo", ds.length === 1 && ds[0].monto === 40 && ds[0].proveedor === "Leonardo" && ds[0].respuesta === null, ds);
+  const debe = C.contestarDeuda(v9, ds[0].clave, "debe");
+  const cd = C.cuentas(debe, usdEur, rates);
+  check("V9 «Le debo»: ya se puede guardar, y la tarjeta dice «Le debes $40,00 a Leonardo»", cd.listo && C.filasDeTarjeta(debe, cd, usdEur, rates).some((f) => f.rotulo === "Le debes" && f.valor === "$40,00 a Leonardo"), cd.faltan);
+  const pagada = C.contestarDeuda(v9, ds[0].clave, "pagada");
+  check("V9 «Ya le pagué»: se puede guardar y no queda deuda", C.cuentas(pagada, usdEur, rates).listo && C.deudasDeTarjeta(pagada, usdEur)[0].respuesta === "pagada");
+  const dos = { ...v9, lineas: [{ ...l, cantidad: 2 }] };
+  check("V9: dos unidades a $40 son $80,00 de deuda", C.deudasDeTarjeta(dos, usdEur)[0]?.monto === 80);
+  const sinCosto = { ...v9, lineas: [{ ...l, costo: null, costoDe: null, costoCatalogo: null }] };
+  check("V9: sin costo dicho no hay pregunta de deuda (nada que deber)", C.deudasDeTarjeta(sinCosto, usdEur).length === 0);
+  const delCatalogo = { ...v9, lineas: [{ ...l, proveedorDe: "catalogo", proveedor: "Distribuidora Caracas" }] };
+  check("V9: el proveedor del catálogo no es a quien se le debe", C.deudasDeTarjeta(delCatalogo, usdEur).length === 0);
+  const normal = { ...v9, lineas: [{ ...l, deOtroLado: false, stock: 0 }] };
+  check("V9: una venta normal sigue avisando del inventario y no pregunta deuda", C.cuentas(normal, usdEur, rates).avisos.some((a) => a.includes("inventario")) && C.deudasDeTarjeta(normal, usdEur).length === 0);
+  // V5's «Lo traje de otro lado» and «Ninguno».
+  const v5 = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "vans", cantidad: 1, precio: 55, precioEs: "unidad" }], moneda: "USD" } }, cat, usdEur);
+  const ol = C.traerDeOtroLado(v5, 0);
+  check("V5 «Lo traje de otro lado»: mismas opciones, ahora de otro lado", ol.lineas[0].deOtroLado && ol.lineas[0].opciones.length === v5.lineas[0].opciones.length && C.sinNombrar(ol.lineas[0]));
+  const ni = C.ningunoDeEstos(ol, 0);
+  check("V5 «Ninguno»: sin opciones, para crear o vender sin crear, y sigue de otro lado", ni.lineas[0].deOtroLado && ni.lineas[0].opciones.length === 0 && ni.lineas[0].dicho === "vans");
+  const leidaDeOtroLado = validarIntencion({ tipo: "venta", ventas_distintas: 1, venta: { productos: [{ nombre: "vans", cantidad: 1, precio: 55 }], de_otro_lado: true, nota: null } });
+  check("El modelo: «de_otro_lado» true pasa; cualquier otra cosa no", leidaDeOtroLado?.venta?.deOtroLado === true && validarIntencion({ tipo: "venta", ventas_distintas: 1, venta: { productos: [{ nombre: "vans", cantidad: 1, precio: 55 }], de_otro_lado: "sí", nota: null } })?.venta?.deOtroLado === false);
+  const pregunta = validarIntencion({ tipo: "deuda_proveedor", proveedor_buscado: "Leonardo" });
+  check("V16: «deuda_proveedor» con su proveedor", pregunta?.tipo === "deuda_proveedor" && pregunta.proveedor === "Leonardo", pregunta);
+}
+
 const ok = filas.filter(Boolean).length;
 console.log(`\n${ok} de ${filas.length} pasan.`);
 process.exit(ok === filas.length ? 0 : 1);

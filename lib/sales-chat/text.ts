@@ -222,6 +222,14 @@ export const ES_ALGUNO = "¿Es alguno de tu inventario?";
 export const ES_ESTE = "Es este";
 export const VER_FICHA = "Ver ficha";
 export const AVISO_DESCUENTO = "Si eliges uno, lo descuento de tu inventario cuando guardes la venta.";
+// V9 (D86, owner's decision of 2026-12-29, «Pregunta cuál es»): it came from a colleague.
+export const LO_TRAJE_DE_OTRO_LADO = "Lo traje de otro lado";
+export const CUAL_DE_ESTOS = "¿Cuál de estos es?";
+export const AVISO_SIN_DESCUENTO = "Lo trajiste de otro lado: no lo descuento de tu inventario.";
+export const NINGUNO = "Ninguno";
+export const CREARLO_DE_OTRO_LADO = (cual: string) => `No es ninguno de tu inventario. Te propongo crearlo como «${cual}»; no se descuenta de tu inventario.`;
+export const YA_LE_PAGUE = "Ya le pagué";
+export const LE_DEBO = (monto: string) => `Le debo ${monto}`;
 export const NO_ES_NINGUNO = "No es ninguno: crear producto";
 /** V6: nothing alike in the inventory. */
 export const CREAR_PRODUCTO = "Crear producto";

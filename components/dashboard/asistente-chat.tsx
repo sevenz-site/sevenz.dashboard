@@ -12,6 +12,8 @@ import { fileToResizedBlob } from "@/lib/image";
 import { uploadFile, discardUploads } from "@/lib/storage/upload";
 import {
   AVISO_DESCUENTO,
+  AVISO_SIN_DESCUENTO,
+  CUAL_DE_ESTOS,
   BIENVENIDA_APP,
   CUENTAME,
   DESCARTAR,
@@ -519,7 +521,9 @@ export function AsistenteChat({
           descripcion: p.descripcion,
           costo: p.costo,
           costoMoneda: p.costoMoneda,
-          inventario: String(p.cantidad),
+          // V9: brought from a colleague, it was never on his shelf and the sale does not discount
+          // it, so it is created at 0 («Agotado»), the state a normal V6 product ends the sale in.
+          inventario: p.deOtroLado ? "0" : String(p.cantidad),
           photoPath,
         },
       });
@@ -1131,9 +1135,12 @@ function OpcionesDeProducto({
 }) {
   const productos = opciones.filter((c) => c.producto);
   const otras = opciones.filter((c) => !c.producto);
+  // V9: after «Lo traje de otro lado» the same products are asked with «Ninguno», and choosing one
+  // does not discount the inventory (owner's decision of 2026-12-29, «Pregunta cuál es»).
+  const deOtroLado = otras.some((c) => c.id.startsWith("ninguno:"));
   return (
     <div className="flex w-full flex-col gap-2.5 rounded-xl border border-[#e5e5e5] bg-white p-3 text-[#272727]">
-      <p className="text-base font-semibold">{ES_ALGUNO}</p>
+      <p className="text-base font-semibold">{deOtroLado ? CUAL_DE_ESTOS : ES_ALGUNO}</p>
       {productos.map((c) => {
         const f = c.producto!;
         const datos = [f.precio, f.quedan != null ? `quedan ${formatCantidad(f.quedan)}` : null].filter(Boolean).join(" · ");
@@ -1170,7 +1177,7 @@ function OpcionesDeProducto({
           </div>
         );
       })}
-      <p className="rounded-lg bg-[#fff7e5] px-2.5 py-2 text-[13px] text-[#995405]">{AVISO_DESCUENTO}</p>
+      <p className="rounded-lg bg-[#fff7e5] px-2.5 py-2 text-[13px] text-[#995405]">{deOtroLado ? AVISO_SIN_DESCUENTO : AVISO_DESCUENTO}</p>
       {otras.map((c) => (
         <button
           key={c.id}
@@ -1252,20 +1259,31 @@ function TarjetaDeVenta({
     );
   }
   const a = vista.abierta;
+  // V9 (frame `2874:43090`): what he owes the colleague is asked in its own yellow notice, with its
+  // two answers inside it, not in the grey list.
+  const deuda = turno.choices?.some((c) => c.id.startsWith("deuda:")) ? a.faltan.find((x) => x.startsWith("¿Ya le pagaste")) : undefined;
+  const lista = [...a.faltan, ...a.avisos].filter((x) => x !== deuda);
   return (
     <div className="flex flex-col gap-2.5 rounded-xl border border-[#e5e5e5] bg-white p-3">
       <p className="text-base font-semibold text-[#272727]">{TARJETA_TITULO}</p>
       {a.filas.map((f) => (
         <Dato key={f.rotulo} fila={f} q={q} />
       ))}
-      {[...a.faltan, ...a.avisos].length ? (
+      {lista.length ? (
         <ul className="flex flex-col gap-1 rounded-lg bg-[#f6f6f6] px-2.5 py-2 text-[13px] text-[#272727]">
-          {[...a.faltan, ...a.avisos].map((x) => (
+          {lista.map((x) => (
             <li key={x}>{x}</li>
           ))}
         </ul>
       ) : null}
-      {turno.choices?.length ? <Opciones opciones={turno.choices} onElegir={onElegir} desactivado={desactivado} apagada={apagada} /> : null}
+      {deuda ? (
+        <div className="flex flex-col gap-2 rounded-lg bg-[#fff7e5] px-2.5 py-2">
+          <p className="text-[13px] font-medium text-[#995405]">{deuda}</p>
+          <Opciones opciones={turno.choices!} onElegir={onElegir} desactivado={desactivado} apagada={apagada} />
+        </div>
+      ) : turno.choices?.length ? (
+        <Opciones opciones={turno.choices} onElegir={onElegir} desactivado={desactivado} apagada={apagada} />
+      ) : null}
       <p className="text-xs text-[#737373]">{TARJETA_CORREGIR}</p>
       <button
         type="button"

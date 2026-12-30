@@ -202,8 +202,16 @@ try {
   check("1az sin pagar: nadie", N.unpaidDaysAnswer(morosos, 100, 2) === "Ningún cliente que te deba lleva más de 100 días sin pagar.");
   const muchos = { ...negocioVE, clients: Array.from({ length: 8 }, (_, i) => filaCliente({ id: `c${i}`, name: `Cliente ${i}`, balance_usd: 5, days_since_payment: 40 + i })) };
   check("1ba sin pagar: corta en cinco y dice cuántos más", N.unpaidDaysAnswer(muchos, 30, 2).endsWith("• Y 3 clientes más.") && N.clientesDeLaLista(muchos, { tipo: "sin_pagar", dias: 30 }, 2).length === 8);
+  // V16 (frame `2874:43442`): two debts to Leonardo, one already paid, one to another colleague.
+  const ahoraV16 = new Date();
+  const deudasFijas = [
+    { id: "d1", saleId: "s1", supplierKey: "leonardo", supplierName: "Leonardo", productName: "Vans Hilary talla 38", currency: "USD", amount: 40, paidAt: null, saleAt: ahoraV16.toISOString(), href: "/x" },
+    { id: "d2", saleId: "s2", supplierKey: "leonardo", supplierName: "Leonardo", productName: "Vans Old Skool", currency: "USD", amount: 40, paidAt: null, saleAt: "2026-12-27T16:00:00Z", href: "/x" },
+    { id: "d3", saleId: "s3", supplierKey: "leonardo", supplierName: "Leonardo", productName: "Nike Air Force", currency: "USD", amount: 35, paidAt: "2026-12-20T16:00:00Z", saleAt: "2026-12-18T16:00:00Z", href: "/x" },
+    { id: "d4", saleId: "s4", supplierKey: "carmen", supplierName: "Carmen", productName: "Gorra", currency: "EUR", amount: 12.5, paidAt: null, saleAt: "2026-12-26T16:00:00Z", href: "/x" },
+  ];
   const fuentes = {
-    country: "VE", now: new Date(), usdEur: 2, allows: () => true, negocio: null,
+    country: "VE", now: ahoraV16, usdEur: 2, allows: () => true, negocio: null,
     rows: async () => morosos, sales: async () => "Hoy: nada.",
     breakdown: async () => ({ ventas: {}, abonos: {}, fiados: {}, devoluciones: {} }),
     products: {
@@ -212,6 +220,7 @@ try {
       bestSellers: async () => [], openOrders: async () => 0, layaways: async () => [],
       stockMoney: async () => ({ dinero: [], ganancia: [] }), suppliers: async () => [],
       score: async () => ({ score: 500, tier: "Sin historial", breakdown: [] }),
+      debts: async () => deudasFijas,
     },
   };
   const PREGUNTAS = {
@@ -220,6 +229,7 @@ try {
     sin_pagar: { tipo: "sin_pagar", dias: 30 }, tasa: { tipo: "tasa" }, ayuda: { tipo: "ayuda", tema: null }, agotados: { tipo: "agotados" },
     producto: { tipo: "producto", producto: "harina de maiz" }, mas_vendidos: { tipo: "mas_vendidos", periodo: null }, pedidos: { tipo: "pedidos" },
     apartados: { tipo: "apartados", cliente: null }, capital: { tipo: "capital" }, puntaje: { tipo: "puntaje", cliente: "Pedro" }, proveedores: { tipo: "proveedores", periodo: null },
+    deuda_proveedor: { tipo: "deuda_proveedor", proveedor: "Leonardo" },
   };
   const sinFuenteDe = [];
   for (const tipo of BUSINESS_TYPES) {
@@ -230,6 +240,15 @@ try {
     if (!ok) sinFuenteDe.push(`${tipo}: ${JSON.stringify(r)}`);
   }
   check("1bb REGLA DURA: toda respuesta del negocio lleva su botón (≤ 20 letras, solo rutas propias o la Ayuda)", sinFuenteDe.length === 0, sinFuenteDe.join(" | "));
+  const rV16 = await answerBusinessQuestion({ tipo: "deuda_proveedor", proveedor: "leonardo" }, fuentes);
+  check("1bf V16 «¿cuánto le debo a Leonardo?»: el texto del frame, sin lo ya pagado", rV16?.texto === "Le debes $80,00 a Leonardo, de 2 ventas:\n• Vans Hilary talla 38, hoy: $40,00.\n• Vans Old Skool, 27 dic: $40,00.", rV16?.texto);
+  check("1bg V16: su botón lleva a Proveedores › Leonardo y vuelve al asistente", rV16?.fuente?.href === "/proveedores/leonardo?volver=asistente" && rV16.fuente.titulo === "Ver proveedor", JSON.stringify(rV16?.fuente));
+  const rTodos = await answerBusinessQuestion({ tipo: "deuda_proveedor", proveedor: null }, fuentes);
+  check("1bh V16 sin nombre: a quién le debe, cada moneda aparte", rTodos?.texto === "Le debes a 2 proveedores:\n• Carmen: €12,50.\n• Leonardo: $80,00." && rTodos.fuente?.href === "/proveedores", rTodos?.texto);
+  const rNadie = await answerBusinessQuestion({ tipo: "deuda_proveedor", proveedor: "Pedro" }, fuentes);
+  check("1bi V16 a quien no le debe: lo dice, y lleva a Proveedores", rNadie?.texto.startsWith("No le debes nada a «Pedro».") && rNadie.fuente?.href === "/proveedores", rNadie?.texto);
+  const rSinPermiso = await answerBusinessQuestion({ tipo: "deuda_proveedor", proveedor: "Leonardo" }, { ...fuentes, allows: (k) => k !== "catalog.costs", products: { ...fuentes.products, debts: async () => { throw new Error("no debió leer"); } } });
+  check("1bj V16 sin «Ver costos y ganancia»: no lee nada y lo dice", !rSinPermiso?.fuente && /permiso/i.test(rSinPermiso?.texto ?? ""), rSinPermiso?.texto);
   const rSp = await answerBusinessQuestion({ tipo: "sin_pagar", dias: 30 }, fuentes);
   check("1bc «sin pagar» abre la lista completa con su filtro", rSp.fuente?.tipo === "lista" && rSp.fuente.titulo === "Ver lista completa" && rSp.fuente.lista.tipo === "sin_pagar" && rSp.fuente.lista.dias === 30, JSON.stringify(rSp.fuente));
   const rDeuda = await answerBusinessQuestion({ tipo: "deuda_cliente", cliente: "Pedro Pérez" }, fuentes);

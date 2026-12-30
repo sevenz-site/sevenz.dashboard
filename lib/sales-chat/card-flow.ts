@@ -34,6 +34,10 @@ import {
   type VistaTarjeta,
   conLecturaElegida,
   dosLecturas,
+  traerDeOtroLado,
+  ningunoDeEstos,
+  deudasDeTarjeta,
+  contestarDeuda,
 } from "@/lib/sales-chat/card";
 import {
   catalogoDeTarjeta,
@@ -151,7 +155,14 @@ function botonesDelProducto(t: Tarjeta, draftId: string): NonNullable<Dicho["cho
     title: op.name.slice(0, 80),
     producto: { productId: op.id, moneda: t.moneda, precio: null, quedan: null, foto: null },
   }));
+  // V9: brought from a colleague, the same products are asked again as «¿Cuál de estos es?», with
+  // «Ninguno» instead of «No es ninguno: crear producto» (owner's decision of 2026-12-29).
+  if (l.opciones.length && l.deOtroLado) {
+    out.push({ id: `ninguno:${draftId}:${i}`, title: T.NINGUNO });
+    return out;
+  }
   if (l.dicho?.trim()) out.push({ id: `nuevo:${draftId}:${i}`, title: l.opciones.length ? T.NO_ES_NINGUNO : T.CREAR_PRODUCTO });
+  if (l.opciones.length) out.push({ id: `otrolado:${draftId}:${i}`, title: T.LO_TRAJE_DE_OTRO_LADO });
   if (puedeVenderSinCrear(t, i)) out.push({ id: `sincrear:${draftId}:${i}`, title: T.VENDERLO_SIN_CREARLO });
   return out;
 }
@@ -278,6 +289,16 @@ export function respuestaDeLaTarjeta(o: {
   } else if (c.cuadreDudoso) {
     // A capture far from the price (owner's decision of 2026-12-29, «Pregunta antes»).
     choices.push({ id: `cuadre:${o.draftId}:si`, title: T.SI_GUARDAR_ASI }, { id: `cuadre:${o.draftId}:corregir`, title: T.CORREGIR_PRECIO });
+  } else {
+    // V9: «¿Ya le pagaste los $40,00 a Leonardo?», the first supplier still unanswered.
+    const ds = deudasDeTarjeta(t, usdEur);
+    const k = ds.findIndex((d) => !d.respuesta);
+    if (k >= 0) {
+      choices.push(
+        { id: `deuda:${o.draftId}:${k}:pagada`, title: T.YA_LE_PAGUE },
+        { id: `deuda:${o.draftId}:${k}:debe`, title: T.LE_DEBO(formatPriceAmount(ds[k].monto, t.moneda, usdEur)).slice(0, 40) },
+      );
+    }
   }
   out.push({
     body: textoDeTarjeta(t, usdEur, rates),
@@ -302,6 +323,7 @@ function preguntaDelProducto(t: Tarjeta, i: number): string | null {
   // that vanished after «me costó 12» does not read as a broken button.
   const porQue = porQueHayQueCrearlo(t, i);
   const nota = porQue === "otros" ? ` ${T.CREARLO_POR_OTROS}` : porQue === "costo" ? ` ${T.CREARLO_POR_COSTO}` : "";
+  if (l.deOtroLado) return `${T.CREARLO_DE_OTRO_LADO(cual)}${nota}`;
   return `No encontré nada parecido en tu inventario. Te propongo crearlo como «${cual}».${nota}`;
 }
 
@@ -464,8 +486,11 @@ async function contestarSinFichas(o: {
   const sinCrear = /^sincrear:([0-9a-f-]{36}):(\d{1,2})$/.exec(o.id);
   const moneda = /^moneda:([0-9a-f-]{36}):(VES|LIBRO)$/.exec(o.id);
   const lectura = /^lectura:([0-9a-f-]{36}):(producto|cliente)$/.exec(o.id);
-  if (!precio && !cli && !ref && !prod && !nuevoProd && !cuadre && !sinCrear && !moneda && !lectura) return null;
-  const draft = (precio ?? cli ?? ref ?? prod ?? nuevoProd ?? cuadre ?? sinCrear ?? moneda ?? lectura)![1];
+  const otroLado = /^otrolado:([0-9a-f-]{36}):(\d{1,2})$/.exec(o.id);
+  const ninguno = /^ninguno:([0-9a-f-]{36}):(\d{1,2})$/.exec(o.id);
+  const deuda = /^deuda:([0-9a-f-]{36}):(\d{1,2}):(pagada|debe)$/.exec(o.id);
+  if (!precio && !cli && !ref && !prod && !nuevoProd && !cuadre && !sinCrear && !moneda && !lectura && !otroLado && !ninguno && !deuda) return null;
+  const draft = (precio ?? cli ?? ref ?? prod ?? nuevoProd ?? cuadre ?? sinCrear ?? moneda ?? lectura ?? otroLado ?? ninguno ?? deuda)![1];
   const b = await leerBorrador(o.supabase, draft);
   if (!b?.tarjeta) return [{ body: T.YA_NO_ABIERTA }];
   const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
@@ -496,7 +521,18 @@ async function contestarSinFichas(o: {
   let t = b.tarjeta;
   // «Corregir el precio» changes nothing yet: the corrected price comes as a message (V2).
   if (cuadre?.[2] === "corregir") return [{ body: T.ESCRIBE_EL_PRECIO }];
-  if (lectura) {
+  if (otroLado || ninguno) {
+    // V9: only a line still asking which product it is, with products offered.
+    const i = Number((otroLado ?? ninguno)![2]);
+    const l = t.lineas[i];
+    if (!l || !sinNombrar(l) || !l.opciones.length || (ninguno && !l.deOtroLado) || (otroLado && l.deOtroLado)) return [{ body: T.YA_NO_ABIERTA }];
+    t = otroLado ? traerDeOtroLado(t, i) : ningunoDeEstos(t, i);
+  } else if (deuda) {
+    // V9: the question as it was drawn: the same supplier at the same index, still unanswered.
+    const d = deudasDeTarjeta(t, usdEur)[Number(deuda[2])];
+    if (!d || d.respuesta) return [{ body: T.YA_NO_ABIERTA }];
+    t = contestarDeuda(t, d.clave, deuda[3] as "pagada" | "debe");
+  } else if (lectura) {
     // V7: only a card that still holds a message with two readings. The client is looked up in this
     // owner's clients alone (the catalogue read is his), so a client id cannot come from the button.
     if (!t.lecturaDudosa) return [{ body: T.YA_NO_ABIERTA }];
@@ -642,7 +678,14 @@ export function cuerpoDeGuardada(t: Tarjeta, usdEur: Parameters<typeof cuentas>[
   const lineas = [`${productos}. ${fmt(c.total)} ${como}.`];
   if (c.ganancia != null) lineas.push(`Ganancia: ${fmt(c.ganancia)}.`);
   for (const l of t.lineas) {
-    if (l.productId && l.stock != null) lineas.push(`Quedan ${Math.max(0, l.stock - l.cantidad)} ${l.nombre}.`);
+    // V9: a product brought from a colleague did not leave the shelf, so its stock is unchanged and
+    // «Quedan 4» would be false (it said so on 2026-12-30 with 5 still there).
+    if (l.productId && l.stock != null && !l.deOtroLado) lineas.push(`Quedan ${Math.max(0, l.stock - l.cantidad)} ${l.nombre}.`);
+  }
+  // V9: what he said he owes is now in Proveedores; said here so he knows it was kept. Not drawn in
+  // any frame (the frames stop at the card), added on 2026-12-30.
+  for (const d of deudasDeTarjeta(t, usdEur)) {
+    if (d.respuesta === "debe") lineas.push(`Le debes ${fmt(d.monto)} a ${d.proveedor}: queda en Proveedores.`);
   }
   return lineas.join("\n");
 }

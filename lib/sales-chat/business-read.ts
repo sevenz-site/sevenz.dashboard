@@ -22,6 +22,8 @@ import type { Dinero } from "@/lib/reports/ganancia";
 import { computeCreditScoresForClients } from "@/lib/credit-score-batch";
 import type { CreditScoreResult } from "@/lib/credit-score";
 import type { SupplierRow } from "@/lib/sales-chat/business-products";
+import { loadPayables } from "@/lib/suppliers/payables";
+import type { DeudaConProveedor } from "@/lib/suppliers/debt";
 
 // THE ROWS `business.ts` ANSWERS FROM, READ TWO WAYS AND NEVER MIXED (MS-58, D78).
 //
@@ -87,6 +89,8 @@ export type ProductSources = {
   stockMoney: () => Promise<{ dinero: Dinero[]; ganancia: Dinero[] }>;
   score: (row: ClientSummary, rate: OwnerRateContext | null) => Promise<CreditScoreResult | null>;
   suppliers: (periodo: Periodo | null) => Promise<SupplierRow[]>;
+  /** V16: what he owes his suppliers (migration 311), as Proveedores reads it. */
+  debts: () => Promise<DeudaConProveedor[]>;
 };
 
 type Session = Parameters<typeof cargarInventario>[0]["supabase"];
@@ -176,5 +180,6 @@ export function productSourcesInApp(
       const rows = await cargarProveedores({ supabase, ownerId, rango: rangoDe(periodo), rates }, usdEur);
       return rows.map((r) => ({ nombre: r.nombre, productos: r.productos, margenPct: r.margenPct, sinProveedor: r.sinProveedor }));
     },
+    debts: () => loadPayables(supabase, ownerId),
   };
 }

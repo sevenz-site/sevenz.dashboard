@@ -150,6 +150,6 @@ export function productHref(productId: string, origin: ProductOrigin | null): st
     origin.kind === "transaccion"
       ? `t-${origin.movementId}`
       : `v-${origin.saleId}-${origin.segmento}`;
-  const tx = origin.tx ? `&volverTx=${origin.tx}` : "";
+  const tx = origin.tx ? `&volverTx=${encodeURIComponent(origin.tx)}` : "";
   return `/productos/${productId}?volver=${volver}${tx}`;
 }

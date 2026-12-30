@@ -196,7 +196,7 @@ const mainHas = (text) => `(document.querySelector('main')?.innerText ?? '').inc
 const markWindow = () => evaluate("window.__qaSameWindow = true");
 const sameWindow = () => evaluate("window.__qaSameWindow === true");
 
-const REQUIRED = ["clients", "movements", "sales", "sale_lines", "sale_payments", "products", "catalog_orders", "layaways", "layaway_payments", "bcv_exchange_rate_fetches"];
+const REQUIRED = ["clients", "movements", "sales", "sale_lines", "sale_payments", "products", "catalog_orders", "layaways", "layaway_payments", "bcv_exchange_rate_fetches", "supplier_payables"];
 const tag = Date.now().toString(36);
 const owners = [];
 let otherDevice = null;

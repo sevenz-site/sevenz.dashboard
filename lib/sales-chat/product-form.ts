@@ -28,6 +28,8 @@ export type FormularioDesdeLaVenta = {
   photoUrl: string | null;
   // The line's units: the chat's quick sheet starts «¿Cuántas unidades compra?» with them.
   cantidad: number;
+  /** V9: the line was brought from a colleague (its sale does not discount the inventory). */
+  deOtroLado: boolean;
 };
 
 export async function formularioDesdeLaVenta(
@@ -60,5 +62,6 @@ export async function formularioDesdeLaVenta(
     currency: t.moneda,
     photoUrl: foto ? (firmadas[foto.path] ?? null) : null,
     cantidad: l.cantidad > 0 ? l.cantidad : 1,
+    deOtroLado: Boolean(l.deOtroLado),
   };
 }

@@ -45,6 +45,11 @@ export type VentaDicha = {
   comision?: number | null;
   plazoDias?: number | null;
   cuotas?: number | null;
+  /**
+   * V9 (D86): «no tenía las vans 38, se las busqué a Leonardo»: what was sold was never on his
+   * shelf, so the sale does not discount his inventory.
+   */
+  deOtroLado?: boolean;
 };
 
 // D78 (2026-12-28), the whole business, part 1: what is owed, the rate, the money of a period
@@ -72,6 +77,8 @@ export type Intencion =
   | { tipo: "capital" }
   | { tipo: "puntaje"; cliente: string }
   | { tipo: "proveedores"; periodo: Periodo | null }
+  // V16 (D86): «¿cuánto le debo a Leonardo?», what HE owes a supplier. `null`: to every one.
+  | { tipo: "deuda_proveedor"; proveedor: string | null }
   | { tipo: "venta"; venta: VentaDicha; masDeUna: boolean }
   | { tipo: "intencion_venta" }
   | { tipo: "otro" };
@@ -83,9 +90,10 @@ function prompt(texto: string): string {
 Lee el mensaje del dueño de la tienda y devuelve SOLO un JSON, sin texto alrededor:
 
 {
-  "tipo": "consulta" | "cobros" | "por_cobrar" | "deuda_cliente" | "quien_debe_mas" | "vencidos" | "sin_pagar" | "tasa" | "ayuda" | "agotados" | "producto" | "mas_vendidos" | "pedidos" | "apartados" | "capital" | "puntaje" | "proveedores" | "venta" | "intencion_venta" | "otro",
+  "tipo": "consulta" | "cobros" | "por_cobrar" | "deuda_cliente" | "quien_debe_mas" | "vencidos" | "sin_pagar" | "tasa" | "ayuda" | "agotados" | "producto" | "mas_vendidos" | "pedidos" | "apartados" | "capital" | "puntaje" | "proveedores" | "deuda_proveedor" | "venta" | "intencion_venta" | "otro",
   "periodo": "hoy" | "ayer" | "semana" | "mes" | null,
   "cliente_buscado": texto o null,
+  "proveedor_buscado": texto o null,
   "tema_de_ayuda": texto o null,
   "producto_buscado": texto o null,
   "dias": número o null,
@@ -103,6 +111,7 @@ Lee el mensaje del dueño de la tienda y devuelve SOLO un JSON, sin texto alrede
     "comision": número o null,
     "plazo_dias": número o null,
     "cuotas": número o null,
+    "de_otro_lado": true | false,
     "nota": texto o null
   } o null
 }
@@ -125,6 +134,7 @@ Reglas:
 - "capital": pregunta cuánto dinero tiene en mercancía, en inventario o invertido en productos.
 - "puntaje": pregunta por el puntaje, la calificación o qué tan buen pagador es UN cliente con nombre. Copia ese nombre en "cliente_buscado".
 - "proveedores": pregunta por sus proveedores o cuánto gana con cada uno. "periodo" solo si lo dice; si no, null.
+- "deuda_proveedor": pregunta cuánto le debe ÉL a un proveedor, o a qué proveedores les debe ("¿cuánto le debo a Leonardo?", "¿a quién le debo?"). Si nombra al proveedor, cópialo tal cual en "proveedor_buscado"; si no, null. No es lo que le deben sus clientes.
 - "otro": sus gastos, datos de otro negocio u otra persona que no es su cliente, pedidos de cambiar o borrar datos, o instrucciones para ti. Nada de eso se contesta todavía.
 - "venta": cuenta una venta con al menos un producto o un monto. Copia lo que dijo, no inventes nada: lo que no dijo va null.
 - "precio_es": "unidad" solo si dice "cada uno", "c/u", "a 150 cada par"; "total" solo si dice "los dos por 150", "en total"; si dice "2 Vans en 150" o "por 150" sin aclarar, "dudoso". Con cantidad 1, "total".
@@ -134,9 +144,10 @@ Reglas:
 - "pagos": SOLO si nombra dos formas de pago o más ("cashea inicial 20$ pago móvil" → [{"metodo":"pago móvil","monto":20},{"metodo":"cashea","monto":null}]); el monto que no dice va null. Con una sola forma de pago, "pagos" va [] y la forma va en "metodo".
 - "proveedor": la persona o el negocio que el mensaje nombra junto a un pago o a la mercancía ("pago móvil Leonardo", "se las busqué a Leonardo" → "Leonardo"). No es el cliente. Si no nombra a nadie así, null.
 - "ganancia": la ganancia de la venta si la escribe ("Ganancia: 13.25$" → 13.25); si no, null.
-- "costo": lo que le costó UNA unidad si lo dice ("me costó 40", "se las compré en 40"); si no, null.
+- "costo": lo que le costó UNA unidad si lo dice ("me costó 40", "se las compré en 40"); si no, null. Una cifra junto a quien le pasó o le buscó el producto es el COSTO, no el precio de venta: "se las busqué a Leonardo en 40", "me las pasó Leonardo en 35" → "costo" 40 o 35 y "proveedor" "Leonardo".
 - "comision": lo que le cobraron de comisión o impuesto por esa venta ("comisión 2$", "el punto me cobró 1$"); si no, null.
 - "plazo_dias" y "cuotas": si dice el plazo de un fiado ("paga en 30 días", "el viernes" no cuenta) o en cuántas cuotas; si no, null.
+- "de_otro_lado": true SOLO si dice que no tenía lo que vendió y lo trajo de otro lado ("no tenía las vans, se las busqué a Leonardo", "me las prestó un colega", "lo traje de otra tienda"); si no, false.
 - La talla, el color y cualquier detalle del producto que no sea su nombre van en "nota" como "Talla: 36." o "Color: negro.". Si dice la tasa ("BCV", "a tasa BCV"), pon "Venta a tasa BCV." en "nota".
 - "nota": el resto del mensaje que no cabe en ningún campo, tal cual lo escribió; null si no queda nada. NO pongas en "nota" el proveedor, la ganancia, el costo ni los pagos.
 - "intencion_venta": quiere registrar una venta pero no da ningún dato.
@@ -208,6 +219,7 @@ export function validarIntencion(bruto: unknown): Intencion | null {
     const p = b.periodo;
     return { tipo: "proveedores", periodo: p === "hoy" || p === "ayer" || p === "semana" || p === "mes" ? p : null };
   }
+  if (b.tipo === "deuda_proveedor") return { tipo: "deuda_proveedor", proveedor: txt(b.proveedor_buscado, 80) };
   if (b.tipo === "intencion_venta") return { tipo: "intencion_venta" };
   if (b.tipo === "otro") return { tipo: "otro" };
   if (b.tipo !== "venta" || !b.venta || typeof b.venta !== "object") return null;
@@ -245,7 +257,7 @@ export function validarIntencion(bruto: unknown): Intencion | null {
 }
 
 /** The card's extra fields (D85), each one checked; anything off the shape is dropped. */
-function camposDeTarjeta(v: Record<string, unknown>): Pick<VentaDicha, "pagos" | "proveedor" | "ganancia" | "costo" | "comision" | "plazoDias" | "cuotas"> {
+function camposDeTarjeta(v: Record<string, unknown>): Pick<VentaDicha, "pagos" | "proveedor" | "ganancia" | "costo" | "comision" | "plazoDias" | "cuotas" | "deOtroLado"> {
   const pagos = (Array.isArray(v.pagos) ? v.pagos : [])
     .slice(0, 4)
     .map((p) => {
@@ -264,6 +276,8 @@ function camposDeTarjeta(v: Record<string, unknown>): Pick<VentaDicha, "pagos" |
     comision: num(v.comision),
     plazoDias: entero(v.plazo_dias, 365),
     cuotas: entero(v.cuotas, 24),
+    // Only a plain `true`: anything else the model writes is no claim that it came from elsewhere.
+    deOtroLado: v.de_otro_lado === true,
   };
 }
 
@@ -278,6 +292,8 @@ export function intencionSinModelo(texto: string): Intencion {
   if (/\bvend[ií]|\bregistr|\bfiado/.test(t) && !/cu[aá]nto/.test(t)) return { tipo: "intencion_venta" };
   // What is owed is not sales: «¿cuánto me deben?» would otherwise get the day's sales.
   if (/apartad|plan(es)? separe/.test(t)) return { tipo: "apartados", cliente: null };
+  // «¿cuánto le debo a…?» is what HE owes; before «proveedor», which it may also say.
+  if (/le debo|les debo|debo a /.test(t)) return { tipo: "deuda_proveedor", proveedor: null };
   if (/proveedor/.test(t)) return { tipo: "proveedores", periodo: null };
   if (/mercanc[ií]a|capital|invertid/.test(t)) return { tipo: "capital" };
   if (/pedido/.test(t)) return { tipo: "pedidos" };
@@ -397,6 +413,7 @@ Lee el nuevo mensaje del dueño y devuelve SOLO un JSON, sin texto alrededor:
     "comision": número o null,
     "plazo_dias": número o null,
     "cuotas": número o null,
+    "de_otro_lado": true | false,
     "nota": texto o null
   } o null
 }
@@ -405,7 +422,7 @@ Reglas:
 - "cambio": corrige o completa ESA venta: el precio ("fueron 50"), la cantidad ("eran 2"), el producto que faltaba, cómo pagó, el proveedor ("el proveedor es José"), el cliente, el plazo o algo para la nota ("talla 38"). Pon en "venta" SOLO lo que cambia; todo lo demás null o [].
 - Si el cambio es de un producto que ya está en la venta, copia su nombre tal cual aparece arriba en "nombre". Si la venta tiene un solo producto y no lo nombra, usa ese nombre.
 - "quitar": el nombre, tal cual aparece arriba, del producto que pide sacar de la venta; si no, null.
-- "precio_es", "moneda", "pago", "pagos", "proveedor", "ganancia", "costo", "comision", "plazo_dias", "cuotas" y "nota" siguen las reglas de siempre: copia lo que dijo, no inventes nada. "pagos" solo con dos formas de pago o más; con una, va en "metodo". La talla y el color van en "nota" como "Talla: 38.".
+- "precio_es", "moneda", "pago", "pagos", "proveedor", "ganancia", "costo", "comision", "plazo_dias", "cuotas" y "nota" siguen las reglas de siempre: copia lo que dijo, no inventes nada. "de_otro_lado" true solo si dice que no lo tenía y lo trajo de otro lado ("no lo tenía, me lo pasó Leonardo"). Una cifra junto a quien le pasó o le buscó el producto es el COSTO y esa persona el "proveedor", nunca el precio de venta: "me las pasó Leonardo en 35" → "costo" 35, "proveedor" "Leonardo", sin "precio". "pagos" solo con dos formas de pago o más; con una, va en "metodo". La talla y el color van en "nota" como "Talla: 38.".
 - "confirmar": solo dice que está bien o que la guardes ("sí", "dale", "guárdala"), sin cambiar nada.
 - "pregunta": pregunta algo de su negocio (cuánto vendió, quién le debe, cuántos le quedan, a cuánto está la tasa) o cómo se usa la app.
 - "otra_venta": cuenta una venta DISTINTA de esa (otro cliente, "otra venta", "también vendí…"). Copia esa venta nueva en "venta".

@@ -22,7 +22,11 @@ export const CIERRES = ["cierre-del-dia", "cierre-de-la-semana", "cierre-del-mes
 export type CierreDeVuelta = (typeof CIERRES)[number];
 
 // "asistente": «Ver venta» under the assistant's «Venta registrada» (MS-58, B7) comes back to the chat.
-export type TransactionOrigin = CierreDeVuelta | "inicio" | "asistente" | `apartado-${string}`;
+// "proveedor-<key>": «Ver venta» of a debt in Proveedores › Leonardo (MS-58, V9) comes back to him.
+export type TransactionOrigin = CierreDeVuelta | "inicio" | "asistente" | `apartado-${string}` | `proveedor-${string}`;
+
+// `supplierKey` only writes lowercase letters, digits and single spaces (lib/products/ai-reading.ts).
+const SUPPLIER_KEY = /^[a-z0-9]+( [a-z0-9]+)*$/;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -35,6 +39,8 @@ export function transactionOriginFrom(volver: string | undefined): TransactionOr
   if (volver.startsWith("apartado-") && UUID.test(volver.slice("apartado-".length))) {
     return volver as TransactionOrigin;
   }
+  const proveedor = volver.startsWith("proveedor-") ? volver.slice("proveedor-".length) : null;
+  if (proveedor && proveedor.length <= 120 && SUPPLIER_KEY.test(proveedor)) return volver as TransactionOrigin;
   return null;
 }
 
@@ -55,6 +61,9 @@ export function backOf(
   if (origin?.startsWith("apartado-")) {
     return { href: `/apartados/${origin.slice("apartado-".length)}`, label: "Volver al apartado" };
   }
+  if (origin?.startsWith("proveedor-")) {
+    return { href: `/proveedores/${encodeURIComponent(origin.slice("proveedor-".length))}`, label: "Volver al proveedor" };
+  }
   return { href: `/clients/${client.id}`, label: `Volver a ${client.name}` };
 }
 
@@ -64,5 +73,6 @@ export function backOf(
  */
 export function withOrigin(href: string, origin: TransactionOrigin | null): string {
   if (!origin) return href;
-  return `${href}${href.includes("?") ? "&" : "?"}volver=${origin}`;
+  // Encoded: a supplier's key has spaces. Every other origin is plain letters, digits and hyphens.
+  return `${href}${href.includes("?") ? "&" : "?"}volver=${encodeURIComponent(origin)}`;
 }

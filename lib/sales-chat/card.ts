@@ -87,6 +87,11 @@ export type LineaTarjeta = {
   proveedor: string | null;
   proveedorDe: "catalogo" | "foto" | "chat" | null;
   proveedorCatalogo: string | null;
+  /**
+   * V9 (D86): it was never on his shelf, he brought it from a colleague. Saved as a line that does
+   * not discount the inventory (`sale_lines.from_elsewhere`, migration 311).
+   */
+  deOtroLado?: boolean;
 };
 
 export type PagoTarjeta = {
@@ -139,6 +144,11 @@ export type Tarjeta = {
    * product's and a client's, held whole until the owner says which. Applied by `conLecturaElegida`.
    */
   lecturaDudosa?: LecturaDudosa | null;
+  /**
+   * V9: «¿Ya le pagaste los $40,00 a Leonardo?», answered, by `claveDeProveedor`. A debt that is
+   * still owed is saved as an account payable (migration 311).
+   */
+  deudas?: Record<string, "pagada" | "debe"> | null;
 };
 
 /** What the server knows to build a card: the shop's names, its book and its rates. */
@@ -185,6 +195,8 @@ export type VentaParaTarjeta = {
   nota?: string | null;
   /** A correction: the product of the card the change is about, or to take out. */
   quitar?: string | null;
+  /** V9: «no tenía las vans, se las busqué a Leonardo». */
+  deOtroLado?: boolean;
 };
 
 export const MAX_FOTOS_TARJETA = 5;
@@ -355,6 +367,69 @@ export function venderSinCrear(t: Tarjeta, linea: number): Tarjeta {
   return { ...t, lineas };
 }
 
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// V9 · BROUGHT FROM A COLLEAGUE (frame `2874:43090`, D86). The owner's decisions of 2026-12-29: V5
+// gains «Lo traje de otro lado», which asks «¿Cuál de estos es?» with the same products and
+// «Ninguno» («Pregunta cuál es»); the sale is tied to the product he picks and does not discount its
+// inventory. With a supplier and a cost said, the card asks «¿Ya le pagaste los $40,00 a
+// Leonardo?»; «Le debo» saves an account payable (2026-12-30, «Las dos juntas»).
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** V5's «Lo traje de otro lado», tapped: the same products, now asked as «¿Cuál de estos es?». */
+export function traerDeOtroLado(t: Tarjeta, linea: number): Tarjeta {
+  return { ...t, lineas: t.lineas.map((l, i) => (i === linea ? { ...l, deOtroLado: true } : l)) };
+}
+
+/**
+ * «Ninguno»: it is not any of his products. V6 follows (create it, or sell it without creating),
+ * still from elsewhere, so whatever he picks there does not discount anything.
+ */
+export function ningunoDeEstos(t: Tarjeta, linea: number): Tarjeta {
+  return { ...t, lineas: t.lineas.map((l, i) => (i === linea ? { ...l, deOtroLado: true, opciones: [] } : l)) };
+}
+
+/**
+ * Who he brought it from, as he SAID or the photo read it. The catalogue's supplier is who he buys
+ * that product from, not the colleague who lent this one, so it never counts here.
+ */
+export function proveedorDeOtroLado(l: LineaTarjeta): string | null {
+  return l.proveedorDe === "catalogo" ? null : l.proveedor?.trim() || null;
+}
+
+/** How a supplier's name is told apart on a card: accents, case and spaces don't count. */
+export function claveDeProveedor(nombre: string): string {
+  return foldForSearch(nombre).replace(/\s+/g, " ").trim();
+}
+
+export type DeudaDeTarjeta = { clave: string; proveedor: string; monto: number; lineas: number[]; respuesta: "pagada" | "debe" | null };
+
+/**
+ * What the card may owe each supplier: every line brought from elsewhere, with its supplier and a
+ * cost SAID for this sale (what the colleague charged; the catalogue's cost is not that). Per
+ * supplier, in the card's book.
+ */
+export function deudasDeTarjeta(t: Tarjeta, usdEur: UsdEurDecimals): DeudaDeTarjeta[] {
+  const out: DeudaDeTarjeta[] = [];
+  t.lineas.forEach((l, i) => {
+    const quien = proveedorDeOtroLado(l);
+    if (!l.deOtroLado || !l.productId || !quien || l.costo == null || !(l.costo > 0)) return;
+    const clave = claveDeProveedor(quien);
+    let d = out.find((x) => x.clave === clave);
+    if (!d) {
+      d = { clave, proveedor: quien, monto: 0, lineas: [], respuesta: t.deudas?.[clave] ?? null };
+      out.push(d);
+    }
+    d.monto = roundMoney(d.monto + roundMoney(l.costo * l.cantidad, t.moneda, usdEur), t.moneda, usdEur);
+    d.lineas.push(i);
+  });
+  return out;
+}
+
+/** «Ya le pagué» or «Le debo $40,00», tapped. */
+export function contestarDeuda(t: Tarjeta, clave: string, respuesta: "pagada" | "debe"): Tarjeta {
+  return { ...t, deudas: { ...(t.deudas ?? {}), [clave]: respuesta } };
+}
+
 /**
  * A line sold without creating stops being so when a second product joins the sale or a cost is
  * said for it: the V6 question comes back, with «Crear producto» only and the reason under it.
@@ -499,9 +574,12 @@ export function sumarALaTarjeta(
         l.costoDe = "chat";
         l.gananciaEscrita = null;
       }
+      if (fuente.deOtroLado) l = { ...l, deOtroLado: true };
       if (i >= 0) t.lineas[i] = l;
       else if (l.productId || l.nuevo || l.sinCrear || l.dicho || l.precio != null) t.lineas.push(l);
     }
+    // «no lo tenía, me lo pasó Leonardo» said about the card's one product, without naming it.
+    if (fuente.deOtroLado && !fuente.productos.length && t.lineas.length === 1) t.lineas[0] = { ...t.lineas[0], deOtroLado: true };
     // The supplier said or read (V1: «pago móvil Leonardo»). With one product it is that product's.
     if (fuente.proveedor?.trim()) {
       const quien = fuente.proveedor.trim().slice(0, 80);
@@ -945,8 +1023,13 @@ export function cuentas(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates 
       }
     });
   }
+  // V9: what he owes a colleague is asked before saving, never assumed either way. Left unanswered,
+  // a debt he does owe would be saved nowhere and nothing would say so.
+  for (const d of deudasDeTarjeta(t, usdEur)) {
+    if (!d.respuesta) faltan.push(`¿Ya le pagaste los ${fmt(d.monto)} a ${d.proveedor}?`);
+  }
   t.lineas.forEach((l) => {
-    if (l.productId && l.stock != null && l.stock - l.cantidad < 0) avisos.push(`Tu inventario dice que quedan ${l.stock} de ${l.nombre}.`);
+    if (l.productId && !l.deOtroLado && l.stock != null && l.stock - l.cantidad < 0) avisos.push(`Tu inventario dice que quedan ${l.stock} de ${l.nombre}.`);
   });
 
   return { total, lineas, montos, descuadre, ganancia, pct, faltan, avisos, listo: faltan.length === 0 && total > 0, cuadreDudoso };
@@ -1051,7 +1134,9 @@ export function filasDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, r
     filas.push({
       rotulo: varias ? `Producto ${i + 1}` : "Producto",
       valor: `${nombre} × ${formatCantidad(l.cantidad)}`,
-      ayuda: l.nuevo
+      ayuda: l.deOtroLado && (l.productId || l.nuevo)
+        ? `No se descuenta de tu inventario: lo trajiste de ${proveedorDeOtroLado(l) ?? "otro lado"}.`
+        : l.nuevo
         ? "No está en tu inventario: se crea al guardar."
         : l.sinCrear
           ? "Venta sin producto: no se agrega a tu inventario."
@@ -1099,7 +1184,9 @@ export function filasDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, r
     const cu = c.lineas[i];
     if (cu.costo != null) {
       const ayuda =
-        l.costoDe === "ganancia" && l.gananciaEscrita != null
+        l.deOtroLado && proveedorDeOtroLado(l) && l.costo != null && (l.costoDe === "chat" || l.costoDe === "ganancia")
+          ? `Lo que te cobró ${proveedorDeOtroLado(l)}. Solo en esta venta.`
+          : l.costoDe === "ganancia" && l.gananciaEscrita != null
           ? `Sale de la ganancia escrita (${fmt(l.gananciaEscrita)}). Solo en esta venta${l.costoCatalogo != null ? `; en tu catálogo cuesta ${fmt(l.costoCatalogo)}` : ""}.`
           : // Equal to the catalogue's (a product just created in V6's form with that cost): nothing
             // to tell apart, as the price row does.
@@ -1116,11 +1203,18 @@ export function filasDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, r
   const proveedores = [...new Set(t.lineas.map((l) => l.proveedor).filter((p): p is string => Boolean(p)))];
   if (proveedores.length) {
     const l = t.lineas.find((x) => x.proveedor === proveedores[0])!;
+    // V9: the colleague he brought it from stays on this sale and never changes the catalogue, so
+    // «Cambia el proveedor en tu catálogo» would be false. The frame draws the row with no help.
     const ayuda =
-      l.proveedorDe === "foto" || l.proveedorDe === "chat"
+      !l.deOtroLado && (l.proveedorDe === "foto" || l.proveedorDe === "chat")
         ? `Lo entendí de lo que ${l.proveedorDe === "foto" ? "dice la foto" : "escribiste"}${l.proveedorCatalogo && l.proveedorCatalogo !== l.proveedor ? `. Cambia el proveedor en tu catálogo: hoy es ${l.proveedorCatalogo}` : ""}. Si no es el proveedor, dímelo.`
         : undefined;
     filas.push({ rotulo: "Proveedor", valor: proveedores.join(", "), ayuda });
+  }
+  // V9: what he said he still owes. It is saved with the sale and shown in Proveedores.
+  for (const d of deudasDeTarjeta(t, usdEur)) {
+    if (d.respuesta === "debe") filas.push({ rotulo: "Le debes", valor: `${fmt(d.monto)} a ${d.proveedor}`, ayuda: `Sale en Proveedores › ${d.proveedor} hasta que lo marques pagado.` });
+    else if (d.respuesta === "pagada") filas.push({ rotulo: "A " + d.proveedor, valor: `Ya le pagaste los ${fmt(d.monto)}` });
   }
   if (t.pago === "contado") filas.push({ rotulo: "Cliente", valor: t.cliente?.name ?? "Venta de mostrador" });
   if (t.nota) filas.push({ rotulo: "Nota", valor: t.nota });
@@ -1155,6 +1249,7 @@ export function resumenDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals)
   if (c.ganancia != null) filas.push(`Ganancia: ${fmt(c.ganancia)}`);
   const prov = [...new Set(t.lineas.map((l) => l.proveedor).filter(Boolean))];
   if (prov.length) filas.push(`Proveedor: ${prov.join(", ")}`);
+  for (const d of deudasDeTarjeta(t, usdEur)) if (d.respuesta === "debe") filas.push(`Le debes: ${fmt(d.monto)} a ${d.proveedor}`);
   if (t.nota) filas.push(`Nota: ${t.nota.replace(/\n+/g, " ")}`);
   return filas.join("\n");
 }

@@ -94,3 +94,30 @@ export async function deleteInvoice(id: string): Promise<{ error: string } | { o
   revalidatePath("/reportes");
   return { ok: true };
 }
+
+// «MARCAR PAGADO» (MS-58, V9, migration 311): a debt he said he owed a colleague, now paid. Only the
+// owner, as 311's update policy says too. The id comes from the browser: the update is limited to
+// this business and to a debt still unpaid, so another business's id, or a second tap, changes
+// nothing. Paid stays paid: nothing here undoes it, and the sheet asks before.
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+export async function marcarDeudaPagada(id: string): Promise<{ error: string } | { ok: true }> {
+  const a = await actionContext(null);
+  if (!a.ok) return { error: a.error };
+  const { supabase, ctx } = a;
+  if (!ctx.isOwner) return { error: "Solo el dueño del negocio puede marcarla pagada." };
+  if (typeof id !== "string" || !UUID.test(id)) return { error: "Esa deuda ya no está pendiente." };
+  if (!(await puedeEscribir(supabase, ctx.ownerId))) return { error: MENSAJE_CUENTA_PAUSADA };
+  const { data, error } = await supabase
+    .from("supplier_payables")
+    .update({ paid_at: new Date().toISOString(), paid_by: ctx.userId })
+    .eq("id", id)
+    .eq("owner_id", ctx.ownerId)
+    .is("paid_at", null)
+    .select("id")
+    .maybeSingle();
+  if (error) return { error: mensajeDeError("marcar la deuda pagada", error, "proveedores") };
+  if (!data) return { error: "Esa deuda ya no está pendiente." };
+  revalidatePath("/proveedores", "layout");
+  return { ok: true };
+}

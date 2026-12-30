@@ -23,7 +23,7 @@ import {
   type Opcion,
   type Turno,
 } from "@/lib/sales-chat/assistant";
-import { cuentas, type Tarjeta } from "@/lib/sales-chat/card";
+import { claveDeProveedor, cuentas, proveedorDeOtroLado, type Tarjeta } from "@/lib/sales-chat/card";
 import { leerBorrador, librosYTasas, retirar } from "@/lib/sales-chat/card-server";
 import { cuerpoDeGuardada, ponerProductoCreado, seguirLaVenta, ventaEnCurso } from "@/lib/sales-chat/card-flow";
 import * as T from "@/lib/sales-chat/text";
@@ -216,7 +216,8 @@ export async function guardarVentaDelChat(draftId: string): Promise<ResultadoDeT
     // so the sale's line freezes the new one. Empty never wipes it.
     for (const l of t.lineas) {
       const prov = l.proveedor?.trim();
-      if (!l.productId || !prov || l.proveedorDe === "catalogo" || prov === (l.proveedorCatalogo ?? "")) continue;
+      // V9: the colleague he brought it from is not the product's supplier; it stays on this sale.
+      if (!l.productId || !prov || l.deOtroLado || l.proveedorDe === "catalogo" || prov === (l.proveedorCatalogo ?? "")) continue;
       const r = await cambiarProveedorDesdeVenta(l.productId, prov);
       if (r.error) {
         await soltar();
@@ -249,11 +250,20 @@ export async function guardarVentaDelChat(draftId: string): Promise<ResultadoDeT
     }
     const lineas = sinCrear ? [] : t.lineas.map((l, i) => {
       const costo = cu.lineas[i].costo;
-      const canal: { precio?: number; costo?: number; comision?: number } = {};
+      const canal: NonNullable<VentaEntrada["lineas"][number]["canal"]> = {};
       // Only what differs from the catalogue travels: an untouched price keeps the promotion.
       if (l.precio != null && (l.precioCatalogo == null || Math.abs(l.precio - l.precioCatalogo) > 0.000001)) canal.precio = l.precio;
-      if (costo != null && (l.costoCatalogo == null || Math.abs(costo - l.costoCatalogo) > 0.000001)) canal.costo = costo;
+      // V9: a line from elsewhere always carries its cost, which is what the colleague charged.
+      if (costo != null && (l.deOtroLado || l.costoCatalogo == null || Math.abs(costo - l.costoCatalogo) > 0.000001)) canal.costo = costo;
       if (l.comision > 0) canal.comision = l.comision;
+      if (l.deOtroLado) {
+        canal.deOtroLado = true;
+        const quien = proveedorDeOtroLado(l);
+        if (quien) {
+          canal.proveedor = quien;
+          if (t.deudas?.[claveDeProveedor(quien)] === "debe" && costo != null && costo > 0) canal.deuda = true;
+        }
+      }
       return { productId: (l.productId ?? ids.get(i))!, quantity: l.cantidad, currency: t.moneda, ...(Object.keys(canal).length ? { canal } : {}) };
     });
 
@@ -425,6 +435,7 @@ export async function productoParaLaHoja(draftId: string, linea: number): Promis
       costoMoneda: f.prefill.costCurrency && f.prefill.costCurrency !== "OTHER" ? f.prefill.costCurrency : undefined,
       descripcion: f.prefill.description ?? null,
       photoUrl: f.photoUrl,
+      deOtroLado: f.deOtroLado,
     },
   };
 }
@@ -438,6 +449,8 @@ export type ProductoDeLaHoja = {
   costoMoneda: PriceCurrency | undefined;
   descripcion: string | null;
   photoUrl: string | null;
+  /** V9: brought from a colleague; the sheet starts its inventory at 0, not at the line's units. */
+  deOtroLado: boolean;
 };
 
 /**

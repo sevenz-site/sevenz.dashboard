@@ -33,6 +33,9 @@ import {
 import type { ProductSources } from "@/lib/sales-chat/business-read";
 import type { Intencion, Periodo } from "@/lib/sales-chat/understand";
 import * as T from "@/lib/sales-chat/text";
+import { proveedoresNombrados, supplierDebtAnswer } from "@/lib/sales-chat/business-debts";
+import { supplierHref } from "@/lib/suppliers/routes";
+import { zonaDelNegocio } from "@/lib/format";
 
 // ONE QUESTION ABOUT THE BUSINESS, ANSWERED THE SAME IN SEVENZ AND ON WHATSAPP (MS-58, D78-D80).
 //
@@ -49,14 +52,14 @@ export type BusinessQuestion = Extract<
     tipo:
       | "consulta" | "cobros" | "por_cobrar" | "deuda_cliente" | "quien_debe_mas" | "vencidos" | "sin_pagar" | "tasa" | "ayuda"
       | "agotados" | "producto" | "mas_vendidos" | "pedidos"
-      | "apartados" | "capital" | "puntaje" | "proveedores";
+      | "apartados" | "capital" | "puntaje" | "proveedores" | "deuda_proveedor";
   }
 >;
 
 export const BUSINESS_TYPES: readonly string[] = [
   "consulta", "cobros", "por_cobrar", "deuda_cliente", "quien_debe_mas", "vencidos", "sin_pagar", "tasa", "ayuda",
   "agotados", "producto", "mas_vendidos", "pedidos",
-  "apartados", "capital", "puntaje", "proveedores",
+  "apartados", "capital", "puntaje", "proveedores", "deuda_proveedor",
 ];
 
 export function isBusinessQuestion(i: Intencion): i is BusinessQuestion {
@@ -94,6 +97,9 @@ export const PERMISSION_FOR: Record<BusinessQuestion["tipo"], PermissionKey | Pe
   puntaje: "clients.credit_score",
   // Reportes › Proveedores, whose box already requires the costs one.
   proveedores: ["reports.suppliers", "catalog.costs"],
+  // V16: what he owes a colleague is what the product cost him, so the costs box, as Proveedores'
+  // «Le debes» asks.
+  deuda_proveedor: "catalog.costs",
 };
 
 const TITULO_PROVEEDORES: Record<Periodo, string> = {
@@ -215,7 +221,7 @@ export async function answerBusinessQuestion(q: BusinessQuestion, s: BusinessSou
 
   if (
     q.tipo === "agotados" || q.tipo === "producto" || q.tipo === "mas_vendidos" || q.tipo === "pedidos" ||
-    q.tipo === "apartados" || q.tipo === "capital" || q.tipo === "proveedores"
+    q.tipo === "apartados" || q.tipo === "capital" || q.tipo === "proveedores" || q.tipo === "deuda_proveedor"
   ) {
     const p = s.products;
     if (!p) return null;
@@ -226,6 +232,20 @@ export async function answerBusinessQuestion(q: BusinessQuestion, s: BusinessSou
       if (q.tipo === "capital") {
         const m = await p.stockMoney();
         return con(stockMoneyAnswer(m.dinero, m.ganancia, s.usdEur), INVENTARIO);
+      }
+      if (q.tipo === "deuda_proveedor") {
+        // V16 (frame `2874:43442`). One supplier named and found: his page, which shows the same
+        // «Le debes». The frame's «Ver Leonardo en Proveedores» does not fit WhatsApp's 20 letters
+        // (the rule of 2026-12-29), so it reads «Ver proveedor».
+        const deudas = await p.debts();
+        const texto = supplierDebtAnswer(deudas, q.proveedor, s.usdEur, zonaDelNegocio(s.country), s.now);
+        const uno = proveedoresNombrados(deudas, q.proveedor);
+        return con(
+          texto,
+          uno?.length === 1
+            ? { tipo: "enlace", href: `${supplierHref(uno[0].key)}?volver=asistente`, titulo: "Ver proveedor" }
+            : { tipo: "enlace", href: "/proveedores", titulo: "Ver proveedores" },
+        );
       }
       if (q.tipo === "proveedores") {
         const titulo = q.periodo ? TITULO_PROVEEDORES[q.periodo] : "Tus proveedores, con el margen de lo vendido desde que empezaste:";

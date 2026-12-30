@@ -11,12 +11,15 @@ import { forgivingFilter } from "@/lib/search/forgiving";
 import { useSearchEvent } from "@/lib/analytics/use-search-event";
 import { CREATE_WITH_AI_LABEL, CREATE_WITH_AI_ROUTE } from "@/lib/products/routes";
 import { supplierHref } from "@/lib/suppliers/routes";
+import { textoDeDeuda, type TotalDeDeuda } from "@/lib/suppliers/debt";
+import { useUsdEurDecimals } from "@/components/money-decimals";
 import { cn } from "@/lib/utils";
 
 // «PROVEEDORES», a section of its own (CT-197). Owner's answer of 2026-12-20, asked whether the
 // invoices lived in Reportes or in the menu: «Ambas, crear nueva sección de proveedores».
 
-export type SupplierListRow = { key: string | null; name: string; products: number; invoices: number };
+// `debt`: what he still owes, per book (MS-58, V9). Empty for whoever may not see costs.
+export type SupplierListRow = { key: string | null; name: string; products: number; invoices: number; debt?: TotalDeDeuda[] };
 
 const many = (n: number, one: string, more: string) => `${new Intl.NumberFormat("es-VE").format(n)} ${n === 1 ? one : more}`;
 
@@ -27,6 +30,7 @@ function initials(name: string): string {
 
 export function SupplierList({ suppliers }: { suppliers: SupplierListRow[] }) {
   const [query, setQuery] = useState("");
+  const usdEur = useUsdEurDecimals();
   const shown = forgivingFilter(query, suppliers, (s) => s.name);
   useSearchEvent("suppliers", query, shown.length);
 
@@ -65,6 +69,12 @@ export function SupplierList({ suppliers }: { suppliers: SupplierListRow[] }) {
                   <span className="text-xs text-muted-foreground">
                     {[s.invoices > 0 ? many(s.invoices, "factura", "facturas") : "Sin facturas", s.products > 0 ? many(s.products, "producto", "productos") : null].filter(Boolean).join(" · ")}
                   </span>
+                  {s.debt?.length ? (
+                    // Frame «V9 · Proveedores · con deuda · teléfono» (`2900:30301`).
+                    <span className="mt-0.5 w-fit rounded-[10px] bg-[#fff7ed] px-2 py-0.5 text-xs font-medium text-[#bf4c00]">
+                      Le debes {textoDeDeuda(s.debt, usdEur)}
+                    </span>
+                  ) : null}
                 </span>
                 <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
               </Link>
