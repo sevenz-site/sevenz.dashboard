@@ -35,6 +35,9 @@ const p = {
     await click(last("Crear producto"), { wait: 2000 });
     await waitFor(has("Productos leídos"), 60000); await sleep(5000);
     await shot(S, 10, `js:${CARD("Pasta Larga")}`, { crop: 440 });
+    // «Finalizar» is pinned to the bottom of the list since 2026-12-30: step 11 rings it.
+    await js("scrollTo(0,0);1"); await sleep(800);
+    await shot(S, 11, last("Finalizar"), { crop: 440 });
   },
 };
 for (const a of process.argv.slice(2)) await p[a]();
