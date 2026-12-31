@@ -644,6 +644,9 @@ check("«Zapatos blancos» no es pregunta; «¿cuántos me quedan?» y «a cómo
   const sinCrear = C.venderSinCrear(C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Botas rojas", cantidad: 1, precio: 55, precioEs: "total" }], cliente: "María", moneda: "USD" } }, { ...k, productos: [] }, usdEur), 0);
   const ap = C.conTipo(sinCrear, "apartado");
   check("Apartado: una línea «sin crearlo» vuelve a pedir su producto (solo «Crear producto»)", sinCrear.lineas[0].sinCrear === true && C.sinNombrar(ap.lineas[0]) && ap.lineas[0].dicho === "Botas rojas", ap.lineas[0]);
+  const harinaSin = C.venderSinCrear(C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Harina PAN", cantidad: 1, precio: 25, precioEs: "total" }], cliente: "María", moneda: "USD" } }, k, usdEur), 0);
+  const harinaAp = C.conTipo(harinaSin, "apartado", k);
+  check("Apartado: la línea «sin crearlo» se busca otra vez y ofrece la del catálogo, no «No encontré nada parecido»", harinaSin.lineas[0].sinCrear && C.sinNombrar(harinaAp.lineas[0]) && harinaAp.lineas[0].opciones.some((x) => x.name === "Harina PAN"), harinaAp.lineas[0]);
   const traido = { ...v, lineas: [{ ...v.lineas[0], deOtroLado: true }] };
   check("Apartado: una línea «de otro lado» pasa a ser del catálogo, que el apartado reserva", !C.conTipo(traido, "apartado").lineas[0].deOtroLado && C.conTipo(traido, "apartado").lineas[0].productId === v.lineas[0].productId);
   const sinMoneda = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Harina PAN", cantidad: 1, precio: 25, precioEs: "total" }], cliente: "María Rodríguez", pago: "contado" } }, k, usdEur);
@@ -651,6 +654,23 @@ check("«Zapatos blancos» no es pregunta; «¿cuántos me quedan?» y «a cómo
   check("«a María una gorra en 25»: tras «¿bolívares o dólares?» la venta sigue siendo de María", (sinMoneda.montosSinMoneda?.length ?? 0) > 0 && conMoneda.cliente?.name === "María Rodríguez", { antes: sinMoneda.montosSinMoneda, cliente: conMoneda.cliente, dicho: conMoneda.clienteDicho });
   const noEsta = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Harina PAN", cantidad: 1, precio: 25, precioEs: "total" }], cliente: "Rosa Quintero", pago: "contado", moneda: "USD" } }, k, usdEur);
   check("Contado con un nombre que no está en tus clientes: lo avisa, no queda callado", C.cuentas(noEsta, usdEur, rates).avisos.includes("No encontré a «Rosa Quintero» en tus clientes: queda como venta de mostrador. Si es otro nombre, escríbemelo.") && !C.cuentas(C.ningunCliente(noEsta), usdEur, rates).avisos.some((x) => x.startsWith("No encontré")), C.cuentas(noEsta, usdEur, rates).avisos);
+  const enderEf = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "vans old skool", cantidad: 1, precio: 70, precioEs: "total" }], cliente: "Ender", pago: "fiado", recibido: 20, metodo: "efectivo", moneda: "USD", preguntarTipo: true } }, k, usdEur);
+  check("Varias ventas: «Ender me dio 20 en efectivo» queda como su abono de $20 en efectivo", enderEf.abono?.monto === 20 && enderEf.abono?.metodo === "cash" && enderEf.pidiendoTipo && enderEf.tipoDeTres, { abono: enderEf.abono, pagos: enderEf.pagos, vuelto: enderEf.vuelto, pago: enderEf.pago });
+  {
+    const { abonoDelCliente } = await import("../lib/sales-chat/understand.ts");
+    const m = "vendí a Ender unas vans old skool en $70 y a Mariela una gorra nike roja en $25, Ender me dio 20 en efectivo";
+    const ven = (cliente, precio, extra = {}) => ({ productos: [{ nombre: "x", cantidad: 1, precio, precioEs: "total" }], cliente, moneda: "USD", pago: null, recibido: null, recibidoBs: null, metodo: null, pagos: [], ...extra });
+    const e = abonoDelCliente(m, ven("Ender", 70)), mar = abonoDelCliente(m, ven("Mariela", 25));
+    check("Varias ventas: «Ender me dio 20 en efectivo» es de Ender, con su método; Mariela no lo toma", e.recibido === 20 && e.metodo === "efectivo" && mar.recibido == null && mar.metodo == null, { e, mar });
+    const igual = abonoDelCliente("vendí a Mariela una gorra en $25 y a Ender unas vans en $70, Mariela me dio 25", ven("Mariela", 25));
+    check("Varias ventas: lo que cubre el precio entero no es un abono", igual.recibido == null, igual);
+    const bs = abonoDelCliente("vendí a Ender unas vans en $70 y a Mariela una gorra en $25, Ender me dio 5.000 bs por pago móvil", ven("Ender", 70));
+    check("Varias ventas: en bolívares, tal cual, con su método", bs.recibidoBs === 5000 && bs.recibido == null && bs.metodo === "pago movil", bs);
+    const yaLeido = abonoDelCliente(m, ven("Ender", 70, { recibido: 20 }));
+    check("Varias ventas: el modelo leyó los 20 y no el método: el método sale de su frase", yaLeido.recibido === 20 && yaLeido.metodo === "efectivo", yaLeido);
+    const otroMetodo = abonoDelCliente("vendí a Ender unas vans en $70 y a Mariela una gorra en $25 por zelle, Ender me dio 20", ven("Ender", 70));
+    check("Varias ventas: el método de otra frase no se le pega", otroMetodo.recibido === 20 && otroMetodo.metodo == null, otroMetodo);
+  }
   check("Apartado: el texto lleva a «Crear producto»", T.paraApartar("Botas rojas") === "Para apartar, Botas rojas tiene que estar en tu inventario: créalo con «Crear producto».");
 }
 

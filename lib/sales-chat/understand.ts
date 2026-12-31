@@ -406,6 +406,52 @@ export function tipoDelTexto(texto: string, v: VentaDicha): VentaDicha {
 }
 
 /**
+ * V17, a message with several sales: what one client handed over, read from the words that name
+ * them («Ender me dio 20 en efectivo»), and its method from the same clause. The model left it out
+ * in one run of three in DEV on 2026-12-31, and the card then said «debe $70,00» with nothing to
+ * show that Ender had paid $20. Tied to the client's own name, so it cannot land on the other sale;
+ * only below the sale's price, so «Mariela me dio 25» for a $25 gorra is not an abono. Whether it
+ * is an abono or a payment is decided by the three-way question every card of the message asks.
+ */
+export function abonoDelCliente(texto: string, v: VentaDicha): VentaDicha {
+  const fold = (x: string) => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const nombre = fold(v.cliente ?? "").split(/\s+/).find((w) => w.length >= 3);
+  if (!nombre || !/^[a-z]+$/.test(nombre)) return v;
+  const t = fold(texto);
+  const verbo = String.raw`\b${nombre}\b(?:\s+[a-z]+)?\s+(?:me\s+)?(?:dio|pago|abono|adelanto|dejo|entrego)\s+(?:(?:de|como)\s+)?(?:inicial\s+)?`;
+  const precio = v.productos.reduce((x, p) => x + (p.precio ?? 0) * (p.precioEs === "unidad" ? (p.cantidad ?? 1) : 1), 0);
+  let fin = -1;
+  const sinRecibido = (v.recibido == null || !(v.recibido > 0)) && !(v.recibidoBs != null && v.recibidoBs > 0);
+  if (sinRecibido && v.moneda !== "VES") {
+    const cifra = String.raw`(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?)`;
+    const enBs = new RegExp(String.raw`${verbo}(?:bs\.?\s*${cifra}|${cifra}\s*(?:bs\b|bs\.|bolivares|bolos))`).exec(t);
+    const bs = enBs ? Number((enBs[1] ?? enBs[2]).replace(/\./g, "").replace(",", ".")) : NaN;
+    if (enBs && Number.isFinite(bs) && bs > 0) {
+      v = { ...v, recibidoBs: bs };
+      fin = enBs.index + enBs[0].length;
+    }
+  }
+  if (sinRecibido && fin < 0) {
+    const dio = new RegExp(String.raw`${verbo}(?:\$\s*|usd\s*)?(\d+(?:[.,]\d{1,2})?)\b(?![.,]\d)(?!\s*(?:bs|bolivar))`).exec(t);
+    const monto = dio ? Number(dio[1].replace(",", ".")) : NaN;
+    if (dio && Number.isFinite(monto) && monto > 0 && (precio <= 0 || monto < precio)) {
+      v = { ...v, recibido: monto };
+      fin = dio.index + dio[0].length;
+    }
+  }
+  if (fin < 0 && !sinRecibido) {
+    const dicho = new RegExp(verbo).exec(t);
+    if (dicho) fin = dicho.index + dicho[0].length;
+  }
+  if (fin >= 0 && !v.metodo && !v.pagos?.length) {
+    const clausula = t.slice(fin).split(/[,.;]|\sy\s+a\s/)[0];
+    const metodo = /pago movil|efectivo|transferencia|zelle|binance|usdt|paypal|zinli|nequi|punto de venta|biopago|cashea/.exec(clausula)?.[0];
+    if (metodo) v = { ...v, metodo };
+  }
+  return v;
+}
+
+/**
  * Without the model: Gemini down, out of quota or no key. Good enough to never leave the owner
  * without an answer: a question gets today's figures, a sale gets the empty form.
  */
@@ -503,7 +549,7 @@ export async function entender(texto: string, anterior: string | null = null): P
   // With several sales in the message the words cannot be told apart by sale: every card asks
   // (owner's decision of 2026-12-31, «Siempre, en cada tarjeta»).
   if (i?.tipo === "venta" && !i.masDeUna) i = { ...i, venta: tipoDelTexto(texto, i.venta) };
-  else if (i?.tipo === "venta") i = { ...i, venta: { ...i.venta, preguntarTipo: true }, otras: i.otras?.map((v) => ({ ...v, preguntarTipo: true })) };
+  else if (i?.tipo === "venta") i = { ...i, venta: { ...abonoDelCliente(texto, i.venta), preguntarTipo: true }, otras: i.otras?.map((v) => ({ ...abonoDelCliente(texto, v), preguntarTipo: true })) };
   // «le aparté unas vans a María» read as a question about layaways: it tells one.
   if (i?.tipo === "apartados" && /\bapart(e|é)\b/i.test(texto) && /\d/.test(texto) && !esPreguntaSimple(texto)) {
     const otra = r ? validarIntencion({ ...(r.json as Record<string, unknown>), tipo: "venta" }) : null;

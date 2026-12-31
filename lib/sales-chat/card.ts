@@ -282,7 +282,7 @@ export const PLAZO_POR_DEFECTO = 15;
 export const PLAZO_APARTADO = 30;
 
 /** V17: the card's kind, and the term that kind starts with when none was said. */
-export function conTipo(t: Tarjeta, pago: "contado" | "fiado" | "apartado" | "dudoso"): Tarjeta {
+export function conTipo(t: Tarjeta, pago: "contado" | "fiado" | "apartado" | "dudoso", cat: CatalogoDeTarjeta | null = null): Tarjeta {
   if (pago === "dudoso") {
     // Already a fiado or a layaway by the owner's own word: a later «el resto el viernes» keeps it.
     if (t.pago !== "contado" && !t.pidiendoTipo) return t;
@@ -306,7 +306,7 @@ export function conTipo(t: Tarjeta, pago: "contado" | "fiado" | "apartado" | "du
     if (!u.pagos.length && t.abono && (t.abono.metodo || t.abono.dicho)) u = { ...u, pagos: [{ metodo: t.abono.metodo, dicho: t.abono.dicho, monto: null, bs: null }] };
     u = { ...u, abono: null, fechaDicha: null, fechaLimite: null };
   }
-  if (pago === "apartado") u = soloDelInventario(u);
+  if (pago === "apartado") u = soloDelInventario(u, cat);
   return conPlazoDeSuTipo(u);
 }
 
@@ -315,11 +315,19 @@ export function conTipo(t: Tarjeta, pago: "contado" | "fiado" | "apartado" | "du
  * line sold without creating it goes back to asking its product (only «Crear producto» is offered
  * then), and a line brought from a colleague becomes a catalogue line the layaway reserves.
  */
-function soloDelInventario(t: Tarjeta): Tarjeta {
+function soloDelInventario(t: Tarjeta, cat: CatalogoDeTarjeta | null): Tarjeta {
   if (!t.lineas.some((l) => l.sinCrear || l.deOtroLado)) return t;
   return {
     ...t,
-    lineas: t.lineas.map((l) => (l.sinCrear ? { ...l, sinCrear: false, productId: null, opciones: [] } : l.deOtroLado ? { ...l, deOtroLado: false } : l)),
+    lineas: t.lineas.map((l) => {
+      if (l.deOtroLado) return { ...l, deOtroLado: false };
+      if (!l.sinCrear) return l;
+      // Searched again in the catalogue: «gorra nike roja» sold without creating, then made a
+      // layaway, said «No encontré nada parecido en tu inventario» with the gorra in it (DEV,
+      // 2026-12-31), because the line's choices had been emptied when it was sold that way.
+      const nombre = (l.dicho ?? l.nombre ?? "").trim();
+      return cat && nombre ? nombrar({ ...l, sinCrear: false }, nombre, cat) : { ...l, sinCrear: false, productId: null, opciones: [] };
+    }),
   };
 }
 
@@ -950,7 +958,7 @@ export function sumarALaTarjeta(
     // V11: «me pagó con 20». Kept in the book; whether it is change is decided by `cuentas`, which
     // knows the total.
     if (fuente.recibido != null && fuente.recibido > 0 && precioOk) t.vuelto = { recibido: libro(fuente.recibido), en: fuente.vueltoEn ?? null };
-    if (fuente.pago) t = conTipo(t, fuente.pago);
+    if (fuente.pago) t = conTipo(t, fuente.pago, cat);
     // V17: one of several sales of a message asks its kind, whatever the model read.
     if (fuente.preguntarTipo) t = { ...t, pidiendoTipo: true, tipoDeTres: true };
     // V17: «me dio 20» in a fiado or a layaway is the abono of today, not change. A capture's

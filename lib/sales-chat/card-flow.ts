@@ -886,7 +886,9 @@ async function contestarSinFichas(o: {
   if (cuadre?.[2] === "corregir") return [{ body: T.ESCRIBE_EL_PRECIO }];
   if (tipo) {
     if (!t.pidiendoTipo || (tipo[2] === "contado" && !t.tipoDeTres)) return [{ body: T.YA_NO_ABIERTA }];
-    t = conTipo(t, tipo[2] as "contado" | "fiado" | "apartado");
+    const aApartar = tipo[2] === "apartado" && t.lineas.some((l) => l.sinCrear);
+    const cat = aApartar ? await catalogoDeTarjeta(o.supabase, o.ownerId, { conClientes: false }) : null;
+    t = conTipo(t, tipo[2] as "contado" | "fiado" | "apartado", cat);
   } else if (fecha) {
     const con = conFechaConfirmada(t);
     if (!con || t.pago === "contado") return [{ body: T.YA_NO_ABIERTA }];
@@ -1047,7 +1049,7 @@ export async function esperaDeHoy(supabase: SupabaseClient, ownerId: string, cou
  * The state of every card of the day, for the screen (V2, V4): the open one with its rows, the
  * others grey or «Guardada». One draft read, for the newest card only.
  */
-export async function conSusTarjetas<Tu extends { id: string; at: string; role: string; body: string; draftId: string | null; link: string | null; tarjeta?: VistaTarjeta | null }>(
+export async function conSusTarjetas<Tu extends { id: string; at: string; role: string; body: string; draftId: string | null; link: string | null; choices?: unknown[] | null; tarjeta?: VistaTarjeta | null }>(
   supabase: SupabaseClient,
   ownerId: string,
   country: string | null,
@@ -1060,7 +1062,15 @@ export async function conSusTarjetas<Tu extends { id: string; at: string; role: 
     if (t.link === "venta") guardadas.set(t.draftId, t.at);
     if (t.body === T.VENTA_DESCARTADA) descartadas.add(t.draftId);
   }
-  const ultima = [...turnos].reverse().find((t) => t.role === "assistant" && t.link === "registrar" && t.draftId);
+  // The newest turn that carries a live draft: a card, or (V5, V6) a product question about one. A card of
+  // a message's sales that goes back to asking its product («Apartado» on a line sold without
+  // creating it) leaves a question as the newest turn; reading the lote only from the newest CARD
+  // turned the message's other card grey on reload (DEV, 2026-12-31).
+  const ultimaTarjeta = [...turnos].reverse().find((t) => t.role === "assistant" && t.link === "registrar" && t.draftId);
+  const pregunta = [...turnos].reverse().find((t) => t.role === "assistant" && t.draftId && t.link == null && (t.choices?.length ?? 0) > 0);
+  // Only a question newer than the newest card stands for it: an older card's live draft (never
+  // saved nor discarded) must not open again.
+  const ultima = pregunta && (!ultimaTarjeta || turnos.indexOf(pregunta) > turnos.indexOf(ultimaTarjeta)) ? pregunta : ultimaTarjeta;
   // The open cards by turn: the newest one, and (V13) the other cards of its message, which stay open
   // together. One draft read for a sale alone, as before; one per card of the lote otherwise.
   const abiertas = new Map<Tu, VistaTarjeta>();
@@ -1070,7 +1080,7 @@ export async function conSusTarjetas<Tu extends { id: string; at: string; role: 
     if (b?.tarjeta) {
       const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(supabase, ownerId), librosYTasas(supabase, ownerId)]);
       const hoy = fechaDeHoy(country, new Date());
-      abiertas.set(ultima, vistaAbierta(b.tarjeta, usdEur, libros.rates, hoy));
+      if (ultima.link === "registrar") abiertas.set(ultima, vistaAbierta(b.tarjeta, usdEur, libros.rates, hoy));
       const lote = b.tarjeta.lote?.id;
       if (lote) {
         const otras = turnos.filter((t) => t !== ultima && t.role === "assistant" && t.link === "registrar" && vivo(t)).slice(-12);

@@ -398,7 +398,13 @@ export async function responderEnLaApp(opts: {
       // V3, owner's decision of 2026-12-28: «Solo el botón». The card stays open.
       decir({ body: T.TOCA_GUARDAR });
     } else if (cambio?.tipo === "otra_venta") {
-      decir({ body: T.OTRA_VENTA_ABIERTA });
+      // A sale still at its product question has no card on screen, so no «Descartar» to tap: the
+      // owner was told to discard it with nothing to discard it with (DEV, 2026-12-31). The
+      // reminder's own button (`rec:`), handled on the screen like the card's.
+      decir({
+        body: T.OTRA_VENTA_ABIERTA,
+        ...(abierta.draftId && !todasNombradas(abierta.tarjeta) ? { choices: [{ id: `rec:${abierta.draftId}:descartar`, title: T.DESCARTAR_BOTON }] } : {}),
+      });
     } else if (fotos.length || cambio?.tipo === "cambio") {
       decirTodo(
         await seguirLaVenta({
