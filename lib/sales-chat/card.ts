@@ -1,4 +1,4 @@
-import { forgivingScore, forgivingSearch, searchWords, soundOf } from "@/lib/search/forgiving";
+import { forgivingScore, forgivingSearch, isLiteralMatch, searchWords, soundOf } from "@/lib/search/forgiving";
 import { foldForSearch } from "@/lib/search/fold";
 import { roundMoney, moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
 import { methodLabel, methodsForBook, type PaymentMethod } from "@/lib/payments/methods";
@@ -835,8 +835,13 @@ export function sumarALaTarjeta(
       const nombre = fuente.cliente.trim().slice(0, 80);
       const halladas = forgivingSearch(nombre, cat.clientes ?? [], (c) => c.name);
       t.clienteDicho = nombre;
-      t.cliente = halladas.length === 1 ? halladas[0] : null;
-      t.clienteOpciones = halladas.length > 1 ? halladas.slice(0, 5).map((c) => ({ id: c.id, name: c.name })) : [];
+      // Taken alone only when the name is in the client's as written («María» → «María Pérez»). A
+      // name that only looks like one («María» → «Mariela Guédez», the only María in the bin) is
+      // asked: found on 2026-12-30, owner's request «Sí, arréglalo». In a fiado the debt would have
+      // gone to someone else.
+      const exacta = halladas.length === 1 && isLiteralMatch(forgivingScore(nombre, halladas[0].name));
+      t.cliente = exacta ? halladas[0] : null;
+      t.clienteOpciones = exacta ? [] : halladas.slice(0, 5).map((c) => ({ id: c.id, name: c.name }));
     }
     // Payments: a list replaces the card's; a single method fills the one payment without one.
     if (fuente.pagos?.length) {
@@ -1107,6 +1112,20 @@ export function conLecturaElegida(t: Tarjeta, eleccion: "producto" | "cliente", 
   return r;
 }
 
+/** «¿«María» es Mariela Guédez?» for one look-alike; «¿Cuál María es?» for several. */
+export function preguntaDeCliente(t: Tarjeta): string {
+  if (t.clienteOpciones.length === 1) return `¿«${t.clienteDicho ?? "el cliente"}» es ${t.clienteOpciones[0].name}?`;
+  return `¿Cuál ${t.clienteDicho ?? "cliente"} es?`;
+}
+
+/**
+ * «Ninguno de estos»: a cash sale goes on as «Venta de mostrador»; a fiado keeps the name said and
+ * asks «No encontré a «María» en tus clientes. ¿A quién se lo fiaste?».
+ */
+export function ningunCliente(t: Tarjeta): Tarjeta {
+  return t.pago === "fiado" ? { ...t, cliente: null, clienteOpciones: [] } : { ...t, cliente: null, clienteOpciones: [], clienteDicho: null };
+}
+
 export function elegirCliente(t: Tarjeta, cliente: { id: string; name: string }): Tarjeta {
   return { ...t, cliente, clienteOpciones: [] };
 }
@@ -1225,11 +1244,14 @@ export function cuentas(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates 
       const partes = t.pagos.map((p, i) => `${p.metodo ? methodLabel(p.metodo, m) : `Pago ${i + 1}`} ${fmt(montos[i])}`);
       faltan.push(`Los pagos no cuadran. ${partes.join(" + ")}, ${descuadre > 0 ? "faltan" : "sobran"} ${fmt(Math.abs(descuadre))}.`);
     }
+    // A client named and not settled is asked here too: before 2026-12-30 a cash sale saved it as
+    // «Venta de mostrador» without a word.
+    if (!t.cliente && t.clienteOpciones.length) faltan.push(preguntaDeCliente(t));
   } else {
     if (!t.cliente) {
       faltan.push(
         t.clienteOpciones.length
-          ? `¿Cuál ${t.clienteDicho ?? "cliente"} es?`
+          ? preguntaDeCliente(t)
           : t.clienteDicho
             ? `No encontré a «${t.clienteDicho}» en tus clientes. ¿A quién se lo fiaste?`
             : "¿A quién se lo fiaste?",
@@ -1534,7 +1556,7 @@ export function filasDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, r
     if (d.respuesta === "debe") filas.push({ rotulo: "Le debes", valor: `${fmt(d.monto)} a ${d.proveedor}`, ayuda: `Sale en Proveedores › ${d.proveedor} hasta que lo marques pagado.` });
     else if (d.respuesta === "pagada") filas.push({ rotulo: "A " + d.proveedor, valor: `Ya le pagaste los ${fmt(d.monto)}` });
   }
-  if (t.pago === "contado") filas.push({ rotulo: "Cliente", valor: t.cliente?.name ?? "Venta de mostrador" });
+  if (t.pago === "contado") filas.push({ rotulo: "Cliente", valor: clienteDeContado(t) });
   if (t.nota) filas.push({ rotulo: "Nota", valor: t.nota });
   if (t.fotos.length) filas.push({ rotulo: "Fotos", valor: t.fotos.length === 1 ? "1 foto" : `${t.fotos.length} fotos` });
   return filas;
@@ -1629,7 +1651,7 @@ export function filasDelLote(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals): Fi
   const resumen = filasDelResumen(resumenDeTarjeta(t, c, usdEur));
   const de = (r: string) => resumen.find((f) => f.rotulo === r);
   const filas = [de("Venta"), de("Pagos") ?? de("Pago"), de("Fiado a")].filter((f): f is FilaDeTarjeta => !!f);
-  if (t.pago === "contado") filas.push({ rotulo: "Cliente", valor: t.cliente?.name ?? "Venta de mostrador" });
+  if (t.pago === "contado") filas.push({ rotulo: "Cliente", valor: clienteDeContado(t) });
   return filas;
 }
 
@@ -1642,6 +1664,11 @@ export function reemplaza(nueva: VistaTarjeta, vieja: VistaTarjeta): boolean {
   const v = vieja.abierta?.lote;
   if (!n || !v || n.id !== v.id) return true;
   return n.n === v.n;
+}
+
+/** A cash sale's client row: the name said, in quotes, while it is being asked. */
+function clienteDeContado(t: Tarjeta): string {
+  return t.cliente?.name ?? (t.clienteOpciones.length && t.clienteDicho ? `«${t.clienteDicho}»` : "Venta de mostrador");
 }
 
 /** Who a card of the message is for, as the chat names it: the client, or its products. */

@@ -531,6 +531,24 @@ check("«Zapatos blancos» no es pregunta; «¿cuántos me quedan?» y «a cómo
   check("V13: corregir una no apaga la otra; su propia versión sí; una venta sola apaga todo", !C.reemplaza(vj, vm) && C.reemplaza(vm, vm) && C.reemplaza(sola, vj));
 }
 
+// ── A client name that only looks like one is asked, not taken (owner, 2026-12-30, «Sí, arréglalo»).
+{
+  const k = { ...cat, clientes: [{ id: "dddddddd-dddd-dddd-dddd-dddddddddddd", name: "Mariela Guédez" }, { id: "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee", name: "Ender Pacheco" }] };
+  const venta = (cliente, pago) => sumar(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Vans Hilary", cantidad: 1, precio: 55, precioEs: "total" }], metodo: "efectivo", cliente, pago } }, k);
+  const maria = venta("María", null);
+  const cm = C.cuentas(maria, usdEur, rates);
+  const fila = C.filasDeTarjeta(maria, cm, usdEur, rates).find((f) => f.rotulo === "Cliente");
+  check("Cliente parecido: «María» no se vuelve Mariela sola; pregunta", !maria.cliente && maria.clienteOpciones.length === 1 && cm.faltan.includes("¿«María» es Mariela Guédez?") && !cm.listo && fila?.valor === "«María»", { cm, fila });
+  const ender = venta("Ender", null);
+  check("Cliente exacto: «Ender» es Ender Pacheco sin preguntar", ender.cliente?.name === "Ender Pacheco" && C.cuentas(ender, usdEur, rates).listo);
+  const mostrador = C.ningunCliente(maria);
+  check("«Ninguno: venta de mostrador»: se guarda de mostrador", !mostrador.cliente && C.cuentas(mostrador, usdEur, rates).listo && C.filasDeTarjeta(mostrador, C.cuentas(mostrador, usdEur, rates), usdEur, rates).find((f) => f.rotulo === "Cliente")?.valor === "Venta de mostrador");
+  const fiado = C.ningunCliente(venta("María", "fiado"));
+  check("«Ninguno de estos» en un fiado: pide el cliente", C.cuentas(fiado, usdEur, rates).faltan.includes("No encontré a «María» en tus clientes. ¿A quién se lo fiaste?"), C.cuentas(fiado, usdEur, rates).faltan);
+  const elegida = C.elegirCliente(maria, k.clientes[0]);
+  check("Tocar «Mariela Guédez»: queda elegida", elegida.cliente?.name === "Mariela Guédez" && C.cuentas(elegida, usdEur, rates).listo);
+}
+
 const ok = filas.filter(Boolean).length;
 console.log(`\n${ok} de ${filas.length} pasan.`);
 process.exit(ok === filas.length ? 0 : 1);

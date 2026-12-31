@@ -245,8 +245,11 @@ export async function guardarVentaDelChat(draftId: string): Promise<ResultadoDeT
       }
     }
 
+    // A cash sale goes to the client the card shows, as the sale form does (`nueva-venta.tsx`), and
+    // to «Mostrador» only without one. Until 2026-12-30 every cash sale of the chat went to
+    // «Mostrador» while its card said «Cliente: Mariela Guédez».
     let clientId = t.cliente?.id ?? null;
-    if (t.pago === "contado") {
+    if (t.pago === "contado" && !clientId) {
       const m = await resolverMostrador();
       if ("error" in m) {
         await soltar();

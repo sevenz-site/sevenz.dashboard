@@ -227,6 +227,9 @@ export const LO_TRAJE_DE_OTRO_LADO = "Lo traje de otro lado";
 export const CUAL_DE_ESTOS = "¿Cuál de estos es?";
 export const AVISO_SIN_DESCUENTO = "Lo trajiste de otro lado: no lo descuento de tu inventario.";
 export const NINGUNO = "Ninguno";
+// The client's way out when the name only looks like one (2026-12-30, NOT IN THE FRAMES).
+export const NINGUNO_DE_ESTOS = "Ninguno de estos";
+export const NINGUNO_MOSTRADOR = "Ninguno: venta de mostrador";
 export const CREARLO_DE_OTRO_LADO = (cual: string) => `No es ninguno de tu inventario. Te propongo crearlo como «${cual}»; no se descuenta de tu inventario.`;
 export const YA_LE_PAGUE = "Ya le pagué";
 export const LE_DEBO = (monto: string) => `Le debo ${monto}`;

@@ -54,6 +54,7 @@ import {
   TASA_LEJOS,
   type CampoDeOpcion,
   respuestaDeDeudaEscrita,
+  ningunCliente,
   filasDelLote,
   quienDeLaTarjeta,
 } from "@/lib/sales-chat/card";
@@ -305,8 +306,10 @@ export function respuestaDeLaTarjeta(o: {
     const l = t.lineas[dudosa];
     const q = preguntaPrecio({ nombre: l.nombre, cantidad: l.cantidad, precio: l.precioDudoso, precioEs: "dudoso" }, t.moneda === "EUR" ? "€" : "$");
     choices.push({ id: `precio:${o.draftId}:${dudosa}:total`, title: q.total }, { id: `precio:${o.draftId}:${dudosa}:unidad`, title: q.unidad });
-  } else if (t.pago === "fiado" && !t.cliente && t.clienteOpciones.length) {
+  } else if (!t.cliente && t.clienteOpciones.length) {
+    // The client's look-alikes, in a fiado and (since 2026-12-30) in a cash sale, and a way out.
     for (const op of t.clienteOpciones) choices.push({ id: `cli:${o.draftId}:${op.id}`, title: op.name.slice(0, 40) });
+    choices.push({ id: `cli:${o.draftId}:ninguno`, title: t.pago === "fiado" ? T.NINGUNO_DE_ESTOS : T.NINGUNO_MOSTRADOR });
   } else if (c.cuadreDudoso) {
     // A capture far from the price (owner's decision of 2026-12-29, «Pregunta antes»).
     choices.push({ id: `cuadre:${o.draftId}:si`, title: T.SI_GUARDAR_ASI }, { id: `cuadre:${o.draftId}:corregir`, title: T.CORREGIR_PRECIO });
@@ -558,7 +561,7 @@ export async function contestarDeudaEscrita(o: {
   const respuesta = respuestaDeDeudaEscrita(o.texto);
   const t = o.abierta.tarjeta;
   if (!respuesta || !todasNombradas(t) || t.lecturaDudosa || t.montosSinMoneda?.length) return null;
-  if (t.lineas.some((l) => l.precioDudoso != null) || (t.pago === "fiado" && !t.cliente && t.clienteOpciones.length)) return null;
+  if (t.lineas.some((l) => l.precioDudoso != null) || (!t.cliente && t.clienteOpciones.length)) return null;
   const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
   if (cuentas(t, usdEur, libros.rates).cuadreDudoso) return null;
   const k = deudasDeTarjeta(t, usdEur).findIndex((d) => !d.respuesta);
@@ -730,7 +733,7 @@ async function contestarSinFichas(o: {
   id: string;
 }): Promise<Dicho[] | null> {
   const precio = /^precio:([0-9a-f-]{36}):(\d{1,2}):(total|unidad)$/.exec(o.id);
-  const cli = /^cli:([0-9a-f-]{36}):([0-9a-f-]{36})$/.exec(o.id);
+  const cli = /^cli:([0-9a-f-]{36}):([0-9a-f-]{36}|ninguno)$/.exec(o.id);
   const ref = /^ref:([0-9a-f-]{36}):(otra|ya):([0-9a-f-]{36}|none)$/.exec(o.id);
   const prod = /^prod:([0-9a-f-]{36}):(\d{1,2}):([0-9a-f-]{36})$/.exec(o.id);
   const nuevoProd = /^nuevo:([0-9a-f-]{36}):(\d{1,2})$/.exec(o.id);
@@ -854,6 +857,9 @@ async function contestarSinFichas(o: {
     const l = t.lineas[i];
     if (!l || !sinNombrar(l) || !l.dicho?.trim()) return [{ body: T.YA_NO_ABIERTA }];
     t = crearEnLaTarjeta(t, i, l.dicho.trim());
+  } else if (cli?.[2] === "ninguno") {
+    if (t.cliente || !t.clienteOpciones.length) return [{ body: T.YA_NO_ABIERTA }];
+    t = ningunCliente(t);
   } else if (cli) {
     // bounded: one client, checked against this owner.
     const { data } = await o.supabase.from("clients").select("id, name").eq("id", cli[2]).eq("owner_id", o.ownerId).maybeSingle();
