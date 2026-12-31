@@ -122,6 +122,15 @@ try {
   check("1g forma inválida se descarta", validarIntencion({ tipo: "hackear" }) === null);
   check("1h sin modelo: «¿cuánto vendí ayer?»", JSON.stringify(intencionSinModelo("¿Cuánto vendí ayer?")) === JSON.stringify({ tipo: "consulta", periodo: "ayer" }));
   check("1i sin modelo: «vendí 2 harinas» abre el formulario vacío", intencionSinModelo("vendí 2 harinas").tipo === "intencion_venta");
+  {
+    // 2026-12-31: con el modelo caído, una venta contada con «fié», «se llevó» o «aparté» recibía la ayuda.
+    const ventas = ["le fié unas vans old skool a Ender en 70, me pagó 5.000 bs por pago móvil", "Ender se llevó unas vans en 70", "me compró 2 harinas en 3$", "le aparté unas botas a Mariela en 50, me dio 10", "fie una gorra a Mariela en 25"];
+    const malas = ventas.filter((m) => intencionSinModelo(m).tipo !== "intencion_venta");
+    check("1i' sin modelo: una venta contada con «fié», «se llevó», «me compró» o «aparté» no recibe la ayuda", malas.length === 0, malas);
+    const preguntas = ["¿cuántos apartados tengo?", "¿quién se llevó fiado más?", "¿cuánto me compró Ender?"];
+    const mal2 = preguntas.filter((m) => intencionSinModelo(m).tipo === "intencion_venta");
+    check("1i'' sin modelo: una pregunta no se toma por venta", mal2.length === 0, mal2.map((m) => [m, intencionSinModelo(m)]));
+  }
   check("1j C4 lista los dos negocios", T.preguntaNegocio(["Bodega Pedro", "Zapatería Pedro"]).includes("dos negocios") && T.preguntaNegocio(["A", "B"]).includes("2. B"));
   const hora = T.horaDelNegocio(new Date("2026-12-28T19:42:00Z"), "VE");
   check("1k hora del negocio «3:42 p. m.»", hora === "3:42 p. m.", hora);

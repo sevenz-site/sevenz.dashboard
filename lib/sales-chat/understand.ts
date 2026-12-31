@@ -468,7 +468,13 @@ export function intencionSinModelo(texto: string): Intencion {
   const t = texto.toLowerCase();
   // A sale without the model opens the EMPTY form: copying fields out by regex would put
   // guesses on screen as if the owner had said them (D43 rule 4).
-  if (/\bvend[ií]|\bregistr|\bfiado/.test(t) && !/cu[aá]nto/.test(t)) return { tipo: "intencion_venta" };
+  // A sale told in other words counts too: with the model timing out (DEV, 2026-12-31, Gemini 503
+  // and timeouts), «le fié unas vans a Ender en 70, me pagó 5.000 bs» got the help text instead of
+  // «No pude leer tu mensaje… no se guardó nada», as if the chat had not understood it was a sale.
+  const contoUnaVenta =
+    /\bvend[ií]|\bregistr|\bfiado|\bfi[eé](?![a-zñáéíóú])|\bse (?:(?:lo|la|los|las) )?llev[oó]|\bme compr[oó]/.test(t) ||
+    (/\bapart[eé](?![a-zñáéíóú])/.test(t) && /\d/.test(t));
+  if (contoUnaVenta && !/cu[aá]nto|[?¿]/.test(t)) return { tipo: "intencion_venta" };
   // What is owed is not sales: «¿cuánto me deben?» would otherwise get the day's sales.
   if (/apartad|plan(es)? separe/.test(t)) return { tipo: "apartados", cliente: null };
   // «¿cuánto le debo a…?» is what HE owes; before «proveedor», which it may also say.
