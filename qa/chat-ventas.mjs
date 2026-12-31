@@ -222,6 +222,7 @@ try {
       score: async () => ({ score: 500, tier: "Sin historial", breakdown: [] }),
       debts: async () => deudasFijas,
       floor: async () => ({ costos: { h1: { amount: 1.1, currency: "USD" } }, casheaPct: null, rates: null }),
+      soldOf: async () => [{ saleId: "s1", at: "2026-12-29T16:00:00Z", cantidad: 2, nota: null, href: "/transacciones/venta/s1/USD?volver=asistente" }],
     },
   };
   const PREGUNTAS = {
@@ -232,13 +233,14 @@ try {
     apartados: { tipo: "apartados", cliente: null }, capital: { tipo: "capital" }, puntaje: { tipo: "puntaje", cliente: "Pedro" }, proveedores: { tipo: "proveedores", periodo: null },
     deuda_proveedor: { tipo: "deuda_proveedor", proveedor: "Leonardo" },
     precio_minimo: { tipo: "precio_minimo", producto: "harina de maiz" },
+    vendidos_producto: { tipo: "vendidos_producto", producto: "harina de maiz", detalle: null, periodo: "mes" },
   };
   const sinFuenteDe = [];
   for (const tipo of BUSINESS_TYPES) {
     const q = PREGUNTAS[tipo];
     const r = q ? await answerBusinessQuestion(q, fuentes) : null;
     const f = r?.fuente;
-    const ok = !!f && !!f.titulo && f.titulo.length <= 20 && (f.tipo === "lista" || /^\/(?!\/)/.test(f.href) || f.href.startsWith("https://sevenz.site/ayuda"));
+    const ok = !!f && !!f.titulo && f.titulo.length <= 20 && (f.tipo === "lista" || f.tipo === "ventas" || /^\/(?!\/)/.test(f.href) || f.href.startsWith("https://sevenz.site/ayuda"));
     if (!ok) sinFuenteDe.push(`${tipo}: ${JSON.stringify(r)}`);
   }
   check("1bb REGLA DURA: toda respuesta del negocio lleva su botón (≤ 20 letras, solo rutas propias o la Ayuda)", sinFuenteDe.length === 0, sinFuenteDe.join(" | "));
@@ -284,6 +286,39 @@ try {
     check("1bw V14 sin «Ver costos y ganancia»: no lee el costo y lo dice", !rV14sin?.fuente && /permiso/i.test(rV14sin?.texto ?? ""), rV14sin?.texto);
     const leida = validarIntencion({ tipo: "precio_minimo", producto_buscado: "vans hilary" });
     check("1bx V14 la intención se valida con su producto", leida?.tipo === "precio_minimo" && leida.producto === "vans hilary", leida);
+  }
+  // V15 (frame `2874:43403`): 7 Vans Hilary sold this month, 3 of them with «Talla: 39.» in the note.
+  {
+    const vans = [{ id: "v1", nombre: "Vans Hilary", cantidad: 4, detal: { amount: 75, currency: "USD" }, mayor: null }];
+    const venta = (id, cantidad, nota) => ({ saleId: id, at: `2026-12-${10 + Number(id.slice(1))}T16:00:00Z`, cantidad, nota, href: `/transacciones/venta/${id}/USD?volver=asistente` });
+    const ventas = [venta("s1", 1, "Talla: 39."), venta("s2", 2, "Talla: 39. Color: negro."), venta("s3", 1, "Talla: 38."), venta("s4", 2, null), venta("s5", 1, "talla 390")];
+    const r = P.productForDetail(vans, "vans jilary", "talla 39");
+    check("1ca V15 «vans jilary» halla Vans Hilary, la talla no está en el nombre", r.tipo === "uno" && r.producto.id === "v1" && !r.enElNombre, r);
+    const t = P.soldAnswer(vans[0], ventas, "talla 39", false, "mes");
+    check("1cb V15 el texto del frame: 3 de 7, leída de la nota", t === "Este mes vendiste 3 Vans Hilary talla 39, de 7 Vans Hilary en total. La talla la leí de la nota de cada venta.", t);
+    check("1cc V15 «39» no casa con «390» ni con «38»", P.ventasConDetalle(ventas, "talla 39").map((v) => v.saleId).join() === "s1,s2");
+    const q = P.stockForDetailAnswer(vans[0], "talla 39", false);
+    check("1cd V15 cuántas quedan: el texto del frame", q === "Quedan 4 Vans Hilary. Tu inventario no lleva tallas, así que no sé cuántas son talla 39.", q);
+    const dos = [{ id: "a", nombre: "Vans Hilary 38", cantidad: 2, detal: null, mayor: null }, { id: "b", nombre: "Vans Hilary 39", cantidad: 3, detal: null, mayor: null }];
+    const r39 = P.productForDetail(dos, "vans hilary", "talla 39");
+    check("1ce V15 talla en el nombre: es ESE producto y sí dice cuántas quedan", r39.tipo === "uno" && r39.producto.id === "b" && r39.enElNombre && P.stockForDetailAnswer(r39.producto, "talla 39", true) === "Quedan 3 Vans Hilary 39.", r39);
+    check("1cf V15 talla en el nombre: cuenta todo lo vendido de ese producto", P.soldAnswer(dos[1], [venta("s1", 2, null)], "talla 39", true, "semana") === "Esta semana vendiste 2 Vans Hilary 39.");
+    check("1cg V15 nada vendido", P.soldAnswer(vans[0], [], "talla 39", false, "hoy") === "Hoy no vendiste Vans Hilary.");
+    check("1ch V15 sin detalle ni periodo", P.soldAnswer(vans[0], ventas, null, false, null) === "Desde que empezaste vendiste 7 Vans Hilary.");
+    check("1ci V15 color: «El color lo leí…»", P.soldAnswer(vans[0], ventas, "color negro", false, "mes").includes("de 7 Vans Hilary en total. El color lo leí de la nota de cada venta.") && P.soldAnswer(vans[0], ventas, "color negro", false, "mes").startsWith("Este mes vendiste 2 "));
+    const fV15 = { ...fuentes, products: { ...fuentes.products, products: async () => ({ all: vans, umbral: 5, promo: null }), soldOf: async () => ventas } };
+    const rv = await answerBusinessQuestion({ tipo: "vendidos_producto", producto: "vans jilary", detalle: "talla 39", periodo: "mes" }, fV15);
+    check("1cj V15 «Ver ventas» abre la hoja con ese producto, la talla y el periodo", rv.fuente?.tipo === "ventas" && rv.fuente.titulo === "Ver ventas" && rv.fuente.pedido.productId === "v1" && rv.fuente.pedido.detalle === "talla 39" && rv.fuente.pedido.periodo === "mes", JSON.stringify(rv.fuente));
+    const rq = await answerBusinessQuestion({ tipo: "producto", producto: "vans jilary", detalle: "talla 39" }, fV15);
+    check("1ck V15 «¿y cuántas me quedan?» con la talla: «Ver ficha»", rq.texto.startsWith("Quedan 4 Vans Hilary. Tu inventario no lleva tallas") && rq.fuente?.titulo === "Ver ficha", JSON.stringify(rq));
+    const rn = await answerBusinessQuestion({ tipo: "vendidos_producto", producto: "vans jilary", detalle: null, periodo: "hoy" }, { ...fV15, products: { ...fV15.products, soldOf: async () => [] } });
+    check("1cl V15 sin ventas: el botón es la ficha, no una hoja vacía", rn.fuente?.titulo === "Ver ficha" && rn.texto === "Hoy no vendiste Vans Hilary.", JSON.stringify(rn));
+    const rs = await answerBusinessQuestion({ tipo: "vendidos_producto", producto: "vans jilary", detalle: null, periodo: "hoy" }, { ...fV15, allows: (k) => k !== "reports.inventory", products: { ...fV15.products, soldOf: async () => { throw new Error("no debió leer"); } } });
+    check("1cm V15 sin «Inventario» de Reportes: no lee y lo dice", !rs?.fuente && /permiso/i.test(rs?.texto ?? ""), rs?.texto);
+    const li = validarIntencion({ tipo: "vendidos_producto", producto_buscado: "vans jilary", detalle_buscado: "talla 39", periodo: "mes" });
+    check("1cn V15 la intención se valida con producto, talla y periodo", li?.tipo === "vendidos_producto" && li.producto === "vans jilary" && li.detalle === "talla 39" && li.periodo === "mes", li);
+    const lp = validarIntencion({ tipo: "producto", producto_buscado: "vans jilary", detalle_buscado: "talla 39" });
+    check("1co V15 la pregunta por un producto lleva su talla", lp?.tipo === "producto" && lp.detalle === "talla 39", lp);
   }
   const rSp = await answerBusinessQuestion({ tipo: "sin_pagar", dias: 30 }, fuentes);
   check("1bc «sin pagar» abre la lista completa con su filtro", rSp.fuente?.tipo === "lista" && rSp.fuente.titulo === "Ver lista completa" && rSp.fuente.lista.tipo === "sin_pagar" && rSp.fuente.lista.dias === 30, JSON.stringify(rSp.fuente));

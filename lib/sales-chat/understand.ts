@@ -75,7 +75,8 @@ export type Intencion =
   | { tipo: "ayuda"; tema: string | null }
   // Part 2 (D81): products and orders.
   | { tipo: "agotados" }
-  | { tipo: "producto"; producto: string }
+  | { tipo: "producto"; producto: string; detalle?: string | null }
+  | { tipo: "vendidos_producto"; producto: string; detalle: string | null; periodo: Periodo | null }
   | { tipo: "precio_minimo"; producto: string }
   | { tipo: "mas_vendidos"; periodo: Periodo | null }
   | { tipo: "pedidos" }
@@ -94,17 +95,18 @@ export type Intencion =
 
 const MODELOS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"] as const;
 
-function prompt(texto: string): string {
+function prompt(texto: string, anterior: string | null = null): string {
   return `Eres el clasificador del chat de ventas de Sevenz, una app de tiendas en Venezuela y Colombia.
 Lee el mensaje del dueño de la tienda y devuelve SOLO un JSON, sin texto alrededor:
 
 {
-  "tipo": "consulta" | "cobros" | "por_cobrar" | "deuda_cliente" | "quien_debe_mas" | "vencidos" | "sin_pagar" | "tasa" | "ayuda" | "agotados" | "producto" | "precio_minimo" | "mas_vendidos" | "pedidos" | "apartados" | "capital" | "puntaje" | "proveedores" | "deuda_proveedor" | "venta" | "intencion_venta" | "otro",
+  "tipo": "consulta" | "cobros" | "por_cobrar" | "deuda_cliente" | "quien_debe_mas" | "vencidos" | "sin_pagar" | "tasa" | "ayuda" | "agotados" | "producto" | "precio_minimo" | "vendidos_producto" | "mas_vendidos" | "pedidos" | "apartados" | "capital" | "puntaje" | "proveedores" | "deuda_proveedor" | "venta" | "intencion_venta" | "otro",
   "periodo": "hoy" | "ayer" | "semana" | "mes" | null,
   "cliente_buscado": texto o null,
   "proveedor_buscado": texto o null,
   "tema_de_ayuda": texto o null,
   "producto_buscado": texto o null,
+  "detalle_buscado": texto o null,
   "dias": número o null,
   "ventas_distintas": número,
   "venta": {
@@ -139,7 +141,8 @@ Reglas:
 - "tasa": pregunta a cuánto está el dólar, el euro o la tasa del día.
 - "ayuda": pregunta CÓMO se hace algo dentro de la app Sevenz. En "tema_de_ayuda" pon el identificador del tema de la lista de abajo que lo explica, copiado exacto; si ninguno lo explica, null. Nunca inventes un identificador.
 - "agotados": pregunta qué productos se le acabaron, cuáles están agotados o por agotarse, o qué tiene que reponer.
-- "producto": pregunta por UN producto con nombre: cuántos le quedan, cuánto cuesta o a cómo lo vende. Copia ese nombre tal cual en "producto_buscado".
+- "producto": pregunta por UN producto con nombre: cuántos le quedan, cuánto cuesta o a cómo lo vende. Copia ese nombre tal cual en "producto_buscado". Si pregunta por una talla, un color u otro detalle ("¿cuántas vans talla 39 me quedan?"), el nombre va sin él en "producto_buscado" y el detalle tal cual en "detalle_buscado" ("talla 39"); si no, null.
+- "vendidos_producto": pregunta cuántas unidades vendió de UN producto con nombre ("¿cuántas vans jilary talla 39 vendí este mes?", "¿cuántas harinas vendí hoy?"). El nombre sin el detalle en "producto_buscado", tal cual lo escribió aunque tenga errores; la talla, el color u otro detalle en "detalle_buscado" ("talla 39"), o null; "periodo" solo si lo dice, si no null. No es "consulta" (esa es el total de sus ventas) ni "mas_vendidos" (esa no nombra un producto).
 - "precio_minimo": pregunta a cuánto puede DEJAR o rebajar UN producto sin perder, lo menos que puede cobrar por él ("¿a cuánto puedo dejar las vans hilary?", "¿cuál es lo mínimo que le cobro a la gorra?", "¿en cuánto la puedo dejar sin perder?"). Copia el nombre tal cual en "producto_buscado". No es una venta: no dice que vendió.
 - "mas_vendidos": pregunta qué productos vende más o qué es lo que más sale. "periodo" solo si lo dice; si no, null.
 - "pedidos": pregunta por los pedidos que le llegaron del catálogo o cuántos tiene sin atender.
@@ -173,7 +176,14 @@ Reglas:
 Temas de ayuda (identificador: de qué trata):
 ${topicsForTheModel()}
 
-Mensaje del dueño:
+${
+    anterior
+      ? `Mensaje ANTERIOR del dueño, solo para entender a qué se refiere este si no se entiende solo («¿y cuántas me quedan?» habla del producto y la talla de ese mensaje). Si este mensaje se entiende solo, ignóralo. No es una venta nueva ni se clasifica:
+"""${anterior.slice(0, 400)}"""
+
+`
+      : ""
+  }Mensaje del dueño:
 """${texto.slice(0, 800)}"""`;
 }
 
@@ -218,7 +228,14 @@ export function validarIntencion(bruto: unknown): Intencion | null {
   if (b.tipo === "producto") {
     const producto = txt(b.producto_buscado, 80);
     // No name: «¿qué productos tengo?» said loosely is what is running out.
-    return producto ? { tipo: "producto", producto } : { tipo: "agotados" };
+    return producto ? { tipo: "producto", producto, detalle: txt(b.detalle_buscado, 40) } : { tipo: "agotados" };
+  }
+  // V15: no product named is «what sells most», which needs none.
+  if (b.tipo === "vendidos_producto") {
+    const producto = txt(b.producto_buscado, 80);
+    const p = b.periodo;
+    const periodo = p === "hoy" || p === "ayer" || p === "semana" || p === "mes" ? p : null;
+    return producto ? { tipo: "vendidos_producto", producto, detalle: txt(b.detalle_buscado, 40), periodo } : { tipo: "mas_vendidos", periodo };
   }
   // V14: without a product there is nothing to work a floor from; the catalogue's own answer.
   if (b.tipo === "precio_minimo") {
@@ -398,8 +415,13 @@ async function llamarModelo(texto: string): Promise<{ json: unknown; modelo: str
   return null;
 }
 
-export async function entender(texto: string): Promise<Entendido> {
-  const r = await llamarModelo(prompt(texto));
+/**
+ * `anterior`: the owner's previous message, for a follow-up that leans on it (V15: «¿y cuántas me
+ * quedan?» after a question about «vans jilary talla 39»). Only a question's context: the classifier
+ * is told it is never a sale to register.
+ */
+export async function entender(texto: string, anterior: string | null = null): Promise<Entendido> {
+  const r = await llamarModelo(prompt(texto, anterior));
   const i = r ? validarIntencion(r.json) : null;
   if (r && !i) console.error(`[chat] ${r.modelo} devolvió una forma que no vale`);
   return i ? { intencion: i, modelo: r!.modelo } : { intencion: intencionSinModelo(texto), modelo: null };

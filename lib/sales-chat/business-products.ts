@@ -13,7 +13,8 @@ import { dayLabel } from "@/lib/promotions/rules";
 import { formatDinero, type Dinero } from "@/lib/reports/ganancia";
 import { formatPercent } from "@/lib/products/price";
 import type { CreditScoreResult } from "@/lib/credit-score";
-import { forgivingSearch } from "@/lib/search/forgiving";
+import { forgivingSearch, searchWords } from "@/lib/search/forgiving";
+import type { Periodo } from "@/lib/sales-chat/understand";
 
 // THE WHOLE BUSINESS, PART 2 (MS-58, D81): products and orders. Pure, like `business.ts`: each
 // answer is built from the rows the screen itself reads (`business-read.ts` says which), so the
@@ -211,6 +212,93 @@ export function floorAnswer(
     }
   }
   return `${p.nombre}: ${head}. ${quedan(p.cantidad)}\n${lines.join("\n")}`;
+}
+
+// ── V15 «Contar por talla, con la ortografía que sea» (D86, frame 2874:43403) ─────────────────────
+//
+// Size and colour go to the sale's note (D86, owner's decision of 2026-12-28), so «¿cuántas vans
+// jilary talla 39 vendí este mes?» counts the units of the product the name finds (forgiving the
+// spelling) and, of those, the ones whose sale's note says «39». ONE FUNCTION FOR THE ANSWER AND
+// THE SHEET behind «Ver ventas» (owner's decision of 2026-12-30, «Hoja nueva en el chat»), so the
+// sheet cannot list a different 3.
+//
+// KNOWN EDGES, said where they bite: the note is the SALE's, not the line's, so a sale of two
+// products with «Talla: 39» counts 39 for both; «Talla: 39 y 40» on a sale of two counts both as
+// 39; a unit given back is still counted, as the sheet lists the sale it was sold in.
+
+/** One sale of the product: what the sheet lists, newest first. `href` opens it, as «Ver venta». */
+export type VentaDelProducto = { saleId: string; at: string; cantidad: number; nota: string | null; href: string };
+
+/** What «Ver ventas» asks for. Stored in the turn's button, so the sheet reads it fresh later. */
+export type PedidoDeVentas = { productId: string; nombre: string; detalle: string | null; periodo: Periodo | null };
+
+const LITTLE = new Set(["talla", "tallas", "color", "colores", "de", "del", "la", "el", "n", "numero", "num"]);
+
+/** «talla 39» → ["39"]: the words of a detail that have to appear in a note or a name. */
+export function detailWords(detalle: string | null): string[] {
+  return detalle ? searchWords(detalle).filter((w) => !LITTLE.has(w)) : [];
+}
+
+/** Whether a note (or a product's name) carries the detail: every word of it, whole. */
+export function carriesDetail(text: string | null, detalle: string | null): boolean {
+  const want = detailWords(detalle);
+  if (!want.length || !text) return false;
+  const have = new Set(searchWords(text));
+  return want.every((w) => have.has(w));
+}
+
+/**
+ * The product a question is about, and whether its detail is already in the name: «Vans Hilary 39»
+ * found by «vans jilary» + «talla 39» is THE 39, and then the whole stock and every sale are 39s.
+ */
+export function productForDetail(all: ProductFacts[], name: string, detalle: string | null):
+  | { tipo: "uno"; producto: ProductFacts; enElNombre: boolean }
+  | { tipo: "varios"; productos: ProductFacts[] }
+  | { tipo: "ninguno" } {
+  const found = productsNamed(all, name);
+  if (!found.length) return { tipo: "ninguno" };
+  const conDetalle = detailWords(detalle).length ? found.filter((p) => carriesDetail(p.nombre, detalle)) : [];
+  if (conDetalle.length === 1) return { tipo: "uno", producto: conDetalle[0], enElNombre: true };
+  if (found.length === 1) return { tipo: "uno", producto: found[0], enElNombre: carriesDetail(found[0].nombre, detalle) };
+  return { tipo: "varios", productos: found };
+}
+
+/** The sales the sheet lists: all of them, or those whose note carries the detail. */
+export function ventasConDetalle(ventas: VentaDelProducto[], detalle: string | null): VentaDelProducto[] {
+  return detailWords(detalle).length ? ventas.filter((v) => carriesDetail(v.nota, detalle)) : ventas;
+}
+
+const sumar = (v: VentaDelProducto[]) => v.reduce((a, x) => a + x.cantidad, 0);
+
+const CUANDO: Record<Periodo, string> = { hoy: "Hoy", ayer: "Ayer", semana: "Esta semana", mes: "Este mes" };
+
+/** «La talla la leí…», «El color lo leí…», or plainly «Lo leí…» for any other detail. */
+function leidoDeLaNota(detalle: string): string {
+  const w = foldForSearch(detalle);
+  if (/^talla|talla/.test(w)) return "La talla la leí de la nota de cada venta.";
+  if (/^color|color/.test(w)) return "El color lo leí de la nota de cada venta.";
+  return "Lo leí de la nota de cada venta.";
+}
+
+export function soldAnswer(p: ProductFacts, ventas: VentaDelProducto[], detalle: string | null, enElNombre: boolean, periodo: Periodo | null): string {
+  const cuando = periodo ? CUANDO[periodo] : "Desde que empezaste";
+  const total = sumar(ventas);
+  if (total <= 0) return `${cuando} no vendiste ${p.nombre}.`;
+  const d = detalle?.trim().toLowerCase() || null;
+  if (!d || !detailWords(d).length || enElNombre) return `${cuando} vendiste ${formatCantidad(total)} ${p.nombre}.`;
+  const conDetalle = sumar(ventasConDetalle(ventas, d));
+  return `${cuando} vendiste ${formatCantidad(conDetalle)} ${p.nombre} ${d}, de ${formatCantidad(total)} ${p.nombre} en total. ${leidoDeLaNota(d)}`;
+}
+
+/** V15's second answer: the stock, and why a size kept in the notes cannot be counted in it. */
+export function stockForDetailAnswer(p: ProductFacts, detalle: string, enElNombre: boolean): string {
+  const d = detalle.trim().toLowerCase();
+  const cuantas =
+    p.cantidad == null ? `${p.nombre} no tiene cantidad anotada.` : p.cantidad <= 0 ? `${p.nombre} está agotado.` : `${p.cantidad === 1 ? "Queda" : "Quedan"} ${formatCantidad(p.cantidad)} ${p.nombre}.`;
+  if (enElNombre) return cuantas;
+  const w = foldForSearch(d);
+  const lleva = /talla/.test(w) ? "tallas" : /color/.test(w) ? "colores" : "ese detalle";
+  return `${cuantas} Tu inventario no lleva ${lleva}, así que no sé cuántas son ${d}.`;
 }
 
 export type BestSeller = { nombre: string; unidades: number; unidad: string | null };

@@ -12,7 +12,7 @@ import {
   productoParaVentaPorId,
   resolverMostrador,
 } from "@/app/(app)/ventas/actions";
-import { buscarEnElChat, listaDelAsistente } from "@/app/(app)/asistente/actions";
+import { buscarEnElChat, listaDelAsistente, ventasDelProductoEnElChat } from "@/app/(app)/asistente/actions";
 import {
   buscarProductos,
   codigosDelProducto,
@@ -66,6 +66,7 @@ const READS = [
   buscarEnElChat,
   // «Ver lista completa» under an answer (2026-12-29): reads the owner's clients for its sheet.
   listaDelAsistente,
+  ventasDelProductoEnElChat,
   forgetKeptScreens,
 ];
 

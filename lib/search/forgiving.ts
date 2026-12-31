@@ -91,6 +91,14 @@ function wordScore(typed: string, nameWord: string): number {
   const t = soundOf(typed);
   const n = soundOf(nameWord);
   if (t.length > 0 && (n.startsWith(t) || n.startsWith(singular(t)))) return 2;
+  // 2c. A name said aloud in Spanish: the «H» of a borrowed name sounds like a «J», so «jilary» is
+  // «Hilary» (MS-58, V15, frame 2874:43403: «perdonando la ortografía ("jilary" = "Hilary")»). Only
+  // a typed «j» against a name's «h», and with the «h» put back before the sound is taken: dropping
+  // a leading «j» on both sides would let «jabón» bring «Abono».
+  if (typed.startsWith("j") && nameWord.startsWith("h")) {
+    const comoH = soundOf(`h${typed.slice(1)}`);
+    if (comoH.length > 1 && (n.startsWith(comoH) || n.startsWith(singular(comoH)))) return 2;
+  }
   // Typos only from 5 letters, and never in the first letter: measured on 2026-12-17, four
   // letters with one slip let «mani» bring «Mantequilla», «Harina de maíz» and «Toallas
   // sanitarias». People rarely miss the first letter; when they do it is a sound (h, v/b,

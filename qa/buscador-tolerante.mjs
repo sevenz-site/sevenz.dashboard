@@ -26,6 +26,8 @@ const CATALOGUE = [
   "Galletas de soda",
   "Vinagre",
   "Cebolla",
+  "Vans Hilary",
+  "Abono orgánico",
 ];
 
 // [typed, first result expected (or null for none), why]
@@ -33,6 +35,7 @@ const FIRST = [
   ["arroz", "Arroz blanco 1 kg", "the old exact rule still works"],
   ["azucar", "Azúcar 1 kg", "without the accent, as before"],
   ["arros", "Arroz blanco 1 kg", "z written as s"],
+  ["vans jilary", "Vans Hilary", "a borrowed name's h said as j (MS-58, V15)"],
   ["asucar", "Azúcar 1 kg", "z written as s, no accent"],
   ["aseite", "Aceite de oliva 500 ml", "c written as s"],
   ["aciete", "Aceite de oliva 500 ml", "two letters swapped"],
@@ -59,6 +62,7 @@ const NEVER = [
   ["1 kg", "Refresco 2 L", "numbers are never fuzzed"],
   ["2 l", "Arroz blanco 1 kg", "a quantity is not a typo"],
   ["sal", "Pasta larga 500 g", "a 3-letter word is not fuzzed"],
+  ["jabon", "Abono orgánico", "the j only stands for an h, it is not dropped (V15)"],
   ["aceite oliva", "Aceite vegetal 1 L", "every typed word must match"],
   ["pa", "Margarina 500 g", "two letters use only the old rule"],
 ];

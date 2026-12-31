@@ -299,7 +299,10 @@ export async function handleInbound(msg: Inbound, now = new Date()): Promise<Out
       const url =
         f.tipo === "lista"
           ? linkToAssistant({ lista: f.lista.tipo, ...(f.lista.tipo === "sin_pagar" ? { dias: String(f.lista.dias) } : {}) })
-          : /^https:\/\//.test(f.href)
+          : // V15's sheet lives only in the app (products are not read over WhatsApp yet): the chat.
+            f.tipo === "ventas"
+            ? linkToAssistant()
+            : /^https:\/\//.test(f.href)
             ? f.href
             : new URL(f.href, siteUrl()).toString();
       replies.push({ kind: "link", body: respuesta.texto, buttonText: f.titulo, url, enLaApp: opcionDeFuente(f) });

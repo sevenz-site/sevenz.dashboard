@@ -12,7 +12,7 @@ import { loadLowStockThreshold } from "@/lib/products/low-stock-threshold";
 import type { PriceCurrency } from "@/lib/products/price";
 import { loadOwnerPromotion } from "@/lib/promotions/owner";
 import { ESTADOS_YA_ATENDIDOS } from "@/lib/orders/catalog-orders";
-import type { BestSeller, FloorFacts, ProductFacts, ProductPromotion, StockRows } from "@/lib/sales-chat/business-products";
+import type { BestSeller, FloorFacts, ProductFacts, ProductPromotion, StockRows, VentaDelProducto } from "@/lib/sales-chat/business-products";
 import { costoDeLaFicha } from "@/lib/products/margin-price";
 import { librosYTasas } from "@/lib/sales-chat/card-server";
 import type { Periodo } from "@/lib/sales-chat/understand";
@@ -95,6 +95,8 @@ export type ProductSources = {
   debts: () => Promise<DeudaConProveedor[]>;
   /** V14: each product's cost and the Cashea commission he usually pays. */
   floor: () => Promise<FloorFacts>;
+  /** V15: the live sales of one product in a period, newest first, with their notes. */
+  soldOf: (productId: string, periodo: Periodo | null) => Promise<VentaDelProducto[]>;
 };
 
 type Session = Parameters<typeof cargarInventario>[0]["supabase"];
@@ -189,6 +191,7 @@ export function productSourcesInApp(
     // about the next sale, CLAUDE.md «lo que hay hoy»). The Cashea %: of every live sale of his paid
     // (wholly or partly) through Cashea with «Comisiones e impuestos» typed, the commission over the
     // sale's total, averaged sale by sale, so a sale in euros and one in dollars never get added up.
+    soldOf: (productId, periodo) => ventasDelProducto(supabase, ownerId, productId, rangoDe(periodo)),
     floor: async () => {
       const [costRows, libros, conComision] = await Promise.all([
         readAllPages<Record<string, unknown>>((from, to) =>
@@ -239,4 +242,59 @@ export function productSourcesInApp(
       return { costos, casheaPct, rates: libros.rates };
     },
   };
+}
+
+/**
+ * V15: the live sales of one product (its lines by `product_id`) in a range, one row per sale with
+ * its units added up, newest first. Read with the session; the owner is checked explicitly on the
+ * sale. Each row opens as the chat's «Ver venta» does: the fiado it left, or the sale in its book.
+ * Shared by the answer and the sheet behind «Ver ventas» (`ventasDelProductoEnElChat`).
+ */
+export async function ventasDelProducto(
+  supabase: Session,
+  ownerId: string,
+  productId: string,
+  rango: { desde: Date; hasta: Date },
+): Promise<VentaDelProducto[]> {
+  const lineas = await readAllPages<Record<string, unknown>>((from, to) =>
+    supabase
+      .from("sale_lines")
+      .select("id, sale_id, quantity, currency, sales!inner(owner_id, deleted_at, created_at, note)", { count: "exact" })
+      .eq("product_id", productId)
+      .eq("sales.owner_id", ownerId)
+      .is("sales.deleted_at", null)
+      .gte("sales.created_at", rango.desde.toISOString())
+      .lte("sales.created_at", rango.hasta.toISOString())
+      .order("id")
+      .range(from, to),
+  );
+  const porVenta = new Map<string, { at: string; cantidad: number; nota: string | null; libro: string }>();
+  for (const l of lineas) {
+    const venta = l.sales as { created_at: string; note: string | null };
+    const v = porVenta.get(l.sale_id as string) ?? { at: venta.created_at, cantidad: 0, nota: venta.note, libro: l.currency as string };
+    v.cantidad += Number(l.quantity);
+    porVenta.set(l.sale_id as string, v);
+  }
+  const ids = [...porVenta.keys()];
+  const fiados = ids.length
+    ? await readAllByIds<Record<string, unknown>>(ids, (batch, from, to) =>
+        supabase.from("movements").select("id, sale_id", { count: "exact" }).in("sale_id", batch).eq("type", "charge").is("deleted_at", null).order("id").range(from, to),
+      )
+    : [];
+  const fiadoDe = new Map(fiados.map((m) => [m.sale_id as string, m.id as string]));
+  return ids
+    .map((id) => {
+      const v = porVenta.get(id)!;
+      const fiado = fiadoDe.get(id);
+      return {
+        saleId: id,
+        at: v.at,
+        cantidad: v.cantidad,
+        nota: v.nota,
+        // The sale page's segment is the book in lower case (`usd`, `eur`, `cop`), as the chat's own
+        // «Ver venta» builds it; «USD» is a 404 there.
+        href: fiado ? `/transacciones/${fiado}?volver=asistente` : `/transacciones/venta/${id}/${v.libro.toLowerCase()}?volver=asistente`,
+      };
+    })
+    .sort((a, b) => b.at.localeCompare(a.at));
 }

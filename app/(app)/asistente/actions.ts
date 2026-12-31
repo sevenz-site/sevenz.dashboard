@@ -30,7 +30,11 @@ import * as T from "@/lib/sales-chat/text";
 import { formularioDesdeLaVenta } from "@/lib/sales-chat/product-form";
 import type { PriceCurrency } from "@/lib/products/price";
 import { clientesDeLaLista, type ClienteDeLista, type ListaDelAsistente } from "@/lib/sales-chat/business";
-import { businessRowsInApp } from "@/lib/sales-chat/business-read";
+import { businessRowsInApp, ventasDelProducto } from "@/lib/sales-chat/business-read";
+import { ventasConDetalle, type PedidoDeVentas } from "@/lib/sales-chat/business-products";
+import { spanOfPeriod } from "@/lib/sales-chat/periods";
+import type { Periodo } from "@/lib/sales-chat/understand";
+import { formatCantidad } from "@/lib/products/cantidad";
 import { permissionLabel } from "@/lib/permissions/catalog";
 
 // THE ASSISTANT OF SEVENZ, ITS TWO DOORS (MS-58, frames B1, B8, B9).
@@ -104,6 +108,67 @@ export async function listaDelAsistente(lista: ListaDelAsistente): Promise<Resul
     console.error("[chat] lista:", e instanceof Error ? e.message : e);
     return { ok: false, error: T.NO_PUDE_NEGOCIO };
   }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// V15's «Ver ventas» (frame 2874:43403; owner's decision of 2026-12-30, «Hoja nueva en el chat»):
+// one product's sales in the period the question asked, those whose note carries the size when it
+// asked one, read fresh with the same function the answer used.
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+
+export type FilaDeVenta = { saleId: string; cuando: string; cantidad: string; nota: string | null; href: string };
+export type ResultadoDeVentas =
+  | { ok: true; titulo: string; descripcion: string; ventas: FilaDeVenta[] }
+  | { ok: false; error: string };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PERIODOS: readonly string[] = ["hoy", "ayer", "semana", "mes"];
+const EN_EL_PERIODO: Record<string, string> = { hoy: "Hoy", ayer: "Ayer", semana: "Esta semana", mes: "Este mes" };
+
+export async function ventasDelProductoEnElChat(pedido: PedidoDeVentas): Promise<ResultadoDeVentas> {
+  const c = await contexto();
+  if (!c.ok) return { ok: false, error: c.error };
+  const productId = typeof pedido?.productId === "string" && UUID.test(pedido.productId) ? pedido.productId : null;
+  const periodo = pedido?.periodo == null ? null : PERIODOS.includes(pedido.periodo) ? (pedido.periodo as Periodo) : undefined;
+  const detalle = typeof pedido?.detalle === "string" ? pedido.detalle.trim().slice(0, 40) || null : null;
+  if (!productId || periodo === undefined) return { ok: false, error: "No pude abrir esas ventas." };
+  if (!c.allows("reports.inventory")) return { ok: false, error: T.sinPermiso(permissionLabel("reports.inventory")) };
+  try {
+    // CLAUDE.md, explicit ownership: the product is this business's, checked here and not only by RLS.
+    const { data: producto } = await c.supabase.from("products").select("id, name").eq("id", productId).eq("owner_id", c.ownerId).maybeSingle();
+    if (!producto) return { ok: false, error: "No encontré ese producto." };
+    const now = new Date();
+    const rango = periodo
+      ? (() => {
+          const s = spanOfPeriod(periodo, now, c.country);
+          return { desde: new Date(s.desdeUtc), hasta: new Date(Date.parse(s.hastaExclusivoUtc) - 1) };
+        })()
+      : { desde: new Date(0), hasta: now };
+    const todas = await ventasDelProducto(c.supabase, c.ownerId, productId, rango);
+    const ventas = ventasConDetalle(todas, detalle);
+    const unidades = ventas.reduce((a, v) => a + v.cantidad, 0);
+    const nombre = producto.name as string;
+    return {
+      ok: true,
+      titulo: detalle ? `${nombre} ${detalle.toLowerCase()}` : nombre,
+      descripcion: `${periodo ? EN_EL_PERIODO[periodo] : "Desde que empezaste"} · ${formatCantidad(unidades)} ${unidades === 1 ? "unidad" : "unidades"} en ${ventas.length} ${ventas.length === 1 ? "venta" : "ventas"}`,
+      ventas: ventas.map((v) => ({
+        saleId: v.saleId,
+        cuando: `${fechaCorta(new Date(v.at), c.country)}, ${T.horaDelNegocio(new Date(v.at), c.country)}`,
+        cantidad: `× ${formatCantidad(v.cantidad)}`,
+        nota: v.nota,
+        href: v.href,
+      })),
+    };
+  } catch (e) {
+    console.error("[chat] ventas del producto:", e instanceof Error ? e.message : e);
+    return { ok: false, error: T.NO_PUDE_NEGOCIO };
+  }
+}
+
+/** «27/12», in the business's zone. */
+function fechaCorta(d: Date, country: string | null): string {
+  return new Intl.DateTimeFormat("es-VE", { timeZone: country === "CO" ? "America/Bogota" : "America/Caracas", day: "2-digit", month: "2-digit" }).format(d);
 }
 
 export async function contestarOpcion(opcion: Opcion): Promise<ResultadoAsistente> {

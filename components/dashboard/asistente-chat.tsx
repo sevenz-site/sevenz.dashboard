@@ -53,6 +53,7 @@ import {
   buscarEnElChat,
   contestarOpcion,
   listaDelAsistente,
+  ventasDelProductoEnElChat,
   descartarVentaDelChat,
   productoCreadoEnElChat,
   productoParaLaHoja,
@@ -60,7 +61,9 @@ import {
   guardarVentaDelChat,
   type Coincidencia,
   type ResultadoAsistente,
+  type ResultadoDeVentas,
 } from "@/app/(app)/asistente/actions";
+import type { PedidoDeVentas } from "@/lib/sales-chat/business-products";
 import type { Abrir, FotoDeVenta, Opcion, Turno } from "@/lib/sales-chat/assistant";
 
 // THE ASSISTANT'S SCREEN (MS-58). Frames, all approved on 2026-12-28, page Foundations:
@@ -187,7 +190,7 @@ export function AsistenteChat({
   // «chat-foto»: a photo of the chat open whole. Owner's request of 2026-12-28: «la foto en el
   // chat al seleccionarla debe abrirse completa en la pantalla». «buscar»: the search of V20. Both
   // are steps of the page, so the phone's back closes them and stays in the chat.
-  const [vista, setVista] = useState<"chat" | "chat-foto" | "buscar" | "lista" | "ayuda" | "producto">("chat");
+  const [vista, setVista] = useState<"chat" | "chat-foto" | "buscar" | "lista" | "ventas" | "ayuda" | "producto">("chat");
   // «Crear producto» (owner's request of 2026-12-30): the sale's own quick sheet, with «Ver más»,
   // filled from the card's line. A step of the page like the others: back closes it.
   const [productoNuevo, setProductoNuevo] = useState<{ draftId: string; linea: number; inicial: ProductoInicial } | null>(null);
@@ -237,6 +240,15 @@ export function AsistenteChat({
     setVista("lista");
     const r = await listaDelAsistente(pedida);
     setHoja((l) => (l?.pedida === pedida ? (r.ok ? { pedida, titulo: r.titulo, clientes: r.clientes, error: null } : { ...l, error: r.error }) : l));
+  };
+  // V15's «Ver ventas» (owner's decision of 2026-12-30, «Hoja nueva en el chat»): one product's sales,
+  // read fresh when the sheet opens. `res` null while it loads.
+  const [hojaDeVentas, setHojaDeVentas] = useState<{ pedido: PedidoDeVentas; res: ResultadoDeVentas | null } | null>(null);
+  const abrirVentas = async (pedido: PedidoDeVentas) => {
+    setHojaDeVentas({ pedido, res: null });
+    setVista("ventas");
+    const res = await ventasDelProductoEnElChat(pedido);
+    setHojaDeVentas((h) => (h?.pedido === pedido ? { pedido, res } : h));
   };
   // `urls` only for a product's photo in V5's card: it lives in the public `product-photos`
   // bucket, not among the chat's signed URLs.
@@ -580,7 +592,7 @@ export function AsistenteChat({
   // also when the shopkeeper asked something unrelated in between.
   const posicion = new Map(turnos.map((t, i) => [t.id, i]));
   const ultimoDelDueno = turnos.reduce((m, t, i) => (t.role === "owner" ? i : m), -1);
-  const conRespuestas = (t: Turno) => t.role === "assistant" && !!t.choices?.some((c) => !c.href && !c.lista);
+  const conRespuestas = (t: Turno) => t.role === "assistant" && !!t.choices?.some((c) => !c.href && !c.lista && !c.ventas);
   const cerradas = new Set(
     turnos
       .filter((t) => t.draftId && (t.link === "venta" || (t.link === "registrar" && t.tarjeta && t.tarjeta.estado !== "abierta")))
@@ -713,6 +725,7 @@ export function AsistenteChat({
                 setVista("chat-foto");
               }}
               onAbrirLista={abrirLista}
+              onAbrirVentas={abrirVentas}
               onAbrirAyuda={abrirAyuda}
               onVerFotoDeProducto={(path) => {
                 setFotoDelChat({ fotos: [{ path, kind: "producto" }], i: 0, urls: { [path]: getPublicProductPhotoUrl(path) } });
@@ -823,6 +836,7 @@ export function AsistenteChat({
       <input ref={camaraRef} type="file" accept="image/*" capture="environment" className="sr-only" onChange={(e) => subir(e.target.files)} />
 
       <HojaDeLista lista={hoja} abierta={vista === "lista"} onCerrar={() => setVista("chat")} onIr={irDesdeLaLista} />
+      <HojaDeVentas hoja={hojaDeVentas} abierta={vista === "ventas"} onCerrar={() => setVista("chat")} onIr={irDesdeLaLista} />
       {vista === "ayuda" && ayuda ? <HojaDeAyuda url={ayuda} onCerrar={() => setVista("chat")} /> : null}
       {vista === "producto" && productoNuevo ? (
         <QuickProductSheet
@@ -860,12 +874,14 @@ function Burbuja({
   onVerFoto,
   onVerFotoDeProducto,
   onAbrirLista,
+  onAbrirVentas,
   onAbrirAyuda,
   desactivado,
   apagada,
 }: {
   apagada: (c: Opcion) => boolean;
   onAbrirLista: (l: ListaDelAsistente, titulo: string) => void;
+  onAbrirVentas: (p: PedidoDeVentas) => void;
   onAbrirAyuda: (url: string) => void;
   turno: Turno;
   urls: Record<string, string>;
@@ -970,7 +986,7 @@ function Burbuja({
           </Link>
         ) : null}
         {turno.choices?.length ? (
-          <Opciones opciones={turno.choices} onElegir={onElegir} onAbrirLista={onAbrirLista} onAbrirAyuda={onAbrirAyuda} desactivado={desactivado} apagada={apagada} />
+          <Opciones opciones={turno.choices} onElegir={onElegir} onAbrirLista={onAbrirLista} onAbrirVentas={onAbrirVentas} onAbrirAyuda={onAbrirAyuda} desactivado={desactivado} apagada={apagada} />
         ) : null}
       </div>
     </div>
@@ -1000,6 +1016,7 @@ function Opciones({
   opciones,
   onElegir,
   onAbrirLista,
+  onAbrirVentas,
   onAbrirAyuda,
   desactivado,
   apagada,
@@ -1007,6 +1024,7 @@ function Opciones({
   opciones: Opcion[];
   onElegir: (o: Opcion) => void;
   onAbrirLista?: (l: ListaDelAsistente, titulo: string) => void;
+  onAbrirVentas?: (p: PedidoDeVentas) => void;
   onAbrirAyuda?: (url: string) => void;
   desactivado: boolean;
   apagada?: (c: Opcion) => boolean;
@@ -1019,6 +1037,15 @@ function Opciones({
           const l = c.lista;
           return (
             <button key={c.id} type="button" onClick={() => onAbrirLista(l, c.title)} className={BOTON_FUENTE}>
+              {c.title}
+            </button>
+          );
+        }
+        if (c.ventas) {
+          if (!onAbrirVentas) return null;
+          const v = c.ventas;
+          return (
+            <button key={c.id} type="button" onClick={() => onAbrirVentas(v)} className={BOTON_FUENTE}>
               {c.title}
             </button>
           );
@@ -1148,6 +1175,66 @@ function HojaDeLista({
                       {c.detalle ? <span className="block text-xs text-[#737373]">{c.detalle}</span> : null}
                     </span>
                     <span className="shrink-0 text-right text-sm font-medium text-[#272727]">{c.debe}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+// V15's sheet behind «Ver ventas» (NOT IN THE FRAMES: the owner chose it on 2026-12-30 and it is drawn
+// before release). Built as «Ver lista completa»'s sheet: the product (with the size asked) as the
+// title, the period and the units below, and one row per sale, newest first: when, how many and the
+// sale's note, where the size was read from. Each row opens that sale, and back returns here.
+function HojaDeVentas({
+  hoja,
+  abierta,
+  onCerrar,
+  onIr,
+}: {
+  hoja: { pedido: PedidoDeVentas; res: ResultadoDeVentas | null } | null;
+  abierta: boolean;
+  onCerrar: () => void;
+  onIr: (href: string) => void;
+}) {
+  const res = hoja?.res ?? null;
+  return (
+    <Sheet open={abierta && !!hoja} onOpenChange={(o) => !o && onCerrar()}>
+      <SheetContent side="bottom" className="flex max-h-[90svh] flex-col rounded-t-xl">
+        <SheetHeader>
+          <SheetTitle>{res?.ok ? res.titulo : hoja?.pedido.nombre}</SheetTitle>
+          <SheetDescription>{res ? (res.ok ? res.descripcion : "") : "Cargando…"}</SheetDescription>
+        </SheetHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-6">
+          {res && !res.ok ? (
+            <p className="py-4 text-sm text-[#737373]">{res.error}</p>
+          ) : !res ? (
+            <div className="flex justify-center py-6">
+              <Loader2 className="size-5 animate-spin text-[#737373]" aria-hidden />
+            </div>
+          ) : res.ventas.length === 0 ? (
+            <p className="py-4 text-sm text-[#737373]">No hay ventas en ese tiempo.</p>
+          ) : (
+            <ul className="divide-y divide-[#e5e5e5]">
+              {res.ventas.map((v) => (
+                <li key={v.saleId}>
+                  <Link
+                    href={v.href}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onIr(v.href);
+                    }}
+                    className="flex items-center justify-between gap-3 py-3"
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium text-[#272727]">{v.cuando}</span>
+                      {v.nota ? <span className="block text-xs break-words text-[#737373]">{v.nota}</span> : null}
+                    </span>
+                    <span className="shrink-0 text-right text-sm font-medium text-[#272727]">{v.cantidad}</span>
                   </Link>
                 </li>
               ))}

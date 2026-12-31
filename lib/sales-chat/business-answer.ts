@@ -24,6 +24,10 @@ import {
   layawaysAnswer,
   openOrdersAnswer,
   floorAnswer,
+  productForDetail,
+  soldAnswer,
+  stockForDetailAnswer,
+  type PedidoDeVentas,
   productAnswer,
   productsNamed,
   scoreAnswer,
@@ -52,14 +56,14 @@ export type BusinessQuestion = Extract<
   {
     tipo:
       | "consulta" | "cobros" | "por_cobrar" | "deuda_cliente" | "quien_debe_mas" | "vencidos" | "sin_pagar" | "tasa" | "ayuda"
-      | "agotados" | "producto" | "precio_minimo" | "mas_vendidos" | "pedidos"
+      | "agotados" | "producto" | "precio_minimo" | "vendidos_producto" | "mas_vendidos" | "pedidos"
       | "apartados" | "capital" | "puntaje" | "proveedores" | "deuda_proveedor";
   }
 >;
 
 export const BUSINESS_TYPES: readonly string[] = [
   "consulta", "cobros", "por_cobrar", "deuda_cliente", "quien_debe_mas", "vencidos", "sin_pagar", "tasa", "ayuda",
-  "agotados", "producto", "precio_minimo", "mas_vendidos", "pedidos",
+  "agotados", "producto", "precio_minimo", "vendidos_producto", "mas_vendidos", "pedidos",
   "apartados", "capital", "puntaje", "proveedores", "deuda_proveedor",
 ];
 
@@ -89,6 +93,8 @@ export const PERMISSION_FOR: Record<BusinessQuestion["tipo"], PermissionKey | Pe
   producto: "catalog.view",
   // V14: the answer says the cost, so the costs box too, as the product's page asks to show it.
   precio_minimo: ["catalog.view", "catalog.costs"],
+  // V15: units sold, as Reportes › Inventario's «Más vendidos» shows them.
+  vendidos_producto: "reports.inventory",
   // Pedidos.
   pedidos: "orders.view",
   // Part 3. /apartados and Inicio's card.
@@ -152,7 +158,9 @@ const TITULO_VENDIDOS: Record<Periodo, string> = {
 
 export type FuenteDeRespuesta =
   | { tipo: "enlace"; href: string; titulo: string }
-  | { tipo: "lista"; lista: ListaDelAsistente; titulo: string };
+  | { tipo: "lista"; lista: ListaDelAsistente; titulo: string }
+  // V15: the sales of one product, in a sheet in the chat (owner, 2026-12-30, «Hoja nueva en el chat»).
+  | { tipo: "ventas"; pedido: PedidoDeVentas; titulo: string };
 
 export type RespuestaDelNegocio = { texto: string; fuente: FuenteDeRespuesta | null };
 
@@ -223,7 +231,7 @@ export async function answerBusinessQuestion(q: BusinessQuestion, s: BusinessSou
   }
 
   if (
-    q.tipo === "agotados" || q.tipo === "producto" || q.tipo === "precio_minimo" || q.tipo === "mas_vendidos" || q.tipo === "pedidos" ||
+    q.tipo === "agotados" || q.tipo === "producto" || q.tipo === "precio_minimo" || q.tipo === "vendidos_producto" || q.tipo === "mas_vendidos" || q.tipo === "pedidos" ||
     q.tipo === "apartados" || q.tipo === "capital" || q.tipo === "proveedores" || q.tipo === "deuda_proveedor"
   ) {
     const p = s.products;
@@ -260,6 +268,34 @@ export async function answerBusinessQuestion(q: BusinessQuestion, s: BusinessSou
         return con(bestSellersAnswer(titulo, await p.bestSellers(q.periodo)), { tipo: "enlace", href: hrefDeSeccion("mas-vendidos"), titulo: "Ver más vendidos" });
       }
       const { all, umbral, promo } = await p.products();
+      // V15 (frame 2874:43403): units sold, and of those the ones whose note carries the size; and
+      // the stock asked with a size, which the inventory does not keep unless the name says it.
+      const detalle = q.tipo === "vendidos_producto" || q.tipo === "producto" ? (q.detalle ?? null) : null;
+      if (q.tipo === "vendidos_producto" || (q.tipo === "producto" && detalle)) {
+        const r = productForDetail(all, q.producto, detalle);
+        if (r.tipo === "uno") {
+          const ficha: FuenteDeRespuesta = { tipo: "enlace", href: productHref(r.producto.id, { kind: "pantalla", key: "asistente" }), titulo: "Ver ficha" };
+          if (q.tipo === "producto") return con(stockForDetailAnswer(r.producto, detalle!, r.enElNombre), ficha);
+          const ventas = await p.soldOf(r.producto.id, q.periodo);
+          const texto = soldAnswer(r.producto, ventas, detalle, r.enElNombre, q.periodo);
+          // Owner's decision of 2026-12-30: «Ver ventas» opens a sheet in the chat with those sales.
+          // With none to list, the product's page instead of an empty sheet.
+          return con(
+            texto,
+            ventas.length
+              ? { tipo: "ventas", titulo: "Ver ventas", pedido: { productId: r.producto.id, nombre: r.producto.nombre, detalle: r.enElNombre ? null : detalle, periodo: q.periodo } }
+              : ficha,
+          );
+        }
+        if (r.tipo === "varios") {
+          const nombres = r.productos.map((x) => x.nombre);
+          return con(
+            `Tienes ${nombres.length} productos con ese nombre:\n${nombres.slice(0, 5).map((n) => `• ${n}.`).join("\n")}${nombres.length > 5 ? `\n• Y ${nombres.length - 5} más.` : ""}\nEscribe el nombre completo.`,
+            { tipo: "enlace", href: "/productos", titulo: "Ver catálogo" },
+          );
+        }
+        return con(`No tienes ningún producto que se llame «${q.producto}».`, { tipo: "enlace", href: "/productos", titulo: "Ver catálogo" });
+      }
       const found = productsNamed(all, q.producto);
       return con(
         q.tipo === "precio_minimo"

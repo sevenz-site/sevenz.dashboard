@@ -30,6 +30,7 @@ import * as T from "@/lib/sales-chat/text";
 import { methodLabel } from "@/lib/payments/methods";
 import { answerBusinessQuestion, isBusinessQuestion, type FuenteDeRespuesta } from "@/lib/sales-chat/business-answer";
 import type { ListaDelAsistente } from "@/lib/sales-chat/business";
+import type { PedidoDeVentas } from "@/lib/sales-chat/business-products";
 import { businessRowsInApp, productSourcesInApp } from "@/lib/sales-chat/business-read";
 import { cargarFacturacion } from "@/lib/reports/facturacion";
 import type { PermissionKey } from "@/lib/permissions/catalog";
@@ -107,13 +108,22 @@ export type FotoDeVenta = { path: string; kind: FotoTipo };
  * `business-answer.ts`): a link to the screen, or «Ver lista completa» opening the list in a sheet.
  * Those two are never sent back to the server as an answer.
  */
-export type Opcion = { id: string; title: string; producto?: FichaDeOpcion; href?: string; lista?: ListaDelAsistente; campo?: CampoDeOpcion };
+export type Opcion = {
+  id: string;
+  title: string;
+  producto?: FichaDeOpcion;
+  href?: string;
+  lista?: ListaDelAsistente;
+  /** V15: «Ver ventas», the sheet with one product's sales. */
+  ventas?: PedidoDeVentas;
+  campo?: CampoDeOpcion;
+};
 
 /** An answer's source as the button the chat draws under it. */
 export function opcionDeFuente(f: FuenteDeRespuesta): Opcion {
-  return f.tipo === "lista"
-    ? { id: `lista:${f.lista.tipo}`, title: f.titulo, lista: f.lista }
-    : { id: `ir:${f.href}`.slice(0, 200), title: f.titulo, href: f.href };
+  if (f.tipo === "lista") return { id: `lista:${f.lista.tipo}`, title: f.titulo, lista: f.lista };
+  if (f.tipo === "ventas") return { id: `ventas:${f.pedido.productId}`, title: f.titulo, ventas: f.pedido };
+  return { id: `ir:${f.href}`.slice(0, 200), title: f.titulo, href: f.href };
 }
 
 export type Turno = {
@@ -193,6 +203,20 @@ type TurnoFila = {
   sale_id: string | null;
   sale_book: "usd" | "eur" | "cop" | null;
 };
+
+/**
+ * V15: the owner's message before this one, so a follow-up that leans on it is understood
+ * («¿y cuántas me quedan?» after «¿cuántas vans jilary talla 39 vendí este mes?»). Only for a short
+ * message (a follow-up is), only today's and from the last 30 minutes: an hour later «¿y cuántas me
+ * quedan?» is about nothing the owner still has in mind. One read, and none for a long message.
+ */
+async function mensajeAnterior(ownerId: string, country: string | null, now: Date, texto: string): Promise<string | null> {
+  if (texto.trim().split(/\s+/).length > 8) return null;
+  const turnos = await turnosDeHoy(ownerId, country, now);
+  const ultimo = [...turnos].reverse().find((t) => t.role === "owner" && t.body.trim());
+  if (!ultimo || now.getTime() - Date.parse(ultimo.at) > 30 * 60_000) return null;
+  return ultimo.body;
+}
 
 export async function turnosDeHoy(ownerId: string, country: string | null, now = new Date()): Promise<Turno[]> {
   const service = createServiceClient();
@@ -396,7 +420,7 @@ export async function responderEnLaApp(opts: {
       decir({ body: T.NO_ENTENDI_CAMBIO });
     }
   } else {
-    const { intencion, modelo } = texto ? await entender(texto) : { intencion: { tipo: "intencion_venta" as const }, modelo: "ninguno" };
+    const { intencion, modelo } = texto ? await entender(texto, await mensajeAnterior(opts.ownerId, opts.country, now, texto)) : { intencion: { tipo: "intencion_venta" as const }, modelo: "ninguno" };
     // «vendí unas vans en 70$ efectivo» with the model down came back «Cuéntame la venta», as if
     // nothing had been said (DEV, 2026-12-29). A bare «quiero registrar una venta» still gets it.
     const dijoAlgo = /\d/.test(texto) || texto.trim().split(/\s+/).length > 4;
@@ -430,7 +454,7 @@ export async function responderEnLaApp(opts: {
   }
 
   async function contestarPregunta(pregunta: string, ya?: Awaited<ReturnType<typeof entender>>["intencion"]) {
-    const intencion = ya ?? (await entender(pregunta)).intencion;
+    const intencion = ya ?? (await entender(pregunta, await mensajeAnterior(opts.ownerId, opts.country, now, pregunta))).intencion;
     if (!isBusinessQuestion(intencion)) {
       decir({ body: T.AYUDA_APP });
       return;
