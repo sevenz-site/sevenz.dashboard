@@ -2469,6 +2469,13 @@ export type ApartadoEntrada = {
   pedidoId?: string;
   // The sale wizard's or the order's flow, so «Layaway Created» closes the same funnel attempt.
   analitica?: FlowInput;
+  /**
+   * V17 (MS-58): set aside from the assistant's chat, by the OWNER only, as a sale from it is
+   * (`VentaEntrada.canal`). Then, and only then, a line may carry `canal.precio`: the price he typed
+   * (owner's decision of 2026-12-30, «lo que escribió, alerta el precio original pero manda el que
+   * escribió»). Nothing else of `canal` is taken here.
+   */
+  canal?: "assistant";
 };
 
 export type ResultadoApartado =
@@ -2519,8 +2526,9 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
   const { supabase, ctx } = a;
   const usdEur = await ownerUsdEurDecimals(supabase, ctx.ownerId);
   const flujo = flowContext(entrada.analitica);
-  // The order registers through this same action (frame 14), so `origin` keeps the two apart.
-  const origin = entrada.pedidoId ? "catalog_order" : "wizard";
+  // The order registers through this same action (frame 14), so `origin` keeps the two apart; V17
+  // adds the assistant's chat.
+  const origin = entrada.pedidoId ? "catalog_order" : entrada.canal === "assistant" ? "assistant" : "wizard";
   // HOW OFTEN SETTING ASIDE IS REFUSED, AND WHY: the drop-off of the layaway funnel, told apart
   // from a shopkeeper who simply left. Same shape as «Sale Rejected». Filed under the owner.
   const fallo = (error: string, reason: LayawayRejectionReason): ResultadoApartado => {
@@ -2537,6 +2545,19 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
   if (entrada.pedidoId && !can(ctx, "orders.register")) return { ok: false, error: notAllowed("orders.register") };
   const foto = entrada.photoPath?.trim() || null;
   if (foto && !foto.startsWith(`${ctx.ownerId}/`)) return { ok: false, error: "No pudimos guardar la foto." };
+
+  // THE ASSISTANT'S DOOR (V17): a typed price, only from the owner's chat and never with an order.
+  // Any other field of `canal` is refused: a layaway has no cost, commission or colleague of its own.
+  const pideCanal = entrada.lineas.some((l) => l.canal != null);
+  if ((pideCanal || entrada.canal != null) && (entrada.canal !== "assistant" || !ctx.isOwner || entrada.pedidoId)) {
+    return { ok: false, error: "Este apartado no se puede registrar así." };
+  }
+  for (const l of entrada.lineas) {
+    if (!l.canal) continue;
+    const { precio, ...resto } = l.canal;
+    if (Object.values(resto).some((x) => x != null && x !== false)) return { ok: false, error: "Este apartado no se puede registrar así." };
+    if (precio != null && !(Number.isFinite(precio) && precio > 0 && precio <= 1e11)) return fallo("Revisa el precio del apartado.", "invalid_amount");
+  }
 
   if (entrada.lineas.length === 0) return fallo(ERRORES_DEL_APARTADO.productos_no_validos, "empty_layaway");
   if (entrada.lineas.length > 60) return fallo("Son demasiados productos para un solo apartado.", "too_many_lines");
@@ -2581,6 +2602,17 @@ export async function crearApartado(entrada: ApartadoEntrada): Promise<Resultado
   }, usdEur);
   if (!resueltas.ok) return fallo(resueltas.error.replace("la venta", "el apartado"), "lines_refused");
   const { lineas, ids } = resueltas;
+
+  // V17: the price typed in the chat replaces the catalogue's for this layaway, and a promotion
+  // goes with it (no struck price for a discount nobody gave), as `registrarVenta` does (D74).
+  for (const l of lineas) {
+    if (l.canal?.precio == null) continue;
+    const precio = redondear(l.canal.precio, l.currency, usdEur);
+    if (precio === l.unitPrice) continue;
+    l.unitPrice = precio;
+    l.listPrice = null;
+    l.promoPercent = null;
+  }
 
   // THE PROMOTION, THROUGH ITS LAYAWAY CHANNEL (migration 238): a line keeps its discount only
   // if the promotion reaches «Ventas en apartado»; otherwise it goes at its list price and

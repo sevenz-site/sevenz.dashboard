@@ -353,7 +353,8 @@ export type EventProps = {
     Money<"initial_payment"> & {
       layaway_id: string;
       client_id: string;
-      origin: "wizard" | "catalog_order";
+      // «assistant» since V17 (MS-58, 2026-12-30): set aside from the assistant's chat.
+      origin: "wizard" | "catalog_order" | "assistant";
       lines: number;
       units: number;
       currencies_count: number;
@@ -366,7 +367,7 @@ export type EventProps = {
       retention_percent: number | null;
     };
   "Layaway Rejected": FlowContext & {
-    origin: "wizard" | "catalog_order";
+    origin: "wizard" | "catalog_order" | "assistant";
     reason: LayawayRejectionReason;
   };
   "Layaway Payment Recorded": Money<"amount"> & {

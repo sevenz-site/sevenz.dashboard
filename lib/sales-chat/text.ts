@@ -383,3 +383,33 @@ export function teFaltaGuardar(ventas: { quien: string; resumen: string }[]): st
   if (ventas.length === 1) return `Te falta guardar la venta de ${ventas[0].quien}: ${ventas[0].resumen}.`;
   return `Te faltan por guardar ${ventas.length} ventas: ${ventas.map((v) => `la de ${v.quien}`).join(", ").replace(/, ([^,]*)$/, " y $1")}.`;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// V17 (frame `2874:43474`, «Fiado o apartado dicho en el texto»). The question and its two buttons
+// are the frame's, except «se lo llevó»: the frame writes «se las llevó» for its vans, and the
+// chat cannot know a product's gender, so it says «se lo» for every product (NOT IN THE FRAME).
+// The date, the retention and «Apartado guardado.» lines are NOT IN THE FRAME either: the owner's
+// decisions of 2026-12-30 («Botones en la tarjeta», «pregunta la fecha del día, sino especifica
+// día propone a los 30 días») with words written by Claude.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+export function comoLoAnoto(quien: string, abono: string, total: string): string {
+  return `${quien} te dio ${abono} de ${total}. ¿Cómo lo anoto?`;
+}
+export const TIPO_FIADO = (debe: string) => `Fiado: se lo llevó, debe ${debe}`;
+export const TIPO_APARTADO = "Apartado: se lo lleva cuando termine de pagar";
+export const FIADO_O_APARTADO = "¿Cómo lo anoto: fiado o apartado?";
+export const hastaElDia = (dia: string) => `¿Hasta el ${dia}?`;
+export const SI_ESA_FECHA = (corta: string) => `Sí, el ${corta}`;
+export const queFechaEs = (dicho: string) => `¿Qué fecha es «${dicho}»? Escríbela, por ejemplo «15 de enero».`;
+export const siCancela = (quien: string) => `Si ${quien} cancela, ¿cuánto te quedas? Es un porcentaje del total.`;
+export const RET_NADA = "Nada, le devuelvo todo";
+export const RET_OTRO = "Otro porcentaje";
+export const QUE_PORCENTAJE = "¿Qué porcentaje del total te quedas si cancela? Escríbelo, por ejemplo «15».";
+export const paraApartar = (nombre: string) => `Para apartar, ${nombre} tiene que estar en tu inventario.`;
+export const APARTAR_SIN_MOSTRADOR = "Para apartar tienes que elegir un cliente: «Mostrador» no puede.";
+export const APARTADO_GUARDADO = "Apartado guardado.";
+export const VER_APARTADO = "Ver apartado";
+export const fichaDice = (ficha: string, queda: string) => `La ficha dice ${ficha}; el apartado queda en ${queda}.`;
+export const TARJETA_TITULO_APARTADO = "Así entendí el apartado";
+export const GUARDAR_APARTADO = "Guardar apartado";

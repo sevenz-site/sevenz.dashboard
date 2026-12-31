@@ -549,6 +549,69 @@ check("«Zapatos blancos» no es pregunta; «¿cuántos me quedan?» y «a cómo
   check("Tocar «Mariela Guédez»: queda elegida", elegida.cliente?.name === "Mariela Guédez" && C.cuentas(elegida, usdEur, rates).listo);
 }
 
+// ── V17 (frame `2874:43474`): «me dio 20 y el resto el viernes», fiado or layaway. Owner's
+// decisions of 2026-12-30: «Botones en la tarjeta» (retention), «lo que escribió, alerta el precio
+// original pero manda el que escribió», «pregunta la fecha del día, sino especifica día propone a
+// los 30 días». Today is Wednesday 2026-12-30 in every case.
+{
+  const D = await import("../lib/sales-chat/dates.ts");
+  const { tipoDelTexto } = await import("../lib/sales-chat/understand.ts");
+  const hoy = "2026-12-30";
+  const casos = [
+    ["el viernes", "2027-01-01"], ["mañana", "2026-12-31"], ["pasado mañana", "2027-01-01"], ["el 15", "2027-01-15"],
+    ["15 de enero", "2027-01-15"], ["5/1", "2027-01-05"], ["fin de mes", "2026-12-31"], ["el miércoles", "2027-01-06"],
+    ["el 31", "2026-12-31"], ["la semana que viene", null], ["31 de febrero", null], ["hoy", null], ["cuando pueda", null],
+  ];
+  const mal = casos.filter(([d, f]) => D.fechaDelDia(d, hoy) !== f).map(([d, f]) => [d, f, D.fechaDelDia(d, hoy)]);
+  check("V17 · el día dicho a fecha (viernes, mañana, el 15, 15 de enero, 5/1, fin de mes; lo que no se lee, null)", mal.length === 0, mal);
+  check("V17 · «viernes 1 de enero», con el año solo si es otro", D.fechaLarga("2027-01-01") === "viernes 1 de enero" && D.fechaLarga("2027-01-01", hoy) === "viernes 1 de enero de 2027" && D.fechaCorta("2027-01-01") === "1 ene");
+
+  const dicha = { productos: [{ nombre: "vans", cantidad: 1, precio: 55, precioEs: "total" }], cliente: "María", pago: "fiado", metodo: null, moneda: "USD", nota: null, recibido: 20 };
+  check("V17 · «me dio 20 y el resto el viernes»: dudoso, no fiado", tipoDelTexto("vendí unas vans en 55 a María, me dio 20 y el resto el viernes", dicha).pago === "dudoso");
+  check("V17 · «…y se las llevó»: fiado", tipoDelTexto("vendí unas vans en 55 a María, me dio 20 y se las llevó, el resto el viernes", dicha).pago === "fiado");
+  check("V17 · «le aparté unas vans»: apartado", tipoDelTexto("le aparté unas vans a María en 55, me dio 20", dicha).pago === "apartado");
+  const sinRecibido = { ...dicha, recibido: null, precio: undefined, productos: [{ nombre: "botas", cantidad: 1, precio: 60, precioEs: "total" }] };
+  const leidoDelTexto = tipoDelTexto("vendí unas botas en 60 dólares a Ender, me dio 25 por pago móvil y el resto el viernes", sinRecibido);
+  check("V17 · el modelo olvida «me dio 25»: se lee del texto (con su método) y se pregunta", leidoDelTexto.recibido === 25 && leidoDelTexto.pago === "dudoso" && leidoDelTexto.metodo === "pago movil", leidoDelTexto);
+  check("V17 · «me dio 25» sin «el resto» no se inventa un abono", tipoDelTexto("vendí unas botas a Ender en 60, me dio 25", sinRecibido).recibido === null);
+  check("V17 · «me dio 60» de 60 no es un abono", tipoDelTexto("vendí unas botas a Ender en 60, me dio 60 y el resto mañana", sinRecibido).recibido === null);
+  check("V17 · «me dio 500 bs y el resto…» se deja al modelo", tipoDelTexto("vendí unas botas a Ender en 60, me dio 500 bs y el resto mañana", sinRecibido).recibido === null);
+  check("V17 · sin abono no se pregunta", tipoDelTexto("vendí unas vans a María en 55, me paga el viernes", { ...dicha, recibido: null }).pago === "fiado");
+
+  const k = { ...cat, hoy };
+  let v = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Vans Hilary", cantidad: 1, precio: 55, precioEs: "total" }], cliente: "María", pago: "dudoso", recibido: 20, moneda: "USD", diaDePago: "el viernes" } }, k, usdEur);
+  v = elegir(v, k);
+  const cv = C.cuentas(v, usdEur, rates);
+  check("V17 · la tarjeta queda fiado preguntando, con el abono de $20 y el viernes por confirmar", v.pago === "fiado" && v.pidiendoTipo === true && v.abono?.monto === 20 && v.fechaDicha?.fecha === "2027-01-01" && v.cliente?.name === "María Rodríguez" && cv.faltan[0] === T.FIADO_O_APARTADO && !cv.listo, { v, f: cv.faltan });
+  check("V17 · los textos del frame", T.comoLoAnoto("María", "$20,00", "$55,00") === "María te dio $20,00 de $55,00. ¿Cómo lo anoto?" && T.TIPO_FIADO("$35,00") === "Fiado: se lo llevó, debe $35,00" && T.TIPO_APARTADO === "Apartado: se lo lleva cuando termine de pagar");
+
+  let ap = C.conTipo(v, "apartado");
+  const ca = C.cuentas(ap, usdEur, rates);
+  check("V17 · «Apartado»: 30 días propuestos, y pregunta método, fecha y retención", ap.pago === "apartado" && !ap.pidiendoTipo && ap.plazoDias === 30 && ca.faltan.includes("¿Cómo te pagó el abono?") && ca.faltan.includes("¿Hasta el viernes 1 de enero?") && ca.faltan.includes(T.siCancela("María")), ca.faltan);
+  ap = C.sumarALaTarjeta(ap, { venta: { productos: [], metodo: "efectivo" } }, k, usdEur);
+  check("V17 · «en efectivo» escrito es el método del abono", ap.abono?.metodo === "cash", ap.abono);
+  ap = C.conFechaConfirmada(ap);
+  ap = C.conRetencion(ap, { tipo: "porcentaje", porcentaje: 10 });
+  const cf = C.cuentas(ap, usdEur, rates);
+  const fa = Object.fromEntries(C.filasDeTarjeta(ap, cf, usdEur, rates).map((f) => [f.rotulo, f.valor]));
+  check("V17 · el apartado listo: fecha, abono y falta con su %, retención con monto y %", cf.listo && fa["Apartado para"] === "María Rodríguez" && fa["Fecha límite"] === "Hasta el viernes 1 de enero" && fa["Abonó"] === "Efectivo $20,00 · 36,4 % del total" && fa["Falta"] === "$35,00 · 63,6 % del total" && /^Retienes \$5,5\d* \(10 %\)$/.test(fa["Si cancela"] ?? ""), { fa, f: cf.faltan });
+  check("V17 · «Nada»: le devuelves todo", C.filasDeTarjeta(C.conRetencion(ap, { tipo: "ninguna" }), cf, usdEur, rates).find((f) => f.rotulo === "Si cancela")?.valor === "Le devuelves todo lo abonado");
+  const conFicha = { ...ap, lineas: [{ ...ap.lineas[0], precioCatalogo: 60, precioDe: "chat" }] };
+  check("V17 · precio distinto de la ficha: avisa y manda el escrito", C.cuentas(conFicha, usdEur, rates).avisos.includes("La ficha dice $60,00; el apartado queda en $55,00.") && C.cuentas(conFicha, usdEur, rates).total === 55);
+  const sinCrear = { ...ap, lineas: [{ ...ap.lineas[0], productId: null, sinCrear: true }] };
+  check("V17 · un producto sin crear no se aparta", C.cuentas(sinCrear, usdEur, rates).faltan.includes(T.paraApartar("Vans Hilary")));
+  check("V17 · «el resto el viernes» después no cambia un apartado ya decidido", C.conTipo(ap, "dudoso").pago === "apartado");
+  check("V17 · volver a fiado: 15 días si no se dijo plazo", C.conTipo(C.conTipo(v, "apartado"), "fiado").plazoDias === C.PLAZO_POR_DEFECTO);
+  const escrita = C.conDiaDicho(v, "el 15", hoy);
+  check("V17 · una fecha escrita mientras pregunta la fecha es la respuesta", escrita.fechaLimite === "2027-01-15" && !escrita.fechaDicha);
+  const rara = C.conDiaDicho({ ...v, fechaDicha: null }, "la semana que viene", hoy);
+  check("V17 · un día que no se lee se pregunta entero", rara.fechaDicha?.fecha === null && C.cuentas(rara, usdEur, rates).faltan.includes(T.queFechaEs("la semana que viene")));
+  check("V17 · el porcentaje escrito", C.leerPorcentaje("15") === 15 && C.leerPorcentaje("15 %") === 15 && C.leerPorcentaje("el 12 por ciento") === 12 && C.leerPorcentaje("0") === 0 && C.leerPorcentaje("150") === null && C.leerPorcentaje("quince") === null);
+  const fiado = elegir(C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Vans Hilary", cantidad: 1, precio: 55, precioEs: "total" }], cliente: "María", pago: "fiado", recibido: 20, metodo: "pago móvil", moneda: "USD" } }, k, usdEur), k);
+  check("V17 · un fiado dicho con «me dio 20»: el abono es de $20 (antes se perdía)", fiado.pago === "fiado" && !fiado.pidiendoTipo && fiado.abono?.monto === 20 && fiado.abono?.metodo === "mobile_payment" && !fiado.vuelto, fiado);
+  check("V17 · la vista lleva «apartado» para el título y el botón", C.vistaAbierta(ap, usdEur, rates).abierta?.apartado === true && !C.vistaAbierta(fiado, usdEur, rates).abierta?.apartado);
+}
+
 const ok = filas.filter(Boolean).length;
 console.log(`\n${ok} de ${filas.length} pasan.`);
 process.exit(ok === filas.length ? 0 : 1);

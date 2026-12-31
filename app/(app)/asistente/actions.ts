@@ -9,7 +9,9 @@ import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { formatAmountForInput, marginFromPrice } from "@/lib/products/price";
 import { foldForSearch } from "@/lib/search/fold";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { registrarVenta, resolverMostrador, type PagoDeVentaEntrada, type VentaEntrada } from "@/app/(app)/ventas/actions";
+import { crearApartado, registrarVenta, resolverMostrador, type PagoDeVentaEntrada, type VentaEntrada } from "@/app/(app)/ventas/actions";
+import { businessToday } from "@/lib/promotions/rules";
+import { diasEntre, MAX_DIAS } from "@/lib/sales-chat/dates";
 import { cambiarProveedorDesdeVenta, createProduct } from "@/app/(app)/productos/actions";
 import {
   armarLaQueEspera,
@@ -249,7 +251,17 @@ export async function guardarVentaDelChat(draftId: string): Promise<ResultadoDeT
     const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(supabase, ownerId), librosYTasas(supabase, ownerId)]);
     const t = tarjeta;
     const cu = cuentas(t, usdEur, libros.rates);
-    const abonoHoy = t.pago === "fiado" ? montoDelAbono(t, libros.rates, usdEur) : null;
+    const abonoHoy = t.pago !== "contado" ? montoDelAbono(t, libros.rates, usdEur) : null;
+    // V17: the date he confirmed becomes the term, counted from the business's today. A card left
+    // open past that date is asked again rather than saved with a term of zero or less.
+    let plazo = t.plazoDias;
+    if (t.pago !== "contado" && t.fechaLimite) {
+      plazo = diasEntre(businessToday(country), t.fechaLimite);
+      if (plazo < 1 || plazo > MAX_DIAS) {
+        await soltar();
+        return { ok: false, error: "Esa fecha ya pasó. Escríbeme la fecha nueva." };
+      }
+    }
     if (!cu.listo) {
       await soltar();
       return { ok: false, error: cu.faltan[0] ?? "A esta venta le falta algo." };
@@ -308,6 +320,56 @@ export async function guardarVentaDelChat(draftId: string): Promise<ResultadoDeT
         await soltar();
         return { ok: false, error: r.error };
       }
+    }
+
+    // V17: a layaway goes through the layaway form's own action, which checks the client (never
+    // «Mostrador»), the term, the retention and the initial payment exactly as for the form.
+    if (t.pago === "apartado") {
+      if (!t.cliente || !t.retencion) {
+        await soltar();
+        return { ok: false, error: cu.faltan[0] ?? "A este apartado le falta algo." };
+      }
+      const venezuela = country === "VE";
+      const a = t.abono;
+      const r = await crearApartado({
+        clientId: t.cliente.id,
+        lineas: t.lineas.map((l, i) => ({
+          productId: (l.productId ?? ids.get(i))!,
+          quantity: l.cantidad,
+          currency: t.moneda,
+          // Only a price that differs from the catalogue's travels: an untouched one keeps the promotion.
+          ...(l.precio != null && (l.precioCatalogo == null || Math.abs(l.precio - l.precioCatalogo) > 0.000001) ? { canal: { precio: l.precio } } : {}),
+        })),
+        plazoDias: plazo,
+        cuotas: Math.max(1, Math.min(t.cuotas, plazo)),
+        retencion: t.retencion,
+        abonoInicial:
+          a && abonoHoy != null && abonoHoy > 0
+            ? {
+                currency: t.moneda,
+                amount: abonoHoy,
+                paymentMethod: a.metodo,
+                ...(a.bs != null && venezuela ? { entryCurrency: "VES" as const, entryAmount: a.bs } : {}),
+              }
+            : null,
+        photoPath: await fotoParaElApartado(ownerId, t),
+        descripcion: t.nota?.trim() || null,
+        canal: "assistant",
+      });
+      if (!r.ok) {
+        await soltar();
+        return r;
+      }
+      if (!reclamado) await retirar(supabase, draftId);
+      const turnos = await contarVentaRegistrada({
+        ownerId,
+        country,
+        titulo: T.APARTADO_GUARDADO,
+        cuerpo: cuerpoDeGuardada(t, usdEur, libros.rates),
+        draftId,
+        apartado: { id: r.layawayId },
+      });
+      return { ok: true, turnos: [...turnos, ...(await laQueEspera(supabase, ownerId, country))] };
     }
 
     // A cash sale goes to the client the card shows, as the sale form does (`nueva-venta.tsx`), and
@@ -370,7 +432,7 @@ export async function guardarVentaDelChat(draftId: string): Promise<ResultadoDeT
               .filter((p) => p.amount > 0)
           : [{ currency: t.moneda, amount: cu.total, paymentMethod: null }]
         : abonoDelFiado(t, abonoHoy, venezuela);
-    const credito = t.pago === "fiado" ? [{ currency: t.moneda, plazoDias: t.plazoDias, cuotas: t.cuotas > 1 ? t.cuotas : null }] : [];
+    const credito = t.pago === "fiado" ? [{ currency: t.moneda, plazoDias: plazo, cuotas: t.cuotas > 1 ? Math.min(t.cuotas, plazo) : null }] : [];
 
     const unico = t.lineas[0];
     const entrada: VentaEntrada = {
@@ -445,6 +507,25 @@ export async function guardarVentaDelChat(draftId: string): Promise<ResultadoDeT
     await soltar();
     return { ok: false, error: "No pude guardar la venta. Vuelve a intentarlo." };
   }
+}
+
+/**
+ * V17: the chat's photo the layaway keeps (the capture first, else the product's), COPIED out of
+ * `<owner>/chat/`: the nightly cleanup removes a chat photo no sale or turn points to
+ * (`sales_chat_stale_chat_photos`), and a layaway is neither. A failed copy saves the layaway
+ * without it; the photo is still in the chat.
+ */
+async function fotoParaElApartado(ownerId: string, t: Tarjeta): Promise<string | null> {
+  const foto = t.fotos.find((f) => f.kind === "pago") ?? t.fotos[0];
+  if (!foto || !foto.path.startsWith(`${ownerId}/chat/`)) return null;
+  const ext = /\.(jpg|jpeg|png|webp)$/i.exec(foto.path)?.[1]?.toLowerCase() ?? "jpg";
+  const destino = `${ownerId}/${crypto.randomUUID()}.${ext}`;
+  const { error } = await createServiceClient().storage.from("attachments").copy(foto.path, destino);
+  if (error) {
+    console.error("[asistente] foto del apartado:", error.message);
+    return null;
+  }
+  return destino;
 }
 
 /** A live product of this owner with this exact name, ignoring case and accents. */

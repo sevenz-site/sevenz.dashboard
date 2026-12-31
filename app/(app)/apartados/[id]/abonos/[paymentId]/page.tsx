@@ -36,12 +36,18 @@ export const metadata = { title: "Abono del apartado — Sevenz" };
 // answers the same 404.
 export default async function AbonoDelApartadoPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string; paymentId: string }>;
+  searchParams: Promise<{ desde?: string }>;
 }) {
   if (!isSupabaseConfigured()) return <SetupNotice />;
 
   const { id, paymentId } = await params;
+  // Where the layaway was opened from travels on, so its own arrow still knows the way back after
+  // this one (CLAUDE.md, «Las puertas de una pantalla SE CUENTAN»). Only the two known values.
+  const { desde: desdeDicho } = await searchParams;
+  const desde = desdeDicho === "lista" || desdeDicho === "asistente" ? desdeDicho : null;
   if (!/^[0-9a-f-]{36}$/i.test(id) || !/^[0-9a-f-]{36}$/i.test(paymentId)) notFound();
   const supabase = await createClient();
   const {
@@ -109,7 +115,7 @@ export default async function AbonoDelApartadoPage({
   return (
     <MoneyDecimalsProvider value={usdEur}>
     <div className="flex flex-1 flex-col">
-      <ScreenBackRow href={`/apartados/${apartado.id}`} label={`Volver al ${words.lower}`} soloEnTelefono={false} />
+      <ScreenBackRow href={`/apartados/${apartado.id}${desde ? `?desde=${desde}` : ""}`} label={`Volver al ${words.lower}`} soloEnTelefono={false} />
       <div className="mx-auto flex w-full max-w-[560px] flex-col gap-6 pt-2 pb-8">
         <div className="flex flex-col gap-1">
           <ScreenTitle>Abono del {words.lower}</ScreenTitle>

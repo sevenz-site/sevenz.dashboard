@@ -6,6 +6,9 @@ import { formatPriceAmount, type BolivarRates, type PriceCurrency } from "@/lib/
 import { formatBs } from "@/lib/exchange-rate/format";
 import * as T from "@/lib/sales-chat/text";
 import type { PagoLeido, ProductoLeido, FotoTipo } from "@/lib/sales-chat/photos";
+import { fechaDelDia, fechaLarga } from "@/lib/sales-chat/dates";
+import { isRetentionPercent, percentLabel, retentionAmountOfPercent } from "@/lib/layaways/percent";
+import { formatExactAmount } from "@/lib/layaways/exact-amount";
 
 // THE SALE CARD OF THE CHAT (MS-58, D85 to D87, frames V1 to V21 in «Chat de ventas · MS-58 · venta
 // por chat, sin formulario», page Foundations). Owner's decision of 2026-12-28: the three-step form
@@ -128,12 +131,13 @@ export type Tarjeta = {
   v: 1;
   moneda: PriceCurrency;
   lineas: LineaTarjeta[];
-  pago: "contado" | "fiado";
+  /** V17: «apartado», a layaway (CT-186): the client takes it home once it is paid. */
+  pago: "contado" | "fiado" | "apartado";
   pagos: PagoTarjeta[];
   cliente: { id: string; name: string } | null;
   clienteDicho: string | null;
   clienteOpciones: Opcion[];
-  /** A fiado's abono today, when there is one. */
+  /** A fiado's or a layaway's abono today, when there is one. */
   abono: PagoTarjeta | null;
   plazoDias: number;
   cuotas: number;
@@ -186,6 +190,28 @@ export type Tarjeta = {
    * many past the five were left out. Only the card being confirmed carries it.
    */
   loteEnCurso?: { pendientes: VentaParaTarjeta[]; hechas: string[]; sobran: number } | null;
+  /**
+   * V17 (frame `2874:43474`): part paid today and the rest later, without saying whether the client
+   * took it (a fiado) or it is set aside (a layaway). The chat asks «¿Cómo lo anoto?» (D48) and the
+   * card stays a fiado until the answer.
+   */
+  pidiendoTipo?: boolean | null;
+  /**
+   * V17: the day said for the rest («el viernes»), waiting for «Sí» (owner's decision of 2026-12-30,
+   * «pregunta la fecha del día»). `fecha` null: a day `fechaDelDia` could not read, asked whole.
+   */
+  fechaDicha?: { dicho: string; fecha: string | null } | null;
+  /** V17: the deadline he confirmed, YYYY-MM-DD. The term is counted from the business's today on save. */
+  fechaLimite?: string | null;
+  /** The term was said («en 30 días», a date), so changing fiado ↔ apartado keeps it. */
+  plazoDicho?: boolean | null;
+  /**
+   * V17: a layaway's «Si el cliente cancela» (owner's decision of 2026-12-30, «Botones en la
+   * tarjeta»): nothing, or a whole percentage of the total, as `crearApartado` takes it.
+   */
+  retencion?: { tipo: "ninguna" } | { tipo: "porcentaje"; porcentaje: number } | null;
+  /** «Otro porcentaje» was tapped: the card waits for the figure. */
+  pidiendoRetencion?: boolean | null;
 };
 
 /** What the server knows to build a card: the shop's names, its book and its rates. */
@@ -195,6 +221,8 @@ export type CatalogoDeTarjeta = {
   rates: BolivarRates | null;
   /** Read only when the message names a client or a fiado. */
   clientes?: { id: string; name: string }[];
+  /** The business's today, YYYY-MM-DD, to read a day said in words (V17). */
+  hoy?: string;
 };
 
 /** V7: the word, the message it came in, and the product and client it could be. */
@@ -216,9 +244,12 @@ export type VentaParaTarjeta = {
     ganancia?: number | null;
   }[];
   cliente?: string | null;
-  pago?: "contado" | "fiado" | null;
+  /** V17: «dudoso», part paid and the rest later with nothing saying fiado or layaway. */
+  pago?: "contado" | "fiado" | "apartado" | "dudoso" | null;
   metodo?: string | null;
   pagos?: { metodo: string; monto: number | null }[];
+  /** V17: the day said for the rest or the deadline, as written («el viernes», «el 15»). */
+  diaDePago?: string | null;
   moneda?: "USD" | "EUR" | "VES" | "COP" | null;
   proveedor?: string | null;
   /** The whole sale's profit, written («Ganancia: 13.25$»). */
@@ -241,6 +272,59 @@ export type VentaParaTarjeta = {
 
 export const MAX_FOTOS_TARJETA = 5;
 export const PLAZO_POR_DEFECTO = 15;
+/** V17: a layaway with no day said goes to 30 days, the layaway form's own default (owner, 2026-12-30). */
+export const PLAZO_APARTADO = 30;
+
+/** V17: the card's kind, and the term that kind starts with when none was said. */
+export function conTipo(t: Tarjeta, pago: "contado" | "fiado" | "apartado" | "dudoso"): Tarjeta {
+  if (pago === "dudoso") {
+    // Already a fiado or a layaway by the owner's own word: a later «el resto el viernes» keeps it.
+    if (t.pago !== "contado" && !t.pidiendoTipo) return t;
+    return conPlazoDeSuTipo({ ...t, pago: "fiado", pidiendoTipo: true });
+  }
+  return conPlazoDeSuTipo({ ...t, pago, pidiendoTipo: null });
+}
+
+function conPlazoDeSuTipo(t: Tarjeta): Tarjeta {
+  if (t.plazoDicho || t.fechaLimite || t.pago === "contado") return t;
+  return { ...t, plazoDias: t.pago === "apartado" ? PLAZO_APARTADO : PLAZO_POR_DEFECTO };
+}
+
+/**
+ * V17: a day said for the rest. Written while the card asks for the date, it IS the answer;
+ * otherwise it is proposed and asked («¿Hasta el viernes 1 de enero?»).
+ */
+export function conDiaDicho(t: Tarjeta, dicho: string, hoy: string | null): Tarjeta {
+  const fecha = hoy ? fechaDelDia(dicho, hoy) : null;
+  if (fecha && t.fechaDicha) return { ...t, fechaLimite: fecha, fechaDicha: null, plazoDicho: true };
+  return { ...t, fechaDicha: { dicho: dicho.slice(0, 60), fecha }, fechaLimite: null };
+}
+
+/** V17: «Sí, el 1 ene». Null when there is no date to confirm. */
+export function conFechaConfirmada(t: Tarjeta): Tarjeta | null {
+  const f = t.fechaDicha?.fecha;
+  return f ? { ...t, fechaLimite: f, fechaDicha: null, plazoDicho: true } : null;
+}
+
+export function conRetencion(t: Tarjeta, r: NonNullable<Tarjeta["retencion"]>): Tarjeta {
+  return { ...t, retencion: r, pidiendoRetencion: null };
+}
+
+/**
+ * V17: «15», «15 %», «el 15 por ciento» written for «Otro porcentaje»: a whole percentage from 1 to
+ * 100 (`isRetentionPercent`, the form's own rule), or 0 for nothing. Anything else is null.
+ */
+export function leerPorcentaje(texto: string): number | null {
+  const m = /^\s*(?:el\s+)?(\d{1,3})\s*(?:%|por\s*ciento)?\s*\.?\s*$/i.exec(texto);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n === 0 || isRetentionPercent(n) ? n : null;
+}
+
+/** «María», the client's first name, for the layaway's questions. */
+function primerNombreDe(t: Tarjeta): string {
+  return (t.cliente?.name ?? t.clienteDicho ?? "el cliente").trim().split(/\s+/)[0] || "el cliente";
+}
 
 // The method the owner wrote, in his words, to a stored method. Only an exact family of words:
 // anything else leaves the method empty and the card asks for it (2026-11-26). Ported from the form.
@@ -828,8 +912,20 @@ export function sumarALaTarjeta(
     // V11: «me pagó con 20». Kept in the book; whether it is change is decided by `cuentas`, which
     // knows the total.
     if (fuente.recibido != null && fuente.recibido > 0 && precioOk) t.vuelto = { recibido: libro(fuente.recibido), en: fuente.vueltoEn ?? null };
-    if (fuente.pago) t.pago = fuente.pago;
-    if (fuente.plazoDias != null && fuente.plazoDias > 0 && fuente.plazoDias <= 365) t.plazoDias = Math.round(fuente.plazoDias);
+    if (fuente.pago) t = conTipo(t, fuente.pago);
+    // V17: «me dio 20» in a fiado or a layaway is the abono of today, not change. A capture's
+    // abono (with its bolívares and reference) is not replaced by a figure said in words.
+    if (t.pago !== "contado" && fuente.recibido != null && fuente.recibido > 0 && precioOk && (!t.abono || t.abono.bs == null)) {
+      t.abono = { metodo: t.abono?.metodo ?? null, dicho: t.abono?.dicho ?? null, monto: bs ? null : libro(fuente.recibido), bs: bs ? fuente.recibido : null };
+      t.vuelto = null;
+    }
+    if (fuente.plazoDias != null && fuente.plazoDias > 0 && fuente.plazoDias <= 365) {
+      t.plazoDias = Math.round(fuente.plazoDias);
+      t.plazoDicho = true;
+      t.fechaLimite = null;
+      t.fechaDicha = null;
+    }
+    if (fuente.diaDePago?.trim()) t = conDiaDicho(t, fuente.diaDePago.trim(), cat.hoy ?? null);
     if (fuente.cuotas != null && fuente.cuotas >= 1 && fuente.cuotas <= 24) t.cuotas = Math.round(fuente.cuotas);
     if (fuente.cliente?.trim()) {
       const nombre = fuente.cliente.trim().slice(0, 80);
@@ -895,6 +991,13 @@ export function sumarALaTarjeta(
     }
   }
 
+  // V17: the method said for a fiado's or a layaway's abono («me dio 20 en efectivo») is the
+  // abono's. Before 2026-12-30 it went to the card's payments, which a fiado never saves, and
+  // «¿Cómo te pagó el abono?» could not be answered in words.
+  if (t.pago !== "contado" && t.abono && !t.abono.metodo && t.pagos.length === 1 && (t.pagos[0].metodo || t.pagos[0].dicho)) {
+    t.abono = { ...t.abono, metodo: t.pagos[0].metodo, dicho: t.pagos[0].dicho };
+  }
+
   t = revisarSinCrear(t);
   t = conLaCaptura(t);
   return t;
@@ -914,7 +1017,7 @@ function juntarNota(antes: string | null, nueva: string): string {
 function conLaCaptura(t: Tarjeta): Tarjeta {
   const c = t.captura;
   if (!c) return t;
-  if (t.pago === "fiado") {
+  if (t.pago !== "contado") {
     if (!t.abono) {
       t.abono = {
         metodo: metodoDicho(c.metodo, t.moneda) ?? (c.moneda === "VES" ? metodoDicho("pago móvil", t.moneda) : null),
@@ -1248,19 +1351,37 @@ export function cuentas(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates 
     // «Venta de mostrador» without a word.
     if (!t.cliente && t.clienteOpciones.length) faltan.push(preguntaDeCliente(t));
   } else {
+    const apartado = t.pago === "apartado";
+    const aQuien = apartado ? "¿A quién se lo apartaste?" : "¿A quién se lo fiaste?";
+    if (t.pidiendoTipo) faltan.push(T.FIADO_O_APARTADO);
     if (!t.cliente) {
       faltan.push(
         t.clienteOpciones.length
           ? preguntaDeCliente(t)
           : t.clienteDicho
-            ? `No encontré a «${t.clienteDicho}» en tus clientes. ¿A quién se lo fiaste?`
-            : "¿A quién se lo fiaste?",
+            ? `No encontré a «${t.clienteDicho}» en tus clientes. ${aQuien}`
+            : aQuien,
       );
     }
     const abono = montoDelAbono(t, rates, usdEur);
     if (abono != null && abono > 0 && !t.abono?.metodo) faltan.push("¿Cómo te pagó el abono?");
     if (abono != null && abono >= total && total > 0) faltan.push("Si paga todo hoy, es de contado.");
     if (t.abono?.bs != null && !tasaDelLibro(t, rates)) faltan.push("Ahora mismo no tenemos la tasa del BCV para convertir los bolívares.");
+    // V17: the day said, asked before it is used (owner's decision of 2026-12-30).
+    if (t.fechaDicha) faltan.push(t.fechaDicha.fecha ? T.hastaElDia(fechaLarga(t.fechaDicha.fecha)) : T.queFechaEs(t.fechaDicha.dicho));
+    if (apartado) {
+      // A layaway reserves the inventory's units: a product sold without creating it, or brought from
+      // a colleague, has none to reserve.
+      for (const l of t.lineas) if (l.sinCrear || l.deOtroLado) faltan.push(T.paraApartar(l.nombre || "el producto"));
+      if (!t.retencion) faltan.push(t.pidiendoRetencion ? T.QUE_PORCENTAJE : T.siCancela(primerNombreDe(t)));
+      // The typed price is the one the layaway keeps; the catalogue's is said (owner's decision of
+      // 2026-12-30: «lo que escribió, alerta el precio original pero manda el que escribió»).
+      for (const l of t.lineas) {
+        if (l.precio != null && l.precioCatalogo != null && Math.abs(l.precio - l.precioCatalogo) > 0.000001) {
+          avisos.push(T.fichaDice(fmt(l.precioCatalogo), fmt(l.precio)));
+        }
+      }
+    }
   }
 
   // The capture against what it pays (D72, D85: «55$ BCV» is paid in bolívares at the BCV rate).
@@ -1504,8 +1625,19 @@ export function filasDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, r
       filas.push({ rotulo: t.pagos.length > 1 ? "Pagos" : "Pago", valor, ayuda: ayudas.join(" ") || undefined });
     }
   } else {
-    filas.push({ rotulo: "Fiado a", valor: t.cliente?.name ?? (t.clienteDicho ? `«${t.clienteDicho}»` : "Sin elegir") });
-    filas.push({ rotulo: "Plazo", valor: `${t.plazoDias} días${t.cuotas > 1 ? ` · ${t.cuotas} cuotas` : ""}` });
+    const apartado = t.pago === "apartado";
+    filas.push({ rotulo: apartado ? "Apartado para" : "Fiado a", valor: t.cliente?.name ?? (t.clienteDicho ? `«${t.clienteDicho}»` : "Sin elegir") });
+    // V17: the date he confirmed, or the one asked; otherwise the days of its kind.
+    const plazo = t.fechaLimite
+      ? `Hasta el ${fechaLarga(t.fechaLimite)}`
+      : t.fechaDicha?.fecha
+        ? `Hasta el ${fechaLarga(t.fechaDicha.fecha)}, por confirmar`
+        : `${t.plazoDias} días`;
+    filas.push({
+      rotulo: apartado ? "Fecha límite" : "Plazo",
+      valor: `${plazo}${t.cuotas > 1 ? ` · ${t.cuotas} cuotas` : ""}`,
+      ayuda: apartado && !t.fechaLimite && !t.fechaDicha && !t.plazoDicho ? "Te propongo 30 días. Si es otra fecha, escríbemela." : undefined,
+    });
     // What he paid today, saved as the sale's payment. NOT IN THE FRAMES: before 2026-12-30 the
     // card kept a fiado's capture as its abono and neither drew it nor saved it, so the client was
     // left owing the whole sale. «Me debe la diferencia» (V10) goes through here.
@@ -1515,8 +1647,24 @@ export function filasDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, r
       const queda = roundMoney(c.total - abono, m, usdEur);
       const ayudas: string[] = [];
       if (a.bs != null) ayudas.push(a.tasa != null ? `${formatBs(a.bs)} a la tasa que pusiste: ${formatTasa(a.tasa)}.` : `Recibiste ${formatBs(a.bs)}, a tasa BCV.`);
-      if (queda > 0) ayudas.push(`Queda debiendo ${fmt(queda)}.`);
-      filas.push({ rotulo: "Abonó", valor: `${a.metodo ? methodLabel(a.metodo, m) : (a.dicho ?? "Sin método")} ${fmt(abono)}`, ayuda: ayudas.join(" ") || undefined });
+      if (queda > 0 && !apartado) ayudas.push(`Queda debiendo ${fmt(queda)}.`);
+      // In a layaway every amount goes with its percentage (CLAUDE.md, «En el apartado, todo monto
+      // va con su porcentaje»), from the one function both faces use.
+      const pct = apartado ? ` · ${percentLabel(abono, c.total)} del total` : "";
+      filas.push({ rotulo: "Abonó", valor: `${a.metodo ? methodLabel(a.metodo, m) : (a.dicho ?? "Sin método")} ${fmt(abono)}${pct}`, ayuda: ayudas.join(" ") || undefined });
+    }
+    if (apartado && c.total > 0) {
+      const falta = roundMoney(c.total - (abono != null && abono > 0 ? abono : 0), m, usdEur);
+      filas.push({ rotulo: "Falta", valor: `${fmt(falta)} · ${percentLabel(falta, c.total)} del total` });
+      if (t.retencion) {
+        filas.push({
+          rotulo: "Si cancela",
+          valor:
+            t.retencion.tipo === "ninguna"
+              ? "Le devuelves todo lo abonado"
+              : `Retienes ${formatExactAmount(retentionAmountOfPercent(c.total, t.retencion.porcentaje, m), m, usdEur)} (${t.retencion.porcentaje} %)`,
+        });
+      }
     }
   }
 
@@ -1538,7 +1686,9 @@ export function filasDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, r
   });
   const comision = t.lineas.reduce((s, l) => s + l.comision, 0);
   if (comision > 0) filas.push({ rotulo: "Comisiones e impuestos", valor: fmt(comision), ayuda: "Se restan de la ganancia." });
-  if (c.ganancia != null) filas.push({ rotulo: "Ganancia", valor: `${fmt(c.ganancia)}${c.pct != null ? ` · ${c.pct} % sobre el costo` : ""}` });
+  // V17: a layaway has no profit yet: Reportes counts it on the day it is delivered, so «Ganancia»
+  // on its card would announce money the day's close will not show.
+  if (c.ganancia != null && t.pago !== "apartado") filas.push({ rotulo: "Ganancia", valor: `${fmt(c.ganancia)}${c.pct != null ? ` · ${c.pct} % sobre el costo` : ""}` });
 
   const proveedores = [...new Set(t.lineas.map((l) => l.proveedor).filter((p): p is string => Boolean(p)))];
   if (proveedores.length) {
@@ -1584,9 +1734,9 @@ export function resumenDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals)
       filas.push(`${t.pagos.length > 1 ? "Pagos" : "Pago"}: ${como}`);
     }
   } else {
-    filas.push(`Fiado a: ${t.cliente?.name ?? t.clienteDicho ?? "sin elegir"}`);
+    filas.push(`${t.pago === "apartado" ? "Apartado para" : "Fiado a"}: ${t.cliente?.name ?? t.clienteDicho ?? "sin elegir"}`);
   }
-  if (c.ganancia != null) filas.push(`Ganancia: ${fmt(c.ganancia)}`);
+  if (c.ganancia != null && t.pago !== "apartado") filas.push(`Ganancia: ${fmt(c.ganancia)}`);
   const prov = [...new Set(t.lineas.map((l) => l.proveedor).filter(Boolean))];
   if (prov.length) filas.push(`Proveedor: ${prov.join(", ")}`);
   for (const d of deudasDeTarjeta(t, usdEur)) if (d.respuesta === "debe") filas.push(`Le debes: ${fmt(d.monto)} a ${d.proveedor}`);
@@ -1619,6 +1769,8 @@ export type VistaTarjeta = {
     sinGuardar?: boolean;
     /** V13: «Venta 1 de 2», drawn with the frame's three rows instead of V1's. */
     lote?: { id: string; n: number; de: number; filas: FilaDeTarjeta[] } | null;
+    /** V17: a layaway, «Así entendí el apartado» and «Guardar apartado». */
+    apartado?: boolean;
   } | null;
 };
 
@@ -1637,6 +1789,7 @@ export function vistaAbierta(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarR
       avisos,
       listo: c.listo,
       ...(t.pidiendoTasa ? { sinGuardar: true } : {}),
+      ...(t.pago === "apartado" ? { apartado: true } : {}),
       ...(t.lote ? { lote: { id: t.lote.id, n: t.lote.n, de: t.lote.de, filas: filasDelLote(t, c, usdEur) } } : {}),
     },
   };
@@ -1650,7 +1803,7 @@ export function vistaAbierta(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarR
 export function filasDelLote(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals): FilaDeTarjeta[] {
   const resumen = filasDelResumen(resumenDeTarjeta(t, c, usdEur));
   const de = (r: string) => resumen.find((f) => f.rotulo === r);
-  const filas = [de("Venta"), de("Pagos") ?? de("Pago"), de("Fiado a")].filter((f): f is FilaDeTarjeta => !!f);
+  const filas = [de("Venta"), de("Pagos") ?? de("Pago"), de("Fiado a") ?? de("Apartado para")].filter((f): f is FilaDeTarjeta => !!f);
   if (t.pago === "contado") filas.push({ rotulo: "Cliente", valor: clienteDeContado(t) });
   return filas;
 }

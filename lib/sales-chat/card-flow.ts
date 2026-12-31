@@ -57,7 +57,14 @@ import {
   ningunCliente,
   filasDelLote,
   quienDeLaTarjeta,
+  conTipo,
+  conFechaConfirmada,
+  conRetencion,
+  leerPorcentaje,
 } from "@/lib/sales-chat/card";
+import { fechaCorta, fechaLarga } from "@/lib/sales-chat/dates";
+import { percentLabel, retentionAmountOfPercent } from "@/lib/layaways/percent";
+import { formatExactAmount } from "@/lib/layaways/exact-amount";
 import {
   catalogoDeTarjeta,
   conPrecios,
@@ -293,6 +300,24 @@ export function respuestaDeLaTarjeta(o: {
     const choices = botonesDelProducto(t, o.draftId);
     return [{ body: partes.join(" "), draftId: o.draftId, choices: choices.length ? choices : null }];
   }
+  // V17 (frame `2874:43474`): part paid and the rest later, with nothing saying fiado or layaway.
+  // Asked in words with its two buttons before the card is drawn, as the frame does.
+  if (t.pidiendoTipo && c.total > 0) {
+    const abono = montoDelAbono(t, rates, usdEur);
+    const fmt = (n: number) => formatPriceAmount(n, t.moneda, usdEur);
+    const quien = (t.cliente?.name ?? t.clienteDicho ?? "").trim().split(/\s+/)[0];
+    const debe = roundMoney(c.total - (abono ?? 0), t.moneda, usdEur);
+    return [
+      {
+        body: abono != null && abono > 0 && quien ? T.comoLoAnoto(quien, fmt(abono), fmt(c.total)) : T.FIADO_O_APARTADO,
+        draftId: o.draftId,
+        choices: [
+          { id: `tipo:${o.draftId}:fiado`, title: T.TIPO_FIADO(fmt(debe)) },
+          { id: `tipo:${o.draftId}:apartado`, title: T.TIPO_APARTADO },
+        ],
+      },
+    ];
+  }
   const out: Dicho[] = [];
   if (o.antes && todasNombradas(o.antes)) {
     const cambio = loQueCambio(o.antes, t, usdEur, rates);
@@ -325,6 +350,19 @@ export function respuestaDeLaTarjeta(o: {
         { id: `deuda:${o.draftId}:${k}:debe`, title: T.LE_DEBO(formatPriceAmount(ds[k].monto, t.moneda, usdEur)).slice(0, 40) },
       );
     }
+  }
+  // V17: the date said, confirmed with one tap (or written); then a layaway's «Si … cancela».
+  if (!choices.length && t.pago !== "contado" && t.fechaDicha?.fecha) {
+    choices.push({ id: `fecha:${o.draftId}:si`, title: T.SI_ESA_FECHA(fechaCorta(t.fechaDicha.fecha)) });
+  } else if (!choices.length && t.pago === "apartado" && !t.retencion && !t.pidiendoRetencion && c.total > 0) {
+    // Amount and percentage together (CLAUDE.md, «En el apartado, todo monto va con su porcentaje»).
+    const ret = (p: number) => `${p} % · ${formatExactAmount(retentionAmountOfPercent(c.total, p, t.moneda), t.moneda, usdEur)}`;
+    choices.push(
+      { id: `ret:${o.draftId}:nada`, title: T.RET_NADA },
+      { id: `ret:${o.draftId}:10`, title: ret(10) },
+      { id: `ret:${o.draftId}:20`, title: ret(20) },
+      { id: `ret:${o.draftId}:otro`, title: T.RET_OTRO },
+    );
   }
   out.push({
     body: textoDeTarjeta(t, usdEur, rates),
@@ -442,7 +480,7 @@ async function seguirSinFichas(o: {
   /** V13: the card is one of a message's sales (only when it starts one). */
   lote?: Pick<Tarjeta, "lote" | "loteEnCurso">;
 }): Promise<Dicho[]> {
-  const conClientes = Boolean(o.venta?.cliente || o.venta?.pago === "fiado" || o.abierta?.tarjeta.pago === "fiado");
+  const conClientes = Boolean(o.venta?.cliente || (o.venta?.pago && o.venta.pago !== "contado") || (o.abierta && o.abierta.tarjeta.pago !== "contado"));
   // V7 needs the clients' names whenever a product is said; the light read, not the balances.
   const conNombres = !conClientes && !!o.venta?.productos.some((p) => p.nombre?.trim());
   const [cat0, usdEur, nombres] = await Promise.all([
@@ -450,7 +488,8 @@ async function seguirSinFichas(o: {
     ownerUsdEurDecimals(o.supabase, o.ownerId),
     conNombres ? nombresDeClientes(o.supabase, o.ownerId) : Promise.resolve(undefined),
   ]);
-  const cat = nombres ? { ...cat0, clientes: nombres } : cat0;
+  // V17: today, to read a day said in words («el viernes»).
+  const cat = { ...(nombres ? { ...cat0, clientes: nombres } : cat0), hoy: fechaDeHoy(o.country, o.now) };
   const base = o.abierta?.tarjeta ?? tarjetaVacia(cat.monedas[0] ?? "USD");
   // V7: a word that is a product's and a client's holds the whole message until the owner says.
   const duda = dosLecturas(o.venta, cat);
@@ -632,6 +671,47 @@ export async function contestarTasaEscrita(o: {
   );
 }
 
+/**
+ * V17, answers WRITTEN to the card's own questions: «apartado» or «fiado» to «¿Cómo lo anoto?»,
+ * «sí» to «¿Hasta el viernes 1 de enero?», and the figure asked after «Otro porcentaje». Anything
+ * else goes on to the model, which reads a date written as a change (`dia_de_pago`).
+ */
+export async function contestarApartadoEscrito(o: {
+  supabase: SupabaseClient;
+  ownerId: string;
+  country: string | null;
+  now: Date;
+  abierta: { draftId: string; tarjeta: Tarjeta };
+  texto: string;
+}): Promise<Dicho[] | null> {
+  const t = o.abierta.tarjeta;
+  const llano = o.texto.trim().toLowerCase().replace(/[.!¡]/g, "").trim();
+  const id = (resto: string) => contestarEnLaTarjeta({ supabase: o.supabase, ownerId: o.ownerId, country: o.country, now: o.now, id: `${resto}` });
+  if (t.pidiendoTipo) {
+    const m = /^(?:es |un |es un |como |como un |anotalo como |)(fiado|apartado)$/.exec(llano.normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+    return m ? id(`tipo:${o.abierta.draftId}:${m[1]}`) : null;
+  }
+  if (t.pago !== "contado" && t.fechaDicha?.fecha && /^(s[ií]+|dale|ok|correcto|exacto|esa|esa fecha|ese dia|ese día|s[ií] esa)$/.test(llano)) {
+    return id(`fecha:${o.abierta.draftId}:si`);
+  }
+  if (t.pago === "apartado" && !t.retencion) {
+    if (/^(nada|ninguno|ninguna|no retengo nada|le devuelvo todo)$/.test(llano)) return id(`ret:${o.abierta.draftId}:nada`);
+    if (!t.pidiendoRetencion) return null;
+    const n = leerPorcentaje(o.texto);
+    if (n == null) return null;
+    const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
+    const nueva = conRetencion(t, n === 0 ? { tipo: "ninguna" } : { tipo: "porcentaje", porcentaje: n });
+    const draftId = await guardarVersion({ supabase: o.supabase, ownerId: o.ownerId, tarjeta: nueva, anterior: o.abierta.draftId });
+    if (!draftId) return [{ body: "No pude cambiar la venta. Vuelve a intentarlo en un momento." }];
+    return conFichas(
+      o.supabase,
+      o.ownerId,
+      respuestaDeLaTarjeta({ antes: null, t: nueva, draftId, leido: { pago: null, producto: null }, usdEur, rates: libros.rates, country: o.country, now: o.now }),
+    );
+  }
+  return null;
+}
+
 export async function contestarEnLaTarjeta(o: Parameters<typeof contestarSinFichas>[0]): Promise<Dicho[] | null> {
   const r = await contestarSinFichas(o);
   return r ? conFichas(o.supabase, o.ownerId, await avanzarElLote(o, r)) : null;
@@ -747,8 +827,12 @@ async function contestarSinFichas(o: {
   // V10. `usar` carries the rate as typed in the field («945,45» or «945.45»), and `:si` when a rate
   // far from the BCV was confirmed.
   const bcv = /^bcv:([0-9a-f-]{36}):(\d{1,2}):(rebaja|rebajaen|volver|debe|tasa|usar)(?::([\d.,]{1,16}))?(:si)?$/.exec(o.id);
-  if (!precio && !cli && !ref && !prod && !nuevoProd && !cuadre && !sinCrear && !moneda && !lectura && !otroLado && !ninguno && !deuda && !bcv) return null;
-  const draft = (precio ?? cli ?? ref ?? prod ?? nuevoProd ?? cuadre ?? sinCrear ?? moneda ?? lectura ?? otroLado ?? ninguno ?? deuda ?? bcv)![1];
+  // V17: fiado or layaway, the date said, and a layaway's retention.
+  const tipo = /^tipo:([0-9a-f-]{36}):(fiado|apartado)$/.exec(o.id);
+  const fecha = /^fecha:([0-9a-f-]{36}):si$/.exec(o.id);
+  const ret = /^ret:([0-9a-f-]{36}):(nada|10|20|otro)$/.exec(o.id);
+  if (!precio && !cli && !ref && !prod && !nuevoProd && !cuadre && !sinCrear && !moneda && !lectura && !otroLado && !ninguno && !deuda && !bcv && !tipo && !fecha && !ret) return null;
+  const draft = (precio ?? cli ?? ref ?? prod ?? nuevoProd ?? cuadre ?? sinCrear ?? moneda ?? lectura ?? otroLado ?? ninguno ?? deuda ?? bcv ?? tipo ?? fecha ?? ret)![1];
   const b = await leerBorrador(o.supabase, draft);
   if (!b?.tarjeta) return [{ body: T.YA_NO_ABIERTA }];
   const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
@@ -779,7 +863,17 @@ async function contestarSinFichas(o: {
   let t = b.tarjeta;
   // «Corregir el precio» changes nothing yet: the corrected price comes as a message (V2).
   if (cuadre?.[2] === "corregir") return [{ body: T.ESCRIBE_EL_PRECIO }];
-  if (otroLado || ninguno) {
+  if (tipo) {
+    if (!t.pidiendoTipo) return [{ body: T.YA_NO_ABIERTA }];
+    t = conTipo(t, tipo[2] as "fiado" | "apartado");
+  } else if (fecha) {
+    const con = conFechaConfirmada(t);
+    if (!con || t.pago === "contado") return [{ body: T.YA_NO_ABIERTA }];
+    t = con;
+  } else if (ret) {
+    if (t.pago !== "apartado" || t.retencion) return [{ body: T.YA_NO_ABIERTA }];
+    t = ret[2] === "otro" ? { ...t, pidiendoRetencion: true } : ret[2] === "nada" ? conRetencion(t, { tipo: "ninguna" }) : conRetencion(t, { tipo: "porcentaje", porcentaje: Number(ret[2]) });
+  } else if (otroLado || ninguno) {
     // V9: only a line still asking which product it is, with products offered.
     const i = Number((otroLado ?? ninguno)![2]);
     const l = t.lineas[i];
@@ -871,7 +965,9 @@ async function contestarSinFichas(o: {
   // V10b and «Me debe la diferencia» draw only the card with its question: the Pago row showing
   // bolívares while the rate is asked, or «Cambié el cliente a Sin elegir», are not changes to
   // announce (frame `2875:43818`); the card's own «¿A quién se lo fiaste?» says what comes next.
-  const antes = bcv && ["tasa", "debe", "volver"].includes(bcv[3]) ? null : bcv?.[3] === "rebaja" && t.pidiendoRebaja ? null : b.tarjeta;
+  // V17: the kind, the date and the retention are the card's own answers, drawn on it; «Cambié
+  // apartado para a…» would only repeat them (seen on 2026-12-30).
+  const antes = tipo || fecha || ret ? null : bcv && ["tasa", "debe", "volver"].includes(bcv[3]) ? null : bcv?.[3] === "rebaja" && t.pidiendoRebaja ? null : b.tarjeta;
   return respuestaDeLaTarjeta({ antes, t, draftId: nuevo, leido: { pago: null, producto: null }, usdEur, rates: libros.rates, country: o.country, now: o.now });
 }
 
@@ -978,8 +1074,23 @@ export function cuerpoDeGuardada(t: Tarjeta, usdEur: Parameters<typeof cuentas>[
   const como =
     t.pago === "contado"
       ? `de contado${t.pagos.length ? ` · ${t.pagos.map((p, i) => `${p.metodo ? methodLabel(p.metodo, t.moneda) : "Pago"} ${fmt(c.montos[i] ?? 0)}`).join(" + ")}` : ""}`
-      : `a fiado de ${t.cliente?.name ?? ""}`;
+      : t.pago === "apartado"
+        ? `apartado para ${t.cliente?.name ?? ""}`
+        : `a fiado de ${t.cliente?.name ?? ""}`;
   const lineas = [`${productos}. ${fmt(c.total)} ${como}.`];
+  if (t.pago === "apartado") {
+    // V17, NOT IN THE FRAME: what the layaway keeps, each amount with its percentage (CLAUDE.md, «En
+    // el apartado, todo monto va con su porcentaje»).
+    const abono = montoDelAbono(t, rates, usdEur) ?? 0;
+    const falta = roundMoney(c.total - abono, t.moneda, usdEur);
+    if (abono > 0) lineas.push(`Abonó ${fmt(abono)} · ${percentLabel(abono, c.total)} del total; faltan ${fmt(falta)} · ${percentLabel(falta, c.total)}.`);
+    if (t.fechaLimite) lineas.push(`Fecha límite: ${fechaLarga(t.fechaLimite)}.`);
+    else lineas.push(`Fecha límite: en ${t.plazoDias} días.`);
+    if (t.retencion?.tipo === "porcentaje") lineas.push(`Si cancela, retienes ${formatExactAmount(retentionAmountOfPercent(c.total, t.retencion.porcentaje, t.moneda), t.moneda, usdEur)} (${t.retencion.porcentaje} %).`);
+    else if (t.retencion) lineas.push("Si cancela, le devuelves todo lo abonado.");
+    for (const l of t.lineas) if (l.productId && l.stock != null) lineas.push(`Quedan ${Math.max(0, l.stock - l.cantidad)} ${l.nombre} a la venta.`);
+    return lineas.join("\n");
+  }
   // A fiado's abono today (V10 «Me debe la diferencia»): what was paid and what is left, so the
   // shopkeeper sees the capture was kept. Not drawn in any frame, added on 2026-12-30.
   const abono = t.pago === "fiado" ? montoDelAbono(t, rates, usdEur) : null;

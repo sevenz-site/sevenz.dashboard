@@ -26,7 +26,11 @@ export type ProductoDicho = {
 export type VentaDicha = {
   productos: ProductoDicho[];
   cliente: string | null;
-  pago: "contado" | "fiado" | null;
+  /**
+   * V17: «apartado», set aside until it is paid; «dudoso», part paid and the rest later with nothing
+   * saying which of the two (set by `tipoDelTexto`, never by the model).
+   */
+  pago: "contado" | "fiado" | "apartado" | "dudoso" | null;
   metodo: string | null;
   moneda: "USD" | "EUR" | "VES" | "COP" | null;
   /** What fits no field, as the owner wrote it (D43 rule 5). */
@@ -56,6 +60,8 @@ export type VentaDicha = {
    */
   recibido?: number | null;
   vueltoEn?: "USD" | "EUR" | "VES" | "COP" | null;
+  /** V17: the day said for the rest or the deadline, as written («el viernes»). */
+  diaDePago?: string | null;
 };
 
 // D78 (2026-12-28), the whole business, part 1: what is owed, the rate, the money of a period
@@ -112,7 +118,7 @@ Lee el mensaje del dueño de la tienda y devuelve SOLO un JSON, sin texto alrede
   "venta": {
     "productos": [{ "nombre": texto, "cantidad": número o null, "precio": número o null, "precio_es": "total" | "unidad" | "dudoso" | null }],
     "cliente": texto o null,
-    "pago": "contado" | "fiado" | null,
+    "pago": "contado" | "fiado" | "apartado" | null,
     "metodo": texto o null,
     "moneda": "USD" | "EUR" | "VES" | "COP" | null,
     "pagos": [{ "metodo": texto, "monto": número o null }],
@@ -125,6 +131,7 @@ Lee el mensaje del dueño de la tienda y devuelve SOLO un JSON, sin texto alrede
     "de_otro_lado": true | false,
     "recibido": número o null,
     "vuelto_en": "USD" | "EUR" | "VES" | "COP" | null,
+    "dia_de_pago": texto o null,
     "nota": texto o null
   } o null,
   "otras_ventas": [ las demás ventas del mensaje, cada una con el mismo formato que "venta" ]
@@ -146,7 +153,7 @@ Reglas:
 - "precio_minimo": pregunta a cuánto puede DEJAR o rebajar UN producto sin perder, lo menos que puede cobrar por él ("¿a cuánto puedo dejar las vans hilary?", "¿cuál es lo mínimo que le cobro a la gorra?", "¿en cuánto la puedo dejar sin perder?"). Copia el nombre tal cual en "producto_buscado". No es una venta: no dice que vendió.
 - "mas_vendidos": pregunta qué productos vende más o qué es lo que más sale. "periodo" solo si lo dice; si no, null.
 - "pedidos": pregunta por los pedidos que le llegaron del catálogo o cuántos tiene sin atender.
-- "apartados": pregunta por sus apartados o planes separe: cuántos tiene, cuánto le falta a alguno o cuáles vencen. Si nombra a un cliente, cópialo en "cliente_buscado"; si no, null.
+- "apartados": PREGUNTA por sus apartados o planes separe: cuántos tiene, cuánto le falta a alguno o cuáles vencen. Si nombra a un cliente, cópialo en "cliente_buscado"; si no, null. Si CUENTA que apartó algo ("le aparté unas vans a María en 55, me dio 20"), no es "apartados": es "venta" con "pago" "apartado".
 - "capital": pregunta cuánto dinero tiene en mercancía, en inventario o invertido en productos.
 - "puntaje": pregunta por el puntaje, la calificación o qué tan buen pagador es UN cliente con nombre. Copia ese nombre en "cliente_buscado".
 - "proveedores": pregunta por sus proveedores o cuánto gana con cada uno. "periodo" solo si lo dice; si no, null.
@@ -155,7 +162,8 @@ Reglas:
 - "venta": cuenta una venta con al menos un producto o un monto. Copia lo que dijo, no inventes nada: lo que no dijo va null.
 - "precio_es": "unidad" solo si dice "cada uno", "c/u", "a 150 cada par"; "total" solo si dice "los dos por 150", "en total"; si dice "2 Vans en 150" o "por 150" sin aclarar, "dudoso". Con cantidad 1, "total".
 - "moneda": "USD" si dice dólares o $, "EUR" si dice euros, "VES" si dice bolívares o Bs, "COP" si dice pesos. Si no lo dice, null.
-- "pago": "fiado" si dice fiado, a crédito o que paga después; "contado" si dice de contado o que ya pagó. Si no, null.
+- "pago": "fiado" si dice fiado, a crédito o que paga después; "apartado" si dice que se lo apartó, se lo separó, se lo guarda hasta que termine de pagar o plan separe; "contado" si dice de contado o que ya pagó. Si no, null.
+- "dia_de_pago": el día que dijo para pagar el resto o para la fecha límite, tal cual ("el resto el viernes" → "el viernes"; "me paga el 15" → "el 15"; "hasta el 15 de enero" → "15 de enero"; "mañana" → "mañana"); si no dice un día, null. Ese día NO va en "nota".
 - "ventas_distintas": 2 o más si el mensaje trae dos ventas separadas (dos clientes, "otra venta"); dos formas de pago de una misma venta ("cashea inicial 20$ pago móvil") es 1. Si no, 1.
 - "otras_ventas": con dos ventas o más, la primera va en "venta" y cada una de las demás aquí, con SUS productos, cliente, pago y método ("unas vans a María en 55 y una gorra a José en 15" → "venta" las vans de María, "otras_ventas" la gorra de José). Lo que se dice de todas ("las dos en efectivo") va en cada una. Con una sola venta, [].
 - "pagos": SOLO si nombra dos formas de pago o más ("cashea inicial 20$ pago móvil" → [{"metodo":"pago móvil","monto":20},{"metodo":"cashea","monto":null}]); el monto que no dice va null. Con una sola forma de pago, "pagos" va [] y la forma va en "metodo".
@@ -299,7 +307,7 @@ function leerVenta(v: Record<string, unknown>): VentaDicha {
   return {
     productos,
     cliente: txt(v.cliente, 80),
-    pago: v.pago === "contado" || v.pago === "fiado" ? v.pago : null,
+    pago: v.pago === "contado" || v.pago === "fiado" || v.pago === "apartado" ? v.pago : null,
     metodo: txt(v.metodo, 60),
     moneda,
     nota: txt(v.nota, 500),
@@ -308,7 +316,7 @@ function leerVenta(v: Record<string, unknown>): VentaDicha {
 }
 
 /** The card's extra fields (D85), each one checked; anything off the shape is dropped. */
-function camposDeTarjeta(v: Record<string, unknown>): Pick<VentaDicha, "pagos" | "proveedor" | "ganancia" | "costo" | "comision" | "plazoDias" | "cuotas" | "deOtroLado" | "recibido" | "vueltoEn"> {
+function camposDeTarjeta(v: Record<string, unknown>): Pick<VentaDicha, "pagos" | "proveedor" | "ganancia" | "costo" | "comision" | "plazoDias" | "cuotas" | "deOtroLado" | "recibido" | "vueltoEn" | "diaDePago"> {
   const pagos = (Array.isArray(v.pagos) ? v.pagos : [])
     .slice(0, 4)
     .map((p) => {
@@ -331,7 +339,40 @@ function camposDeTarjeta(v: Record<string, unknown>): Pick<VentaDicha, "pagos" |
     deOtroLado: v.de_otro_lado === true,
     recibido: num(v.recibido),
     vueltoEn: v.vuelto_en === "USD" || v.vuelto_en === "EUR" || v.vuelto_en === "VES" || v.vuelto_en === "COP" ? v.vuelto_en : null,
+    diaDePago: txt(v.dia_de_pago, 60),
   };
+}
+
+/**
+ * V17 (frame `2874:43474`), decided on the owner's own words and not on the model's reading: a
+ * layaway said in so many words is one; part paid today with nothing saying who has the goods is
+ * «dudoso», and the chat asks (D48). The model writes «fiado» for «me dio 20 y el resto el viernes»
+ * (checked in DEV on 2026-12-30), which would book a fiado nobody said.
+ */
+export function tipoDelTexto(texto: string, v: VentaDicha): VentaDicha {
+  const t = texto.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (/\bapart(e|o|ado|ada|ar|amos)\b|\bsepar(e|o|ado|ada)\b|plan separe|se (lo|la|los|las) guard(o|e)/.test(t)) return { ...v, pago: "apartado" };
+  // The model leaves out «me dio 25» now and then when the rest comes later (seen on 2026-12-30,
+  // twice in two runs). Read from the words, only when they say a part was paid: «el resto», «lo
+  // demás», «lo que falta», «abonó», «de inicial», and only below the price, in the sale's currency
+  // (an amount in bolívares stays with the model: its rate is the card's business).
+  if ((v.recibido == null || !(v.recibido > 0)) && v.pago !== "contado") {
+    const dio = /\b(?:me\s+)?(?:dio|pago|abono|adelanto|dejo|entrego)\s+(?:(?:de|como)\s+)?(?:inicial\s+)?(?:\$\s*|usd\s*)?(\d+(?:[.,]\d{1,2})?)\b(?!\s*(?:bs|bolivar))/.exec(t);
+    const enParte = /\bel resto\b|\blo demas\b|\blo que falta\b|\babon|\binicial\b|\badelant/.test(t);
+    const monto = dio ? Number(dio[1].replace(",", ".")) : NaN;
+    const precio = v.productos.reduce((s, p) => s + (p.precio ?? 0) * (p.precioEs === "unidad" ? (p.cantidad ?? 1) : 1), 0);
+    if (enParte && Number.isFinite(monto) && monto > 0 && (precio <= 0 || monto < precio)) v = { ...v, recibido: monto };
+  }
+  const parte = v.recibido != null && v.recibido > 0;
+  // Its method, the same way: «me dio 25 por pago móvil» came back without it in one run of two.
+  // The word is handed on as said; the card reads it (`metodoDicho`) for the book's currency.
+  if (parte && !v.metodo && !v.pagos?.length) {
+    const metodo = /pago movil|efectivo|transferencia|zelle|binance|usdt|paypal|zinli|nequi|punto de venta|biopago|cashea/.exec(t)?.[0];
+    if (metodo) v = { ...v, metodo };
+  }
+  const fiadoDicho = /\bfi(o|e|ado|ada|arle)\b|credito|se (lo|la|los|las) llev(o|aron)|ya se (lo|la|los|las)|qued(o|a) debiendo|me debe/.test(t);
+  if (parte && v.pago !== "contado" && !fiadoDicho) return { ...v, pago: "dudoso" };
+  return v;
 }
 
 /**
@@ -420,10 +461,22 @@ async function llamarModelo(texto: string): Promise<{ json: unknown; modelo: str
  * quedan?» after a question about «vans jilary talla 39»). Only a question's context: the classifier
  * is told it is never a sale to register.
  */
+function esPreguntaSimple(texto: string): boolean {
+  return /[¿?]|^\s*(cu[aá]nt|cu[aá]l|qu[eé]|qui[eé]n|d[oó]nde|c[oó]mo)\b/i.test(texto);
+}
+
 export async function entender(texto: string, anterior: string | null = null): Promise<Entendido> {
   const r = await llamarModelo(prompt(texto, anterior));
-  const i = r ? validarIntencion(r.json) : null;
+  let i = r ? validarIntencion(r.json) : null;
   if (r && !i) console.error(`[chat] ${r.modelo} devolvió una forma que no vale`);
+  // V17: a layaway said, or part paid with the rest later, decided on the words (`tipoDelTexto`).
+  // With several sales in the message the words cannot be told apart by sale: left to the model.
+  if (i?.tipo === "venta" && !i.masDeUna) i = { ...i, venta: tipoDelTexto(texto, i.venta) };
+  // «le aparté unas vans a María» read as a question about layaways: it tells one.
+  if (i?.tipo === "apartados" && /\bapart(e|é)\b/i.test(texto) && /\d/.test(texto) && !esPreguntaSimple(texto)) {
+    const otra = r ? validarIntencion({ ...(r.json as Record<string, unknown>), tipo: "venta" }) : null;
+    if (otra?.tipo === "venta") i = { ...otra, venta: tipoDelTexto(texto, otra.venta) };
+  }
   return i ? { intencion: i, modelo: r!.modelo } : { intencion: intencionSinModelo(texto), modelo: null };
 }
 
@@ -461,7 +514,7 @@ Lee el nuevo mensaje del dueño y devuelve SOLO un JSON, sin texto alrededor:
     "productos": [{ "nombre": texto o null, "cantidad": número o null, "precio": número o null, "precio_es": "total" | "unidad" | "dudoso" | null }],
     "quitar": texto o null,
     "cliente": texto o null,
-    "pago": "contado" | "fiado" | null,
+    "pago": "contado" | "fiado" | "apartado" | null,
     "metodo": texto o null,
     "moneda": "USD" | "EUR" | "VES" | "COP" | null,
     "pagos": [{ "metodo": texto, "monto": número o null }],
@@ -474,6 +527,7 @@ Lee el nuevo mensaje del dueño y devuelve SOLO un JSON, sin texto alrededor:
     "de_otro_lado": true | false,
     "recibido": número o null,
     "vuelto_en": "USD" | "EUR" | "VES" | "COP" | null,
+    "dia_de_pago": texto o null,
     "nota": texto o null
   } o null
 }
@@ -482,7 +536,7 @@ Reglas:
 - "cambio": corrige o completa ESA venta: el precio ("fueron 50"), la cantidad ("eran 2"), el producto que faltaba, cómo pagó, el proveedor ("el proveedor es José"), el cliente, el plazo o algo para la nota ("talla 38"). Pon en "venta" SOLO lo que cambia; todo lo demás null o [].
 - Si el cambio es de un producto que ya está en la venta, copia su nombre tal cual aparece arriba en "nombre". Si la venta tiene un solo producto y no lo nombra, usa ese nombre.
 - "quitar": el nombre, tal cual aparece arriba, del producto que pide sacar de la venta; si no, null.
-- "precio_es", "moneda", "pago", "pagos", "proveedor", "ganancia", "costo", "comision", "plazo_dias", "cuotas" y "nota" siguen las reglas de siempre: copia lo que dijo, no inventes nada. "de_otro_lado" true solo si dice que no lo tenía y lo trajo de otro lado ("no lo tenía, me lo pasó Leonardo"). Una cifra junto a quien le pasó o le buscó el producto es el COSTO y esa persona el "proveedor", nunca el precio de venta: "me las pasó Leonardo en 35" → "costo" 35, "proveedor" "Leonardo", sin "precio". "pagos" solo con dos formas de pago o más; con una, va en "metodo". "recibido" solo si dice con cuánto le pagaron ("me dio 20 y le di el vuelto en bs" → "recibido" 20, "vuelto_en" "VES"; "me dio 10 nada más" → "recibido" 10). La talla y el color van en "nota" como "Talla: 38.".
+- "precio_es", "moneda", "pago", "pagos", "proveedor", "ganancia", "costo", "comision", "plazo_dias", "cuotas", "dia_de_pago" y "nota" siguen las reglas de siempre: copia lo que dijo, no inventes nada. "de_otro_lado" true solo si dice que no lo tenía y lo trajo de otro lado ("no lo tenía, me lo pasó Leonardo"). Una cifra junto a quien le pasó o le buscó el producto es el COSTO y esa persona el "proveedor", nunca el precio de venta: "me las pasó Leonardo en 35" → "costo" 35, "proveedor" "Leonardo", sin "precio". "pagos" solo con dos formas de pago o más; con una, va en "metodo". "recibido" solo si dice con cuánto le pagaron ("me dio 20 y le di el vuelto en bs" → "recibido" 20, "vuelto_en" "VES"; "me dio 10 nada más" → "recibido" 10). La talla y el color van en "nota" como "Talla: 38.".
 - "confirmar": solo dice que está bien o que la guardes ("sí", "dale", "guárdala"), sin cambiar nada.
 - "pregunta": pregunta algo de su negocio (cuánto vendió, quién le debe, cuántos le quedan, a cuánto está la tasa) o cómo se usa la app.
 - "otra_venta": cuenta una venta DISTINTA de esa (otro cliente, "otra venta", "también vendí…"). Copia esa venta nueva en "venta".
@@ -514,7 +568,7 @@ export async function entenderCambio(texto: string, tarjeta: string): Promise<Ca
       : {
           productos: [],
           cliente: txt(v.cliente, 80),
-          pago: v.pago === "contado" || v.pago === "fiado" ? v.pago : null,
+          pago: v.pago === "contado" || v.pago === "fiado" || v.pago === "apartado" ? v.pago : null,
           metodo: txt(v.metodo, 60),
           moneda: v.moneda === "USD" || v.moneda === "EUR" || v.moneda === "VES" || v.moneda === "COP" ? v.moneda : null,
           nota: txt(v.nota, 500),
@@ -533,6 +587,7 @@ export async function entenderCambio(texto: string, tarjeta: string): Promise<Ca
       venta.productos.push({ nombre: txt(q.nombre, 120) ?? "", cantidad, precio, precioEs: pe === "total" || pe === "unidad" || pe === "dudoso" ? pe : null });
     }
   }
-  if (b.tipo === "otra_venta") return { tipo: "otra_venta", venta };
-  return { tipo: "cambio", venta: { ...venta, quitar: txt(v.quitar, 120) } };
+  // V17: the same reading of a layaway or of «el resto el viernes» as a new sale's.
+  if (b.tipo === "otra_venta") return { tipo: "otra_venta", venta: tipoDelTexto(texto, venta) };
+  return { tipo: "cambio", venta: { ...tipoDelTexto(texto, venta), quitar: txt(v.quitar, 120) } };
 }

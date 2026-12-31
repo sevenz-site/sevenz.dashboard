@@ -9,6 +9,7 @@ import {
   recordatorioDelLote,
   contestarDeudaEscrita,
   contestarTasaEscrita,
+  contestarApartadoEscrito,
   contestarEnLaTarjeta,
   esperaDeHoy,
   guardarEspera,
@@ -344,7 +345,9 @@ export async function responderEnLaApp(opts: {
   // V9: «le debo» / «ya le pagué» typed instead of tapped answers the card's debt question.
   // Answers WRITTEN to the card's question: «le debo» (V9) or a rate, «a 945,45» (V10b).
   const soloTexto = abierta && abierta.draftId && texto && !fotos.length ? { supabase: opts.supabase, ownerId: opts.ownerId, country: opts.country, now, abierta: { draftId: abierta.draftId, tarjeta: abierta.tarjeta }, texto } : null;
-  const deudaEscrita = soloTexto && !cualVenta ? ((await contestarDeudaEscrita(soloTexto)) ?? (await contestarTasaEscrita(soloTexto))) : null;
+  const deudaEscrita = soloTexto && !cualVenta
+    ? ((await contestarDeudaEscrita(soloTexto)) ?? (await contestarTasaEscrita(soloTexto)) ?? (await contestarApartadoEscrito(soloTexto)))
+    : null;
   if (cualVenta) {
     decir(cualVenta);
   } else if (deudaEscrita) {
@@ -758,7 +761,10 @@ export async function contarVentaRegistrada(opts: {
   ownerId: string;
   country: string | null;
   cuerpo: string;
-  venta: NonNullable<Turno["venta"]>;
+  /** The sale «Ver venta» opens; absent for a layaway (V17), which carries `apartado` instead. */
+  venta?: NonNullable<Turno["venta"]> | null;
+  /** V17: the layaway «Ver apartado» opens, in the chat's sheet, its arrow back to the chat. */
+  apartado?: { id: string } | null;
   /** The card the sale came from (D85): the chat draws that card «Guardada». */
   draftId?: string | null;
   /** V4 says «Venta guardada.»; B7 said «Venta registrada». */
@@ -768,8 +774,28 @@ export async function contarVentaRegistrada(opts: {
   const now = opts.now ?? new Date();
   const service = createServiceClient();
   const nuevos: TurnoNuevo[] = [
-    { role: "assistant", source: "app", body: `${opts.titulo ?? T.VENTA_REGISTRADA}\n${opts.cuerpo}`, link: "venta", venta: opts.venta, draftId: opts.draftId ?? null },
+    {
+      role: "assistant",
+      source: "app",
+      body: `${opts.titulo ?? T.VENTA_REGISTRADA}\n${opts.cuerpo}`,
+      // `link: "venta"` is what marks the card «Guardada» (`conSusTarjetas`); a layaway has no sale
+      // to open, so its button is a plain link to the layaway.
+      link: "venta",
+      venta: opts.venta ?? null,
+      draftId: opts.draftId ?? null,
+      choices: opts.apartado ? [{ id: `ir:/apartados/${opts.apartado.id}`, title: T.VER_APARTADO, href: `/apartados/${opts.apartado.id}?desde=asistente` }] : null,
+    },
   ];
+  // A layaway is not a sale: «Así vas hoy» would say nothing about it.
+  if (opts.apartado) {
+    const service = createServiceClient();
+    const out: Turno[] = [];
+    for (const t of nuevos) {
+      await guardarTurno(service, opts.ownerId, opts.country, now, t);
+      out.push({ id: crypto.randomUUID(), at: now.toISOString(), role: t.role, source: t.source, body: t.body, photos: null, draftId: t.draftId ?? null, link: t.link ?? null, choices: t.choices ?? null, venta: null });
+    }
+    return out;
+  }
   try {
     const usdEur = (await usdEurDecimalsByOwner(service))(opts.ownerId);
     const cierre = await cargarCierreDelMesServidor(service, opts.ownerId, opts.country, spanOfPeriod("hoy", now, opts.country), usdEur);

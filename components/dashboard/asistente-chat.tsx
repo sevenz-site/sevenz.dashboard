@@ -25,6 +25,8 @@ import {
   TARJETA_CORREGIR,
   TARJETA_DESCARTADA,
   TARJETA_TITULO,
+  TARJETA_TITULO_APARTADO,
+  GUARDAR_APARTADO,
   horaDelNegocio,
   VER_CIERRE,
   VER_FICHA,
@@ -1378,10 +1380,11 @@ function TarjetaDeVenta({
     );
   }
   if (vista.estado === "guardada" || !vista.abierta) {
-    const filas = resumen.filter((f) => ["Venta", "Pago", "Pagos", "Fiado a", "Ganancia"].includes(f.rotulo));
+    const filas = resumen.filter((f) => ["Venta", "Pago", "Pagos", "Fiado a", "Apartado para", "Ganancia"].includes(f.rotulo));
+    const deApartado = resumen.some((f) => f.rotulo === "Apartado para");
     return (
       <div className="flex flex-col gap-2.5 rounded-xl border border-[#e5e5e5] bg-white p-3">
-        <p className="text-base font-semibold text-[#272727]">{TARJETA_TITULO}</p>
+        <p className="text-base font-semibold text-[#272727]">{deApartado ? TARJETA_TITULO_APARTADO : TARJETA_TITULO}</p>
         {filas.map((f) => (
           <Dato key={f.rotulo} fila={f} q={q} />
         ))}
@@ -1410,7 +1413,7 @@ function TarjetaDeVenta({
   const lote = a.lote;
   return (
     <div className="flex flex-col gap-2.5 rounded-xl border border-[#e5e5e5] bg-white p-3">
-      <p className="text-base font-semibold text-[#272727]">{lote ? ventaDeLote(lote.n, lote.de) : TARJETA_TITULO}</p>
+      <p className="text-base font-semibold text-[#272727]">{lote ? ventaDeLote(lote.n, lote.de) : a.apartado ? TARJETA_TITULO_APARTADO : TARJETA_TITULO}</p>
       {(lote ? lote.filas : a.filas).map((f) => (
         <Dato key={f.rotulo} fila={f} q={q} />
       ))}
@@ -1446,7 +1449,7 @@ function TarjetaDeVenta({
           className={cn(BOTON, "flex w-full items-center justify-center gap-2")}
         >
           {ocupada ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
-          {GUARDAR_VENTA}
+          {a.apartado ? GUARDAR_APARTADO : GUARDAR_VENTA}
         </button>
       )}
       <button type="button" onClick={onDescartar} disabled={ocupada || desactivado} className={cn(BOTON, "w-full")}>

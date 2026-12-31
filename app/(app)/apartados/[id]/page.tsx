@@ -39,6 +39,7 @@ export default async function ApartadoDetallePage({
   params: Promise<{ id: string }>;
   // `entregar=1`: «Entregar» was tapped on a card (profile or list, stage 5), open its sheet.
   // `desde=lista`: the back arrow returns to `/apartados` instead of the client.
+  // `desde=asistente`: «Ver apartado» under the chat's «Apartado guardado.» (V17); back to the chat.
   searchParams: Promise<{ entregar?: string; desde?: string }>;
 }) {
   if (!isSupabaseConfigured()) return <SetupNotice />;
@@ -337,7 +338,7 @@ export default async function ApartadoDetallePage({
 
   return (
     <MoneyDecimalsProvider value={usdEur}>
-      <ApartadoDetalle detalle={detalle} abrirEntregar={entregar === "1"} desdeLista={desde === "lista"} />
+      <ApartadoDetalle detalle={detalle} abrirEntregar={entregar === "1"} desde={desde === "lista" || desde === "asistente" ? desde : null} />
     </MoneyDecimalsProvider>
   );
 }

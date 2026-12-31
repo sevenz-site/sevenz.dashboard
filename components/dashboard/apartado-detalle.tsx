@@ -195,15 +195,16 @@ type Hoja = null | "abonar" | "entregar" | "cancelar" | "fecha";
 export function ApartadoDetalle({
   detalle,
   abrirEntregar = false,
-  desdeLista = false,
+  desde = null,
 }: {
   detalle: DetalleDeApartado;
   // «Entregar» tapped on a card of the profile or the list (stage 5): the sheet opens on arrival,
   // only if there is still something to deliver -- a stale link on a delivered layaway opens
   // nothing, it just shows the detail.
   abrirEntregar?: boolean;
-  // Arrived from `/apartados`: the back arrow returns there, not to the client.
-  desdeLista?: boolean;
+  // Arrived from `/apartados` («lista») or from the assistant's chat («asistente», V17): the back
+  // arrow returns there, not to the client.
+  desde?: "lista" | "asistente" | null;
 }) {
   const usdEur = useUsdEurDecimals();
   const words = layawayWords(detalle.country);
@@ -219,8 +220,8 @@ export function ApartadoDetalle({
   // does not open it again. `desde` stays: the back arrow still needs it.
   useEffect(() => {
     if (!abrirEntregar) return;
-    router.replace(`/apartados/${detalle.id}${desdeLista ? "?desde=lista" : ""}`, { scroll: false });
-  }, [abrirEntregar, desdeLista, detalle.id, router]);
+    router.replace(`/apartados/${detalle.id}${desde ? `?desde=${desde}` : ""}`, { scroll: false });
+  }, [abrirEntregar, desde, detalle.id, router]);
 
   const s = detalle.status;
   const abierto = s !== "delivered" && s !== "cancelled";
@@ -257,8 +258,8 @@ export function ApartadoDetalle({
   return (
     <div className="flex flex-1 flex-col">
       <ScreenBackRow
-        href={desdeLista ? "/apartados" : `/clients/${detalle.clientId}`}
-        label={desdeLista ? `Volver a ${words.plural.toLowerCase()}` : "Volver al cliente"}
+        href={desde === "lista" ? "/apartados" : desde === "asistente" ? "/asistente" : `/clients/${detalle.clientId}`}
+        label={desde === "lista" ? `Volver a ${words.plural.toLowerCase()}` : desde === "asistente" ? "Volver al asistente" : "Volver al cliente"}
         soloEnTelefono={false}
         acciones={<MenuDelApartado detalle={detalle} abierto={abierto} onHoja={setHoja} />}
       />
@@ -378,7 +379,7 @@ export function ApartadoDetalle({
               return (
                 <FilaMovimiento
                   key={p.id}
-                  href={`/apartados/${detalle.id}/abonos/${p.id}`}
+                  href={`/apartados/${detalle.id}/abonos/${p.id}${desde ? `?desde=${desde}` : ""}`}
                   fecha={dia(p.createdAt)}
                   chip={p.isInitial ? (detalle.country === "CO" ? "Al separar" : "Al apartar") : null}
                   arriba={
