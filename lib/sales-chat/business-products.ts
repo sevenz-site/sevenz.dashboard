@@ -1,7 +1,7 @@
 import type { UsdEurDecimals } from "@/lib/money/decimals";
 import { formatCantidad } from "@/lib/products/cantidad";
 import { ownerStockLabel } from "@/lib/products/availability";
-import { formatPriceAmount, type PriceCurrency } from "@/lib/products/price";
+import { formatPriceAmount, mismoNumero, priceFromCost, type BolivarRates, type CostCurrency, type PriceCurrency } from "@/lib/products/price";
 import { applyPromotion } from "@/lib/promotions/pricing";
 import { foldForSearch } from "@/lib/search/fold";
 import { LAYAWAY_STATUS_LABEL } from "@/lib/layaways/book";
@@ -109,6 +109,97 @@ export function productAnswer(
   if (found.length === 1) return oneProduct(found[0], umbral, promo, usdEur);
   const nombres = found.map((p) => `${p.nombre}: ${ownerStockLabel(p.cantidad, umbral)}`);
   return `Tienes ${productos(found.length)} con ese nombre:\n${list(nombres)}\nEscribe el nombre completo para ver su precio.`;
+}
+
+// ── V14 «¿A cuánto puedo dejarlo?» (D86, tanda 1, frame 2874:43371) ─────────────────────────────
+//
+// The lowest price before he loses money, to haggle with the client in front of him. Two lines:
+// paid at once, the floor is the cost; through Cashea, the cost plus the commission he usually
+// pays there, which is the average of the «Comisiones e impuestos» he typed on his Cashea sales.
+// With no such sale the Cashea line is left out: a commission is never made up (the frame's note).
+
+export type FloorFacts = {
+  /** Each product's cost as its page holds it, or null when it has none (`costoDeLaFicha`). */
+  costos: Record<string, { amount: number; currency: CostCurrency } | null>;
+  /** 0.09 for 9 %; null without a Cashea sale with commissions typed. */
+  casheaPct: number | null;
+  rates: BolivarRates | null;
+};
+
+/** «Quedan 4.» as the frame writes it, not the catalogue's chip words. */
+function quedan(cantidad: number | null): string {
+  if (cantidad == null) return "Sin cantidad anotada.";
+  if (cantidad <= 0) return "Agotado.";
+  return `${cantidad === 1 ? "Queda" : "Quedan"} ${formatCantidad(cantidad)}.`;
+}
+
+/**
+ * The price at which a sale through a channel taking `pct` of it still covers `cost`, rounded UP
+ * to the cent: $45 at 9 % is $49,4505…, and $49,45 would lose a fraction of a cent (the frame's
+ * $49,46). Pesos have no cents.
+ */
+export function floorWithCommission(cost: number, pct: number, currency: PriceCurrency): number {
+  const step = currency === "COP" ? 1 : 0.01;
+  return Math.ceil(cost / (1 - pct) / step - 1e-9) * step;
+}
+
+export function floorAnswer(
+  all: ProductFacts[],
+  name: string,
+  promo: ProductPromotion,
+  f: FloorFacts,
+  usdEur: UsdEurDecimals,
+): string {
+  const found = productsNamed(all, name);
+  if (!foldForSearch(name) || !found.length) return `No tienes ningún producto que se llame «${name}».`;
+  if (found.length > 1) {
+    return `Tienes ${productos(found.length)} con ese nombre:\n${list(found.map((p) => p.nombre))}\nEscribe el nombre completo para ver a cuánto puedes dejarlo.`;
+  }
+  const p = found[0];
+  const costo = f.costos[p.id] ?? null;
+  // The price it is sold at «al detal»; the wholesale one only when there is no other.
+  const precio = p.detal ?? p.mayor;
+  const rotulo = p.detal ? "precio" : "precio al mayor";
+  const fmt = (n: number, c: PriceCurrency) => formatPriceAmount(n, c, usdEur);
+  const enPrecio = precio ?? (costo && costo.currency !== "OTHER" ? { amount: 0, currency: costo.currency } : null);
+  // The cost in the price's currency: the same number between dollar and euro (`mismoNumero`), at
+  // today's rate otherwise, and then the rest says «hoy» (CLAUDE.md, «hoy» se escribe de una forma).
+  const piso = costo && enPrecio ? priceFromCost(costo.amount, costo.currency, 0, enPrecio.currency, f.rates, usdEur) : null;
+  const convertido = !!costo && !!enPrecio && costo.currency !== enPrecio.currency && !mismoNumero(costo.currency, enPrecio.currency);
+
+  const head = [
+    precio ? `${rotulo} ${fmt(precio.amount, precio.currency)}` : "sin precio anotado",
+    !costo
+      ? "sin costo anotado"
+      : costo.currency === "OTHER"
+        ? "costo en otra moneda"
+        : `costo ${fmt(costo.amount, costo.currency)}${convertido && piso != null && enPrecio ? ` (${fmt(piso, enPrecio.currency)} hoy)` : ""}`,
+  ].join(", ");
+  const lines: string[] = [];
+  if (!costo) {
+    lines.push("• Anota su costo en la ficha y te digo por debajo de cuánto pierdes.");
+  } else if (piso == null || !enPrecio) {
+    lines.push("• No puedo compararlo con el precio: su costo está en otra moneda o no tengo la tasa de hoy.");
+  } else {
+    const c = enPrecio.currency;
+    lines.push(`• De contado, por debajo de ${fmt(piso, c)} pierdes.`);
+    if (f.casheaPct != null && f.casheaPct > 0 && f.casheaPct < 1) {
+      const pct = Math.round(f.casheaPct * 1000) / 10;
+      lines.push(`• Con Cashea pagas en promedio ${formatPercent(pct)} de comisión: por debajo de ${fmt(floorWithCommission(piso, f.casheaPct, c), c)} pierdes.`);
+    }
+    // NOT IN THE FRAME: a product in a running promotion is sold below its price, maybe below cost.
+    // CLAUDE.md, «Todo descuento se ve»: the % and the price before go with it.
+    const pctPromo = promo?.retail[p.id];
+    if (promo && p.detal && typeof pctPromo === "number" && pctPromo > 0 && p.detal.currency === c) {
+      const ahora = applyPromotion(p.detal.amount, pctPromo, p.detal.currency, usdEur);
+      const pierde = Math.round((piso - ahora) * 100) / 100;
+      lines.push(
+        `• En la promoción «${promo.name}» lo vendes a ${fmt(ahora, c)} (−${pctPromo} %, antes ${fmt(p.detal.amount, c)})` +
+          (pierde > 0 ? `: pierdes ${fmt(pierde, c)} en cada uno.` : "."),
+      );
+    }
+  }
+  return `${p.nombre}: ${head}. ${quedan(p.cantidad)}\n${lines.join("\n")}`;
 }
 
 export type BestSeller = { nombre: string; unidades: number; unidad: string | null };

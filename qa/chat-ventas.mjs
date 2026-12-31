@@ -221,6 +221,7 @@ try {
       stockMoney: async () => ({ dinero: [], ganancia: [] }), suppliers: async () => [],
       score: async () => ({ score: 500, tier: "Sin historial", breakdown: [] }),
       debts: async () => deudasFijas,
+      floor: async () => ({ costos: { h1: { amount: 1.1, currency: "USD" } }, casheaPct: null, rates: null }),
     },
   };
   const PREGUNTAS = {
@@ -230,6 +231,7 @@ try {
     producto: { tipo: "producto", producto: "harina de maiz" }, mas_vendidos: { tipo: "mas_vendidos", periodo: null }, pedidos: { tipo: "pedidos" },
     apartados: { tipo: "apartados", cliente: null }, capital: { tipo: "capital" }, puntaje: { tipo: "puntaje", cliente: "Pedro" }, proveedores: { tipo: "proveedores", periodo: null },
     deuda_proveedor: { tipo: "deuda_proveedor", proveedor: "Leonardo" },
+    precio_minimo: { tipo: "precio_minimo", producto: "harina de maiz" },
   };
   const sinFuenteDe = [];
   for (const tipo of BUSINESS_TYPES) {
@@ -249,6 +251,35 @@ try {
   check("1bi V16 a quien no le debe: lo dice, y lleva a Proveedores", rNadie?.texto.startsWith("No le debes nada a «Pedro».") && rNadie.fuente?.href === "/proveedores", rNadie?.texto);
   const rSinPermiso = await answerBusinessQuestion({ tipo: "deuda_proveedor", proveedor: "Leonardo" }, { ...fuentes, allows: (k) => k !== "catalog.costs", products: { ...fuentes.products, debts: async () => { throw new Error("no debió leer"); } } });
   check("1bj V16 sin «Ver costos y ganancia»: no lee nada y lo dice", !rSinPermiso?.fuente && /permiso/i.test(rSinPermiso?.texto ?? ""), rSinPermiso?.texto);
+  // V14 (frame `2874:43371`): Vans Hilary at $75, cost $45, 4 left, Cashea at 9 % on average.
+  {
+    const vans = [{ id: "v1", nombre: "Vans Hilary", cantidad: 4, detal: { amount: 75, currency: "USD" }, mayor: null }];
+    const hechos = (extra = {}) => ({ costos: { v1: { amount: 45, currency: "USD" } }, casheaPct: 0.09, rates: null, ...extra });
+    const marco = P.floorAnswer(vans, "vans hilary", null, hechos(), 2);
+    check("1bl V14 el texto del frame, al centavo ($49,46 y no $49,45)", marco === "Vans Hilary: precio $75,00, costo $45,00. Quedan 4.\n• De contado, por debajo de $45,00 pierdes.\n• Con Cashea pagas en promedio 9 % de comisión: por debajo de $49,46 pierdes.", marco);
+    check("1bm V14 sin ventas con Cashea: esa línea no sale", !P.floorAnswer(vans, "vans hilary", null, hechos({ casheaPct: null }), 2).includes("Cashea"));
+    const sinCosto = P.floorAnswer(vans, "vans hilary", null, hechos({ costos: { v1: null } }), 2);
+    check("1bn V14 sin costo: no inventa el piso, pide el costo", sinCosto.includes("sin costo anotado") && sinCosto.includes("Anota su costo") && !sinCosto.includes("por debajo de $"), sinCosto);
+    const euros = P.floorAnswer(vans, "vans hilary", null, hechos({ costos: { v1: { amount: 45, currency: "EUR" } } }), 2);
+    check("1bo V14 costo en euros, precio en dólares: el mismo número (mismoNumero)", euros.includes("costo €45,00.") && euros.includes("por debajo de $45,00 pierdes"), euros);
+    const bs = P.floorAnswer(vans, "vans hilary", null, hechos({ costos: { v1: { amount: 9500, currency: "VES" } }, casheaPct: null, rates: { usd: 950, eur: 1100 } }), 2);
+    check("1bp V14 costo en bolívares: lo convierte con la tasa de hoy y lo dice", bs.includes("costo Bs. 9.500,0000 ($10,00 hoy)") && bs.includes("por debajo de $10,00 pierdes"), bs);
+    const sinTasa = P.floorAnswer(vans, "vans hilary", null, hechos({ costos: { v1: { amount: 9500, currency: "VES" } }, rates: null }), 2);
+    check("1bq V14 costo en bolívares sin tasa: no compara", sinTasa.includes("No puedo compararlo") && !sinTasa.includes("De contado"), sinTasa);
+    const promo = P.floorAnswer(vans, "vans hilary", { name: "Fin de año", retail: { v1: 50 }, wholesale: {} }, hechos(), 2);
+    check("1br V14 en promoción por debajo del costo: lo dice con el % y el precio de antes", promo.includes("• En la promoción «Fin de año» lo vendes a $37,50 (−50 %, antes $75,00): pierdes $7,50 en cada uno."), promo);
+    const dos = P.floorAnswer([...vans, { id: "v2", nombre: "Vans Hilary negras", cantidad: 1, detal: null, mayor: null }], "vans", null, hechos(), 2);
+    check("1bs V14 dos con el nombre: pide el nombre completo", dos.startsWith("Tienes 2 productos") && dos.endsWith("a cuánto puedes dejarlo."), dos);
+    check("1bt V14 nadie con ese nombre", P.floorAnswer(vans, "gorra", null, hechos(), 2) === "No tienes ningún producto que se llame «gorra».");
+    check("1bu V14 el piso redondea hacia arriba", P.floorWithCommission(45, 0.09, "USD") === 49.46 && P.floorWithCommission(10, 0, "USD") === 10);
+    const fV14 = { ...fuentes, products: { ...fuentes.products, products: async () => ({ all: vans, umbral: 5, promo: null }), floor: async () => hechos() } };
+    const rV14 = await answerBusinessQuestion({ tipo: "precio_minimo", producto: "vans hilary" }, fV14);
+    check("1bv V14 el botón es «Ver ficha» de ese producto", rV14.fuente?.titulo === "Ver ficha" && rV14.fuente.href.includes("/productos/v1"), JSON.stringify(rV14.fuente));
+    const rV14sin = await answerBusinessQuestion({ tipo: "precio_minimo", producto: "vans hilary" }, { ...fV14, allows: (k) => k !== "catalog.costs", products: { ...fV14.products, floor: async () => { throw new Error("no debió leer"); } } });
+    check("1bw V14 sin «Ver costos y ganancia»: no lee el costo y lo dice", !rV14sin?.fuente && /permiso/i.test(rV14sin?.texto ?? ""), rV14sin?.texto);
+    const leida = validarIntencion({ tipo: "precio_minimo", producto_buscado: "vans hilary" });
+    check("1bx V14 la intención se valida con su producto", leida?.tipo === "precio_minimo" && leida.producto === "vans hilary", leida);
+  }
   const rSp = await answerBusinessQuestion({ tipo: "sin_pagar", dias: 30 }, fuentes);
   check("1bc «sin pagar» abre la lista completa con su filtro", rSp.fuente?.tipo === "lista" && rSp.fuente.titulo === "Ver lista completa" && rSp.fuente.lista.tipo === "sin_pagar" && rSp.fuente.lista.dias === 30, JSON.stringify(rSp.fuente));
   const rDeuda = await answerBusinessQuestion({ tipo: "deuda_cliente", cliente: "Pedro Pérez" }, fuentes);

@@ -1,7 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
-import { countSummaryRows, readAllPages, readAllPagesWithRetry } from "@/lib/supabase/read-all";
+import { countSummaryRows, readAllByIds, readAllPages, readAllPagesWithRetry } from "@/lib/supabase/read-all";
 import { readWalkInClientId } from "@/lib/clients/walk-in";
 import { buildOwnerRateContext, getOwnerRateContext, type OwnerRateContext } from "@/lib/exchange-rate/owner-rate";
 import type { ClientSummary } from "@/lib/types";
@@ -12,7 +12,9 @@ import { loadLowStockThreshold } from "@/lib/products/low-stock-threshold";
 import type { PriceCurrency } from "@/lib/products/price";
 import { loadOwnerPromotion } from "@/lib/promotions/owner";
 import { ESTADOS_YA_ATENDIDOS } from "@/lib/orders/catalog-orders";
-import type { BestSeller, ProductFacts, ProductPromotion, StockRows } from "@/lib/sales-chat/business-products";
+import type { BestSeller, FloorFacts, ProductFacts, ProductPromotion, StockRows } from "@/lib/sales-chat/business-products";
+import { costoDeLaFicha } from "@/lib/products/margin-price";
+import { librosYTasas } from "@/lib/sales-chat/card-server";
 import type { Periodo } from "@/lib/sales-chat/understand";
 import { spanOfPeriod } from "@/lib/sales-chat/periods";
 import { loadLiveLayawayCards } from "@/lib/layaways/load-cards";
@@ -91,6 +93,8 @@ export type ProductSources = {
   suppliers: (periodo: Periodo | null) => Promise<SupplierRow[]>;
   /** V16: what he owes his suppliers (migration 311), as Proveedores reads it. */
   debts: () => Promise<DeudaConProveedor[]>;
+  /** V14: each product's cost and the Cashea commission he usually pays. */
+  floor: () => Promise<FloorFacts>;
 };
 
 type Session = Parameters<typeof cargarInventario>[0]["supabase"];
@@ -181,5 +185,58 @@ export function productSourcesInApp(
       return rows.map((r) => ({ nombre: r.nombre, productos: r.productos, margenPct: r.margenPct, sinProveedor: r.sinProveedor }));
     },
     debts: () => loadPayables(supabase, ownerId),
+    // V14 «¿A cuánto puedo dejarlo?». Costs as the product's page holds them (today's: the floor is
+    // about the next sale, CLAUDE.md «lo que hay hoy»). The Cashea %: of every live sale of his paid
+    // (wholly or partly) through Cashea with «Comisiones e impuestos» typed, the commission over the
+    // sale's total, averaged sale by sale, so a sale in euros and one in dollars never get added up.
+    floor: async () => {
+      const [costRows, libros, conComision] = await Promise.all([
+        readAllPages<Record<string, unknown>>((from, to) =>
+          supabase
+            .from("products")
+            .select("id, cost, cost_currency", { count: "exact" })
+            .eq("owner_id", ownerId)
+            .is("trashed_at", null)
+            .order("id")
+            .range(from, to),
+        ),
+        librosYTasas(supabase as never, ownerId),
+        readAllPages<Record<string, unknown>>((from, to) =>
+          supabase
+            .from("sale_lines")
+            .select("sale_id, sales!inner(owner_id, deleted_at)", { count: "exact" })
+            .gt("commission", 0)
+            .eq("sales.owner_id", ownerId)
+            .is("sales.deleted_at", null)
+            .order("id")
+            .range(from, to),
+        ),
+      ]);
+      const costos: FloorFacts["costos"] = {};
+      for (const r of costRows) costos[r.id as string] = costoDeLaFicha({ cost: r.cost as number | null, cost_currency: r.cost_currency as string | null });
+      const conIds = [...new Set(conComision.map((r) => r.sale_id as string))];
+      let casheaPct: number | null = null;
+      if (conIds.length) {
+        const pagos = await readAllByIds<Record<string, unknown>>(conIds, (batch, from, to) =>
+          supabase.from("sale_payments").select("sale_id", { count: "exact" }).in("sale_id", batch).eq("payment_method", "cashea").order("id").range(from, to),
+        );
+        const cashea = [...new Set(pagos.map((r) => r.sale_id as string))];
+        if (cashea.length) {
+          const lineas = await readAllByIds<Record<string, unknown>>(cashea, (batch, from, to) =>
+            supabase.from("sale_lines").select("sale_id, quantity, unit_price, commission", { count: "exact" }).in("sale_id", batch).order("id").range(from, to),
+          );
+          const porVenta = new Map<string, { total: number; comision: number }>();
+          for (const l of lineas) {
+            const v = porVenta.get(l.sale_id as string) ?? { total: 0, comision: 0 };
+            v.total += Number(l.quantity) * Number(l.unit_price);
+            v.comision += Number(l.commission ?? 0);
+            porVenta.set(l.sale_id as string, v);
+          }
+          const ratios = [...porVenta.values()].filter((v) => v.total > 0 && v.comision > 0 && v.comision < v.total).map((v) => v.comision / v.total);
+          if (ratios.length) casheaPct = ratios.reduce((a, b) => a + b, 0) / ratios.length;
+        }
+      }
+      return { costos, casheaPct, rates: libros.rates };
+    },
   };
 }

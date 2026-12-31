@@ -76,6 +76,7 @@ export type Intencion =
   // Part 2 (D81): products and orders.
   | { tipo: "agotados" }
   | { tipo: "producto"; producto: string }
+  | { tipo: "precio_minimo"; producto: string }
   | { tipo: "mas_vendidos"; periodo: Periodo | null }
   | { tipo: "pedidos" }
   // Part 3 (D81): layaways, the money in stock, a client's score, suppliers.
@@ -98,7 +99,7 @@ function prompt(texto: string): string {
 Lee el mensaje del dueño de la tienda y devuelve SOLO un JSON, sin texto alrededor:
 
 {
-  "tipo": "consulta" | "cobros" | "por_cobrar" | "deuda_cliente" | "quien_debe_mas" | "vencidos" | "sin_pagar" | "tasa" | "ayuda" | "agotados" | "producto" | "mas_vendidos" | "pedidos" | "apartados" | "capital" | "puntaje" | "proveedores" | "deuda_proveedor" | "venta" | "intencion_venta" | "otro",
+  "tipo": "consulta" | "cobros" | "por_cobrar" | "deuda_cliente" | "quien_debe_mas" | "vencidos" | "sin_pagar" | "tasa" | "ayuda" | "agotados" | "producto" | "precio_minimo" | "mas_vendidos" | "pedidos" | "apartados" | "capital" | "puntaje" | "proveedores" | "deuda_proveedor" | "venta" | "intencion_venta" | "otro",
   "periodo": "hoy" | "ayer" | "semana" | "mes" | null,
   "cliente_buscado": texto o null,
   "proveedor_buscado": texto o null,
@@ -139,6 +140,7 @@ Reglas:
 - "ayuda": pregunta CÓMO se hace algo dentro de la app Sevenz. En "tema_de_ayuda" pon el identificador del tema de la lista de abajo que lo explica, copiado exacto; si ninguno lo explica, null. Nunca inventes un identificador.
 - "agotados": pregunta qué productos se le acabaron, cuáles están agotados o por agotarse, o qué tiene que reponer.
 - "producto": pregunta por UN producto con nombre: cuántos le quedan, cuánto cuesta o a cómo lo vende. Copia ese nombre tal cual en "producto_buscado".
+- "precio_minimo": pregunta a cuánto puede DEJAR o rebajar UN producto sin perder, lo menos que puede cobrar por él ("¿a cuánto puedo dejar las vans hilary?", "¿cuál es lo mínimo que le cobro a la gorra?", "¿en cuánto la puedo dejar sin perder?"). Copia el nombre tal cual en "producto_buscado". No es una venta: no dice que vendió.
 - "mas_vendidos": pregunta qué productos vende más o qué es lo que más sale. "periodo" solo si lo dice; si no, null.
 - "pedidos": pregunta por los pedidos que le llegaron del catálogo o cuántos tiene sin atender.
 - "apartados": pregunta por sus apartados o planes separe: cuántos tiene, cuánto le falta a alguno o cuáles vencen. Si nombra a un cliente, cópialo en "cliente_buscado"; si no, null.
@@ -217,6 +219,11 @@ export function validarIntencion(bruto: unknown): Intencion | null {
     const producto = txt(b.producto_buscado, 80);
     // No name: «¿qué productos tengo?» said loosely is what is running out.
     return producto ? { tipo: "producto", producto } : { tipo: "agotados" };
+  }
+  // V14: without a product there is nothing to work a floor from; the catalogue's own answer.
+  if (b.tipo === "precio_minimo") {
+    const producto = txt(b.producto_buscado, 80);
+    return producto ? { tipo: "precio_minimo", producto } : { tipo: "agotados" };
   }
   if (b.tipo === "mas_vendidos") {
     const p = b.periodo;

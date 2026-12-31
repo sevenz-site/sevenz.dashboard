@@ -23,6 +23,7 @@ import {
   bestSellersAnswer,
   layawaysAnswer,
   openOrdersAnswer,
+  floorAnswer,
   productAnswer,
   productsNamed,
   scoreAnswer,
@@ -51,14 +52,14 @@ export type BusinessQuestion = Extract<
   {
     tipo:
       | "consulta" | "cobros" | "por_cobrar" | "deuda_cliente" | "quien_debe_mas" | "vencidos" | "sin_pagar" | "tasa" | "ayuda"
-      | "agotados" | "producto" | "mas_vendidos" | "pedidos"
+      | "agotados" | "producto" | "precio_minimo" | "mas_vendidos" | "pedidos"
       | "apartados" | "capital" | "puntaje" | "proveedores" | "deuda_proveedor";
   }
 >;
 
 export const BUSINESS_TYPES: readonly string[] = [
   "consulta", "cobros", "por_cobrar", "deuda_cliente", "quien_debe_mas", "vencidos", "sin_pagar", "tasa", "ayuda",
-  "agotados", "producto", "mas_vendidos", "pedidos",
+  "agotados", "producto", "precio_minimo", "mas_vendidos", "pedidos",
   "apartados", "capital", "puntaje", "proveedores", "deuda_proveedor",
 ];
 
@@ -86,6 +87,8 @@ export const PERMISSION_FOR: Record<BusinessQuestion["tipo"], PermissionKey | Pe
   mas_vendidos: "reports.inventory",
   // Catálogo and the product's page: its stock chip and prices. Its cost is not said.
   producto: "catalog.view",
+  // V14: the answer says the cost, so the costs box too, as the product's page asks to show it.
+  precio_minimo: ["catalog.view", "catalog.costs"],
   // Pedidos.
   pedidos: "orders.view",
   // Part 3. /apartados and Inicio's card.
@@ -220,7 +223,7 @@ export async function answerBusinessQuestion(q: BusinessQuestion, s: BusinessSou
   }
 
   if (
-    q.tipo === "agotados" || q.tipo === "producto" || q.tipo === "mas_vendidos" || q.tipo === "pedidos" ||
+    q.tipo === "agotados" || q.tipo === "producto" || q.tipo === "precio_minimo" || q.tipo === "mas_vendidos" || q.tipo === "pedidos" ||
     q.tipo === "apartados" || q.tipo === "capital" || q.tipo === "proveedores" || q.tipo === "deuda_proveedor"
   ) {
     const p = s.products;
@@ -259,7 +262,9 @@ export async function answerBusinessQuestion(q: BusinessQuestion, s: BusinessSou
       const { all, umbral, promo } = await p.products();
       const found = productsNamed(all, q.producto);
       return con(
-        productAnswer(all, q.producto, umbral, promo, s.usdEur),
+        q.tipo === "precio_minimo"
+          ? floorAnswer(all, q.producto, promo, await p.floor(), s.usdEur)
+          : productAnswer(all, q.producto, umbral, promo, s.usdEur),
         found.length === 1
           ? { tipo: "enlace", href: productHref(found[0].id, { kind: "pantalla", key: "asistente" }), titulo: "Ver ficha" }
           : { tipo: "enlace", href: "/productos", titulo: "Ver catálogo" },
