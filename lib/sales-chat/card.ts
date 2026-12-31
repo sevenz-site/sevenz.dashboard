@@ -196,6 +196,8 @@ export type Tarjeta = {
    * card stays a fiado until the answer.
    */
   pidiendoTipo?: boolean | null;
+  /** V17: the question has three answers, «De contado» too (one of several sales of a message). */
+  tipoDeTres?: boolean | null;
   /**
    * V17: the day said for the rest («el viernes»), waiting for «Sí» (owner's decision of 2026-12-30,
    * «pregunta la fecha del día»). `fecha` null: a day `fechaDelDia` could not read, asked whole.
@@ -270,6 +272,8 @@ export type VentaParaTarjeta = {
   vueltoEn?: "USD" | "EUR" | "VES" | "COP" | null;
   /** V17: an abono said in bolívares on a sale in dollars or euros, as typed. */
   recibidoBs?: number | null;
+  /** V17: one of several sales of a message; its card asks contado, fiado or layaway. */
+  preguntarTipo?: boolean;
 };
 
 export const MAX_FOTOS_TARJETA = 5;
@@ -282,9 +286,41 @@ export function conTipo(t: Tarjeta, pago: "contado" | "fiado" | "apartado" | "du
   if (pago === "dudoso") {
     // Already a fiado or a layaway by the owner's own word: a later «el resto el viernes» keeps it.
     if (t.pago !== "contado" && !t.pidiendoTipo) return t;
+    // Asked with three answers already: it stays asked as it is.
+    if (t.tipoDeTres && t.pidiendoTipo) return t;
     return conPlazoDeSuTipo({ ...t, pago: "fiado", pidiendoTipo: true });
   }
-  return conPlazoDeSuTipo({ ...t, pago, pidiendoTipo: null });
+  let u: Tarjeta = { ...t, pago, pidiendoTipo: null, tipoDeTres: null };
+  if (pago !== "contado" && t.pago === "contado") {
+    // «me pagó con 20» read as cash, then answered «Fiado» or «Apartado»: the 20 is today's abono,
+    // with the method said, not change (the same reading `sumarALaTarjeta` makes when it is said).
+    const r = t.vuelto?.recibido;
+    if (!u.abono && r != null && r > 0) {
+      const p = t.pagos[0];
+      u = { ...u, abono: { metodo: p?.metodo ?? null, dicho: p?.dicho ?? null, monto: r, bs: null } };
+    }
+    u = { ...u, vuelto: null };
+  } else if (pago === "contado" && t.pago !== "contado") {
+    // «De contado» means he paid it all: a part said as an abono is not kept as one. Its method
+    // becomes the payment's.
+    if (!u.pagos.length && t.abono && (t.abono.metodo || t.abono.dicho)) u = { ...u, pagos: [{ metodo: t.abono.metodo, dicho: t.abono.dicho, monto: null, bs: null }] };
+    u = { ...u, abono: null, fechaDicha: null, fechaLimite: null };
+  }
+  if (pago === "apartado") u = soloDelInventario(u);
+  return conPlazoDeSuTipo(u);
+}
+
+/**
+ * V17, owner's decision of 2026-12-31 («Solo «Crear producto»»): a layaway reserves inventory, so a
+ * line sold without creating it goes back to asking its product (only «Crear producto» is offered
+ * then), and a line brought from a colleague becomes a catalogue line the layaway reserves.
+ */
+function soloDelInventario(t: Tarjeta): Tarjeta {
+  if (!t.lineas.some((l) => l.sinCrear || l.deOtroLado)) return t;
+  return {
+    ...t,
+    lineas: t.lineas.map((l) => (l.sinCrear ? { ...l, sinCrear: false, productId: null, opciones: [] } : l.deOtroLado ? { ...l, deOtroLado: false } : l)),
+  };
 }
 
 function conPlazoDeSuTipo(t: Tarjeta): Tarjeta {
@@ -915,6 +951,8 @@ export function sumarALaTarjeta(
     // knows the total.
     if (fuente.recibido != null && fuente.recibido > 0 && precioOk) t.vuelto = { recibido: libro(fuente.recibido), en: fuente.vueltoEn ?? null };
     if (fuente.pago) t = conTipo(t, fuente.pago);
+    // V17: one of several sales of a message asks its kind, whatever the model read.
+    if (fuente.preguntarTipo) t = { ...t, pidiendoTipo: true, tipoDeTres: true };
     // V17: «me dio 20» in a fiado or a layaway is the abono of today, not change. A capture's
     // abono (with its bolívares and reference) is not replaced by a figure said in words.
     if (t.pago !== "contado" && fuente.recibido != null && fuente.recibido > 0 && precioOk && (!t.abono || t.abono.bs == null)) {
@@ -1338,6 +1376,8 @@ export function cuentas(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates 
 
   const faltan: string[] = [];
   const avisos: string[] = [];
+  // V17: one of several sales of a message, asked first whatever the model read.
+  if (t.pidiendoTipo && t.tipoDeTres) faltan.push(T.CONTADO_FIADO_O_APARTADO);
   if (!t.lineas.length) faltan.push("¿Qué vendiste? Mándame la foto del producto o escríbemelo.");
   t.lineas.forEach((l) => {
     if (sinNombrar(l)) {
@@ -1361,10 +1401,13 @@ export function cuentas(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates 
     // A client named and not settled is asked here too: before 2026-12-30 a cash sale saved it as
     // «Venta de mostrador» without a word.
     if (!t.cliente && t.clienteOpciones.length) faltan.push(preguntaDeCliente(t));
+    // A name said and not among his clients (none alike, or in the trash) leaves a walk-in sale: said,
+    // not silent (found 2026-12-31 with «a María Pérez», whose client was in the trash).
+    else if (!t.cliente && t.clienteDicho?.trim()) avisos.push(T.clienteNoEncontradoDeContado(t.clienteDicho.trim()));
   } else {
     const apartado = t.pago === "apartado";
     const aQuien = apartado ? "¿A quién se lo apartaste?" : "¿A quién se lo fiaste?";
-    if (t.pidiendoTipo) faltan.push(T.FIADO_O_APARTADO);
+    if (t.pidiendoTipo && !t.tipoDeTres) faltan.push(T.FIADO_O_APARTADO);
     if (!t.cliente) {
       faltan.push(
         t.clienteOpciones.length
@@ -1807,7 +1850,7 @@ export function vistaAbierta(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarR
       listo: c.listo,
       ...(t.pidiendoTasa ? { sinGuardar: true } : {}),
       ...(t.pago === "apartado" ? { apartado: true } : {}),
-      ...(t.lote ? { lote: { id: t.lote.id, n: t.lote.n, de: t.lote.de, filas: filasDelLote(t, c, usdEur) } } : {}),
+      ...(t.lote ? { lote: { id: t.lote.id, n: t.lote.n, de: t.lote.de, filas: filasDelLote(t, c, usdEur, rates) } } : {}),
     },
   };
 }
@@ -1817,11 +1860,21 @@ export function vistaAbierta(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarR
  * «Cliente: María Rodríguez». A fiado says «Fiado a» instead of «Pago» and «Cliente» (NOT IN THE
  * FRAME, which draws two cash sales).
  */
-export function filasDelLote(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals): FilaDeTarjeta[] {
+export function filasDelLote(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, rates: BolivarRates | null = null): FilaDeTarjeta[] {
   const resumen = filasDelResumen(resumenDeTarjeta(t, c, usdEur));
   const de = (r: string) => resumen.find((f) => f.rotulo === r);
   const filas = [de("Venta"), de("Pagos") ?? de("Pago"), de("Fiado a") ?? de("Apartado para")].filter((f): f is FilaDeTarjeta => !!f);
   if (t.pago === "contado") filas.push({ rotulo: "Cliente", valor: clienteDeContado(t) });
+  // V17, NOT IN V13's FRAME: a fiado or a layaway of the message shows what was paid today and, for
+  // a layaway, what is left and its retention, from the full card's own rows (2026-12-31: the «Venta
+  // 1 de 2» of a layaway said nothing of Ender's $20).
+  if (t.pago !== "contado") {
+    const completas = filasDeTarjeta(t, c, usdEur, rates);
+    for (const r of ["Fecha límite", "Plazo", "Abonó", "Falta", "Si cancela"]) {
+      const f = completas.find((x) => x.rotulo === r);
+      if (f) filas.push({ rotulo: f.rotulo, valor: f.valor });
+    }
+  }
   return filas;
 }
 

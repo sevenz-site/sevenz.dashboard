@@ -624,6 +624,36 @@ check("«Zapatos blancos» no es pregunta; «¿cuántos me quedan?» y «a cómo
   check("V17 · la vista lleva «apartado» para el título y el botón", C.vistaAbierta(ap, usdEur, rates).abierta?.apartado === true && !C.vistaAbierta(fiado, usdEur, rates).abierta?.apartado);
 }
 
+// ── V17, owner's decisions of 2026-12-31: every sale of a message asks «De contado / Fiado /
+// Apartado» («Siempre, en cada tarjeta»), and a layaway offers only «Crear producto».
+{
+  const k = { ...cat, hoy: "2026-12-31" };
+  const unaDeVarias = (extra) => elegir(C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Vans Hilary", cantidad: 1, precio: 55, precioEs: "total" }], cliente: "María", moneda: "USD", preguntarTipo: true, ...extra } }, k, usdEur), k);
+  const v = unaDeVarias({ pago: "contado", metodo: "efectivo" });
+  const cv = C.cuentas(v, usdEur, rates);
+  check("Varias ventas: cada tarjeta pregunta de contado, fiado o apartado, aunque el modelo dijera contado", v.pidiendoTipo === true && v.tipoDeTres === true && cv.faltan[0] === T.CONTADO_FIADO_O_APARTADO && !cv.listo, cv.faltan);
+  const contado = C.conTipo(v, "contado");
+  check("Varias ventas: «De contado» la deja lista, con su efectivo", !contado.pidiendoTipo && !contado.tipoDeTres && contado.pago === "contado" && C.cuentas(contado, usdEur, rates).listo, C.cuentas(contado, usdEur, rates).faltan);
+  const conRecibido = unaDeVarias({ pago: "contado", metodo: "pago móvil", recibido: 20 });
+  const fiado = C.conTipo(conRecibido, "fiado");
+  check("Varias ventas: «me dio 20» leído como contado y contestado «Fiado» es el abono de hoy, con su método", fiado.pago === "fiado" && fiado.abono?.monto === 20 && fiado.abono?.metodo === "mobile_payment" && !fiado.vuelto, fiado.abono);
+  check("Varias ventas: «el resto el viernes» después no quita la pregunta de tres", C.conTipo(v, "dudoso").tipoDeTres === true);
+  check("Varias ventas: «Fiado» y luego «De contado» quita el abono y el plazo, y su método pasa al pago", (() => { const u = C.conTipo(C.conTipo(conRecibido, "fiado"), "contado"); return !u.abono && u.pago === "contado" && u.pagos[0]?.metodo === "mobile_payment"; })());
+  check("Venta sola: sigue preguntando solo fiado o apartado", T.FIADO_O_APARTADO === "¿Cómo lo anoto: fiado o apartado?" && !C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Vans Hilary", cantidad: 1, precio: 55, precioEs: "total" }], pago: "dudoso", recibido: 20, moneda: "USD" } }, k, usdEur).tipoDeTres);
+
+  const sinCrear = C.venderSinCrear(C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Botas rojas", cantidad: 1, precio: 55, precioEs: "total" }], cliente: "María", moneda: "USD" } }, { ...k, productos: [] }, usdEur), 0);
+  const ap = C.conTipo(sinCrear, "apartado");
+  check("Apartado: una línea «sin crearlo» vuelve a pedir su producto (solo «Crear producto»)", sinCrear.lineas[0].sinCrear === true && C.sinNombrar(ap.lineas[0]) && ap.lineas[0].dicho === "Botas rojas", ap.lineas[0]);
+  const traido = { ...v, lineas: [{ ...v.lineas[0], deOtroLado: true }] };
+  check("Apartado: una línea «de otro lado» pasa a ser del catálogo, que el apartado reserva", !C.conTipo(traido, "apartado").lineas[0].deOtroLado && C.conTipo(traido, "apartado").lineas[0].productId === v.lineas[0].productId);
+  const sinMoneda = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Harina PAN", cantidad: 1, precio: 25, precioEs: "total" }], cliente: "María Rodríguez", pago: "contado" } }, k, usdEur);
+  const conMoneda = C.conMonedaElegida(sinMoneda, "LIBRO", k, usdEur);
+  check("«a María una gorra en 25»: tras «¿bolívares o dólares?» la venta sigue siendo de María", (sinMoneda.montosSinMoneda?.length ?? 0) > 0 && conMoneda.cliente?.name === "María Rodríguez", { antes: sinMoneda.montosSinMoneda, cliente: conMoneda.cliente, dicho: conMoneda.clienteDicho });
+  const noEsta = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Harina PAN", cantidad: 1, precio: 25, precioEs: "total" }], cliente: "Rosa Quintero", pago: "contado", moneda: "USD" } }, k, usdEur);
+  check("Contado con un nombre que no está en tus clientes: lo avisa, no queda callado", C.cuentas(noEsta, usdEur, rates).avisos.includes("No encontré a «Rosa Quintero» en tus clientes: queda como venta de mostrador. Si es otro nombre, escríbemelo.") && !C.cuentas(C.ningunCliente(noEsta), usdEur, rates).avisos.some((x) => x.startsWith("No encontré")), C.cuentas(noEsta, usdEur, rates).avisos);
+  check("Apartado: el texto lleva a «Crear producto»", T.paraApartar("Botas rojas") === "Para apartar, Botas rojas tiene que estar en tu inventario: créalo con «Crear producto».");
+}
+
 const ok = filas.filter(Boolean).length;
 console.log(`\n${ok} de ${filas.length} pasan.`);
 process.exit(ok === filas.length ? 0 : 1);

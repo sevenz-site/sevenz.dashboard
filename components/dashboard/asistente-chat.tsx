@@ -600,11 +600,18 @@ export function AsistenteChat({
       .filter((t) => t.draftId && (t.link === "venta" || (t.link === "registrar" && t.tarjeta && t.tarjeta.estado !== "abierta")))
       .map((t) => t.draftId!),
   );
+  // V13: the sales of one message are drawn together, «Venta 1 de 2» and «Venta 2 de 2», and stay
+  // open together. An OPEN card of the message keeps its buttons until it is saved or discarded:
+  // answering the other one, or its own older versions turning grey, never spends them. Since V17
+  // (2026-12-31) every one of them asks «De contado / Fiado / Apartado», and the second card's
+  // buttons were off the moment it was drawn. A card that is replaced turns grey and draws none.
+  const deUnLote = (t: Turno) => t.tarjeta?.estado === "abierta" && !!t.tarjeta.abierta?.lote;
   const apagada = (turno: Turno, c: Opcion): boolean => {
     const i = posicion.get(turno.id);
     if (i == null) return true;
     const d = /^[a-z]+:([0-9a-f-]{36})/.exec(c.id)?.[1] ?? null;
     if (d && cerradas.has(d)) return true;
+    if (deUnLote(turno)) return false;
     const despues = turnos.slice(i + 1);
     // A newer version of the card: each version is a draft of its own, so the button's is spent. It
     // also covers what was done outside the chat's text (the quick sheet's product, 2026-12-30),

@@ -68,6 +68,12 @@ export type VentaDicha = {
    * of two on 2026-12-31. The card converts it at the book's rate, as a capture's bolívares.
    */
   recibidoBs?: number | null;
+  /**
+   * V17: one of several sales of a message. Its card asks «De contado / Fiado / Apartado» whatever
+   * the model read (owner's decision of 2026-12-31, «Siempre, en cada tarjeta»): the words of one
+   * message cannot be told apart by sale.
+   */
+  preguntarTipo?: boolean;
 };
 
 // D78 (2026-12-28), the whole business, part 1: what is owed, the rate, the money of a period
@@ -494,8 +500,10 @@ export async function entender(texto: string, anterior: string | null = null): P
   let i = r ? validarIntencion(r.json) : null;
   if (r && !i) console.error(`[chat] ${r.modelo} devolvió una forma que no vale`);
   // V17: a layaway said, or part paid with the rest later, decided on the words (`tipoDelTexto`).
-  // With several sales in the message the words cannot be told apart by sale: left to the model.
+  // With several sales in the message the words cannot be told apart by sale: every card asks
+  // (owner's decision of 2026-12-31, «Siempre, en cada tarjeta»).
   if (i?.tipo === "venta" && !i.masDeUna) i = { ...i, venta: tipoDelTexto(texto, i.venta) };
+  else if (i?.tipo === "venta") i = { ...i, venta: { ...i.venta, preguntarTipo: true }, otras: i.otras?.map((v) => ({ ...v, preguntarTipo: true })) };
   // «le aparté unas vans a María» read as a question about layaways: it tells one.
   if (i?.tipo === "apartados" && /\bapart(e|é)\b/i.test(texto) && /\d/.test(texto) && !esPreguntaSimple(texto)) {
     const otra = r ? validarIntencion({ ...(r.json as Record<string, unknown>), tipo: "venta" }) : null;

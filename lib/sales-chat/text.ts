@@ -399,6 +399,9 @@ export function comoLoAnoto(quien: string, abono: string, total: string): string
 export const TIPO_FIADO = (debe: string) => `Fiado: se lo llevó, debe ${debe}`;
 export const TIPO_APARTADO = "Apartado: se lo lleva cuando termine de pagar";
 export const FIADO_O_APARTADO = "¿Cómo lo anoto: fiado o apartado?";
+// V17, one of several sales of a message (owner's decision of 2026-12-31, «Siempre, en cada tarjeta»).
+export const CONTADO_FIADO_O_APARTADO = "¿Cómo lo anoto: de contado, fiado o apartado?";
+export const TIPO_CONTADO = "De contado: pagó todo";
 export const hastaElDia = (dia: string) => `¿Hasta el ${dia}?`;
 export const SI_ESA_FECHA = (corta: string) => `Sí, el ${corta}`;
 export const queFechaEs = (dicho: string) => `¿Qué fecha es «${dicho}»? Escríbela, por ejemplo «15 de enero».`;
@@ -406,10 +409,13 @@ export const siCancela = (quien: string) => `Si ${quien} cancela, ¿cuánto te q
 export const RET_NADA = "Nada, le devuelvo todo";
 export const RET_OTRO = "Otro porcentaje";
 export const QUE_PORCENTAJE = "¿Qué porcentaje del total te quedas si cancela? Escríbelo, por ejemplo «15».";
-export const paraApartar = (nombre: string) => `Para apartar, ${nombre} tiene que estar en tu inventario.`;
+export const paraApartar = (nombre: string) => `Para apartar, ${nombre} tiene que estar en tu inventario: créalo con «Crear producto».`;
+export const APARTAR_SOLO_CREANDO = "En un apartado el producto sale de tu inventario: créalo con «Crear producto».";
 export const APARTAR_SIN_MOSTRADOR = "Para apartar tienes que elegir un cliente: «Mostrador» no puede.";
 export const APARTADO_GUARDADO = "Apartado guardado.";
 export const VER_APARTADO = "Ver apartado";
 export const fichaDice = (ficha: string, queda: string, cambio: string) => `La ficha dice ${ficha}; el apartado queda en ${queda} (${cambio}).`;
 export const TARJETA_TITULO_APARTADO = "Así entendí el apartado";
 export const GUARDAR_APARTADO = "Guardar apartado";
+export const clienteNoEncontradoDeContado = (quien: string) =>
+  `No encontré a «${quien}» en tus clientes: queda como venta de mostrador. Si es otro nombre, escríbemelo.`;

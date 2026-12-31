@@ -191,6 +191,8 @@ function botonesDelProducto(t: Tarjeta, draftId: string): NonNullable<Dicho["cho
     return out;
   }
   if (l.dicho?.trim()) out.push({ id: `nuevo:${draftId}:${i}`, title: l.opciones.length ? T.NO_ES_NINGUNO : T.CREAR_PRODUCTO });
+  // V17, a layaway reserves inventory: only «Crear producto» (owner's decision of 2026-12-31).
+  if (t.pago === "apartado" && !t.pidiendoTipo) return out;
   if (l.opciones.length) out.push({ id: `otrolado:${draftId}:${i}`, title: T.LO_TRAJE_DE_OTRO_LADO });
   if (puedeVenderSinCrear(t, i)) out.push({ id: `sincrear:${draftId}:${i}`, title: T.VENDERLO_SIN_CREARLO });
   return out;
@@ -302,7 +304,7 @@ export function respuestaDeLaTarjeta(o: {
   }
   // V17 (frame `2874:43474`): part paid and the rest later, with nothing saying fiado or layaway.
   // Asked in words with its two buttons before the card is drawn, as the frame does.
-  if (t.pidiendoTipo && c.total > 0) {
+  if (t.pidiendoTipo && !t.tipoDeTres && c.total > 0) {
     const abono = montoDelAbono(t, rates, usdEur);
     const fmt = (n: number) => formatPriceAmount(n, t.moneda, usdEur);
     const quien = (t.cliente?.name ?? t.clienteDicho ?? "").trim().split(/\s+/)[0];
@@ -332,7 +334,17 @@ export function respuestaDeLaTarjeta(o: {
   // a price with two readings (D48) and the client of a fiado with several of the same name.
   const choices: { id: string; title: string; campo?: CampoDeOpcion }[] = [];
   const dudosa = t.lineas.findIndex((l) => l.precioDudoso != null);
-  if (dudosa >= 0) {
+  if (t.pidiendoTipo && t.tipoDeTres) {
+    // V17, one of several sales of a message: its kind first, on its own card (owner's decision of
+    // 2026-12-31, «Siempre, en cada tarjeta»). NOT IN ANY FRAME.
+    const fmt = (n: number) => formatPriceAmount(n, t.moneda, usdEur);
+    const abono = t.pago !== "contado" ? montoDelAbono(t, rates, usdEur) : null;
+    choices.push(
+      { id: `tipo:${o.draftId}:contado`, title: T.TIPO_CONTADO },
+      { id: `tipo:${o.draftId}:fiado`, title: T.TIPO_FIADO(fmt(roundMoney(c.total - (abono ?? 0), t.moneda, usdEur))) },
+      { id: `tipo:${o.draftId}:apartado`, title: T.TIPO_APARTADO },
+    );
+  } else if (dudosa >= 0) {
     const l = t.lineas[dudosa];
     const q = preguntaPrecio({ nombre: l.nombre, cantidad: l.cantidad, precio: l.precioDudoso, precioEs: "dudoso" }, t.moneda === "EUR" ? "€" : "$");
     choices.push({ id: `precio:${o.draftId}:${dudosa}:total`, title: q.total }, { id: `precio:${o.draftId}:${dudosa}:unidad`, title: q.unidad });
@@ -693,8 +705,12 @@ export async function contestarApartadoEscrito(o: {
   const llano = o.texto.trim().toLowerCase().replace(/[.!¡]/g, "").trim();
   const id = (resto: string) => contestarEnLaTarjeta({ supabase: o.supabase, ownerId: o.ownerId, country: o.country, now: o.now, id: `${resto}` });
   if (t.pidiendoTipo) {
-    const m = /^(?:es |un |es un |como |como un |anotalo como |)(fiado|apartado)$/.exec(llano.normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
-    return m ? id(`tipo:${o.abierta.draftId}:${m[1]}`) : null;
+    const m = /^(?:es |un |es un |como |como un |anotalo como |)(fiado|apartado|de contado|contado)$/.exec(llano.normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+    if (!m) return null;
+    const tipo = m[1].replace("de ", "");
+    // «de contado» is an answer only where the card offers it (one of several sales).
+    if (tipo === "contado" && !t.tipoDeTres) return null;
+    return id(`tipo:${o.abierta.draftId}:${tipo}`);
   }
   if (t.pago !== "contado" && t.fechaDicha?.fecha && /^(s[ií]+|dale|ok|correcto|exacto|esa|esa fecha|ese dia|ese día|s[ií] esa)$/.test(llano)) {
     return id(`fecha:${o.abierta.draftId}:si`);
@@ -833,7 +849,7 @@ async function contestarSinFichas(o: {
   // far from the BCV was confirmed.
   const bcv = /^bcv:([0-9a-f-]{36}):(\d{1,2}):(rebaja|rebajaen|volver|debe|tasa|usar)(?::([\d.,]{1,16}))?(:si)?$/.exec(o.id);
   // V17: fiado or layaway, the date said, and a layaway's retention.
-  const tipo = /^tipo:([0-9a-f-]{36}):(fiado|apartado)$/.exec(o.id);
+  const tipo = /^tipo:([0-9a-f-]{36}):(contado|fiado|apartado)$/.exec(o.id);
   const fecha = /^fecha:([0-9a-f-]{36}):si$/.exec(o.id);
   const ret = /^ret:([0-9a-f-]{36}):(nada|10|20|otro)$/.exec(o.id);
   if (!precio && !cli && !ref && !prod && !nuevoProd && !cuadre && !sinCrear && !moneda && !lectura && !otroLado && !ninguno && !deuda && !bcv && !tipo && !fecha && !ret) return null;
@@ -869,8 +885,8 @@ async function contestarSinFichas(o: {
   // «Corregir el precio» changes nothing yet: the corrected price comes as a message (V2).
   if (cuadre?.[2] === "corregir") return [{ body: T.ESCRIBE_EL_PRECIO }];
   if (tipo) {
-    if (!t.pidiendoTipo) return [{ body: T.YA_NO_ABIERTA }];
-    t = conTipo(t, tipo[2] as "fiado" | "apartado");
+    if (!t.pidiendoTipo || (tipo[2] === "contado" && !t.tipoDeTres)) return [{ body: T.YA_NO_ABIERTA }];
+    t = conTipo(t, tipo[2] as "contado" | "fiado" | "apartado");
   } else if (fecha) {
     const con = conFechaConfirmada(t);
     if (!con || t.pago === "contado") return [{ body: T.YA_NO_ABIERTA }];
@@ -878,6 +894,9 @@ async function contestarSinFichas(o: {
   } else if (ret) {
     if (t.pago !== "apartado" || t.retencion) return [{ body: T.YA_NO_ABIERTA }];
     t = ret[2] === "otro" ? { ...t, pidiendoRetencion: true } : ret[2] === "nada" ? conRetencion(t, { tipo: "ninguna" }) : conRetencion(t, { tipo: "porcentaje", porcentaje: Number(ret[2]) });
+  } else if (t.pago === "apartado" && !t.pidiendoTipo && (otroLado || sinCrear)) {
+    // A button drawn before the card became a layaway (owner's decision of 2026-12-31).
+    return [{ body: T.APARTAR_SOLO_CREANDO }];
   } else if (otroLado || ninguno) {
     // V9: only a line still asking which product it is, with products offered.
     const i = Number((otroLado ?? ninguno)![2]);
@@ -927,7 +946,9 @@ async function contestarSinFichas(o: {
   } else if (moneda) {
     // «¿bolívares o dólares?»: only a card that still holds an amount without a currency.
     if (!t.montosSinMoneda?.length) return [{ body: T.YA_NO_ABIERTA }];
-    const cat = await catalogoDeTarjeta(o.supabase, o.ownerId, { conClientes: false });
+    // With the clients: the sale held for its currency may name one («a María Pérez una gorra en
+    // 25»). Without them it came back «Venta de mostrador» with María named (found 2026-12-31).
+    const cat = await catalogoDeTarjeta(o.supabase, o.ownerId, { conClientes: true });
     t = await conPrecios(conMonedaElegida(t, moneda[2] as "VES" | "LIBRO", cat, usdEur));
   } else if (cuadre) {
     t = { ...t, cuadreAceptado: claveDeCuadre(t, cuentas(t, usdEur, libros.rates).total) };
