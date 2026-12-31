@@ -205,17 +205,20 @@ type TurnoFila = {
 };
 
 /**
- * V15: the owner's message before this one, so a follow-up that leans on it is understood
- * («¿y cuántas me quedan?» after «¿cuántas vans jilary talla 39 vendí este mes?»). Only for a short
- * message (a follow-up is), only today's and from the last 30 minutes: an hour later «¿y cuántas me
- * quedan?» is about nothing the owner still has in mind. One read, and none for a long message.
+ * V15: the owner's last messages before this one (up to three, oldest first), so a follow-up that
+ * leans on them is understood: «¿y cuántas me quedan?» after «¿cuántas vans jilary talla 39 vendí
+ * este mes?», and then «¿y la talla 38?», which only the first of the three names the product of
+ * (found on 2026-12-30 with one message: it got the list of what is running out). Only for a short
+ * message (a follow-up is), only from the last 30 minutes: an hour later «¿y cuántas me quedan?» is
+ * about nothing the owner still has in mind. One read, and none for a long message.
  */
 async function mensajeAnterior(ownerId: string, country: string | null, now: Date, texto: string): Promise<string | null> {
   if (texto.trim().split(/\s+/).length > 8) return null;
   const turnos = await turnosDeHoy(ownerId, country, now);
-  const ultimo = [...turnos].reverse().find((t) => t.role === "owner" && t.body.trim());
-  if (!ultimo || now.getTime() - Date.parse(ultimo.at) > 30 * 60_000) return null;
-  return ultimo.body;
+  const recientes = turnos
+    .filter((t) => t.role === "owner" && t.body.trim() && now.getTime() - Date.parse(t.at) <= 30 * 60_000)
+    .slice(-3);
+  return recientes.length ? recientes.map((t) => t.body.trim()).join("\n") : null;
 }
 
 export async function turnosDeHoy(ownerId: string, country: string | null, now = new Date()): Promise<Turno[]> {

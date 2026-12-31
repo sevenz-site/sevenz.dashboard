@@ -178,8 +178,8 @@ ${topicsForTheModel()}
 
 ${
     anterior
-      ? `Mensaje ANTERIOR del dueño, solo para entender a qué se refiere este si no se entiende solo («¿y cuántas me quedan?» habla del producto y la talla de ese mensaje). Si este mensaje se entiende solo, ignóralo. No es una venta nueva ni se clasifica:
-"""${anterior.slice(0, 400)}"""
+      ? `Mensajes ANTERIORES del dueño, del más viejo al más nuevo, solo para entender a qué se refiere este si no se entiende solo («¿y cuántas me quedan?» o «¿y la talla 38?» hablan del producto que nombró antes, y del mismo periodo). Si este mensaje se entiende solo, ignóralos. No son ventas nuevas ni se clasifican:
+"""${anterior.slice(-600)}"""
 
 `
       : ""
@@ -416,7 +416,7 @@ async function llamarModelo(texto: string): Promise<{ json: unknown; modelo: str
 }
 
 /**
- * `anterior`: the owner's previous message, for a follow-up that leans on it (V15: «¿y cuántas me
+ * `anterior`: the owner's previous messages (up to three, one per line), for a follow-up that leans on it (V15: «¿y cuántas me
  * quedan?» after a question about «vans jilary talla 39»). Only a question's context: the classifier
  * is told it is never a sale to register.
  */
