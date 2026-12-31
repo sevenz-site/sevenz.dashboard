@@ -260,6 +260,11 @@ try {
     check("1bm V14 sin ventas con Cashea: esa línea no sale", !P.floorAnswer(vans, "vans hilary", null, hechos({ casheaPct: null }), 2).includes("Cashea"));
     const sinCosto = P.floorAnswer(vans, "vans hilary", null, hechos({ costos: { v1: null } }), 2);
     check("1bn V14 sin costo: no inventa el piso, pide el costo", sinCosto.includes("sin costo anotado") && sinCosto.includes("Anota su costo") && !sinCosto.includes("por debajo de $"), sinCosto);
+    const sinCostoEmpleado = P.floorAnswer(vans, "vans hilary", null, hechos({ costos: { v1: null } }), 2, false);
+    check("1by V14 sin costo, empleado sin «Editar productos»: se lo pide al dueño", sinCostoEmpleado.includes("Pídele al dueño que anote su costo"), sinCostoEmpleado);
+    const rEmpleado = await answerBusinessQuestion({ tipo: "precio_minimo", producto: "vans hilary" }, { ...fuentes, allows: (k) => k !== "catalog.edit", products: { ...fuentes.products, products: async () => ({ all: vans, umbral: 5, promo: null }), floor: async () => hechos({ costos: { v1: null } }) } });
+    const rConEditar = await answerBusinessQuestion({ tipo: "precio_minimo", producto: "vans hilary" }, { ...fuentes, products: { ...fuentes.products, products: async () => ({ all: vans, umbral: 5, promo: null }), floor: async () => hechos({ costos: { v1: null } }) } });
+    check("1bz V14 el permiso decide quién anota el costo", rEmpleado.texto.includes("Pídele al dueño") && rConEditar.texto.includes("• Anota su costo"), [rEmpleado.texto, rConEditar.texto]);
     const euros = P.floorAnswer(vans, "vans hilary", null, hechos({ costos: { v1: { amount: 45, currency: "EUR" } } }), 2);
     check("1bo V14 costo en euros, precio en dólares: el mismo número (mismoNumero)", euros.includes("costo €45,00.") && euros.includes("por debajo de $45,00 pierdes"), euros);
     const bs = P.floorAnswer(vans, "vans hilary", null, hechos({ costos: { v1: { amount: 9500, currency: "VES" } }, casheaPct: null, rates: { usd: 950, eur: 1100 } }), 2);

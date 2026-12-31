@@ -263,7 +263,7 @@ export async function answerBusinessQuestion(q: BusinessQuestion, s: BusinessSou
       const found = productsNamed(all, q.producto);
       return con(
         q.tipo === "precio_minimo"
-          ? floorAnswer(all, q.producto, promo, await p.floor(), s.usdEur)
+          ? floorAnswer(all, q.producto, promo, await p.floor(), s.usdEur, s.allows("catalog.edit") && s.allows("catalog.costs"))
           : productAnswer(all, q.producto, umbral, promo, s.usdEur),
         found.length === 1
           ? { tipo: "enlace", href: productHref(found[0].id, { kind: "pantalla", key: "asistente" }), titulo: "Ver ficha" }

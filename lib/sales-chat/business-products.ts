@@ -149,6 +149,13 @@ export function floorAnswer(
   promo: ProductPromotion,
   f: FloorFacts,
   usdEur: UsdEurDecimals,
+  /**
+   * Whether whoever asked can write the cost: the owner, or an employee holding «Editar productos»
+   * with «Ver costos y ganancia» (EMPLEADOS-PLAN, «Editar producto»: without the costs box the saved
+   * cost is not touched). Owner, 2026-12-30: «empleado también puede establecer costo si el dueño
+   * le asigna el permiso».
+   */
+  puedeAnotarCosto = true,
 ): string {
   const found = productsNamed(all, name);
   if (!foldForSearch(name) || !found.length) return `No tienes ningún producto que se llame «${name}».`;
@@ -177,7 +184,11 @@ export function floorAnswer(
   ].join(", ");
   const lines: string[] = [];
   if (!costo) {
-    lines.push("• Anota su costo en la ficha y te digo por debajo de cuánto pierdes.");
+    lines.push(
+      puedeAnotarCosto
+        ? "• Anota su costo en la ficha y te digo por debajo de cuánto pierdes."
+        : "• Pídele al dueño que anote su costo en la ficha y te digo por debajo de cuánto pierdes.",
+    );
   } else if (piso == null || !enPrecio) {
     lines.push("• No puedo compararlo con el precio: su costo está en otra moneda o no tengo la tasa de hoy.");
   } else {
