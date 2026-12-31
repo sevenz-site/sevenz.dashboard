@@ -586,6 +586,33 @@ check("«Zapatos blancos» no es pregunta; «¿cuántos me quedan?» y «a cómo
     const contado = tipoDelTexto("vendí unas vans en 70, me pagó con 100", { ...vans, pago: "contado" });
     check("Venta sola · de contado, «me pagó con 100» sigue siendo vuelto (sin abono)", contado.recibido == null && contado.pago === "contado", contado);
   }
+  {
+    // 2026-12-31: los bs del abono no son la moneda de la venta.
+    const vans = { ...sinRecibido, moneda: "VES", productos: [{ nombre: "vans old skool", cantidad: 1, precio: 70, precioEs: "total" }] };
+    const msg = "le fié unas vans old skool a Ender en 70, me pagó 5.000 bs por pago móvil";
+    const leida = C.conMonedaEscrita(tipoDelTexto(msg, { ...vans, moneda: null }), msg);
+    check("Bs del abono · «en 70, me pagó 5.000 bs»: la venta queda sin moneda (se pregunta) y el abono en Bs. 5.000", leida.moneda === null && leida.recibidoBs === 5000, leida);
+    // Lo que hizo el modelo en DEV: leyó «VES» y «recibido: 5000» por los bs del abono.
+    const delModelo = tipoDelTexto(msg, { ...vans, moneda: "VES", recibido: 5000 });
+    const delModeloLeida = C.conMonedaEscrita(delModelo, msg);
+    check("Bs del abono · el modelo leyó VES y recibido 5000: abono Bs. 5.000 y la venta sin moneda", delModeloLeida.moneda === null && delModeloLeida.recibidoBs === 5000 && delModeloLeida.recibido == null, delModeloLeida);
+    const usd = C.conMonedaEscrita(tipoDelTexto(msg, { ...vans, moneda: "USD", recibido: 5000 }), msg);
+    check("Bs del abono · el modelo leyó USD y recibido 5000: abono Bs. 5.000 y la venta sin moneda", usd.moneda === null && usd.recibidoBs === 5000 && usd.recibido == null, usd);
+    const msg2 = "le fié unas vans a Ender en 70, me dio Bs 2.500,50 y el resto el viernes";
+    const l2 = C.conMonedaEscrita(tipoDelTexto(msg2, { ...vans, moneda: "VES", recibido: null }), msg2);
+    check("Bs del abono · «me dio Bs 2.500,50»: tal cual, y la venta sin moneda", l2.recibidoBs === 2500.5 && l2.moneda === null, l2);
+    const conDolar = "le fié unas vans a Ender en 70$, me pagó 5.000 bs";
+    check("Bs del abono · «en 70$, me pagó 5.000 bs»: dólares", C.conMonedaEscrita(tipoDelTexto(conDolar, { ...vans, moneda: null }), conDolar).moneda === "USD");
+    const enBsTodo = "le fié un arroz a Ender en 50.000 bs, me pagó 20.000 bs";
+    check("Bs del abono · precio en bs y abono en bs: la venta sigue en bolívares", C.conMonedaEscrita(tipoDelTexto(enBsTodo, { ...vans, productos: [{ nombre: "arroz", cantidad: 1, precio: 50000, precioEs: "total" }] }), enBsTodo).moneda === "VES");
+    const contadoBs = "vendí un arroz en 5000 bs, efectivo";
+    check("Bs del abono · de contado en bs no cambia", C.conMonedaEscrita({ moneda: "VES", recibidoBs: null }, contadoBs).moneda === "VES");
+    // Y la tarjeta entera: pregunta la moneda de los 70 y, con «dólares», queda $70 con Bs. 5.000 abonados.
+    const kk = { ...cat, clientes: [{ id: "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee", name: "Ender Pacheco" }] };
+    const t1 = C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { ...leida, cliente: "Ender", pago: "fiado" } }, kk, usdEur);
+    const t2 = C.conMonedaElegida(t1, "LIBRO", kk, usdEur);
+    check("Bs del abono · la tarjeta pregunta «¿bolívares o dólares?» por los 70 y luego queda en $70 con Bs. 5.000", (t1.montosSinMoneda?.length ?? 0) > 0 && t2.lineas[0]?.precio === 70 && t2.abono?.bs === 5000 && t2.pago === "fiado", { sin: t1.montosSinMoneda, precio: t2.lineas[0]?.precio, abono: t2.abono });
+  }
   check("V17 · «me dio 60» de 60 no es un abono", tipoDelTexto("vendí unas botas a Ender en 60, me dio 60 y el resto mañana", sinRecibido).recibido === null);
   const enBs = (m) => tipoDelTexto(m, sinRecibido);
   const b1 = enBs("vendí unas botas a Ender en 60 dólares, me dio 5000 bs por pago móvil y el resto el viernes");

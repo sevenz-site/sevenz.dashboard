@@ -1,4 +1,5 @@
 import "server-only";
+import { abonoEnBs, MARCA_BS, sinElAbonoEnBs } from "@/lib/sales-chat/abono-bs";
 import { helpTopic, topicsForTheModel } from "@/lib/sales-chat/help";
 
 // WHAT THE OWNER MEANT, AND NOTHING ELSE (MS-58).
@@ -381,14 +382,18 @@ export function tipoDelTexto(texto: string, v: VentaDicha): VentaDicha {
     if ((enParte || fiadoDicho) && Number.isFinite(monto) && monto > 0 && (precio <= 0 || monto < precio)) v = { ...v, recibido: monto };
   }
   // In bolívares, typed as Venezuelans write them («5.000 bs», «Bs 5000», «5000,50 bolívares»).
-  // Only when the sale is not in bolívares itself: then `recibido` already is.
-  if ((v.recibido == null || !(v.recibido > 0)) && !(v.recibidoBs != null && v.recibidoBs > 0) && v.pago !== "contado" && v.moneda !== "VES") {
-    const verbo = String.raw`\b(?:me\s+)?(?:dio|pago|abono|adelanto|dejo|entrego)\s+(?:(?:de|como)\s+)?(?:inicial\s+)?`;
-    const cifra = String.raw`(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?)`;
-    const enBs = new RegExp(String.raw`${verbo}(?:bs\.?\s*${cifra}|${cifra}\s*(?:bs\b|bs\.|bolivares|bolos))`).exec(t);
+  // Only when the sale is not in bolívares itself: then `recibido` already is. The model's «VES» is
+  // not taken for that when the only bolívares in the words are the abono's («en 70, me pagó 5.000
+  // bs», DEV 2026-12-31): then its «recibido» is those bolívares, and the sale's own currency is left
+  // to `conMonedaEscrita`, which asks when nothing else is written.
+  const ventaEnBs = v.moneda === "VES" && MARCA_BS.test(sinElAbonoEnBs(t));
+  const bsDelAbono = abonoEnBs(t);
+  // A «recibido» equal to the bolívares written is those bolívares, whatever currency the model put
+  // on the sale: it wrote «USD» with «recibido: 5000» for that same message in one run of two.
+  const yaLeido = (v.recibidoBs != null && v.recibidoBs > 0) || (v.recibido != null && v.recibido > 0 && v.recibido !== bsDelAbono);
+  if (!yaLeido && v.pago !== "contado" && !ventaEnBs && bsDelAbono != null) {
     const enParte = /\bel resto\b|\blo demas\b|\blo que falta\b|\babon|\binicial\b|\badelant/.test(t);
-    const bs = enBs ? Number((enBs[1] ?? enBs[2]).replace(/\./g, "").replace(",", ".")) : NaN;
-    if ((enParte || fiadoDicho) && Number.isFinite(bs) && bs > 0) v = { ...v, recibidoBs: bs };
+    if (enParte || fiadoDicho) v = { ...v, recibidoBs: bsDelAbono, recibido: null, ...(v.moneda === "VES" ? { moneda: null } : {}) };
   }
   // What the words gave as the abono is not also a note: the model put «me dio 5000 bs por pago
   // móvil» in the note on 2026-12-31, and the card said it twice. Only that piece goes.

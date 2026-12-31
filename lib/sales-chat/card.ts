@@ -9,6 +9,7 @@ import type { PagoLeido, ProductoLeido, FotoTipo } from "@/lib/sales-chat/photos
 import { fechaDelDia, fechaLarga } from "@/lib/sales-chat/dates";
 import { isRetentionPercent, percentLabel, retentionAmountOfPercent } from "@/lib/layaways/percent";
 import { formatExactAmount } from "@/lib/layaways/exact-amount";
+import { MARCA_BS, sinElAbonoEnBs } from "@/lib/sales-chat/abono-bs";
 
 // THE SALE CARD OF THE CHAT (MS-58, D85 to D87, frames V1 to V21 in «Chat de ventas · MS-58 · venta
 // por chat, sin formulario», page Foundations). Owner's decision of 2026-12-28: the three-step form
@@ -2012,7 +2013,7 @@ export function todasNombradas(t: Tarjeta): boolean {
 const MARCAS_DE_MONEDA: [VentaParaTarjeta["moneda"] & string, RegExp][] = [
   ["USD", /\$|d[oó]lar|\busd\b|\bverdes?\b/i],
   ["EUR", /€|\beuros?\b|\beur\b/i],
-  ["VES", /\bbs\b|\bbs\.|\bbs\d|\bbss\b|bol[ií]var|\bbolos?\b|\bves\b/i],
+  ["VES", MARCA_BS],
   ["COP", /\bpesos?\b|\bcop\b/i],
 ];
 
@@ -2021,9 +2022,14 @@ const MARCAS_DE_MONEDA: [VentaParaTarjeta["moneda"] & string, RegExp][] = [
  * None written: none, so the card asks (owner's decision of 2026-12-30, «Siempre preguntar»).
  * Several: the model's, when it is one of them; it reads which amount each one goes with.
  */
-export function conMonedaEscrita<V extends { moneda?: VentaParaTarjeta["moneda"] }>(venta: V | null, texto: string): V | null {
+export function conMonedaEscrita<V extends { moneda?: VentaParaTarjeta["moneda"]; recibidoBs?: number | null }>(venta: V | null, texto: string): V | null {
   if (!venta) return venta;
-  const escritas = MARCAS_DE_MONEDA.filter(([, re]) => re.test(texto)).map(([m]) => m);
+  // The bolívares of what was paid today are not the sale's currency: «le fié unas vans a Ender en
+  // 70, me pagó 5.000 bs» read the whole sale in bolívares, «Precio $0,07, rebaja −100 %» (DEV,
+  // 2026-12-31; owner's go-ahead «Sí, arréglalo»). With the abono read in bolívares, its clause is
+  // left out, so «en 70» with nothing else written is asked like any amount with no currency.
+  const leido = venta.recibidoBs != null && venta.recibidoBs > 0 ? sinElAbonoEnBs(texto) : texto;
+  const escritas = MARCAS_DE_MONEDA.filter(([, re]) => re.test(leido)).map(([m]) => m);
   if (!escritas.length) return { ...venta, moneda: null };
   if (escritas.length === 1) return { ...venta, moneda: escritas[0] };
   return venta.moneda && escritas.includes(venta.moneda) ? venta : { ...venta, moneda: null };
