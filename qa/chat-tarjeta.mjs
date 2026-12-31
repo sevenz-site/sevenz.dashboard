@@ -671,6 +671,52 @@ check("«Zapatos blancos» no es pregunta; «¿cuántos me quedan?» y «a cómo
     const otroMetodo = abonoDelCliente("vendí a Ender unas vans en $70 y a Mariela una gorra en $25 por zelle, Ender me dio 20", ven("Ender", 70));
     check("Varias ventas: el método de otra frase no se le pega", otroMetodo.recibido === 20 && otroMetodo.metodo == null, otroMetodo);
   }
+  {
+    // V18: anular y corregir una venta guardada (frame `2874:43510`).
+    const A = await import("../lib/sales-chat/anular-texto.ts");
+    check("V18: «anula la última venta, me equivoqué» pide anular", A.pideAnular("anula la última venta, me equivoqué") && A.pideAnular("bórrala, borra la venta de Ender") && A.pideAnular("Elimina esa venta"));
+    check("V18: «anulé el pedido» o «cancela» sin «venta» no pide anular", !A.pideAnular("cancela") && !A.pideAnular("¿cuánto vendí hoy?") && !A.pideAnular("vendí unas vans en 70"));
+    check("V18: «la venta de Ender fue en 60, no en 70» es una corrección de una venta guardada", A.pideCorregirGuardada("la venta de Ender fue en 60, no en 70") && A.pideCorregirGuardada("la última venta fueron 2, no 3"));
+    check("V18: una pregunta o un comentario sin cifra no es una corrección", !A.pideCorregirGuardada("¿la venta de Ender fue en 60?") && !A.pideCorregirGuardada("la venta de hoy fue buena") && !A.pideCorregirGuardada("anula la venta de Ender, fue en 60"));
+    const v = (id, cliente, producto, createdAt) => ({ id, clientId: `c${id}`, cliente, createdAt, lineas: [{ name: producto }] });
+    const recientes = [v("3", "Ender Rivas", "Vans Old Skool", "2026-12-31T19:00:00Z"), v("2", "Mariela Guédez", "Gorra Nike roja", "2026-12-31T15:00:00Z"), v("1", "Ender Rivas", "Vans Hilary", "2026-12-29T15:00:00Z"), v("0", null, "Harina PAN", "2026-12-28T15:00:00Z")];
+    const dia = (iso) => (iso.startsWith("2026-12-31") ? "hoy" : iso.startsWith("2026-12-30") ? "ayer" : null);
+    const e1 = A.elegirVentas("anula la última venta", recientes, dia);
+    check("V18: «la última venta» es la más nueva, sin preguntar", e1.tipo === "una" && e1.venta.id === "3", e1);
+    const e2 = A.elegirVentas("anula la venta de Ender", recientes, dia);
+    check("V18: Ender tiene dos: pregunta cuál, la más nueva primero («Pregunta si hay varias»)", e2.tipo === "varias" && e2.ventas.map((x) => x.id).join() === "3,1", e2);
+    const e3 = A.elegirVentas("anula la última venta de Ender", recientes, dia);
+    check("V18: «la última de Ender» no pregunta", e3.tipo === "una" && e3.venta.id === "3", e3);
+    const e4 = A.elegirVentas("anula la venta de Ender de hoy", recientes, dia);
+    check("V18: «de Ender de hoy» deja una sola", e4.tipo === "una" && e4.venta.id === "3", e4);
+    const e5 = A.elegirVentas("anula la venta de las vans hilary", recientes, dia);
+    check("V18: por el producto", e5.tipo === "una" && e5.venta.id === "1", e5);
+    const e6 = A.elegirVentas("anula la venta de Rosa", recientes, dia);
+    check("V18: un nombre que no está se dice, nunca se cambia por la más nueva", e6.tipo === "ninguna" && e6.dicho === "rosa", e6);
+    const e7 = A.elegirVentas("anula la venta de ayer", recientes, dia);
+    check("V18: «de ayer» sin ventas ayer lo dice", e7.tipo === "ninguna" && e7.dicho === "ayer" && T.sinVentaDe("ayer") === "No encontré ventas de ayer.", e7);
+    const e8 = A.elegirVentas("anula la venta de hoy", recientes, dia);
+    check("V18: «de hoy» con dos ventas hoy pregunta cuál", e8.tipo === "varias" && e8.ventas.map((x) => x.id).join() === "3,2", e8);
+    const e9 = A.elegirVentas("la venta de Ender fue en 60, no en 70", recientes, dia);
+    check("V18: la corrección también pregunta si hay varias", e9.tipo === "varias", e9);
+
+    // La venta guardada vuelve a ser una tarjeta con lo guardado, para corregirla.
+    const g = {
+      cliente: { id: "cE", name: "Ender Rivas" },
+      lineas: [{ productId: "p1", name: "Vans Old Skool", quantity: 1, unitPrice: 70, currency: "USD", unitCost: 40, supplier: "Calzados Ruiz", commission: null, fromElsewhere: false, stockDespues: 3 }],
+      pagos: [{ metodo: "pago_movil", currency: "USD", amount: 5.64, bs: 5000, rateUsed: 886.2271 }],
+      fiado: { plazoDias: 15, cuotas: 1 },
+      nota: null,
+    };
+    const t = C.tarjetaDesdeVenta(g);
+    check("V18: la venta guardada vuelve como tarjeta: precio, costo, proveedor y stock de después de anular", t && t.pago === "fiado" && t.lineas[0].precio === 70 && t.lineas[0].precioDe === "chat" && t.lineas[0].costo === 40 && t.lineas[0].proveedor === "Calzados Ruiz" && t.lineas[0].stock === 3 && t.cliente?.name === "Ender Rivas", t);
+    check("V18: el abono en bolívares vuelve tal cual se tecleó, con su tasa", t && t.abono?.bs === 5000 && t.abono?.monto == null && t.abono?.tasa === 886.2271, t?.abono);
+    const corregida = C.sumarALaTarjeta(t, { venta: { productos: [{ nombre: "Vans Old Skool", cantidad: 1, precio: 60, precioEs: "total" }], moneda: "USD" } }, k, usdEur);
+    check("V18: «fue en 60» cambia el precio y deja lo demás", corregida.lineas.length === 1 && corregida.lineas[0].precio === 60 && corregida.cliente?.name === "Ender Rivas" && corregida.pago === "fiado", corregida.lineas);
+    check("V18: una venta con productos en dos monedas no se arma como tarjeta", C.tarjetaDesdeVenta({ ...g, lineas: [...g.lineas, { ...g.lineas[0], productId: "p2", currency: "EUR" }] }) === null);
+    const contado = C.tarjetaDesdeVenta({ ...g, fiado: null, pagos: [{ metodo: "cash", currency: "USD", amount: 70, bs: null, rateUsed: null }] });
+    check("V18: una venta de contado vuelve con su pago", contado.pago === "contado" && contado.pagos[0].monto === 70 && contado.pagos[0].metodo === "cash", contado.pagos);
+  }
   check("Apartado: el texto lleva a «Crear producto»", T.paraApartar("Botas rojas") === "Para apartar, Botas rojas tiene que estar en tu inventario: créalo con «Crear producto».");
 }
 

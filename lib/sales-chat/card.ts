@@ -487,6 +487,75 @@ function lineaVacia(): LineaTarjeta {
   };
 }
 
+/**
+ * V18, a saved sale built back as a card, to be corrected (owner's decision of 2026-12-31, «Sí, las
+ * dos juntas»: a change to a saved sale is offered as cancel and build again). Every figure is the
+ * one SAVED: the price and cost of each line, the payments as typed (bolívares included), so what
+ * the owner did not change comes back as it was. Null for a sale with lines in two currencies, which
+ * a card cannot hold.
+ */
+export type VentaGuardada = {
+  cliente: { id: string; name: string } | null;
+  lineas: {
+    productId: string | null;
+    name: string;
+    quantity: number;
+    unitPrice: number;
+    currency: PriceCurrency;
+    unitCost: number | null;
+    supplier: string | null;
+    commission: number | null;
+    fromElsewhere: boolean;
+    /** What the shelf will hold once the sale is cancelled. */
+    stockDespues: number | null;
+  }[];
+  /** `bs` and `rateUsed`: a payment typed in bolívares keeps its figure and the rate it was taken at. */
+  pagos: { metodo: string | null; currency: string; amount: number; bs: number | null; rateUsed: number | null }[];
+  fiado: { plazoDias: number | null; cuotas: number | null } | null;
+  nota: string | null;
+};
+
+export function tarjetaDesdeVenta(v: VentaGuardada): Tarjeta | null {
+  const moneda = v.lineas[0]?.currency;
+  if (!moneda || v.lineas.some((l) => l.currency !== moneda)) return null;
+  const lineas: LineaTarjeta[] = v.lineas.map((l) => ({
+    ...lineaVacia(),
+    productId: l.productId,
+    nombre: l.name,
+    cantidad: l.quantity,
+    precio: l.unitPrice,
+    precioDe: "chat",
+    costo: l.unitCost,
+    costoDe: l.unitCost != null ? "chat" : null,
+    comision: l.commission ?? 0,
+    stock: l.stockDespues,
+    proveedor: l.supplier,
+    proveedorDe: l.supplier ? "chat" : null,
+    deOtroLado: l.fromElsewhere || undefined,
+    // A line saved with no product («Venderlo sin crearlo») stays one.
+    sinCrear: !l.productId && !l.fromElsewhere ? true : undefined,
+  }));
+  const pagos: PagoTarjeta[] = v.pagos
+    .filter((p) => p.currency === moneda)
+    .map((p) => ({
+      metodo: (p.metodo as PaymentMethod | null) ?? null,
+      dicho: null,
+      monto: p.bs != null && p.rateUsed ? null : p.amount,
+      bs: p.rateUsed ? p.bs : null,
+      ...(p.bs != null && p.rateUsed ? { tasa: p.rateUsed } : {}),
+    }));
+  const base: Tarjeta = { ...tarjetaVacia(moneda), lineas, cliente: v.cliente, nota: v.nota };
+  if (!v.fiado) return { ...base, pago: "contado", pagos };
+  return {
+    ...base,
+    pago: "fiado",
+    abono: pagos[0] ?? null,
+    plazoDias: v.fiado.plazoDias && v.fiado.plazoDias > 0 ? v.fiado.plazoDias : PLAZO_POR_DEFECTO,
+    plazoDicho: true,
+    cuotas: v.fiado.cuotas && v.fiado.cuotas > 0 ? v.fiado.cuotas : 1,
+  };
+}
+
 /** Puts a name on a line: one inventory match picks it, several are offered, none creates it. */
 function nombrar(l: LineaTarjeta, nombre: string, cat: CatalogoDeTarjeta): LineaTarjeta {
   const halladas = forgivingSearch(nombre, cat.productos, (p) => p.name);

@@ -419,3 +419,27 @@ export const TARJETA_TITULO_APARTADO = "Así entendí el apartado";
 export const GUARDAR_APARTADO = "Guardar apartado";
 export const clienteNoEncontradoDeContado = (quien: string) =>
   `No encontré a «${quien}» en tus clientes: queda como venta de mostrador. Si es otro nombre, escríbemelo.`;
+
+// V18 «Anular una venta desde el chat» (frame `2874:43510`, D86 tanda 2). Owner's decisions of
+// 2026-12-31: «Pregunta si hay varias», «Pregunta en la tarjeta» (its abonos) and «Sí, las dos
+// juntas» (a correction is offered as cancel and build again).
+export const ANULAR_TITULO = "¿Anular esta venta?";
+export const ANULAR_VENTA = "Anular venta";
+export const NO_DEJARLA = "No, dejarla";
+export const ABONO_SE_QUEDA = "Se queda a favor";
+export const ABONO_SE_BORRA = "Se borra también";
+export const CUAL_ANULAR = "¿Cuál venta? Toca la que es:";
+export const CUAL_CORREGIR = "¿En cuál venta va el cambio? Toca la que es:";
+export const VENTA_SIGUE = "Listo, la venta sigue igual.";
+export const VENTA_YA_ANULADA = "Esa venta ya está anulada.";
+export const SIN_VENTAS_PARA_ANULAR = "No encontré ventas de los últimos 30 días para anular.";
+export const VENTA_ANULADA = "Venta anulada.";
+export const VER_NOTIFICACIONES = "Ver notificaciones";
+export const AHORA_CON_EL_CAMBIO = "Ahora la venta con el cambio. Revísala y guárdala:";
+export const CAMBIO_NO_ENTENDIDO = "No entendí qué cambia en esa venta. Escríbemelo así: «la venta de Ender fue en 60».";
+export const VENTA_DE_DOS_MONEDAS = "Esa venta tiene productos en dos monedas: corrígela desde su ficha.";
+export const ANULAR_SIN_PERMISO = "No tienes permiso para anular ventas. Pídeselo al dueño del negocio.";
+export const sinVentaDe = (quien: string) =>
+  quien === "hoy" || quien === "ayer" ? `No encontré ventas de ${quien}.` : `No encontré una venta de los últimos 30 días de «${quien}».`;
+export const preguntaAbono = (monto: string) => `¿Y el abono de ${monto}?`;
+export const NO_PUDE_CORREGIR = "No pude preparar la venta corregida. Inténtalo en un momento.";

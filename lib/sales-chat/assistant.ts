@@ -1,4 +1,5 @@
 import "server-only";
+import { contestarAnular, pideAnular, pideCorregirGuardada, proponerAnular, proponerCorreccion } from "@/lib/sales-chat/anular";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceClient } from "@/lib/supabase/service";
 import { usdEurDecimalsByOwner } from "@/lib/money/owner-decimals";
@@ -431,6 +432,14 @@ export async function responderEnLaApp(opts: {
     } else {
       decir({ body: T.NO_ENTENDI_CAMBIO });
     }
+  } else if (!fotos.length && texto && (pideAnular(texto) || pideCorregirGuardada(texto))) {
+    // V18 (frame `2874:43510`): cancelling a saved sale, or correcting one, always goes through the
+    // card «¿Anular esta venta?» and its button; this message alone deletes nothing.
+    if (!opts.allows("transactions.delete")) decir({ body: T.ANULAR_SIN_PERMISO });
+    else {
+      const s = { supabase: opts.supabase, ownerId: opts.ownerId, country: opts.country, now, texto };
+      decirTodo(pideAnular(texto) ? await proponerAnular(s) : await proponerCorreccion(s));
+    }
   } else {
     const { intencion, modelo } = texto ? await entender(texto, await mensajeAnterior(opts.ownerId, opts.country, now, texto)) : { intencion: { tipo: "intencion_venta" as const }, modelo: "ninguno" };
     // «vendí unas vans en 70$ efectivo» with the model down came back «Cuéntame la venta», as if
@@ -557,6 +566,7 @@ export async function contestarEnLaApp(opts: {
 }): Promise<RespuestaApp> {
   const now = opts.now ?? new Date();
   const dichos =
+    (await contestarAnular({ supabase: opts.supabase, ownerId: opts.ownerId, country: opts.country, now, id: opts.opcion.id })) ??
     (await contestarLaEspera({ supabase: opts.supabase, ownerId: opts.ownerId, country: opts.country, now, id: opts.opcion.id })) ??
     (await contestarEnLaTarjeta({ supabase: opts.supabase, ownerId: opts.ownerId, country: opts.country, now, id: opts.opcion.id }));
   if (!dichos) return { ok: false, error: T.NO_PUDE };

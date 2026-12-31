@@ -612,6 +612,9 @@ export function AsistenteChat({
     const d = /^[a-z]+:([0-9a-f-]{36})/.exec(c.id)?.[1] ?? null;
     if (d && cerradas.has(d)) return true;
     if (deUnLote(turno)) return false;
+    // V18: «¿Anular esta venta?» and «¿Cuál venta?» are answered once; any later message of his
+    // spends them, «Listo, la venta sigue igual» included (it carries no buttons of its own).
+    if (c.id.startsWith("anular:") && i < ultimoDelDueno) return true;
     const despues = turnos.slice(i + 1);
     // A newer version of the card: each version is a draft of its own, so the button's is spent. It
     // also covers what was done outside the chat's text (the quick sheet's product, 2026-12-30),
@@ -921,6 +924,14 @@ function Burbuja({
           onElegir={onElegir}
           apagada={apagada}
         />
+      </div>
+    );
+  }
+  // V18 (frame `2874:43510`): «¿Anular esta venta?», a card with its red button.
+  if (!delDueno && turno.choices?.some((c) => /^anular:[0-9a-f-]{36}:(si|abono):/.test(c.id))) {
+    return (
+      <div className={cn("rounded-xl", marca)}>
+        <TarjetaDeAnular turno={turno} q={q} onElegir={onElegir} desactivado={desactivado} apagada={apagada} />
       </div>
     );
   }
@@ -1462,6 +1473,71 @@ function TarjetaDeVenta({
       <button type="button" onClick={onDescartar} disabled={ocupada || desactivado} className={cn(BOTON, "w-full")}>
         {DESCARTAR}
       </button>
+    </div>
+  );
+}
+
+// V18, frame `2874:43510`: the card that cancels a saved sale. Its rows come in the turn's text
+// («Venta: …», «Pagos: …», «Aviso: …»), so an old turn draws the same after a reload. The red
+// button is the only way to cancel: the frame's note, «un mensaje solo nunca borra nada». A fiado
+// with abonos asks about them first («Pregunta en la tarjeta», owner's decision of 2026-12-31), its
+// two answers in the same yellow notice; the red button comes with the answer.
+function TarjetaDeAnular({
+  turno,
+  q,
+  onElegir,
+  desactivado,
+  apagada,
+}: {
+  turno: Turno;
+  q: string;
+  onElegir: (o: Opcion) => void;
+  desactivado: boolean;
+  apagada: (c: Opcion) => boolean;
+}) {
+  const lineas = turno.body.split("\n");
+  const filas = filasDelResumen(turno.body).filter((f) => f.rotulo !== "Aviso");
+  const aviso = filasDelResumen(turno.body).find((f) => f.rotulo === "Aviso")?.valor ?? null;
+  const pregunta = lineas.find((l) => l.startsWith("¿Y el abono")) ?? null;
+  const opciones = turno.choices ?? [];
+  const anular = opciones.find((c) => /:si:/.test(c.id));
+  const no = opciones.find((c) => /:no(:|$)/.test(c.id));
+  const abono = opciones.filter((c) => /:abono:/.test(c.id));
+  return (
+    <div className="flex flex-col gap-2.5 rounded-xl border border-[#e5e5e5] bg-white p-3">
+      <p className="text-base font-semibold text-[#272727]">{lineas[0]}</p>
+      {filas.map((f) => (
+        <Dato key={f.rotulo} fila={f} q={q} />
+      ))}
+      {aviso ? (
+        <div className="flex flex-col gap-2 rounded-lg bg-[#fff7e5] px-2.5 py-2">
+          <p className="text-[13px] leading-[18px] text-[#995405]">
+            <Texto texto={aviso} q={q} />
+          </p>
+          {pregunta ? <p className="text-[13px] font-medium leading-[18px] text-[#995405]">{pregunta}</p> : null}
+          {abono.length ? <Opciones opciones={abono} onElegir={onElegir} desactivado={desactivado} apagada={apagada} /> : null}
+        </div>
+      ) : null}
+      {anular ? (
+        <button
+          type="button"
+          onClick={() => onElegir(anular)}
+          disabled={desactivado || apagada(anular)}
+          className="w-full rounded-lg bg-[#bf1a1a] py-2.5 text-base font-semibold text-white disabled:opacity-50"
+        >
+          {anular.title}
+        </button>
+      ) : null}
+      {no ? (
+        <button
+          type="button"
+          onClick={() => onElegir(no)}
+          disabled={desactivado || apagada(no)}
+          className="w-full py-1 text-sm font-medium text-[#272727] disabled:opacity-50"
+        >
+          {no.title}
+        </button>
+      ) : null}
     </div>
   );
 }

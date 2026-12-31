@@ -94,7 +94,7 @@ export type Dicho = {
   body: string;
   draftId?: string | null;
   link?: "registrar" | "venta" | null;
-  choices?: { id: string; title: string; producto?: FichaDeOpcion; campo?: CampoDeOpcion }[] | null;
+  choices?: { id: string; title: string; producto?: FichaDeOpcion; campo?: CampoDeOpcion; href?: string }[] | null;
   tarjeta?: VistaTarjeta | null;
   venta?: { saleId: string; book: "usd" | "eur" | "cop"; fiadoId?: string | null } | null;
 };
