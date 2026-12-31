@@ -574,6 +574,18 @@ check("«Zapatos blancos» no es pregunta; «¿cuántos me quedan?» y «a cómo
   const leidoDelTexto = tipoDelTexto("vendí unas botas en 60 dólares a Ender, me dio 25 por pago móvil y el resto el viernes", sinRecibido);
   check("V17 · el modelo olvida «me dio 25»: se lee del texto (con su método) y se pregunta", leidoDelTexto.recibido === 25 && leidoDelTexto.pago === "dudoso" && leidoDelTexto.metodo === "pago movil", leidoDelTexto);
   check("V17 · «me dio 25» sin «el resto» no se inventa un abono", tipoDelTexto("vendí unas botas a Ender en 60, me dio 25", sinRecibido).recibido === null);
+  {
+    // Venta sola, 2026-12-31: «fiado, me dio 20 en efectivo» perdía los $20 cuando el modelo los dejaba fuera.
+    const vans = { ...sinRecibido, productos: [{ nombre: "vans old skool", cantidad: 1, precio: 70, precioEs: "total" }] };
+    const f1 = tipoDelTexto("vendí a Ender unas vans old skool en 70$, fiado, me dio 20 en efectivo", vans);
+    check("Venta sola · «fiado, me dio 20 en efectivo»: abono de $20 en efectivo, sigue siendo fiado", f1.recibido === 20 && f1.metodo === "efectivo" && f1.pago === "fiado", f1);
+    const f2 = tipoDelTexto("le fié unas vans a Ender en 70, me pagó 5.000 bs por pago móvil", vans);
+    check("Venta sola · «le fié…, me pagó 5.000 bs»: abono en bolívares tal cual", f2.recibidoBs === 5000 && f2.recibido == null && f2.metodo === "pago movil" && f2.pago === "fiado", f2);
+    const f3 = tipoDelTexto("vendí a Ender unas vans en 70, fiado, me dio 70", vans);
+    check("Venta sola · fiado y «me dio 70» de 70 no es un abono", f3.recibido == null, f3);
+    const contado = tipoDelTexto("vendí unas vans en 70, me pagó con 100", { ...vans, pago: "contado" });
+    check("Venta sola · de contado, «me pagó con 100» sigue siendo vuelto (sin abono)", contado.recibido == null && contado.pago === "contado", contado);
+  }
   check("V17 · «me dio 60» de 60 no es un abono", tipoDelTexto("vendí unas botas a Ender en 60, me dio 60 y el resto mañana", sinRecibido).recibido === null);
   const enBs = (m) => tipoDelTexto(m, sinRecibido);
   const b1 = enBs("vendí unas botas a Ender en 60 dólares, me dio 5000 bs por pago móvil y el resto el viernes");

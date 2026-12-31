@@ -368,12 +368,17 @@ export function tipoDelTexto(texto: string, v: VentaDicha): VentaDicha {
   // twice in two runs). Read from the words, only when they say a part was paid: «el resto», «lo
   // demás», «lo que falta», «abonó», «de inicial», and only below the price, in the sale's currency
   // (an amount in bolívares stays with the model: its rate is the card's business).
+  const fiadoDicho = /\bfi(o|e|ado|ada|arle)\b|credito|se (lo|la|los|las) llev(o|aron)|ya se (lo|la|los|las)|qued(o|a) debiendo|me debe/.test(t);
+  // A fiado said in so many words counts as «a part was paid» too: «fiado, me dio 20 en efectivo»
+  // lost its $20 in DEV on 2026-12-31 (the model left it out, and none of the words below was
+  // there). Owner's go-ahead that day, «Sí, arréglalo». Change for a cash sale («me pagó con 20»)
+  // is untouched: it never says fiado.
   if ((v.recibido == null || !(v.recibido > 0)) && v.pago !== "contado") {
     const dio = /\b(?:me\s+)?(?:dio|pago|abono|adelanto|dejo|entrego)\s+(?:(?:de|como)\s+)?(?:inicial\s+)?(?:\$\s*|usd\s*)?(\d+(?:[.,]\d{1,2})?)\b(?![.,]\d)(?!\s*(?:bs|bolivar))/.exec(t);
     const enParte = /\bel resto\b|\blo demas\b|\blo que falta\b|\babon|\binicial\b|\badelant/.test(t);
     const monto = dio ? Number(dio[1].replace(",", ".")) : NaN;
     const precio = v.productos.reduce((s, p) => s + (p.precio ?? 0) * (p.precioEs === "unidad" ? (p.cantidad ?? 1) : 1), 0);
-    if (enParte && Number.isFinite(monto) && monto > 0 && (precio <= 0 || monto < precio)) v = { ...v, recibido: monto };
+    if ((enParte || fiadoDicho) && Number.isFinite(monto) && monto > 0 && (precio <= 0 || monto < precio)) v = { ...v, recibido: monto };
   }
   // In bolívares, typed as Venezuelans write them («5.000 bs», «Bs 5000», «5000,50 bolívares»).
   // Only when the sale is not in bolívares itself: then `recibido` already is.
@@ -383,7 +388,7 @@ export function tipoDelTexto(texto: string, v: VentaDicha): VentaDicha {
     const enBs = new RegExp(String.raw`${verbo}(?:bs\.?\s*${cifra}|${cifra}\s*(?:bs\b|bs\.|bolivares|bolos))`).exec(t);
     const enParte = /\bel resto\b|\blo demas\b|\blo que falta\b|\babon|\binicial\b|\badelant/.test(t);
     const bs = enBs ? Number((enBs[1] ?? enBs[2]).replace(/\./g, "").replace(",", ".")) : NaN;
-    if (enParte && Number.isFinite(bs) && bs > 0) v = { ...v, recibidoBs: bs };
+    if ((enParte || fiadoDicho) && Number.isFinite(bs) && bs > 0) v = { ...v, recibidoBs: bs };
   }
   // What the words gave as the abono is not also a note: the model put «me dio 5000 bs por pago
   // móvil» in the note on 2026-12-31, and the card said it twice. Only that piece goes.
@@ -400,7 +405,6 @@ export function tipoDelTexto(texto: string, v: VentaDicha): VentaDicha {
     const metodo = /pago movil|efectivo|transferencia|zelle|binance|usdt|paypal|zinli|nequi|punto de venta|biopago|cashea/.exec(t)?.[0];
     if (metodo) v = { ...v, metodo };
   }
-  const fiadoDicho = /\bfi(o|e|ado|ada|arle)\b|credito|se (lo|la|los|las) llev(o|aron)|ya se (lo|la|los|las)|qued(o|a) debiendo|me debe/.test(t);
   if (parte && v.pago !== "contado" && !fiadoDicho) return { ...v, pago: "dudoso" };
   return v;
 }
