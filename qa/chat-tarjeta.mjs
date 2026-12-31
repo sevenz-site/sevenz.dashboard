@@ -575,7 +575,17 @@ check("«Zapatos blancos» no es pregunta; «¿cuántos me quedan?» y «a cómo
   check("V17 · el modelo olvida «me dio 25»: se lee del texto (con su método) y se pregunta", leidoDelTexto.recibido === 25 && leidoDelTexto.pago === "dudoso" && leidoDelTexto.metodo === "pago movil", leidoDelTexto);
   check("V17 · «me dio 25» sin «el resto» no se inventa un abono", tipoDelTexto("vendí unas botas a Ender en 60, me dio 25", sinRecibido).recibido === null);
   check("V17 · «me dio 60» de 60 no es un abono", tipoDelTexto("vendí unas botas a Ender en 60, me dio 60 y el resto mañana", sinRecibido).recibido === null);
-  check("V17 · «me dio 500 bs y el resto…» se deja al modelo", tipoDelTexto("vendí unas botas a Ender en 60, me dio 500 bs y el resto mañana", sinRecibido).recibido === null);
+  const enBs = (m) => tipoDelTexto(m, sinRecibido);
+  const b1 = enBs("vendí unas botas a Ender en 60 dólares, me dio 5000 bs por pago móvil y el resto el viernes");
+  check("V17 · «me dio 5000 bs y el resto…»: abono en bolívares, con su método, y se pregunta", b1.recibido === null && b1.recibidoBs === 5000 && b1.metodo === "pago movil" && b1.pago === "dudoso", b1);
+  check("V17 · bolívares escritos a la venezolana: «5.000 bs», «Bs 5.000,50», «2000 bolívares»", enBs("me dio 5.000 bs y el resto mañana").recibidoBs === 5000 && enBs("me dio Bs 5.000,50 y el resto mañana").recibidoBs === 5000.5 && enBs("me abonó 2000 bolívares").recibidoBs === 2000 && enBs("me dio 5.000 bs y el resto mañana").recibido === null);
+  const conNota = tipoDelTexto("vendí unas botas a Ender en 60 dólares, me dio 5000 bs por pago móvil y el resto el viernes", { ...sinRecibido, nota: "Talla: 38. me dio 5000 bs por pago móvil" });
+  check("V17 · el abono leído no se repite en la nota; lo demás de la nota se queda", conNota.recibidoBs === 5000 && conNota.nota === "Talla: 38.", conNota.nota);
+  check("V17 · «me dio 5000 bs» sin «el resto» no se inventa un abono", enBs("vendí unas botas a Ender en 60, me dio 5000 bs").recibidoBs == null);
+  const tarjetaBs = elegir(C.sumarALaTarjeta(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre: "Vans Hilary", cantidad: 1, precio: 60, precioEs: "total" }], cliente: "María", pago: "dudoso", recibidoBs: 9500.484, metodo: "pago móvil", moneda: "USD" } }, { ...cat, hoy: "2026-12-30" }, usdEur), cat);
+  const cambiado = C.sumarALaTarjeta(tarjetaBs, { venta: { productos: [], metodo: "efectivo" } }, cat, usdEur);
+  check("V17 · «el abono fue en efectivo» cambia el método del abono ya puesto", tarjetaBs.abono?.metodo === "mobile_payment" && cambiado.abono?.metodo === "cash" && cambiado.abono?.bs === 9500.484, cambiado.abono);
+  check("V17 · el abono en bolívares queda tecleado y se convierte con la tasa del libro ($10,00 a 950,0484)", tarjetaBs.abono?.bs === 9500.484 && tarjetaBs.abono?.monto === null && C.montoDelAbono(tarjetaBs, rates, usdEur) === 10 && tarjetaBs.pidiendoTipo === true, tarjetaBs.abono);
   check("V17 · sin abono no se pregunta", tipoDelTexto("vendí unas vans a María en 55, me paga el viernes", { ...dicha, recibido: null }).pago === "fiado");
 
   const k = { ...cat, hoy };
@@ -597,7 +607,9 @@ check("«Zapatos blancos» no es pregunta; «¿cuántos me quedan?» y «a cómo
   check("V17 · el apartado listo: fecha, abono y falta con su %, retención con monto y %", cf.listo && fa["Apartado para"] === "María Rodríguez" && fa["Fecha límite"] === "Hasta el viernes 1 de enero" && fa["Abonó"] === "Efectivo $20,00 · 36,4 % del total" && fa["Falta"] === "$35,00 · 63,6 % del total" && /^Retienes \$5,5\d* \(10 %\)$/.test(fa["Si cancela"] ?? ""), { fa, f: cf.faltan });
   check("V17 · «Nada»: le devuelves todo", C.filasDeTarjeta(C.conRetencion(ap, { tipo: "ninguna" }), cf, usdEur, rates).find((f) => f.rotulo === "Si cancela")?.valor === "Le devuelves todo lo abonado");
   const conFicha = { ...ap, lineas: [{ ...ap.lineas[0], precioCatalogo: 60, precioDe: "chat" }] };
-  check("V17 · precio distinto de la ficha: avisa y manda el escrito", C.cuentas(conFicha, usdEur, rates).avisos.includes("La ficha dice $60,00; el apartado queda en $55,00.") && C.cuentas(conFicha, usdEur, rates).total === 55);
+  const cFicha = C.cuentas(conFicha, usdEur, rates);
+  const ayudaPrecio = C.filasDeTarjeta(conFicha, cFicha, usdEur, rates).find((f) => f.rotulo === "Precio")?.ayuda;
+  check("V17 · precio distinto de la ficha: avisa una vez, con la rebaja, y manda el escrito", cFicha.avisos.includes("La ficha dice $60,00; el apartado queda en $55,00 (rebaja de $5,00, −8 %).") && ayudaPrecio === "Lo dijiste en el chat." && cFicha.total === 55, { a: cFicha.avisos, ayudaPrecio });
   const sinCrear = { ...ap, lineas: [{ ...ap.lineas[0], productId: null, sinCrear: true }] };
   check("V17 · un producto sin crear no se aparta", C.cuentas(sinCrear, usdEur, rates).faltan.includes(T.paraApartar("Vans Hilary")));
   check("V17 · «el resto el viernes» después no cambia un apartado ya decidido", C.conTipo(ap, "dudoso").pago === "apartado");

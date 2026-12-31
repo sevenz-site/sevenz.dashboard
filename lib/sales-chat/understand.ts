@@ -62,6 +62,12 @@ export type VentaDicha = {
   vueltoEn?: "USD" | "EUR" | "VES" | "COP" | null;
   /** V17: the day said for the rest or the deadline, as written («el viernes»). */
   diaDePago?: string | null;
+  /**
+   * V17: the abono said in bolívares on a sale in dollars or euros («me dio 5000 bs y el resto el
+   * viernes»), as typed. Read from the words only (`tipoDelTexto`): the model dropped it in two runs
+   * of two on 2026-12-31. The card converts it at the book's rate, as a capture's bolívares.
+   */
+  recibidoBs?: number | null;
 };
 
 // D78 (2026-12-28), the whole business, part 1: what is owed, the rate, the money of a period
@@ -357,13 +363,31 @@ export function tipoDelTexto(texto: string, v: VentaDicha): VentaDicha {
   // demás», «lo que falta», «abonó», «de inicial», and only below the price, in the sale's currency
   // (an amount in bolívares stays with the model: its rate is the card's business).
   if ((v.recibido == null || !(v.recibido > 0)) && v.pago !== "contado") {
-    const dio = /\b(?:me\s+)?(?:dio|pago|abono|adelanto|dejo|entrego)\s+(?:(?:de|como)\s+)?(?:inicial\s+)?(?:\$\s*|usd\s*)?(\d+(?:[.,]\d{1,2})?)\b(?!\s*(?:bs|bolivar))/.exec(t);
+    const dio = /\b(?:me\s+)?(?:dio|pago|abono|adelanto|dejo|entrego)\s+(?:(?:de|como)\s+)?(?:inicial\s+)?(?:\$\s*|usd\s*)?(\d+(?:[.,]\d{1,2})?)\b(?![.,]\d)(?!\s*(?:bs|bolivar))/.exec(t);
     const enParte = /\bel resto\b|\blo demas\b|\blo que falta\b|\babon|\binicial\b|\badelant/.test(t);
     const monto = dio ? Number(dio[1].replace(",", ".")) : NaN;
     const precio = v.productos.reduce((s, p) => s + (p.precio ?? 0) * (p.precioEs === "unidad" ? (p.cantidad ?? 1) : 1), 0);
     if (enParte && Number.isFinite(monto) && monto > 0 && (precio <= 0 || monto < precio)) v = { ...v, recibido: monto };
   }
-  const parte = v.recibido != null && v.recibido > 0;
+  // In bolívares, typed as Venezuelans write them («5.000 bs», «Bs 5000», «5000,50 bolívares»).
+  // Only when the sale is not in bolívares itself: then `recibido` already is.
+  if ((v.recibido == null || !(v.recibido > 0)) && !(v.recibidoBs != null && v.recibidoBs > 0) && v.pago !== "contado" && v.moneda !== "VES") {
+    const verbo = String.raw`\b(?:me\s+)?(?:dio|pago|abono|adelanto|dejo|entrego)\s+(?:(?:de|como)\s+)?(?:inicial\s+)?`;
+    const cifra = String.raw`(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?)`;
+    const enBs = new RegExp(String.raw`${verbo}(?:bs\.?\s*${cifra}|${cifra}\s*(?:bs\b|bs\.|bolivares|bolos))`).exec(t);
+    const enParte = /\bel resto\b|\blo demas\b|\blo que falta\b|\babon|\binicial\b|\badelant/.test(t);
+    const bs = enBs ? Number((enBs[1] ?? enBs[2]).replace(/\./g, "").replace(",", ".")) : NaN;
+    if (enParte && Number.isFinite(bs) && bs > 0) v = { ...v, recibidoBs: bs };
+  }
+  // What the words gave as the abono is not also a note: the model put «me dio 5000 bs por pago
+  // móvil» in the note on 2026-12-31, and the card said it twice. Only that piece goes.
+  if (v.nota && ((v.recibidoBs != null && v.recibidoBs > 0) || (v.recibido != null && v.recibido > 0))) {
+    const fold = (x: string) => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const esAbono = /\b(?:me\s+)?(?:dio|pago|abono|adelanto|dejo|entrego)\s+(?:(?:de|como)\s+)?(?:inicial\s+)?(?:bs\.?\s*|\$\s*)?\d/;
+    const resto = v.nota.split(/(?<=[.;])\s+|,\s+/).filter((p) => !esAbono.test(fold(p))).join(" ").trim();
+    v = { ...v, nota: resto || null };
+  }
+  const parte = (v.recibido != null && v.recibido > 0) || (v.recibidoBs != null && v.recibidoBs > 0);
   // Its method, the same way: «me dio 25 por pago móvil» came back without it in one run of two.
   // The word is handed on as said; the card reads it (`metodoDicho`) for the book's currency.
   if (parte && !v.metodo && !v.pagos?.length) {

@@ -309,7 +309,12 @@ export function respuestaDeLaTarjeta(o: {
     const debe = roundMoney(c.total - (abono ?? 0), t.moneda, usdEur);
     return [
       {
-        body: abono != null && abono > 0 && quien ? T.comoLoAnoto(quien, fmt(abono), fmt(c.total)) : T.FIADO_O_APARTADO,
+        // An abono typed in bolívares is said as typed, its conversion beside it (CLAUDE.md, «SIEMPRE
+        // MANDA EL MONTO QUE TECLEÓ EL TENDERO»): «Ender te dio Bs. 5.000,00 ($5,26) de $60,00».
+        body:
+          abono != null && abono > 0 && quien
+            ? T.comoLoAnoto(quien, t.abono?.bs != null && t.abono.monto == null ? `${formatBs(t.abono.bs)} (${fmt(abono)})` : fmt(abono), fmt(c.total))
+            : T.FIADO_O_APARTADO,
         draftId: o.draftId,
         choices: [
           { id: `tipo:${o.draftId}:fiado`, title: T.TIPO_FIADO(fmt(debe)) },
@@ -1078,12 +1083,15 @@ export function cuerpoDeGuardada(t: Tarjeta, usdEur: Parameters<typeof cuentas>[
         ? `apartado para ${t.cliente?.name ?? ""}`
         : `a fiado de ${t.cliente?.name ?? ""}`;
   const lineas = [`${productos}. ${fmt(c.total)} ${como}.`];
+  // An abono typed in bolívares is said as typed, its conversion beside it (CLAUDE.md, «SIEMPRE
+  // MANDA EL MONTO QUE TECLEÓ EL TENDERO»).
+  const delAbono = (n: number) => (t.abono?.bs != null && t.abono.monto == null ? `${formatBs(t.abono.bs)} (${fmt(n)})` : fmt(n));
   if (t.pago === "apartado") {
     // V17, NOT IN THE FRAME: what the layaway keeps, each amount with its percentage (CLAUDE.md, «En
     // el apartado, todo monto va con su porcentaje»).
     const abono = montoDelAbono(t, rates, usdEur) ?? 0;
     const falta = roundMoney(c.total - abono, t.moneda, usdEur);
-    if (abono > 0) lineas.push(`Abonó ${fmt(abono)} · ${percentLabel(abono, c.total)} del total; faltan ${fmt(falta)} · ${percentLabel(falta, c.total)}.`);
+    if (abono > 0) lineas.push(`Abonó ${delAbono(abono)} · ${percentLabel(abono, c.total)} del total; faltan ${fmt(falta)} · ${percentLabel(falta, c.total)}.`);
     if (t.fechaLimite) lineas.push(`Fecha límite: ${fechaLarga(t.fechaLimite)}.`);
     else lineas.push(`Fecha límite: en ${t.plazoDias} días.`);
     if (t.retencion?.tipo === "porcentaje") lineas.push(`Si cancela, retienes ${formatExactAmount(retentionAmountOfPercent(c.total, t.retencion.porcentaje, t.moneda), t.moneda, usdEur)} (${t.retencion.porcentaje} %).`);
@@ -1094,7 +1102,7 @@ export function cuerpoDeGuardada(t: Tarjeta, usdEur: Parameters<typeof cuentas>[
   // A fiado's abono today (V10 «Me debe la diferencia»): what was paid and what is left, so the
   // shopkeeper sees the capture was kept. Not drawn in any frame, added on 2026-12-30.
   const abono = t.pago === "fiado" ? montoDelAbono(t, rates, usdEur) : null;
-  if (abono != null && abono > 0) lineas.push(`Abonó ${fmt(abono)}; queda debiendo ${fmt(roundMoney(c.total - abono, t.moneda, usdEur))}.`);
+  if (abono != null && abono > 0) lineas.push(`Abonó ${delAbono(abono)}; queda debiendo ${fmt(roundMoney(c.total - abono, t.moneda, usdEur))}.`);
   if (c.ganancia != null) lineas.push(`Ganancia: ${fmt(c.ganancia)}.`);
   for (const l of t.lineas) {
     // V9: a product brought from a colleague did not leave the shelf, so its stock is unchanged and

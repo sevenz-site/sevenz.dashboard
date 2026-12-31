@@ -410,6 +410,6 @@ export const paraApartar = (nombre: string) => `Para apartar, ${nombre} tiene qu
 export const APARTAR_SIN_MOSTRADOR = "Para apartar tienes que elegir un cliente: «Mostrador» no puede.";
 export const APARTADO_GUARDADO = "Apartado guardado.";
 export const VER_APARTADO = "Ver apartado";
-export const fichaDice = (ficha: string, queda: string) => `La ficha dice ${ficha}; el apartado queda en ${queda}.`;
+export const fichaDice = (ficha: string, queda: string, cambio: string) => `La ficha dice ${ficha}; el apartado queda en ${queda} (${cambio}).`;
 export const TARJETA_TITULO_APARTADO = "Así entendí el apartado";
 export const GUARDAR_APARTADO = "Guardar apartado";

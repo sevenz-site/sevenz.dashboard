@@ -193,13 +193,19 @@ const ARTICULO: Record<string, string> = {
   "Fiado a": "el cliente",
   Plazo: "el plazo",
   Nota: "la nota",
+  // V17: «Cambié abonó a…» and «Cambié apartado para a…» read wrong (seen on 2026-12-30).
+  "Apartado para": "el cliente",
+  "Fecha límite": "la fecha límite",
+  Abonó: "el abono",
+  "Si cancela": "la retención",
 };
 
 /** «Cambié el precio a $50,00. Los pagos quedan en Pago móvil $20,00 + Cashea $30,00.» (V2) */
 export function loQueCambio(antes: Tarjeta, despues: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates | null): string | null {
   const a = new Map(filasDeTarjeta(antes, cuentas(antes, usdEur, rates), usdEur, rates).map((f) => [f.rotulo, f.valor]));
   const cambios = filasDeTarjeta(despues, cuentas(despues, usdEur, rates), usdEur, rates).filter(
-    (f) => !["Fotos", "Ganancia", "Total"].includes(f.rotulo) && a.get(f.rotulo) !== f.valor,
+    // «Falta» follows the price and the abono: said with them, never as a change of its own.
+    (f) => !["Fotos", "Ganancia", "Total", "Falta"].includes(f.rotulo) && a.get(f.rotulo) !== f.valor,
   );
   if (!cambios.length) return null;
   const nombre = (rotulo: string) => ARTICULO[rotulo.replace(/ \d+$/, "")] ?? rotulo.toLowerCase();

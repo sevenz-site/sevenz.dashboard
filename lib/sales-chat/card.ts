@@ -268,6 +268,8 @@ export type VentaParaTarjeta = {
   /** V11: «me pagó con 20 … le di el vuelto en bolívares». */
   recibido?: number | null;
   vueltoEn?: "USD" | "EUR" | "VES" | "COP" | null;
+  /** V17: an abono said in bolívares on a sale in dollars or euros, as typed. */
+  recibidoBs?: number | null;
 };
 
 export const MAX_FOTOS_TARJETA = 5;
@@ -918,6 +920,12 @@ export function sumarALaTarjeta(
     if (t.pago !== "contado" && fuente.recibido != null && fuente.recibido > 0 && precioOk && (!t.abono || t.abono.bs == null)) {
       t.abono = { metodo: t.abono?.metodo ?? null, dicho: t.abono?.dicho ?? null, monto: bs ? null : libro(fuente.recibido), bs: bs ? fuente.recibido : null };
       t.vuelto = null;
+    } else if (t.pago !== "contado" && fuente.recibidoBs != null && fuente.recibidoBs > 0 && (!t.abono || t.abono.bs == null)) {
+      // «me dio 5000 bs y el resto el viernes»: the bolívares typed are kept as typed and converted
+      // at the book's rate (`montoDelAbono`), as a capture's are (CLAUDE.md, «SIEMPRE MANDA EL MONTO
+      // QUE TECLEÓ EL TENDERO»).
+      t.abono = { metodo: t.abono?.metodo ?? null, dicho: t.abono?.dicho ?? null, monto: null, bs: fuente.recibidoBs };
+      t.vuelto = null;
     }
     if (fuente.plazoDias != null && fuente.plazoDias > 0 && fuente.plazoDias <= 365) {
       t.plazoDias = Math.round(fuente.plazoDias);
@@ -994,7 +1002,10 @@ export function sumarALaTarjeta(
   // V17: the method said for a fiado's or a layaway's abono («me dio 20 en efectivo») is the
   // abono's. Before 2026-12-30 it went to the card's payments, which a fiado never saves, and
   // «¿Cómo te pagó el abono?» could not be answered in words.
-  if (t.pago !== "contado" && t.abono && !t.abono.metodo && t.pagos.length === 1 && (t.pagos[0].metodo || t.pagos[0].dicho)) {
+  // A method said NOW, alone, replaces the abono's: «el abono fue en efectivo» left «Pago móvil» on
+  // the card without a word until 2026-12-31.
+  const metodoAhora = fuentes.some((f) => f && f.metodo?.trim() && !f.pagos?.length);
+  if (t.pago !== "contado" && t.abono && (!t.abono.metodo || metodoAhora) && t.pagos.length === 1 && (t.pagos[0].metodo || t.pagos[0].dicho)) {
     t.abono = { ...t.abono, metodo: t.pagos[0].metodo, dicho: t.pagos[0].dicho };
   }
 
@@ -1378,7 +1389,9 @@ export function cuentas(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarRates 
       // 2026-12-30: «lo que escribió, alerta el precio original pero manda el que escribió»).
       for (const l of t.lineas) {
         if (l.precio != null && l.precioCatalogo != null && Math.abs(l.precio - l.precioCatalogo) > 0.000001) {
-          avisos.push(T.fichaDice(fmt(l.precioCatalogo), fmt(l.precio)));
+          const dif = l.precio - l.precioCatalogo;
+          const pct = Math.round((Math.abs(dif) / l.precioCatalogo) * 100);
+          avisos.push(T.fichaDice(fmt(l.precioCatalogo), fmt(l.precio), `${dif < 0 ? "rebaja" : "aumento"} de ${fmt(Math.abs(dif))}, ${dif < 0 ? "−" : "+"}${pct} %`));
         }
       }
     }
@@ -1580,7 +1593,11 @@ export function filasDeTarjeta(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals, r
       let ayuda: string | undefined;
       // Said in bolívares: the typed figure, which is what the payment saves (2026-12-30).
       const enBs = l.precioBs != null ? `Lo dijiste en bolívares: ${formatBs(l.precioBs)}${l.cantidad !== 1 ? " c/u" : ""}, a tasa BCV` : null;
-      if (l.precioDe !== "catalogo" && l.precioCatalogo != null && Math.abs(l.precio - l.precioCatalogo) > 0.000001) {
+      // V17: on a layaway the catalogue's price is said once, in its notice (`fichaDice`), not here too
+      // (the card said it twice until 2026-12-31).
+      if (t.pago === "apartado" && l.precioDe !== "catalogo" && l.precioCatalogo != null && Math.abs(l.precio - l.precioCatalogo) > 0.000001) {
+        ayuda = `${enBs ?? (l.precioDe === "foto" ? "Leído de la foto" : "Lo dijiste en el chat")}.`;
+      } else if (l.precioDe !== "catalogo" && l.precioCatalogo != null && Math.abs(l.precio - l.precioCatalogo) > 0.000001) {
         const dif = l.precio - l.precioCatalogo;
         const pct = Math.round((Math.abs(dif) / l.precioCatalogo) * 100);
         ayuda = `${enBs ?? (l.precioDe === "foto" ? "Leído de la foto" : "Lo dijiste en el chat")}. En tu catálogo: ${fmt(l.precioCatalogo)} (${dif < 0 ? "rebaja" : "aumento"} de ${fmt(Math.abs(dif))}, ${dif < 0 ? "−" : "+"}${pct} %).`;
