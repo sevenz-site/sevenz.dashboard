@@ -54,6 +54,8 @@ import {
   TASA_LEJOS,
   type CampoDeOpcion,
   respuestaDeDeudaEscrita,
+  filasDelLote,
+  quienDeLaTarjeta,
 } from "@/lib/sales-chat/card";
 import {
   catalogoDeTarjeta,
@@ -402,7 +404,7 @@ function preguntaDelProducto(t: Tarjeta, i: number): string | null {
  * one product it looks like, «sí» is that one.
  */
 export async function repetirLaPregunta(o: Parameters<typeof repetirSinFichas>[0]): Promise<Dicho[]> {
-  return conFichas(o.supabase, o.ownerId, await repetirSinFichas(o));
+  return conFichas(o.supabase, o.ownerId, await avanzarElLote(o, await repetirSinFichas(o)));
 }
 
 async function repetirSinFichas(o: { supabase: SupabaseClient; ownerId: string; country: string | null; now: Date; abierta: VentaEnCurso }): Promise<Dicho[]> {
@@ -421,7 +423,7 @@ async function repetirSinFichas(o: { supabase: SupabaseClient; ownerId: string; 
  * `venta` is what the text said; the photos were already read by the caller.
  */
 export async function seguirLaVenta(o: Parameters<typeof seguirSinFichas>[0]): Promise<Dicho[]> {
-  return conFichas(o.supabase, o.ownerId, await seguirSinFichas(o));
+  return conFichas(o.supabase, o.ownerId, await avanzarElLote(o, await seguirSinFichas(o)));
 }
 
 async function seguirSinFichas(o: {
@@ -434,6 +436,8 @@ async function seguirSinFichas(o: {
   fotos: FotoDeTarjeta[];
   pagoLeido: PagoLeido | null;
   productoLeido: ProductoLeido | null;
+  /** V13: the card is one of a message's sales (only when it starts one). */
+  lote?: Pick<Tarjeta, "lote" | "loteEnCurso">;
 }): Promise<Dicho[]> {
   const conClientes = Boolean(o.venta?.cliente || o.venta?.pago === "fiado" || o.abierta?.tarjeta.pago === "fiado");
   // V7 needs the clients' names whenever a product is said; the light read, not the balances.
@@ -449,6 +453,8 @@ async function seguirSinFichas(o: {
   const duda = dosLecturas(o.venta, cat);
   let t = sumarALaTarjeta(base, { venta: duda ? null : o.venta, fotos: o.fotos, pagoLeido: o.pagoLeido, productoLeido: o.productoLeido }, cat, usdEur);
   if (duda) t = { ...t, lecturaDudosa: duda };
+  // A capture sent first opens an empty card: the message's first sale is that card.
+  if (o.lote && (!o.abierta || !o.abierta.tarjeta.lineas.length)) t = { ...t, ...o.lote };
   t = await conPrecios(t);
 
   // V12: a capture whose reference is already in a sale asks before it is counted. The new version
@@ -530,7 +536,7 @@ export async function ponerProductoCreado(o: {
   const nuevo = await guardarVersion({ supabase: o.supabase, ownerId: o.ownerId, tarjeta: t, anterior: o.draftId });
   if (!nuevo) return [{ body: T.productoCreadoSinVenta(producto.name) }];
   const r = respuestaDeLaTarjeta({ antes: null, t, draftId: nuevo, leido: { pago: null, producto: null }, usdEur, rates: libros.rates, country: o.country, now: o.now });
-  return conFichas(o.supabase, o.ownerId, [{ body: T.productoCreadoEnLaVenta(producto.name) }, ...r]);
+  return conFichas(o.supabase, o.ownerId, await avanzarElLote(o, [{ body: T.productoCreadoEnLaVenta(producto.name) }, ...r]));
 }
 
 /** A button of the card or of V12, tapped. The owner's own turn is the caller's. */
@@ -625,7 +631,95 @@ export async function contestarTasaEscrita(o: {
 
 export async function contestarEnLaTarjeta(o: Parameters<typeof contestarSinFichas>[0]): Promise<Dicho[] | null> {
   const r = await contestarSinFichas(o);
-  return r ? conFichas(o.supabase, o.ownerId, r) : null;
+  return r ? conFichas(o.supabase, o.ownerId, await avanzarElLote(o, r)) : null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// V13 «Dos ventas en un mensaje» (frame `2874:43312`). D86: one card per sale (displaces D46's
+// «¿Son dos ventas?»). Owner's decisions of 2026-12-30: the products are confirmed one sale after
+// another («Una venta y luego otra») and the cards come out together; five at most («Hasta 5»); a
+// change goes to the card it names («La que nombre»); only in the app («solo en la app»).
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+type SesionDeLote = { supabase: SupabaseClient; ownerId: string; country: string | null; now: Date };
+
+/**
+ * The card of a message's sale became ready (its products confirmed): instead of drawing it, the
+ * next sale is built and asked; after the last one, «Son dos ventas. Revisa cada una:» and every card.
+ * A card with no `loteEnCurso` (any sale of one message, or a lote already drawn) goes through.
+ */
+async function avanzarElLote(o: SesionDeLote, dichos: Dicho[]): Promise<Dicho[]> {
+  const k = dichos.findIndex((d) => d.link === "registrar" && d.draftId);
+  if (k < 0) return dichos;
+  const b = await leerBorrador(o.supabase, dichos[k].draftId!);
+  const t = b?.tarjeta;
+  if (!t?.lote || !t.loteEnCurso) return dichos;
+  const { pendientes, hechas, sobran } = t.loteEnCurso;
+  // Without the list, so a later correction of this card never builds the next sales again.
+  const id = await guardarVersion({ supabase: o.supabase, ownerId: o.ownerId, tarjeta: { ...t, loteEnCurso: null }, anterior: dichos[k].draftId! });
+  if (!id) return [{ body: "No pude armar la venta. Vuelve a intentarlo en un momento." }];
+  const resto = [...dichos.slice(0, k), ...dichos.slice(k + 1)];
+  if (pendientes.length) {
+    const [siguiente, ...luego] = pendientes;
+    const r = await seguirSinFichas({
+      ...o,
+      abierta: null,
+      venta: siguiente,
+      fotos: [],
+      pagoLeido: null,
+      productoLeido: null,
+      lote: { lote: { id: t.lote.id, n: t.lote.n + 1, de: t.lote.de }, loteEnCurso: { pendientes: luego, hechas: [...hechas, id], sobran } },
+    });
+    return [...resto, ...(await avanzarElLote(o, r))];
+  }
+  const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
+  const tarjetas: Dicho[] = [];
+  for (const d of [...hechas, id]) {
+    const x = await leerBorrador(o.supabase, d);
+    // A card changed meanwhile was drawn then, with its new version.
+    if (!x?.tarjeta) continue;
+    tarjetas.push(...respuestaDeLaTarjeta({ antes: null, t: x.tarjeta, draftId: d, leido: { pago: null, producto: null }, usdEur, rates: libros.rates, country: o.country, now: o.now }));
+  }
+  return [...resto, { body: T.sonVentas(t.lote.de) }, ...tarjetas, ...(sobran > 0 ? [{ body: T.armeLasPrimeras(sobran) }] : [])];
+}
+
+/**
+ * Every open card of the lote the newest open card belongs to, in their order; one item for a sale
+ * that is not part of one. Read from today's card turns, and from the list the card being confirmed
+ * carries (a confirmed card has no turn yet).
+ */
+export async function abiertasDelLote(supabase: SupabaseClient, ownerId: string, country: string | null, now: Date, abierta: VentaEnCurso): Promise<VentaEnCurso[]> {
+  const lote = abierta.tarjeta.lote;
+  if (!lote) return [abierta];
+  const filas = await filasDeHoy(createServiceClient(), ownerId, country, now);
+  const cerrado = cerrados(filas);
+  const ids = new Set<string>(abierta.tarjeta.loteEnCurso?.hechas ?? []);
+  for (let i = filas.length - 1; i >= 0 && ids.size < 12; i--) {
+    const f = filas[i];
+    if (f.role === "assistant" && f.link === "registrar" && f.draft_id && !cerrado.has(f.draft_id)) ids.add(f.draft_id);
+  }
+  ids.delete(abierta.draftId);
+  const out = new Map<number, VentaEnCurso>([[lote.n, abierta]]);
+  for (const id of ids) {
+    const b = await leerBorrador(supabase, id);
+    const t = b?.tarjeta;
+    if (t?.lote?.id === lote.id && !out.has(t.lote.n)) out.set(t.lote.n, { draftId: id, tarjeta: t });
+  }
+  return [...out.values()].sort((a, b) => a.tarjeta.lote!.n - b.tarjeta.lote!.n);
+}
+
+/** «Te falta guardar la venta de José Pérez: Gorra New Era × 1 · $15,00.» Null when none is left. */
+export async function recordatorioDelLote(o: SesionDeLote): Promise<Dicho | null> {
+  const abierta = await ventaEnCurso(o.supabase, o.ownerId, o.country, o.now);
+  if (!abierta?.tarjeta.lote || abierta.tarjeta.loteEnCurso) return null;
+  const abiertas = await abiertasDelLote(o.supabase, o.ownerId, o.country, o.now, abierta);
+  const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(o.supabase, o.ownerId), librosYTasas(o.supabase, o.ownerId)]);
+  const ventas = abiertas.map((a) => {
+    const venta = filasDelLote(a.tarjeta, cuentas(a.tarjeta, usdEur, libros.rates), usdEur).find((f) => f.rotulo === "Venta");
+    const quien = a.tarjeta.cliente?.name ?? a.tarjeta.clienteDicho ?? "mostrador";
+    return { quien, resumen: venta?.valor ?? quienDeLaTarjeta(a.tarjeta) };
+  });
+  return ventas.length ? { body: T.teFaltaGuardar(ventas) } : null;
 }
 
 async function contestarSinFichas(o: {
@@ -839,12 +933,24 @@ export async function conSusTarjetas<Tu extends { id: string; at: string; role: 
     if (t.body === T.VENTA_DESCARTADA) descartadas.add(t.draftId);
   }
   const ultima = [...turnos].reverse().find((t) => t.role === "assistant" && t.link === "registrar" && t.draftId);
-  let abierta: VistaTarjeta | null = null;
-  if (ultima?.draftId && !guardadas.has(ultima.draftId) && !descartadas.has(ultima.draftId)) {
-    const b = await leerBorrador(supabase, ultima.draftId);
+  // The open cards by turn: the newest one, and (V13) the other cards of its message, which stay open
+  // together. One draft read for a sale alone, as before; one per card of the lote otherwise.
+  const abiertas = new Map<Tu, VistaTarjeta>();
+  const vivo = (t: Tu | undefined) => !!t?.draftId && !guardadas.has(t.draftId) && !descartadas.has(t.draftId);
+  if (ultima && vivo(ultima)) {
+    const b = await leerBorrador(supabase, ultima.draftId!);
     if (b?.tarjeta) {
       const [usdEur, libros] = await Promise.all([ownerUsdEurDecimals(supabase, ownerId), librosYTasas(supabase, ownerId)]);
-      abierta = vistaAbierta(b.tarjeta, usdEur, libros.rates, fechaDeHoy(country, new Date()));
+      const hoy = fechaDeHoy(country, new Date());
+      abiertas.set(ultima, vistaAbierta(b.tarjeta, usdEur, libros.rates, hoy));
+      const lote = b.tarjeta.lote?.id;
+      if (lote) {
+        const otras = turnos.filter((t) => t !== ultima && t.role === "assistant" && t.link === "registrar" && vivo(t)).slice(-12);
+        for (const t of otras) {
+          const x = await leerBorrador(supabase, t.draftId!);
+          if (x?.tarjeta?.lote?.id === lote) abiertas.set(t, vistaAbierta(x.tarjeta, usdEur, libros.rates, hoy));
+        }
+      }
     }
   }
   return turnos.map((t) => {
@@ -853,9 +959,7 @@ export async function conSusTarjetas<Tu extends { id: string; at: string; role: 
       ? { estado: "guardada", hora: horaDelNegocio(new Date(guardadas.get(t.draftId)!), country) }
       : descartadas.has(t.draftId)
         ? { estado: "descartada" }
-        : t === ultima && abierta
-          ? abierta
-          : { estado: "anterior" };
+        : (abiertas.get(t) ?? { estado: "anterior" });
     return { ...t, tarjeta: vista };
   });
 }

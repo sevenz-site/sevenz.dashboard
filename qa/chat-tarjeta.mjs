@@ -497,6 +497,40 @@ check("«Zapatos blancos» no es pregunta; «¿cuántos me quedan?» y «a cómo
   check("V12: otro mensaje deja «Ver venta»", T.verVentaRepetida("Venta guardada.\nVans × 1.") === null);
 }
 
+// ── V13 «Dos ventas en un mensaje» (frame `2874:43312`, owner's decisions of 2026-12-30).
+{
+  const venta = (nombre, precio, extra = {}) => ({ productos: [{ nombre, cantidad: 1, precio, precio_es: "total" }], cliente: null, metodo: "efectivo", moneda: "USD", nota: null, ...extra });
+  const dos = validarIntencion({ tipo: "venta", ventas_distintas: 2, venta: venta("vans", 55, { cliente: "María" }), otras_ventas: [venta("gorra", 15, { cliente: "José" })] });
+  check("V13: el modelo trae la segunda venta aparte", dos?.tipo === "venta" && dos.masDeUna && dos.otras?.length === 1 && dos.otras[0].productos[0].nombre === "gorra" && dos.otras[0].cliente === "José" && dos.sobran === 0, dos);
+  const seis = validarIntencion({ tipo: "venta", ventas_distintas: 6, venta: venta("a", 1), otras_ventas: ["b", "c", "d", "e", "f"].map((n) => venta(n, 1)) });
+  check("V13: hasta 5 tarjetas; la sexta se cuenta como sobrante", seis?.otras?.length === 4 && seis.sobran === 1, seis);
+  const sinProducto = validarIntencion({ tipo: "venta", ventas_distintas: 2, venta: venta("a", 1), otras_ventas: [{ productos: [], cliente: "Ana", nota: null }] });
+  check("V13: una «otra venta» sin producto no arma tarjeta", sinProducto?.otras?.length === 0);
+
+  const armar = (nombre, precio, cliente, n) => {
+    let t = sumar(C.tarjetaVacia("USD"), { venta: { productos: [{ nombre, cantidad: 1, precio, precioEs: "total" }], moneda: "USD", metodo: "efectivo" } });
+    t = C.elegirProducto(t, 0, { id: `00000000-0000-0000-0000-00000000000${n}`, name: nombre, stock: 6 });
+    t = C.elegirCliente(t, cliente);
+    return { ...t, lote: { id: "lote-1", n, de: 2 } };
+  };
+  const maria = armar("Vans Hilary", 55, { id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", name: "María Rodríguez" }, 1);
+  const jose = armar("Gorra New Era", 15, { id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", name: "José Pérez" }, 2);
+  const filasM = C.filasDelLote(maria, C.cuentas(maria, usdEur, rates), usdEur);
+  check("V13: las tres filas del frame", JSON.stringify(filasM.map((f) => [f.rotulo, f.valor])) === JSON.stringify([["Venta", "Vans Hilary × 1 · $55,00"], ["Pago", "Efectivo $55,00"], ["Cliente", "María Rodríguez"]]), filasM);
+  const vista = C.vistaAbierta(jose, usdEur, rates);
+  check("V13: la vista lleva «2 de 2» y se puede guardar", vista.abierta?.lote?.n === 2 && vista.abierta.lote.de === 2 && vista.abierta.listo, vista.abierta);
+  const abiertas = [{ draftId: "m", tarjeta: maria }, { draftId: "j", tarjeta: jose }];
+  check("V13: «la gorra fue en 20» va a la de José", C.tarjetaNombrada(abiertas, "la gorra fue en 20")?.draftId === "j");
+  check("V13: «la de maria fue en 50» va a la de María (sin tilde)", C.tarjetaNombrada(abiertas, "la de maria fue en 50")?.draftId === "m");
+  check("V13: «fue en 20» no nombra ninguna: pregunta", C.tarjetaNombrada(abiertas, "fue en 20") === null);
+  const dosVans = [{ draftId: "m", tarjeta: maria }, { draftId: "x", tarjeta: { ...armar("Vans Old Skool", 60, { id: "cccccccc-cccc-cccc-cccc-cccccccccccc", name: "Pedro Gómez" }, 2) } }];
+  check("V13: «las vans» con vans en las dos: pregunta", C.tarjetaNombrada(dosVans, "las vans fueron en 50") === null && C.tarjetaNombrada(dosVans, "las old skool en 50")?.draftId === "x");
+  check("V13: textos", T.sonVentas(2) === "Son dos ventas. Revisa cada una:" && T.ventaDeLote(1, 2) === "Venta 1 de 2" && T.enCualVenta(["María", "José"]) === "¿En la venta de María o en la de José?" && T.armeLasPrimeras(1) === "Armé las primeras 5. Escríbeme la que falta.");
+  check("V13: el recordatorio", T.teFaltaGuardar([{ quien: "José Pérez", resumen: "Gorra New Era × 1 · $15,00" }]) === "Te falta guardar la venta de José Pérez: Gorra New Era × 1 · $15,00." && T.teFaltaGuardar([{ quien: "José", resumen: "" }, { quien: "Pedro", resumen: "" }, { quien: "Ana", resumen: "" }]) === "Te faltan por guardar 3 ventas: la de José, la de Pedro y la de Ana.");
+  const vm = C.vistaAbierta(maria, usdEur, rates), vj = C.vistaAbierta(jose, usdEur, rates), sola = C.vistaAbierta({ ...maria, lote: null }, usdEur, rates);
+  check("V13: corregir una no apaga la otra; su propia versión sí; una venta sola apaga todo", !C.reemplaza(vj, vm) && C.reemplaza(vm, vm) && C.reemplaza(sola, vj));
+}
+
 const ok = filas.filter(Boolean).length;
 console.log(`\n${ok} de ${filas.length} pasan.`);
 process.exit(ok === filas.length ? 0 : 1);

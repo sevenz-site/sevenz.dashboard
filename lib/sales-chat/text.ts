@@ -354,3 +354,29 @@ export function verVentaRepetida(body: string): string | null {
 export const dosLecturas = (palabra: string) => `«${palabra}» puede ser el producto o el cliente. ¿Qué es?`;
 export const lecturaProducto = (nombre: string) => `El producto: ${nombre}`;
 export const lecturaCliente = (nombre: string) => `El cliente: ${nombre}`;
+
+// ── V13 «Dos ventas en un mensaje» (frame `2874:43312`, owner's decisions of 2026-12-30) ──────────
+const EN_LETRAS = ["", "una", "dos", "tres", "cuatro", "cinco"];
+/** «Son dos ventas. Revisa cada una:», above the cards. */
+export const sonVentas = (n: number) => `Son ${EN_LETRAS[n] ?? n} ventas. Revisa cada una:`;
+/** «Venta 1 de 2», each card's title. */
+export const ventaDeLote = (n: number, de: number) => `Venta ${n} de ${de}`;
+/** Owner, 2026-12-30 («Hasta 5»): «Armé las primeras 5. Escríbeme la que falta.» */
+export const armeLasPrimeras = (sobran: number) => `Armé las primeras 5. Escríbeme ${sobran === 1 ? "la que falta" : "las que faltan"}.`;
+/**
+ * Owner, 2026-12-30 («La que nombre»): a change that names no card. «¿En la venta de María o en la
+ * de José?» with two named clients; otherwise «¿En cuál venta va eso?» (NOT IN THE FRAMES).
+ */
+export function enCualVenta(quienes: string[]): string {
+  if (quienes.length === 2) return `¿En la venta de ${quienes[0]} o en la de ${quienes[1]}?`;
+  return "¿En cuál venta va eso?";
+}
+export const botonDeVenta = (n: number, quien: string) => `Venta ${n}: ${quien}`.slice(0, 40);
+/**
+ * The frame's note: «Si queda una sin guardar, el asistente la recuerda en su siguiente respuesta.»
+ * The wording is NOT IN THE FRAME.
+ */
+export function teFaltaGuardar(ventas: { quien: string; resumen: string }[]): string {
+  if (ventas.length === 1) return `Te falta guardar la venta de ${ventas[0].quien}: ${ventas[0].resumen}.`;
+  return `Te faltan por guardar ${ventas.length} ventas: ${ventas.map((v) => `la de ${v.quien}`).join(", ").replace(/, ([^,]*)$/, " y $1")}.`;
+}

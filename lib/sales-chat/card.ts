@@ -1,4 +1,4 @@
-import { forgivingScore, forgivingSearch } from "@/lib/search/forgiving";
+import { forgivingScore, forgivingSearch, searchWords, soundOf } from "@/lib/search/forgiving";
 import { foldForSearch } from "@/lib/search/fold";
 import { roundMoney, moneyTolerance, type UsdEurDecimals } from "@/lib/money/decimals";
 import { methodLabel, methodsForBook, type PaymentMethod } from "@/lib/payments/methods";
@@ -175,6 +175,17 @@ export type Tarjeta = {
    * the sale's note when it is saved.
    */
   vuelto?: { recibido: number; en: "USD" | "EUR" | "VES" | "COP" | null } | null;
+  /**
+   * V13 (frame `2874:43312`): one of the sales of a message that brought several, «Venta 1 de 2».
+   * `id` is shared by the message's cards.
+   */
+  lote?: { id: string; n: number; de: number } | null;
+  /**
+   * While the message's sales are still being confirmed one after another (owner, 2026-12-30: «Una
+   * venta y luego otra»): the sales still to build, the cards already confirmed, in order, and how
+   * many past the five were left out. Only the card being confirmed carries it.
+   */
+  loteEnCurso?: { pendientes: VentaParaTarjeta[]; hechas: string[]; sobran: number } | null;
 };
 
 /** What the server knows to build a card: the shop's names, its book and its rates. */
@@ -1584,6 +1595,8 @@ export type VistaTarjeta = {
     listo: boolean;
     /** V10b: while the rate is asked the card shows only «Descartar» (frame `2875:43818`). */
     sinGuardar?: boolean;
+    /** V13: «Venta 1 de 2», drawn with the frame's three rows instead of V1's. */
+    lote?: { id: string; n: number; de: number; filas: FilaDeTarjeta[] } | null;
   } | null;
 };
 
@@ -1596,8 +1609,67 @@ export function vistaAbierta(t: Tarjeta, usdEur: UsdEurDecimals, rates: BolivarR
   }
   return {
     estado: "abierta",
-    abierta: { filas: filasDeTarjeta(t, c, usdEur, rates), faltan: c.faltan, avisos, listo: c.listo, ...(t.pidiendoTasa ? { sinGuardar: true } : {}) },
+    abierta: {
+      filas: filasDeTarjeta(t, c, usdEur, rates),
+      faltan: c.faltan,
+      avisos,
+      listo: c.listo,
+      ...(t.pidiendoTasa ? { sinGuardar: true } : {}),
+      ...(t.lote ? { lote: { id: t.lote.id, n: t.lote.n, de: t.lote.de, filas: filasDelLote(t, c, usdEur) } } : {}),
+    },
   };
+}
+
+/**
+ * V13's three rows (frame `2874:43312`): «Venta: Vans Hilary × 1 · $55,00», «Pago: Efectivo $55,00»,
+ * «Cliente: María Rodríguez». A fiado says «Fiado a» instead of «Pago» and «Cliente» (NOT IN THE
+ * FRAME, which draws two cash sales).
+ */
+export function filasDelLote(t: Tarjeta, c: Cuentas, usdEur: UsdEurDecimals): FilaDeTarjeta[] {
+  const resumen = filasDelResumen(resumenDeTarjeta(t, c, usdEur));
+  const de = (r: string) => resumen.find((f) => f.rotulo === r);
+  const filas = [de("Venta"), de("Pagos") ?? de("Pago"), de("Fiado a")].filter((f): f is FilaDeTarjeta => !!f);
+  if (t.pago === "contado") filas.push({ rotulo: "Cliente", valor: t.cliente?.name ?? "Venta de mostrador" });
+  return filas;
+}
+
+/**
+ * Which open cards a new one turns grey (V2): every one, except (V13) the other cards of its own
+ * message, which stay open together. A card of the message is replaced only by its own new version.
+ */
+export function reemplaza(nueva: VistaTarjeta, vieja: VistaTarjeta): boolean {
+  const n = nueva.abierta?.lote;
+  const v = vieja.abierta?.lote;
+  if (!n || !v || n.id !== v.id) return true;
+  return n.n === v.n;
+}
+
+/** Who a card of the message is for, as the chat names it: the client, or its products. */
+export function quienDeLaTarjeta(t: Tarjeta): string {
+  const cliente = t.cliente?.name ?? t.clienteDicho;
+  if (cliente) return cliente;
+  return t.lineas.map((l) => l.nombre || l.dicho || "").filter(Boolean).join(", ") || "sin producto";
+}
+
+/**
+ * V13 «la gorra fue en 20» with two cards open (owner, 2026-12-30: «La que nombre»): the one card
+ * whose product or client the text names, by word, forgiving spelling. Null when it names none or
+ * more than one, and the chat asks.
+ */
+export function tarjetaNombrada<C extends { tarjeta: Tarjeta }>(abiertas: C[], texto: string): C | null {
+  const del = new Set(searchWords(texto).filter((w) => w.length >= 3).map(soundOf));
+  if (!del.size) return null;
+  const palabrasDe = (t: Tarjeta) =>
+    [...t.lineas.flatMap((l) => [l.nombre, l.dicho ?? ""]), t.cliente?.name ?? "", t.clienteDicho ?? ""]
+      .flatMap((x) => searchWords(x))
+      .filter((w) => w.length >= 3)
+      .map(soundOf);
+  const propias = abiertas.map((a) => new Set(palabrasDe(a.tarjeta)));
+  // A word two cards share («vans» in both) names neither.
+  const cuenta = new Map<string, number>();
+  for (const p of propias) for (const w of p) cuenta.set(w, (cuenta.get(w) ?? 0) + 1);
+  const nombradas = abiertas.filter((_, i) => [...propias[i]].some((w) => cuenta.get(w) === 1 && del.has(w)));
+  return nombradas.length === 1 ? nombradas[0] : null;
 }
 
 /** Every line has its product (chosen, or to be created): the card can be drawn (V1). */

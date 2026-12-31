@@ -85,7 +85,9 @@ export type Intencion =
   | { tipo: "proveedores"; periodo: Periodo | null }
   // V16 (D86): «¿cuánto le debo a Leonardo?», what HE owes a supplier. `null`: to every one.
   | { tipo: "deuda_proveedor"; proveedor: string | null }
-  | { tipo: "venta"; venta: VentaDicha; masDeUna: boolean }
+  // V13 (D86): `otras`, the message's other sales, one card each, at most four (owner, 2026-12-30:
+  // «Hasta 5» in all).
+  | { tipo: "venta"; venta: VentaDicha; masDeUna: boolean; otras?: VentaDicha[]; sobran?: number }
   | { tipo: "intencion_venta" }
   | { tipo: "otro" };
 
@@ -121,7 +123,8 @@ Lee el mensaje del dueño de la tienda y devuelve SOLO un JSON, sin texto alrede
     "recibido": número o null,
     "vuelto_en": "USD" | "EUR" | "VES" | "COP" | null,
     "nota": texto o null
-  } o null
+  } o null,
+  "otras_ventas": [ las demás ventas del mensaje, cada una con el mismo formato que "venta" ]
 }
 
 Reglas:
@@ -149,6 +152,7 @@ Reglas:
 - "moneda": "USD" si dice dólares o $, "EUR" si dice euros, "VES" si dice bolívares o Bs, "COP" si dice pesos. Si no lo dice, null.
 - "pago": "fiado" si dice fiado, a crédito o que paga después; "contado" si dice de contado o que ya pagó. Si no, null.
 - "ventas_distintas": 2 o más si el mensaje trae dos ventas separadas (dos clientes, "otra venta"); dos formas de pago de una misma venta ("cashea inicial 20$ pago móvil") es 1. Si no, 1.
+- "otras_ventas": con dos ventas o más, la primera va en "venta" y cada una de las demás aquí, con SUS productos, cliente, pago y método ("unas vans a María en 55 y una gorra a José en 15" → "venta" las vans de María, "otras_ventas" la gorra de José). Lo que se dice de todas ("las dos en efectivo") va en cada una. Con una sola venta, [].
 - "pagos": SOLO si nombra dos formas de pago o más ("cashea inicial 20$ pago móvil" → [{"metodo":"pago móvil","monto":20},{"metodo":"cashea","monto":null}]); el monto que no dice va null. Con una sola forma de pago, "pagos" va [] y la forma va en "metodo".
 - "proveedor": la persona o el negocio que el mensaje nombra junto a un pago o a la mercancía ("pago móvil Leonardo", "se las busqué a Leonardo" → "Leonardo"). No es el cliente. Si no nombra a nadie así, null.
 - "ganancia": la ganancia de la venta si la escribe ("Ganancia: 13.25$" → 13.25); si no, null.
@@ -234,7 +238,23 @@ export function validarIntencion(bruto: unknown): Intencion | null {
   if (b.tipo === "otro") return { tipo: "otro" };
   if (b.tipo !== "venta" || !b.venta || typeof b.venta !== "object") return null;
 
-  const v = b.venta as Record<string, unknown>;
+  const venta = leerVenta(b.venta as Record<string, unknown>);
+  if (!venta.productos.length && !venta.cliente && !venta.nota) return { tipo: "intencion_venta" };
+  const distintas = typeof b.ventas_distintas === "number" ? b.ventas_distintas : 1;
+  // V13: the other sales, only those that name a product; five cards in all (owner, 2026-12-30).
+  const todas = (Array.isArray(b.otras_ventas) ? b.otras_ventas : [])
+    .filter((o): o is Record<string, unknown> => !!o && typeof o === "object")
+    .slice(0, 50)
+    .map(leerVenta)
+    .filter((o) => o.productos.length);
+  const otras = todas.slice(0, MAS_VENTAS);
+  return { tipo: "venta", venta, masDeUna: distintas >= 2 || otras.length > 0, otras, sobran: todas.length - otras.length };
+}
+
+/** At most this many sales besides the first, from one message (owner, 2026-12-30: «Hasta 5»). */
+export const MAS_VENTAS = 4;
+
+function leerVenta(v: Record<string, unknown>): VentaDicha {
   const productos = (Array.isArray(v.productos) ? v.productos : [])
     .slice(0, 10)
     .map((p): ProductoDicho | null => {
@@ -252,7 +272,7 @@ export function validarIntencion(bruto: unknown): Intencion | null {
     })
     .filter((p): p is ProductoDicho => p !== null);
   const moneda = v.moneda === "USD" || v.moneda === "EUR" || v.moneda === "VES" || v.moneda === "COP" ? v.moneda : null;
-  const venta: VentaDicha = {
+  return {
     productos,
     cliente: txt(v.cliente, 80),
     pago: v.pago === "contado" || v.pago === "fiado" ? v.pago : null,
@@ -261,9 +281,6 @@ export function validarIntencion(bruto: unknown): Intencion | null {
     nota: txt(v.nota, 500),
     ...camposDeTarjeta(v),
   };
-  if (!productos.length && !venta.cliente && !venta.nota) return { tipo: "intencion_venta" };
-  const distintas = typeof b.ventas_distintas === "number" ? b.ventas_distintas : 1;
-  return { tipo: "venta", venta, masDeUna: distintas >= 2 };
 }
 
 /** The card's extra fields (D85), each one checked; anything off the shape is dropped. */

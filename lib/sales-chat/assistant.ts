@@ -5,6 +5,8 @@ import { usdEurDecimalsByOwner } from "@/lib/money/owner-decimals";
 import { cargarCierreDelMesServidor, hoyDelNegocio } from "@/lib/reports/cierre-del-mes";
 import { entender, entenderCambio } from "@/lib/sales-chat/understand";
 import {
+  abiertasDelLote,
+  recordatorioDelLote,
   contestarDeudaEscrita,
   contestarTasaEscrita,
   contestarEnLaTarjeta,
@@ -18,8 +20,8 @@ import {
   type Espera,
   type VentaEnCurso,
 } from "@/lib/sales-chat/card-flow";
-import { conMonedaEscrita, esPregunta, juntarCapturas, puedeSerOtraVenta, sinNombrar, todasNombradas, type CampoDeOpcion, type FichaDeOpcion, type VentaParaTarjeta, type VistaTarjeta } from "@/lib/sales-chat/card";
-import { librosYTasas, retirar } from "@/lib/sales-chat/card-server";
+import { conMonedaEscrita, esPregunta, juntarCapturas, puedeSerOtraVenta, quienDeLaTarjeta, sinNombrar, tarjetaNombrada, todasNombradas, type CampoDeOpcion, type Tarjeta, type FichaDeOpcion, type VentaParaTarjeta, type VistaTarjeta } from "@/lib/sales-chat/card";
+import { leerBorrador, librosYTasas, retirar } from "@/lib/sales-chat/card-server";
 import { ownerUsdEurDecimals } from "@/lib/money/owner-decimals";
 import { formatBs } from "@/lib/exchange-rate/format";
 import { leerFotos, type FotoTipo, type PagoLeido, type ProductoLeido } from "@/lib/sales-chat/photos";
@@ -275,7 +277,34 @@ export async function responderEnLaApp(opts: {
   const decirTodo = (ds: Dicho[]) => ds.forEach((d) => decir(d));
 
   // D86: while a sale card is unsaved, every message belongs to it unless it plainly does not.
-  const abierta = await ventaEnCurso(opts.supabase, opts.ownerId, opts.country, now);
+  let abierta = await ventaEnCurso(opts.supabase, opts.ownerId, opts.country, now);
+  // V13: with a message's cards open together, a change goes to the card it names (owner, 2026-12-30,
+  // «La que nombre»); one that names none, or a photo, asks which (with «Venta nueva» for a photo).
+  // What came waits in a draft of its own until the answer, as «¿misma venta o venta nueva?» does.
+  let cualVenta: Omit<TurnoNuevo, "role" | "source"> | null = null;
+  let cambioLeido: Awaited<ReturnType<typeof entenderCambio>> | undefined;
+  if (abierta?.tarjeta.lote && !abierta.tarjeta.loteEnCurso && (texto || fotos.length)) {
+    const todas = await abiertasDelLote(opts.supabase, opts.ownerId, opts.country, now, abierta);
+    const nombrada = todas.length > 1 && texto ? tarjetaNombrada(todas, texto) : null;
+    if (nombrada) abierta = nombrada;
+    else if (todas.length > 1) {
+      if (!fotos.length && texto) cambioLeido = await entenderCambio(texto, textoParaElModelo(abierta.tarjeta));
+      if (fotos.length || cambioLeido?.tipo === "cambio") {
+        const id = await guardarEspera(opts.ownerId, { texto, fotos, pagoLeido, productoLeido });
+        const clientes = todas.map((a) => a.tarjeta.cliente?.name ?? a.tarjeta.clienteDicho);
+        cualVenta = id
+          ? {
+              body: T.enCualVenta(todas.length === 2 && clientes.every(Boolean) ? (clientes as string[]).map((c) => c.split(" ")[0]) : []),
+              draftId: id,
+              choices: [
+                ...todas.map((a) => ({ id: `cual:${id}:${a.draftId}`, title: T.botonDeVenta(a.tarjeta.lote!.n, quienDeLaTarjeta(a.tarjeta)) })),
+                ...(fotos.length ? [{ id: `junta:${id}:nueva`, title: T.VENTA_NUEVA }] : []),
+              ],
+            }
+          : { body: "No pude leer eso. Mándamelo otra vez." };
+      }
+    }
+  }
   // A sale open with NO product yet (only a capture, or a photo nothing was recognised in, and the
   // chat asked «¿Qué vendiste?»): the text is that sale's first words, read as a sale, never as a
   // change to it. Found on 2026-12-29: with the correction reader, «vendí 1 arroz blanco en 2$»
@@ -288,8 +317,10 @@ export async function responderEnLaApp(opts: {
   // V9: «le debo» / «ya le pagué» typed instead of tapped answers the card's debt question.
   // Answers WRITTEN to the card's question: «le debo» (V9) or a rate, «a 945,45» (V10b).
   const soloTexto = abierta && abierta.draftId && texto && !fotos.length ? { supabase: opts.supabase, ownerId: opts.ownerId, country: opts.country, now, abierta: { draftId: abierta.draftId, tarjeta: abierta.tarjeta }, texto } : null;
-  const deudaEscrita = soloTexto ? ((await contestarDeudaEscrita(soloTexto)) ?? (await contestarTasaEscrita(soloTexto))) : null;
-  if (deudaEscrita) {
+  const deudaEscrita = soloTexto && !cualVenta ? ((await contestarDeudaEscrita(soloTexto)) ?? (await contestarTasaEscrita(soloTexto))) : null;
+  if (cualVenta) {
+    decir(cualVenta);
+  } else if (deudaEscrita) {
     decirTodo(deudaEscrita);
   } else if (abierta && fotos.length && puedeSerOtraVenta(abierta.tarjeta, fotos, pagoLeido)) {
     // Owner's decision of 2026-12-29: a second capture or another product photo may be another
@@ -309,7 +340,8 @@ export async function responderEnLaApp(opts: {
     );
   } else if (abierta && empezada && (empezada.tipo === "venta" || (isBusinessQuestion(empezada) && !fotos.length))) {
     if (empezada.tipo === "venta") {
-      if (empezada.masDeUna) decir({ body: T.APP_DOS_VENTAS });
+      const lote = loteDelMensaje(empezada, texto);
+      if (empezada.masDeUna && !lote) decir({ body: T.APP_DOS_VENTAS });
       decirTodo(
         await seguirLaVenta({
           supabase: opts.supabase,
@@ -321,13 +353,14 @@ export async function responderEnLaApp(opts: {
           fotos,
           pagoLeido,
           productoLeido,
+          lote,
         }),
       );
     } else {
       await contestarPregunta(texto, empezada);
     }
   } else if (abierta) {
-    const cambio = texto ? await entenderCambio(texto, textoParaElModelo(abierta.tarjeta)) : null;
+    const cambio = cambioLeido !== undefined ? cambioLeido : texto ? await entenderCambio(texto, textoParaElModelo(abierta.tarjeta)) : null;
     if (!fotos.length && cambio?.tipo === "confirmar" && !todasNombradas(abierta.tarjeta)) {
       // No card on screen yet, so no button to tap: the product question again, with its buttons.
       decirTodo(await repetirLaPregunta({ supabase: opts.supabase, ownerId: opts.ownerId, country: opts.country, now, abierta }));
@@ -383,9 +416,11 @@ export async function responderEnLaApp(opts: {
         fotos,
         pagoLeido,
         productoLeido,
+        lote: intencion.tipo === "venta" ? loteDelMensaje(intencion, texto) : undefined,
       });
-      // V13 comes with the next batch; until then the first sale is built and the second waits.
-      if (intencion.tipo === "venta" && intencion.masDeUna) decir({ body: T.APP_DOS_VENTAS });
+      // V13: several sales are a card each. «¿Son dos ventas?» stays only for a message the model
+      // counted as two without telling them apart.
+      if (intencion.tipo === "venta" && intencion.masDeUna && !intencion.otras?.length) decir({ body: T.APP_DOS_VENTAS });
       decirTodo(dichos);
     } else if (intencion.tipo === "intencion_venta") {
       decir({ body: T.CUENTAME });
@@ -428,6 +463,11 @@ export async function responderEnLaApp(opts: {
     // The source's button. B1's «Ver cierre del día» under a close is one of them since 2026-12-29;
     // turns saved before keep their `link: "cierre"`, which the chat still draws.
     decir({ body: r?.texto ?? T.NO_PUDE_NEGOCIO, choices: r?.fuente ? [opcionDeFuente(r.fuente)] : null });
+    // V13's note: a card of the message left unsaved is reminded in the next answer.
+    if (abierta?.tarjeta.lote) {
+      const falta = await recordatorioDelLote({ supabase: opts.supabase, ownerId: opts.ownerId, country: opts.country, now });
+      if (falta) decir(falta);
+    }
   }
 
   const guardados: Turno[] = [];
@@ -448,6 +488,15 @@ export async function responderEnLaApp(opts: {
     });
   }
   return { ok: true, turnos: guardados, abrir };
+}
+
+/** V13: the message's other sales, as the card that starts them carries them; none for one sale. */
+function loteDelMensaje(i: { otras?: VentaParaTarjeta[]; sobran?: number }, texto: string): Pick<Tarjeta, "lote" | "loteEnCurso"> | undefined {
+  if (!i.otras?.length) return undefined;
+  return {
+    lote: { id: crypto.randomUUID(), n: 1, de: 1 + i.otras.length },
+    loteEnCurso: { pendientes: i.otras.map((v) => conMonedaEscrita(v, texto)!), hechas: [], sobran: i.sobran ?? 0 },
+  };
 }
 
 /** The open card for the model reading a correction: its rows, «Rótulo: valor» per line. */
@@ -531,6 +580,17 @@ async function armarSola(s: Sesion, id: string, e: Espera): Promise<Dicho[]> {
 }
 
 async function contestarLaEspera(o: Sesion & { id: string }): Promise<Dicho[] | null> {
+  // V13: «¿En la venta de María o en la de José?», answered. What waited goes to that card.
+  const cual = /^cual:([0-9a-f-]{36}):([0-9a-f-]{36})$/.exec(o.id);
+  if (cual) {
+    const e = await leerEspera(o.supabase, cual[1]);
+    if (!e) return [{ body: T.YA_NO_ESPERA }];
+    const b = await leerBorrador(o.supabase, cual[2]);
+    if (!b?.tarjeta) return [{ body: T.YA_NO_ABIERTA }];
+    const base = { draftId: cual[2], tarjeta: b.tarjeta };
+    await retirar(o.supabase, cual[1]);
+    return seguirLaVenta({ ...o, abierta: base, venta: await loQueDijo(e.texto, base), fotos: e.fotos, pagoLeido: e.pagoLeido, productoLeido: e.productoLeido });
+  }
   const junta = /^junta:([0-9a-f-]{36}):(misma|nueva)$/.exec(o.id);
   const capt = /^capt:([0-9a-f-]{36}):(sumar|vieja|nueva)$/.exec(o.id);
   if (!junta && !capt) return null;
@@ -592,6 +652,9 @@ async function contestarLaEspera(o: Sesion & { id: string }): Promise<Dicho[] | 
  * when none waits, or when another card is still open.
  */
 export async function armarLaQueEspera(s: Sesion): Promise<Dicho[]> {
+  // V13: after one card of a message is saved or discarded, the ones left are reminded.
+  const falta = await recordatorioDelLote(s);
+  if (falta) return [falta];
   const e = await esperaDeHoy(s.supabase, s.ownerId, s.country, s.now);
   if (!e) return [];
   if (await ventaEnCurso(s.supabase, s.ownerId, s.country, s.now)) return [];

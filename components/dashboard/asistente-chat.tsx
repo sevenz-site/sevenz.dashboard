@@ -29,6 +29,7 @@ import {
   VER_CIERRE,
   VER_FICHA,
   VER_VENTA,
+  ventaDeLote,
   verVentaRepetida,
 } from "@/lib/sales-chat/text";
 import { useStepHistory } from "@/hooks/use-step-history";
@@ -46,7 +47,7 @@ import { foldForSearch } from "@/lib/search/fold";
 import { leaveChat, useChatSheetOpen } from "@/lib/navigation/chat-sheet";
 import { QuickProductSheet, type ProductoInicial } from "@/components/dashboard/quick-product-sheet";
 import { uploadProductPhoto } from "@/lib/products/upload-photo";
-import { filasDelResumen, type FilaDeTarjeta, type VistaTarjeta } from "@/lib/sales-chat/card";
+import { filasDelResumen, reemplaza, type FilaDeTarjeta, type VistaTarjeta } from "@/lib/sales-chat/card";
 import {
   abrirVentaDeWhatsApp,
   buscarEnElChat,
@@ -390,11 +391,11 @@ export function AsistenteChat({
   /** New turns in; a new open card turns every earlier open one grey (V2). */
   function recibirTurnos(nuevos: Turno[], fotos: Record<string, string>, quitar?: string) {
     setUrls((u) => ({ ...u, ...fotos }));
-    const hayTarjeta = nuevos.some((n) => n.tarjeta?.estado === "abierta");
+    const abiertas = nuevos.map((n) => n.tarjeta).filter((v): v is VistaTarjeta => v?.estado === "abierta");
     setTurnos((t) => [
       ...t
         .filter((x) => x.id !== quitar)
-        .map((x) => (hayTarjeta && x.tarjeta?.estado === "abierta" ? { ...x, tarjeta: { estado: "anterior" as const } } : x)),
+        .map((x) => (x.tarjeta?.estado === "abierta" && abiertas.some((v) => reemplaza(v, x.tarjeta!)) ? { ...x, tarjeta: { estado: "anterior" as const } } : x)),
       ...nuevos,
     ]);
   }
@@ -1316,10 +1317,14 @@ function TarjetaDeVenta({
     : undefined;
   const aviso = deuda ?? cobro;
   const lista = [...a.faltan, ...a.avisos].filter((x) => x !== aviso);
+  // V13 (frame `2874:43312`): one of a message's sales, «Venta 1 de 2» with the frame's three rows
+  // (Venta, Pago, Cliente) and no «Para corregir algo» line. «Descartar» stays although the frame
+  // draws only «Guardar venta» (CLAUDE.md: a frame that omits a function is not an order to remove it).
+  const lote = a.lote;
   return (
     <div className="flex flex-col gap-2.5 rounded-xl border border-[#e5e5e5] bg-white p-3">
-      <p className="text-base font-semibold text-[#272727]">{TARJETA_TITULO}</p>
-      {a.filas.map((f) => (
+      <p className="text-base font-semibold text-[#272727]">{lote ? ventaDeLote(lote.n, lote.de) : TARJETA_TITULO}</p>
+      {(lote ? lote.filas : a.filas).map((f) => (
         <Dato key={f.rotulo} fila={f} q={q} />
       ))}
       {lista.length ? (
@@ -1345,7 +1350,7 @@ function TarjetaDeVenta({
       ) : turno.choices?.length ? (
         <Opciones opciones={turno.choices} onElegir={onElegir} desactivado={desactivado} apagada={apagada} />
       ) : null}
-      <p className="text-xs text-[#737373]">{TARJETA_CORREGIR}</p>
+      {lote ? null : <p className="text-xs text-[#737373]">{TARJETA_CORREGIR}</p>}
       {a.sinGuardar ? null : (
         <button
           type="button"
